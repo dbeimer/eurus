@@ -29,6 +29,7 @@ const ConfigGraphWindow = lazy(() => import('./windows/ConfigGraphWindow'))
 const SpecsWindow = lazy(() => import('./windows/SpecsWindow'))
 const FlowsWindow = lazy(() => import('./windows/FlowsWindow'))
 const ContextWindow = lazy(() => import('./windows/ContextWindow'))
+const ConversationsWindow = lazy(() => import('./windows/ConversationsWindow'))
 const AgentsWindow = lazy(() => import('./windows/AgentsWindow'))
 const TerminalWindow = lazy(() => import('./windows/TerminalWindow'))
 const HaloWindow = lazy(() => import('./windows/HaloWindow'))
@@ -53,6 +54,8 @@ function Root() {
       return <FlowsWindow initialFlow={params.get('flow')} initialRun={params.get('run')} />
     case 'context':
       return <ContextWindow />
+    case 'conversations':
+      return <ConversationsWindow />
     case 'agents':
       return <AgentsWindow />
     case 'terminal':

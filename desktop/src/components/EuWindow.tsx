@@ -28,11 +28,13 @@ export const EuHeader: React.FC<{
   subtitle?: React.ReactNode
   /** Tab strip after the title (Specs). */
   tabs?: React.ReactNode
+  /** Tabs in the middle of the row (filters), not next to the title. */
+  centerTabs?: boolean
   /** Ghost buttons on the right, before pin/close. */
   children?: React.ReactNode
   /** Room for the native traffic lights: false in windows without a native titlebar (confirmation). */
   lights?: boolean
-}> = ({ mark, title, subtitle, tabs, children, lights = true }) => {
+}> = ({ mark, title, subtitle, tabs, centerTabs, children, lights = true }) => {
   const drag = useNativeDrag()
   return (
     <div className={`eu-header ${lights ? 'eu-lights' : ''}`}>
@@ -48,6 +50,7 @@ export const EuHeader: React.FC<{
       </div>
       {tabs && (
         <>
+          {centerTabs && <div {...drag} style={{ flex: 1, alignSelf: 'stretch', cursor: 'grab' }} />}
           <div className="eu-sep" />
           <div className="eu-tabs">{tabs}</div>
         </>
@@ -60,6 +63,31 @@ export const EuHeader: React.FC<{
         </>
       )}
       <PinButton className="eu-ghost" size={15} />
+    </div>
+  )
+}
+
+// Window with a sidebar: the sidebar runs the full height and the native traffic lights sit over
+// it; the pane on the right has the window's header (`<EuHeader lights={false} />`) and its
+// content. The band under the lights drags the window.
+export const EuSplit: React.FC<{
+  side: React.ReactNode
+  sideLabel: string
+  width?: number
+  header: React.ReactNode
+  children: React.ReactNode
+}> = ({ side, sideLabel, width = 232, header, children }) => {
+  const drag = useNativeDrag()
+  return (
+    <div className="eu-split">
+      <nav className="eu-split-side" style={{ width }} aria-label={sideLabel}>
+        <div {...drag} className="eu-split-lights" />
+        <div className="eu-split-scroll">{side}</div>
+      </nav>
+      <div className="eu-split-main">
+        {header}
+        {children}
+      </div>
     </div>
   )
 }

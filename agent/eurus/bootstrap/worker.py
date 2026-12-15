@@ -117,6 +117,10 @@ async def entrypoint(ctx):
         _register_rpc(
             ctx.room.local_participant, runtime, on_reset=on_reset, voice=voice, config=config
         )
+        from eurus.adapters.livekit import conversation_history
+
+        # The «Conversaciones» window: saved conversations, apart from the live context view.
+        conversation_history.register(ctx.room.local_participant, runtime, on_reset)
         publisher = asyncio.create_task(_publish_context(ctx.room.local_participant, runtime.state))
         if wake is not None:
             detector = await detector_load
@@ -888,6 +892,28 @@ def _register_rpc(participant, runtime, on_reset=None, voice=None, config=None) 
         except ConfigurationError as exc:
             return json.dumps({"ok": False, "error": "invalid", "setting": "", "message": str(exc)})
 
+    async def tool_set(data) -> str:
+        # The client's tool list («Contexto en vivo»): switch one tool on or off.
+        payload = json.loads(data.payload or "{}")
+        ok = await runtime.agent.set_tool(str(payload.get("name")), bool(payload.get("enabled")))
+        return json.dumps({"ok": ok, "code": "set" if ok else "not_found"})
+
+    async def skill_set(data) -> str:
+        # The client's skill list («Contexto en vivo»): an off skill leaves the index.
+        from eurus.tools.skills_tool import set_skill
+
+        payload = json.loads(data.payload or "{}")
+        name, enabled = str(payload.get("name")), bool(payload.get("enabled"))
+        ok = set_skill(name, enabled)
+        if ok:
+            await runtime.agent.rebuild()
+            view = getattr(runtime, "context_view", None)
+            if view is not None:
+                await view.skills_changed("SKILL_ON" if enabled else "SKILL_OFF", name)
+        return json.dumps({"ok": ok, "code": "set" if ok else "not_found"})
+
+    participant.register_rpc_method("toolSet", tool_set)
+    participant.register_rpc_method("skillSet", skill_set)
     participant.register_rpc_method("getAgentConfig", get_agent_config)
     participant.register_rpc_method("setAgentConfig", set_agent_config)
     participant.register_rpc_method("resetContext", reset_context)

@@ -17,6 +17,10 @@ ACP_LLM_PATH = PACKAGE_DIR / "storage/acp_llm.json"
 TOOL_SCRIPTS_DIR = PACKAGE_DIR / "storage/tool_scripts"
 # Voice switches (`settings` tool), applied over config.yaml at startup.
 SETTINGS_OVERLAY_PATH = PROJECT_DIR / "storage/settings.json"
+# Tools the user switched off in the client (`toolSet` RPC): a JSON list of names.
+TOOLS_OFF_PATH = PROJECT_DIR / "storage/tools_off.json"
+# Skills switched off in the client (`skillSet` RPC): a JSON list of folder names.
+SKILLS_OFF_PATH = PROJECT_DIR / "storage/skills_off.json"
 TRACES_DIR = PACKAGE_DIR / "storage/traces"
 FLOW_RUNS_DIR = PACKAGE_DIR / "storage/flow_runs"
 TOKEN_PATH = PROJECT_DIR / "storage/auth/openai-oauth.json"

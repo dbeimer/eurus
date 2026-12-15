@@ -573,6 +573,8 @@ export interface EurusAPI {
   onSettingsState: (cb: (value: string | null) => void) => () => void
   // «Contexto en vivo» window (add-context-live-view): Eurus' `contextEvent` RPC, joined by the orb
   openContextWindow: () => void
+  // «Conversaciones» window: Eurus's saved conversations; its data comes over agentRpc
+  openConversationsWindow: () => void
   contextEvent: (value: string) => void
   onContextEvent: (cb: (value: string) => void) => () => void
   onFlowsSelect: (cb: (sel: { flow: string | null; run: string | null }) => void) => () => void

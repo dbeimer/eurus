@@ -5,6 +5,7 @@ import AgentConfigEditor, { fetchConfig } from './AgentConfigEditor'
 import AgentSwitches from './AgentSwitches'
 import SharedToolsSection from './SharedToolsSection'
 import SessionsViewSetting from './SessionsViewSetting'
+import { EuHeader, EuSplit } from './EuWindow'
 import { Action, hintStyle, SaveButton, Section, Tab, Toggle } from './SettingsSection'
 import type { AgentProfile, AppearanceConfig, AppSettings, BrainConfig, LauncherStatus, LiveKitConfig, LiveKitState, McpServerEntry, VoiceAgent } from '../types/api'
 
@@ -730,6 +731,8 @@ function AppearanceEditor({
   )
 }
 
+const SECTIONS = [['agents', 'Agentes'], ['voice', 'LiveKit'], ['mcp', 'MCP'], ['eurus', 'Eurus'], ['agent', 'Agente'], ['appearance', 'Apariencia']] as const
+
 export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly, onProfileActivated }: SettingsDialogProps) {
   const [settings, _setSettings] = useState<AppSettings | null>(null)
   const settingsRef = useRef<AppSettings | null>(null)
@@ -880,23 +883,9 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
     boxSizing: 'border-box',
   }
 
-  const content = (
+  const navItems = (
     <>
-      {/* Header */}
-      {!inline && (
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 20px', borderBottom: '1px solid var(--color-edge-faint)', flexShrink: 0 }}>
-          <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-fg-2)' }}>Configuracion del agente</span>
-          <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: 'var(--color-fg-muted)', cursor: 'pointer', display: 'flex' }}>
-            <X size={14} strokeWidth={1.5} />
-          </button>
-        </div>
-      )}
-
-      <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
-      {/* Sidebar tabs */}
-      {!profilesOnly && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', padding: '12px 8px', borderRight: '0.5px solid rgba(255,255,255,0.1)', flexShrink: 0 }}>
-          {([['agents', 'Agentes'], ['voice', 'LiveKit'], ['mcp', 'MCP'], ['eurus', 'Eurus'], ['agent', 'Agente'], ['appearance', 'Apariencia']] as const).map(([key, label]) => (
+          {SECTIONS.map(([key, label]) => (
             <button
               key={key}
               onClick={() => setActiveTab(key)}
@@ -909,7 +898,7 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
               {dirty[key] && <span style={{ width: 5, height: 5, borderRadius: '50%', background: 'var(--color-warning, #f59e0b)' }} />}
             </button>
           ))}
-          <div style={{ height: 0.5, background: 'rgba(255,255,255,0.16)', margin: '8px 4px' }} />
+          <div className="eu-split-rule" />
           <button
             onClick={() => window.eurus?.openConfigGraphWindow()}
             className="eu-tab"
@@ -928,10 +917,10 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
             <Workflow size={11} strokeWidth={1.6} />
             Flujos
           </button>
-        </div>
-      )}
-
-      <div style={{ flex: 1, overflowY: 'auto', padding: inline ? '12px 16px' : '20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+    </>
+  )
+  const body = (
+    <div style={{ flex: 1, overflowY: 'auto', padding: inline ? '12px 16px' : '20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
         {/* One place for everything saved that Eurus reads only when it opens a session. */}
         {!profilesOnly && pendingAll.length > 0 && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', borderRadius: 8, border: '0.5px solid rgba(245,158,11,0.4)', background: 'rgba(245,158,11,0.08)' }}>
@@ -1093,15 +1082,44 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
           />
         )}
         </div>
+  )
+
+  const content = (
+    <>
+      {/* Header */}
+      {!inline && (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 20px', borderBottom: '1px solid var(--color-edge-faint)', flexShrink: 0 }}>
+          <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-fg-2)' }}>Configuracion del agente</span>
+          <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: 'var(--color-fg-muted)', cursor: 'pointer', display: 'flex' }}>
+            <X size={14} strokeWidth={1.5} />
+          </button>
+        </div>
+      )}
+
+      <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
+      {/* Sidebar tabs */}
+      {!profilesOnly && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', padding: '12px 8px', borderRight: '0.5px solid rgba(255,255,255,0.1)', flexShrink: 0 }}>
+          {navItems}
+        </div>
+      )}
+
+      {body}
       </div>
     </>
   )
 
   if (inline) {
+    // The settings window: sections in the sidebar, the open one as the pane's title.
     return (
-      <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-        {content}
-      </div>
+      <EuSplit
+        sideLabel="Secciones de ajustes"
+        width={148}
+        side={navItems}
+        header={<EuHeader lights={false} title={SECTIONS.find(([key]) => key === activeTab)?.[1] ?? 'Ajustes'} subtitle="Ajustes" />}
+      >
+        {body}
+      </EuSplit>
     )
   }
 

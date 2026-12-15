@@ -96,6 +96,28 @@ def events(conversation_id: str | None = None) -> list[str]:
     return _parse(read(conversation_id or current()))[1]
 
 
+def listing() -> list[dict]:
+    """Every saved conversation, newest first: `{id, at, summary, events, current}`. The
+    summary is cut so the whole list fits one RPC reply."""
+    out = []
+    for path in DIR.glob("*.md"):
+        try:
+            at = path.stat().st_mtime
+        except OSError:
+            continue
+        text, lines = _parse(read(path.stem))
+        out.append(
+            {
+                "id": path.stem,
+                "at": at,
+                "summary": text[:200],
+                "events": len(lines),
+                "current": path.stem == _current,
+            }
+        )
+    return sorted(out, key=lambda c: c["at"], reverse=True)
+
+
 def last() -> tuple[str, float] | None:
     """The last conversation written and its modification time, if its file still exists."""
     if KEEP <= 0:

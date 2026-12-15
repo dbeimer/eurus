@@ -96,9 +96,36 @@ async def test_reset_empties_attachments_and_snapshot_replays_the_rest():
     assert json.loads(reply) == {"ok": True}
     assert [(m["event"], m["replay"]) for m in sent] == [
         (ET.PROMPT_BUILT, True),
+        ("SKILLS", True),
         (ET.CONTEXT_ATTACHED, True),
     ]
     await view.reset()
     await settle()
-    assert view.attached == [] and sent[-1]["event"] == ET.CONVERSATION_RESET
+    assert view.attached == []
+    assert [m["event"] for m in sent[-2:]] == [ET.CONVERSATION_RESET, "SKILLS"]
     assert view.prompt is not None  # the prompt stays until the next rebuild
+
+
+@pytest.mark.asyncio
+async def test_skills_are_listed_as_loaded_waiting_or_off(monkeypatch, tmp_path):
+    from eurus.tools import skills_tool
+
+    monkeypatch.setattr(skills_tool, "SKILLS_DIR", tmp_path)
+    for name in ("alfa", "beta", "gama"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "SKILL.md").write_text(f"---\nname: {name}\ndescription: d\n---\nx")
+    bus, view, sent = make_view()
+    assert skills_tool.set_skill("gama", False) and not skills_tool.set_skill("nadie", False)
+    assert "gama" not in skills_tool.build_skills_index()
+    await bus.emit(ET.SKILL_LOADED, {"skill": "alfa", "size": 1})
+    await settle()
+    last = sent[-1]["payload"]
+    assert (last["change"], last["skill"]) == (ET.SKILL_LOADED, "alfa")
+    assert [(s["name"], s["loaded"], s["off"]) for s in last["skills"]] == [
+        ("alfa", True, False),
+        ("beta", False, False),
+        ("gama", False, True),
+    ]
+    await view.reset()
+    await settle()
+    assert not any(s["loaded"] for s in sent[-1]["payload"]["skills"])

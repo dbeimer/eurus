@@ -285,7 +285,14 @@ pub fn create_flows(app: &AppHandle, st: &mut State, flow: Option<String>, run: 
     }
 }
 
-/// The «Contexto en vivo» window (add-context-live-view): read-only, fed by `context:event`.
+/// The «Conversaciones» window: Eurus's saved conversations and resuming one. Its data comes
+/// from Eurus over `agentRpc` (`conversationList`, `conversationRead`, `conversationResume`).
+pub fn create_conversations(app: &AppHandle, st: &mut State) {
+    open_app_window(app, st, "conversations", "window=conversations", "conversations", (860.0, 600.0), (560.0, 400.0), true);
+}
+
+/// The «Contexto en vivo» window: the current conversation's tools, skills, prompt and log,
+/// fed by `context:event`.
 pub fn create_context(app: &AppHandle, st: &mut State) {
     open_app_window(app, st, "context", "window=context", "context", (1100.0, 720.0), (720.0, 480.0), true);
 }
@@ -298,7 +305,7 @@ fn urlencode(s: &str) -> String {
 }
 
 /// The singletons the agent's window tools can list, show and close.
-pub const APP_WINDOWS: [(&str, &str); 7] = [("terminal", "Terminal"), ("agents", "Agentes"), ("specs", "Specs"), ("flows", "Flujos"), ("context", "Contexto en vivo"), ("settings", "Ajustes"), ("config-graph", "Mapa de configuración")];
+pub const APP_WINDOWS: [(&str, &str); 8] = [("terminal", "Terminal"), ("agents", "Agentes"), ("specs", "Specs"), ("flows", "Flujos"), ("context", "Contexto en vivo"), ("conversations", "Conversaciones"), ("settings", "Ajustes"), ("config-graph", "Mapa de configuración")];
 
 /// The window label behind an `APP_WINDOWS` id (the Eurus terminal is `terminal-eurus`).
 pub fn app_window_label(id: &str) -> &str {
@@ -321,6 +328,7 @@ pub fn open_app_window_by_id(app: &AppHandle, st: &mut State, id: &str) -> bool 
         "specs" => create_specs(app, st, None),
         "flows" => create_flows(app, st, None, None),
         "context" => create_context(app, st),
+        "conversations" => create_conversations(app, st),
         "settings" => create_settings(app, st),
         "config-graph" => create_config_graph(app, st),
         _ => return false,
@@ -375,7 +383,7 @@ pub fn on_loaded(app: &AppHandle, st: &mut State, label: &str, first: bool) {
     } else if label == "agents" {
         show_here(app, st, label, false); // a new session must not take the focus
         input_show_inactive(app);
-    } else if matches!(label, "settings" | "config-graph" | "specs" | "flows" | "context") {
+    } else if matches!(label, "settings" | "config-graph" | "specs" | "flows" | "context" | "conversations") {
         show_here(app, st, label, true);
         input_show_inactive(app);
     } else if let Some(id) = label.strip_prefix("panel-") {
@@ -450,6 +458,7 @@ pub fn close(app: &AppHandle, st: &mut State, label: &str) {
         "specs" => save_bounds(app, label, "specs", true),
         "flows" => save_bounds(app, label, "flows", true),
         "context" => save_bounds(app, label, "context", true),
+        "conversations" => save_bounds(app, label, "conversations", true),
         "agents" => {
             save_bounds(app, label, "agents", true);
             if keep_agents(st.hosted.is_empty(), st.quitting) {
@@ -535,7 +544,7 @@ pub fn layer_id(label: &str) -> Option<String> {
     if let Some(id) = label.strip_prefix("panel-") {
         return Some(id.to_string());
     }
-    if label.starts_with("content-") || matches!(label, "settings" | "config-graph" | "specs" | "flows" | "context") {
+    if label.starts_with("content-") || matches!(label, "settings" | "config-graph" | "specs" | "flows" | "context" | "conversations") {
         return Some(label.to_string());
     }
     None
@@ -548,6 +557,7 @@ fn layer_kind_title(st: &State, label: &str) -> Option<(String, String)> {
         "specs" => Some(("specs".into(), "Specs".into())),
         "flows" => Some(("flows".into(), "Flujos".into())),
         "context" => Some(("context".into(), "Contexto en vivo".into())),
+        "conversations" => Some(("conversations".into(), "Conversaciones".into())),
         l if l.starts_with("panel-") => {
             let d = &st.panels.get(&l[6..])?.data;
             let title = d["title"].as_str().filter(|t| !t.is_empty()).map(String::from)
@@ -644,6 +654,7 @@ fn min_size(label: &str) -> (f64, f64) {
     match label {
         "settings" => (360.0, 400.0),
         "config-graph" | "specs" | "flows" | "context" => (720.0, 480.0),
+        "conversations" => (560.0, 400.0),
         _ => (280.0, 180.0),
     }
 }

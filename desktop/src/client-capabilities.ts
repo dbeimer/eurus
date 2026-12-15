@@ -35,6 +35,7 @@ export const desktopWindowTypes: WindowTypeDecl[] = [
   { type: 'specs', label: 'Specs' },
   { type: 'flows', label: 'Flujos' },
   { type: 'context', label: 'contexto en vivo' },
+  { type: 'conversations', label: 'conversaciones guardadas' },
   { type: 'canvas', label: 'diseño', context: 'canvas' },
   { type: 'settings', label: 'Ajustes' },
   { type: 'config-graph', label: 'mapa de configuración' },
@@ -207,12 +208,12 @@ export const desktopCapabilities: ClientCapability[] = [
   {
     namespace: 'window',
     name: 'show',
-    description: 'Open (or bring to front) an app window by id: specs, flows, context, settings or config-graph. Returns {ok, code}.',
+    description: 'Open (or bring to front) an app window by id: specs, flows, context, conversations (the saved conversations, to look at one or resume it), settings or config-graph. Returns {ok, code}.',
     rpc_method: 'showWindow',
     input_schema: {
       type: 'object',
       properties: {
-        windowId: { type: 'string', enum: ['specs', 'flows', 'context', 'settings', 'config-graph'], description: 'Which app window.' },
+        windowId: { type: 'string', enum: ['specs', 'flows', 'context', 'conversations', 'settings', 'config-graph'], description: 'Which app window.' },
       },
       required: ['windowId'],
     },

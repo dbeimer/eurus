@@ -275,6 +275,7 @@ export function createApi(asLabel?: string) {
     settingsState: (value) => send('settings:state', value),
     onSettingsState: (cb) => on('settings:state', cb),
     openContextWindow: () => send('context:open-window'),
+    openConversationsWindow: () => send('conversations:open-window'),
     contextEvent: (value) => send('context:event', value),
     onContextEvent: (cb) => on('context:event', cb),
     onFlowsSelect: (cb) => on('flows:select', cb),

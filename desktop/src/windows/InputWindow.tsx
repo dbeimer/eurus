@@ -55,6 +55,7 @@ const APP_COMMANDS: Record<string, () => void> = {
   '/flujos': () => window.eurus?.openFlowsWindow(),
   '/terminal': () => window.eurus?.terminalShow('eurus'),
   '/contexto': () => window.eurus?.openContextWindow(),
+  '/sesiones': () => window.eurus?.openConversationsWindow(),
   '/diseño': () => window.eurus?.canvasShow(),
 }
 
