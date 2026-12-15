@@ -1,0 +1,12 @@
+# Run from the repository: uv run eurus mcp --config examples/mcp-local.yaml test
+# No external credentials or audio devices required.
+mcp:
+  servers:
+    local_example:
+      enabled: true
+      transport: stdio
+      command: uv
+      args: [run, --no-sync, python, examples/mcp_echo.py]
+      cwd: .
+      connect_timeout_seconds: 10
+      call_timeout_seconds: 30

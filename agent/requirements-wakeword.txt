@@ -1,0 +1,5 @@
+# Optional wake word detector ("Eurus", docs/wake-word.md). Install into .venv after uv sync:
+#   uv pip install --python .venv/bin/python -r requirements-wakeword.txt
+# Without it (or without the model file) Eurus starts awake, as before the wake word existed.
+openwakeword>=0.6,<0.7
+onnxruntime>=1.17

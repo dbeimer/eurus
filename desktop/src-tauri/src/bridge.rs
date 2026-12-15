@@ -1,0 +1,212 @@
+//! Local HTTP bridge the Eurus MCP tools call, plus the LiveKit
+//! access token (official `livekit-api` SDK).
+
+use crate::app::{self, content, sessions, windows};
+use serde_json::{json, Value};
+use tauri::AppHandle;
+
+/// (method, path, what it calls) — also the config graph's bridge-endpoint nodes.
+pub const ROUTES: [(&str, &str, &[&str]); 11] = [
+    ("POST", "/content/show", &["contentShow"]),
+    ("POST", "/content/close", &["contentClose"]),
+    ("GET", "/content/list", &["contentList"]),
+    ("POST", "/content/close-by-source", &["contentCloseBySource"]),
+    ("POST", "/surface/confirm", &["surfaceConfirm"]),
+    ("GET", "/editor/context", &["editorGetContext"]),
+    ("GET", "/clipboard/read", &["clipboardRead"]),
+    ("GET", "/sessions/list", &["sessionsList"]),
+    ("POST", "/sessions/create", &["sessionsCreate"]),
+    ("POST", "/sessions/send", &["sessionsSend"]),
+    ("POST", "/sessions/cancel", &["sessionsCancel"]),
+];
+
+/// Per-launch secret the `--eurus-mcp` children send as `X-Eurus-Token` (env `EURUS_BRIDGE_TOKEN`):
+/// without it any local process or web page that finds the port could drive sessions or read
+/// the clipboard.
+pub fn token() -> &'static str {
+    static TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    TOKEN.get_or_init(|| {
+        let mut bytes = [0u8; 16];
+        if std::fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, &mut bytes)).is_err() {
+            bytes.iter_mut().for_each(|b| *b = fastrand::u8(..));
+        }
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    })
+}
+
+/// Starts the bridge on 127.0.0.1 (random port). Each request runs on its own thread: some
+/// wait for the user or an agent (confirm, sessions/send).
+pub async fn start(app: AppHandle) -> Option<u16> {
+    let server = match tiny_http::Server::http("127.0.0.1:0") {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("[MCP Bridge] Failed to start: {e}");
+            return None;
+        }
+    };
+    let port = server.server_addr().to_ip().map(|a| a.port());
+    eprintln!("[MCP Bridge] listening on port {}", port.unwrap_or(0));
+    std::thread::spawn(move || {
+        for mut req in server.incoming_requests() {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                // No CORS headers: only the `--eurus-mcp` children talk to the bridge, never a browser.
+                let respond = |req: tiny_http::Request, status: u16, body: Value| {
+                    let mut r = tiny_http::Response::from_string(body.to_string()).with_status_code(status);
+                    if let Ok(h) = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]) {
+                        r = r.with_header(h);
+                    }
+                    let _ = req.respond(r);
+                };
+                let authorized = req.headers().iter().any(|h| h.field.equiv("X-Eurus-Token") && h.value.as_str() == token());
+                if !authorized {
+                    return respond(req, 401, json!({ "error": "unauthorized" }));
+                }
+                let method = req.method().as_str().to_uppercase();
+                let path = req.url().split('?').next().unwrap_or("").to_string();
+                let mut raw = String::new();
+                let _ = std::io::Read::read_to_string(req.as_reader(), &mut raw);
+                let body: Value = if raw.trim().is_empty() {
+                    json!({})
+                } else {
+                    match serde_json::from_str(&raw) {
+                        Ok(v) => v,
+                        Err(_) => return respond(req, 500, json!({ "error": "Invalid JSON" })),
+                    }
+                };
+                let (status, out) = tauri::async_runtime::block_on(route(&app, &method, &path, body));
+                respond(req, status, out);
+            });
+        }
+    });
+    port
+}
+
+async fn route(app: &AppHandle, method: &str, path: &str, b: Value) -> (u16, Value) {
+    let s = |k: &str| b[k].as_str().filter(|v| !v.is_empty()).map(String::from);
+    let bad = |msg: &str| (400, json!({ "error": msg }));
+    match (method, path) {
+        ("POST", "/content/show") => match content::show(app, b.clone()).await {
+            // `path`: the file the window follows (inline text lands in a temp file); edit it to update the window.
+            Ok(Some(id)) => {
+                let id2 = id.clone();
+                let path = app::main(app, move |_, st| st.contents.get(&id2).map(|c| c.data["path"].clone())).await;
+                (200, json!({ "windowId": id, "path": path }))
+            }
+            Ok(None) => (200, json!({ "windowId": null })),
+            Err(e) => {
+                eprintln!("[MCP Bridge] POST /content/show error: {e}");
+                (500, json!({ "error": e }))
+            }
+        },
+        ("POST", "/content/close") => {
+            let Some(id) = s("windowId") else { return bad("windowId required") };
+            app::main(app, move |app, st| windows::close(app, st, &id)).await;
+            (200, json!({ "ok": true }))
+        }
+        ("GET", "/content/list") => (200, app::main(app, |app, st| content::list(app, st)).await),
+        ("POST", "/content/close-by-source") => {
+            let Some(id) = s("sourceId") else { return bad("sourceId required") };
+            (200, app::main(app, move |app, st| content::close_by_source(app, st, &id)).await)
+        }
+        ("POST", "/surface/confirm") => {
+            let Some(q) = s("question") else { return bad("question required") };
+            (200, json!({ "confirmed": crate::host::confirm(app, &q) }))
+        }
+        ("GET", "/editor/context") => (200, app::main(app, |app, st| sessions::editor_get_context(app, st)).await),
+        ("GET", "/clipboard/read") => (200, json!({ "items": app::main(app, |_, st| st.clipboard.clone()).await })),
+        ("GET", "/sessions/list") => (200, json!({ "sessions": app::main(app, |app, st| sessions::sessions_list(app, st, false)).await })),
+        // Eurus' MCP session tools go to the core, which owns the sessions.
+        ("POST", "/sessions/create") => {
+            let r = app::core_link::call("open", json!({ "cwd": s("cwd"), "message": s("message"), "isolate": true })).await;
+            (200, json!({ "session": r.unwrap_or_else(|e| json!({ "session": null, "error": e })) }))
+        }
+        ("POST", "/sessions/send") => {
+            let (Some(session), Some(message)) = (s("session"), s("message")) else { return bad("session and message required") };
+            let turn = format!("turn-{}-{}", app::now_ms(), app::rand36(6));
+            let r = app::core_link::call("prompt", json!({ "id": session, "content": message, "turnId": turn, "wait": 60 })).await;
+            (200, json!({ "response": r.unwrap_or_else(|e| json!({ "response": null, "error": e })) }))
+        }
+        ("POST", "/sessions/cancel") => {
+            let Some(id) = s("sessionId") else { return bad("sessionId required") };
+            (200, app::main(app, move |app, st| sessions::sessions_cancel(app, st, &id)).await)
+        }
+        _ => (404, json!({ "error": "Not found" })),
+    }
+}
+
+/// `livekit:get-connection-details`: a 15-minute token for a fresh room, with the brain's
+/// runtime config (selected MCPs + ACP profile/cwd/model) as room metadata. `resume` goes only
+/// on the first connection after a self-restart.
+pub fn livekit_connection_details(resume: bool) -> Result<Value, String> {
+    use livekit_api::access_token::{AccessToken, VideoGrants};
+    let settings = crate::store::read();
+    let lk = &settings["livekit"];
+    let (Some(url), Some(key), Some(secret)) = (lk["serverUrl"].as_str(), lk["apiKey"].as_str(), lk["apiSecret"].as_str()) else {
+        return Err("LiveKit no está configurado (Ajustes → LiveKit).".into());
+    };
+    if url.is_empty() || key.is_empty() || secret.is_empty() {
+        return Err("LiveKit no está configurado (Ajustes → LiveKit).".into());
+    }
+    let identity = format!("voice_user_{}", fastrand::u32(..10_000));
+    let room = format!("voice_room_{}", fastrand::u32(..10_000));
+    let brain = &settings["brainConfig"];
+    let registry = &settings["mcpServers"];
+    let mcp_servers: Vec<Value> = brain["mcpServerIds"].as_array().into_iter().flatten().filter_map(|id| {
+        let id = id.as_str()?;
+        let entry = registry[id].as_object()?;
+        if entry.get("disabled") == Some(&json!(true)) {
+            return None;
+        }
+        let mut v = json!({ "id": id });
+        for (k, val) in entry {
+            v[k] = val.clone();
+        }
+        Some(v)
+    }).collect();
+    let acp_profile = brain["acpProfileId"].as_str().and_then(crate::store::profile_by_id).map(|p| json!({
+        "id": p["id"], "name": p["name"], "command": p["command"],
+        "args": if p["args"].is_array() { p["args"].clone() } else { json!([]) },
+        "env": if p["env"].is_object() { p["env"].clone() } else { json!({}) },
+        "modelId": brain["modelId"], "cwd": brain["cwd"],
+    }));
+    let metadata = json!({ "mcpServers": mcp_servers, "acpProfile": acp_profile, "resume": resume }).to_string();
+    let token = AccessToken::with_api_key(key, secret)
+        .with_identity(&identity)
+        .with_name("quickstart-username")
+        .with_ttl(std::time::Duration::from_secs(15 * 60))
+        .with_grants(VideoGrants {
+            room: room.clone(),
+            room_join: true,
+            // The orb publishes its `eurus.state.*` attributes; without this the server rejects them.
+            can_update_own_metadata: Some(true),
+            ..Default::default()
+        })
+        .with_room_config(livekit_protocol::RoomConfiguration {
+            metadata,
+            // With a name only the worker registered under it joins; empty = automatic dispatch.
+            agents: lk["agentName"].as_str().filter(|n| !n.is_empty()).map(|name| livekit_protocol::RoomAgentDispatch {
+                agent_name: name.into(),
+                ..Default::default()
+            }).into_iter().collect(),
+            ..Default::default()
+        })
+        .to_jwt()
+        .map_err(|e| e.to_string())?;
+    Ok(json!({ "serverUrl": url, "participantToken": token }))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn token_carries_room_and_metadata() {
+        let token = super::livekit_connection_details(true).expect("defaults have keys");
+        let jwt = token["participantToken"].as_str().unwrap();
+        let claims = jwt.split('.').nth(1).unwrap();
+        use base64::Engine;
+        let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(claims).unwrap();
+        let claims: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(claims["video"]["roomJoin"], true);
+        assert!(claims["roomConfig"]["metadata"].as_str().unwrap().contains("\"resume\":true"));
+    }
+}

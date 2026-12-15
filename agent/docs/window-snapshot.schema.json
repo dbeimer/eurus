@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "window-snapshot.schema.json",
+  "title": "Instantánea de ventanas (atributo eurus.state.windows)",
+  "description": "Contrato en docs/windows.md. Un cliente puede añadir campos.",
+  "type": "object",
+  "required": ["v", "epoch", "rev", "active", "windows"],
+  "properties": {
+    "v": {"const": 1},
+    "epoch": {"type": "string", "minLength": 1, "description": "Nueva en cada arranque del cliente"},
+    "rev": {"type": "integer", "minimum": 1, "description": "Crece en 1 por publicación dentro de la época"},
+    "active": {"type": ["string", "null"]},
+    "windows": {
+      "type": "array",
+      "description": "En orden de apertura",
+      "items": {
+        "type": "object",
+        "required": ["id", "type", "title", "actions", "pinned", "maximized"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "type": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$"},
+          "title": {"type": "string", "maxLength": 80},
+          "actions": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {"enum": ["close", "focus", "resize", "move", "pin", "maximize"]}
+          },
+          "pinned": {"type": "boolean"},
+          "maximized": {"type": "boolean"}
+        }
+      }
+    }
+  }
+}

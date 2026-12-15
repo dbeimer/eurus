@@ -1,0 +1,135 @@
+# Host ACP de agentes de código (ACP): contrato
+
+Las sesiones de agentes de código (Claude Code, OpenCode… por ACP) son del host ACP de Eurus, no de ningún cliente. El escritorio, Eurus (cada llamada) y, a través de Eurus, el iPhone son clientes. Propuesta y motivos: `docs/arquitectura-acp-core.md` en el workspace.
+
+```mermaid
+flowchart LR
+  subgraph CORE["Host ACP · python -m eurus.code_agents.host"]
+    S["sesiones ACP: proceso del agente, turnos,<br/>permisos, escrituras, worktrees, restauración"]
+  end
+  CA["Claude Code / OpenCode"] <-->|ACP stdio| S
+  D["Escritorio (Rust, app/core_link.rs)"] -- socket Unix --> CORE
+  E1["Eurus · cada llamada<br/>(eurus/code_agents)"] -- socket Unix --> CORE
+  P["iPhone"] -- LiveKit --> E1
+```
+
+- **Host ACP** (`eurus/code_agents/host/`): el proceso `python -m eurus.code_agents.host`, sin ventanas: `server.py` (socket y ops), `sessions.py` (sesiones, turnos, permisos, worktrees, restauración), `acp.py` (JSON-RPC por stdio con el agente), `store.py` (ajustes, git, transcripciones). Un proceso para todos; socket `~/.eurus/acp.sock` (solo el usuario), log `~/.eurus/acp.log`, estado `~/.eurus/code-agents.json`. Al arrancar, restaura las sesiones guardadas con `session/load`. Vive hasta que se le mata: cerrar la app no mata los agentes.
+- **Arranque:** lo arranca Eurus (`eurus/code_agents/client.py`, con el mismo Python) cuando no responde; antes de escuchar toma el `PATH` de la shell de login. La app de escritorio solo se conecta y reintenta hasta que exista. Tras cambiar su código hay que matar el host en marcha: si ya hay uno escuchando en el socket, el nuevo sale.
+- **Ajustes:** perfiles de agente, servidores MCP del usuario y registro de worktrees se leen del mismo `acp-settings.json` que el escritorio. El MCP `eurus` (tools de pantalla) lo anuncia el escritorio al conectarse (`hello.eurusMcp`); sin escritorio, las sesiones nuevas no lo tienen.
+
+## Protocolo del socket
+
+Una línea JSON por mensaje. Petición `{"req": n, "op": "...", ...}` → respuesta `{"req": n, ...}` o `{"req": n, "error": "<texto>"}`. Eventos sin `req`: `{"ev": "...", ...}`.
+
+### Operaciones
+
+| `op` | Argumentos | Respuesta |
+|---|---|---|
+| `hello` | `role?` (`"voice"` = recibe avisos de fin de turno), `eurusMcp?` (entrada ACP `mcpServers` del MCP `eurus`) | `{ok, pid, host: "python"}` (si falta `host`, es un host antiguo, como el `eurus-acp` de Rust: Eurus lo detiene con SIGTERM y arranca el de Python, que restaura las sesiones) |
+| `list` | — | `{sessions: [Resumen]}` |
+| `requests` | — | `{requests: [Petición]}` pendientes |
+| `active` | `id` | `{ok}`. La sesión que el usuario tiene enfocada (escritorio) |
+| `open` | `id?`, `cwd?`, `profile?` (id o nombre), `model?`, `mode?`, `isolate?` (por defecto sí, salvo `default`), `worktree?`, `default?`, `hidden?`, `message?`, `turnId?`, `resume?` (sessionId a cargar), `llm?`, `mcpServers?` (con `llm`) | `{session, existed, init, cwd, isolated?, branch?, turnId?}`. Si `id` ya existe, o se pide `default` sin `id` y ya hay una, la devuelve tal cual (`existed: true`) |
+| `attach` | `id`, `sub` (nombre del visor dentro de la conexión) | `{session, init, busy, replay, replayTrimmed, commands, title, requests}` y empiezan los eventos de sesión para ese `(conexión, sub)` |
+| `detach` | `id`, `sub` | `{ok}` |
+| `prompt` | `id?`, `content` (texto o bloques ACP), `turnId?`, `sub?` (visor que lo envía: no recibe su propia burbuja), `wait?` (s) | `{session, turnId}`; con `wait`, al terminar el turno `{…, response}` o `{…, timeout: true}`; ocupada → `{session, error: "busy"}` |
+| `cancel` | `id` | `{success}` |
+| `respond` | `request`, permiso: `option` (optionId o nada = cancelar); escritura: `accepted`, `content?` | `{ok}` (`false` si ya estaba resuelta) |
+| `options` | `id?` | `{session, profileName, cwd, options, profiles}` |
+| `set_option` | `id?`, `configId` (`model`, `effort`, `agent`, `mode`…), `value` | `{session, options}` o `{session, error}` |
+| `agent_sessions` | `id`, `cwd?` | `{sessions}` (`session/list` del agente de esa sesión) |
+| `history` | `id?`, `cwd?` | `{success, sessions}` (con los worktrees del repo) o `{success: false, error: no_agent\|unsupported}` |
+| `last_turns` | `sessionId?`, `cwd?`, `count?` (1–5), `profile?` | igual que `acp.read_last_turns` |
+| `load` | `sessionId`, `cwd?`, `profile?`, `model?`; o `id` + `sessionId` (cargar en esa sesión) | `{success, session, cwd, branch?, model?}` o `{success: false, error, detail?}` |
+| `reset` | `id` | sesión nueva en el mismo agente: `{sessionId, models, …opciones}` |
+| `hide` | `id`, `hidden?` (por defecto `true`) | `{ok}`: oculta o vuelve a mostrar la sesión; sigue viva, en `list` y en `code-agents.json` |
+| `end` | `id` | `{ok}`: mata el agente (todo su grupo de procesos), rechaza lo pendiente, libera el worktree |
+| `ack` | `notice` (su `key`) | `{ok}` |
+
+`id?` omitido = la sesión activa, si no la `default`, si no la más reciente; nunca una sesión `llm`.
+
+**Turnos:** `turnId` con prefijo `direct-` (escrito por el usuario en un cliente; es el valor por defecto), `flow-` (motor de flujos) o `llm-` (cerebro de voz; sin `notice` al terminar) van tal cual. Cualquier otro (`turn-…`) es un turno delegado por voz: el host ACP antepone `[Eurus voice]`. Las instrucciones de Eurus van en el primer turno si el agente no acepta `systemPrompt`.
+
+**Sesión LLM** (`open{id: "eurus-llm", llm: true, mcpServers}`): el cerebro de voz cuando `pipeline.llm_provider: acp` (`eurus/adapters/livekit/acp_llm.py`). Oculta, sin worktree (cwd `~/.eurus/llm`), solo con los `mcpServers` que trae el `open` (el MCP local del proveedor), sin las instrucciones de Eurus y, en Claude Code, sin sus tools propias (`_meta.disableBuiltInTools`; quedan las de leer recursos MCP). Los permisos los decide el host sin evento `request`: aprueba las tools de esos servidores y rechaza cualquier otra y toda escritura. No sale en `list` ni la resuelve un `id?` omitido. Se guarda con su bandera y sus `mcpServers` en `code-agents.json`. Un `open` de la sesión existente con otros `mcpServers` (otro proceso de Eurus) la vuelve a cargar con ellos; si su agente murió, la abre de nuevo (con `resume`).
+
+```mermaid
+sequenceDiagram
+  participant LK as LiveKit
+  participant P as AcpLLM
+  participant H as Host ACP
+  participant M as MCP del proveedor
+  LK->>P: chat(chat_ctx, tools)
+  P->>H: open{llm, mcpServers} y attach
+  P->>H: prompt{turnId: llm-…, contenido nuevo}
+  H-->>P: update (texto) → ChatChunk
+  H->>M: tools/call (queda pendiente)
+  P-->>LK: function_call y fin del stream
+  LK->>P: chat(+ function_call_output)
+  P->>M: resultado → el agente sigue el mismo turno
+  H-->>P: update, turn_ended
+```
+
+**Resumen** (`list`): `{session, title, cwd, profileName, profileId, connected, busy, state (starting|idle|working|needs_permission|error), plan ({done,total}|null), stopReason, isActive, default, hidden, worktree, repo?, branch?}`.
+
+**Petición** (permiso o escritura pendiente): `{id, session, kind: "permission", task, toolCall, options}` o `{id, session, kind: "write", path, oldText, newText, isNew}`.
+
+### Eventos globales (a todas las conexiones)
+
+| `ev` | Contenido | Cuándo |
+|---|---|---|
+| `sessions` | — | La lista cambió: se vuelve a pedir `list` |
+| `request` | `request` | Un agente espera un permiso o una escritura. Gana la primera `respond` |
+| `resolved` | `request`, `session`, `option` | Ya se respondió (o se canceló): cerrar la tarjeta |
+| `tool_call` | `session`, `toolCallId`, `kind` (`subagent_started`\|`subagent_completed`), `title`, `status?`, `report?` | Un subagente de Claude Code empezó o terminó |
+| `closed` | `id` | La sesión terminó (`end`) |
+| `notice` | `notice`: `{key, session, turnId, response, stopReason, direct?, message?}` | Solo a la conexión `voice` más reciente. Hasta su `ack`; si se desconecta antes, pasa a la siguiente |
+
+### Eventos de sesión (a cada visor `attach`)
+
+Llevan `id` y `sub`. `update` (`update`: el JSON de `session/update` sin tipar, más los sintéticos `fs_read`, `fs_write`, `session_loading`, `user_message_chunk` de los turnos que mandó otro), `turn_ended` (`turnId`, `stopReason`, `error?`), `error` (`message`; «Agent process exited (…)» si murió el agente), `closed`.
+
+## Clientes
+
+- **Escritorio:** un cliente del socket desde Rust. Cada panel o caja es un visor (`sub` = id del panel). Muestra todas las sesiones del host ACP; cerrar un panel es `hide`: la sesión sigue trabajando y Eurus puede volver a mostrarla (`acp.show`); solo `acp_end_session` de Eurus (o `acpEnd` del iPhone) hace `end`. Las tarjetas de permiso y de diff responden con `respond`.
+- **Eurus** (`agent/eurus/code_agents`): conexión `voice`. Sus tools `acp_*` llaman al host ACP, el puente de voz escribe con `prompt`, los permisos por voz responden con `respond` y los avisos llegan por `notice`. Funciona igual desde cualquier llamada y en la consola.
+- **iPhone:** a través del relé de su llamada (abajo).
+
+## Relé por llamada (LiveKit, para el iPhone)
+
+El agente de cada llamada atiende estas RPC de los clientes de su sala y les reenvía lo del host ACP. Payload y respuesta JSON; error `{"error": "<texto>"}`.
+
+| RPC (cliente → agente) | Payload | Respuesta |
+|---|---|---|
+| `acpSessions` | `{}` | `{sessions: [Resumen]}` |
+| `acpOpen` | `{id}` | `{session, init, busy, title, older}` y empieza el stream `acp/<id>`; el replay trae solo los últimos 40 mensajes y `older` cuenta los anteriores |
+| `acpOlder` | `{id, before}` | `{start}`: manda por el stream `{"ev":"older","updates":[…],"start"}` con los hasta 40 mensajes anteriores a `before` (un mensaje = las updates que el iPhone pinta como una burbuja) |
+| `acpClose` | `{id}` | `{ok}`: deja de verla (la sesión sigue) |
+| `acpPrompt` | `{id, text}` | `{session, turnId}` o `{error}` |
+| `acpCancel` | `{id}` | `{success}` |
+| `acpCreate` | `{cwd?, profile?, model?, mode?, isolate?, message?}` | `{session, …}` como `open` |
+| `acpEnd` | `{id}` | `{ok}` |
+| `acpRespond` | `{request, option?}` o `{request, accepted, content?}` | `{ok}` |
+| `acpRequests` | `{}` | `{requests: [Petición]}` (textos de escritura recortados a 4 KiB) |
+
+| Agente → cliente | Contenido |
+|---|---|
+| Text stream `acp/<id>` (solo a quien abrió) | Una línea JSON por evento de sesión: primero el replay (`{"ev":"update","update":…,"replay":true}` por elemento), las peticiones pendientes de esa sesión (`{"ev":"request","request":…}`), `{"ev":"live"}`, y después cada evento de sesión en vivo (`update`, `turn_ended`, `error`, `closed`) |
+| RPC `acpRequest` | `{request}` (textos recortados a 4 KiB): permiso o escritura pendiente de cualquier sesión |
+| RPC `acpResolved` | `{request, session}` |
+| RPC `acpSessionsChanged` | `{}` |
+| RPC `showAcp` | `{session}`: tool `acp.show` del manifiesto del cliente (mostrar esa sesión en esta pantalla) |
+
+Si el participante sale de la sala, el relé hace `detach` de todo lo suyo.
+
+## Cola de entradas de Eurus
+
+El host ACP no encola: `prompt` a una sesión ocupada responde `{session, error: "busy"}`. Eurus
+guarda en su propia cola (en memoria, `AcpOutbox`) lo que no pudo entregar y lo envía como un
+solo `prompt` cuando termina el turno de esa sesión. Contrato completo (`id`, `replaces`,
+cabecera de entrega, tool `acp_outbox`, `queued` en `acp_list_sessions`, errores `not_found`,
+`already_sent` y `no_session`): [code-agents.md](code-agents.md), «Cola de entradas». El iPhone
+no ve la cola: llega a las sesiones por el relé y le basta con `busy`.
+
+## Confianza
+
+La sala es la frontera, igual que con las terminales: quien está en ella controla agentes que escriben código. El socket solo lo abre el usuario.

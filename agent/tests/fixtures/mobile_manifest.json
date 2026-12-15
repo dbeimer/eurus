@@ -1,0 +1,137 @@
+{
+  "client": {
+    "id": "eurus-mobile",
+    "form": "mobile",
+    "os": "ios",
+    "version": "0.1.0"
+  },
+  "contexts": [
+    {
+      "name": "notes",
+      "description": "Notas abiertas en la app del móvil",
+      "state": "windows.note"
+    }
+  ],
+  "tools": [
+    {
+      "namespace": "notes",
+      "name": "open",
+      "description": "Open a note by title, or create it",
+      "rpc_method": "openNote",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "activates": [
+        {
+          "when": {
+            "ok": true
+          },
+          "contexts": [
+            "notes"
+          ]
+        }
+      ]
+    },
+    {
+      "namespace": "notes",
+      "name": "append",
+      "description": "Append text to the open note",
+      "rpc_method": "appendNote",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "context": "notes",
+      "releases": [
+        {
+          "when": {
+            "code": "state_gone"
+          },
+          "contexts": [
+            "notes"
+          ]
+        }
+      ]
+    },
+    {
+      "namespace": "notes",
+      "name": "close",
+      "description": "Close the open note",
+      "rpc_method": "closeNote",
+      "input_schema": {
+        "type": "object"
+      },
+      "context": [
+        "notes"
+      ],
+      "releases": [
+        {
+          "when": {
+            "ok": true
+          },
+          "contexts": [
+            "notes"
+          ]
+        }
+      ]
+    },
+    {
+      "namespace": "window",
+      "name": "list",
+      "description": "List the open windows (notes)",
+      "rpc_method": "listWindows",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "namespace": "window",
+      "name": "close",
+      "description": "Close a window by id; without windowId, the active one",
+      "rpc_method": "closeWindow",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "windowId": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "namespace": "window",
+      "name": "focus",
+      "description": "Bring a window to the front by id",
+      "rpc_method": "focusWindow",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "windowId": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  ],
+  "window_types": [
+    {
+      "type": "note",
+      "label": "nota",
+      "context": "notes"
+    }
+  ]
+}

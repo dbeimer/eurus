@@ -1,0 +1,615 @@
+{
+ "platform": "desktop",
+ "version": "0.0.0",
+ "client_id": "desktop",
+ "tools": [
+  {
+   "namespace": "specs",
+   "name": "list",
+   "description": "List the OpenSpec changes and specs of the project open in the Specs window (or of `root`): per tree, each change with status and done/total tasks, each spec with its requirement count. Use it for any question about status or what is pending. Returns text.",
+   "rpc_method": "listSpecs",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "root": {
+      "type": "string",
+      "description": "Absolute project folder. Omit for the active tab of the Specs window."
+     },
+     "include_archived": {
+      "type": "boolean",
+      "description": "Also list archived changes."
+     }
+    }
+   }
+  },
+  {
+   "namespace": "specs",
+   "name": "view",
+   "description": "Read one artifact of an OpenSpec change (`artifact`: proposal, design, tasks or spec:<id>) or a main spec (`spec`) from the project open in the Specs window. With `tasks`, also returns the task list with ids. Returns {ok, title, text, tasks?}. Never read paths aloud; summarize.",
+   "rpc_method": "viewSpecs",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "change": {
+      "type": "string",
+      "description": "Exact change name as listed."
+     },
+     "artifact": {
+      "type": "string",
+      "description": "proposal (default), design, tasks or spec:<id>."
+     },
+     "spec": {
+      "type": "string",
+      "description": "Id of a main spec, instead of `change`."
+     },
+     "tree": {
+      "type": "string",
+      "description": "Tree path as listed (e.g. \"eurus-agent/openspec\") when the name exists in several trees."
+     },
+     "root": {
+      "type": "string",
+      "description": "Absolute project folder. Omit for the active tab."
+     }
+    }
+   }
+  },
+  {
+   "namespace": "window",
+   "name": "show",
+   "description": "Open (or bring to front) an app window by id: specs, settings or config-graph. Returns {ok, code}.",
+   "rpc_method": "showWindow",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "windowId": {
+      "type": "string",
+      "enum": [
+       "specs",
+       "settings",
+       "config-graph"
+      ],
+      "description": "Which app window."
+     }
+    },
+    "required": [
+     "windowId"
+    ]
+   }
+  },
+  {
+   "namespace": "specs",
+   "name": "show",
+   "description": "Open (or bring to front) the Specs window on the user desktop: OpenSpec changes and specs per project with status and progress. Optional `root` opens or activates the tab of that project folder. Use when the user asks to see the specs, the changes, or their progress. Returns {ok, code}.",
+   "rpc_method": "showSpecs",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "root": {
+      "type": "string",
+      "description": "Absolute path of a project folder to open as a tab. Omit to just show the window."
+     }
+    }
+   }
+  },
+  {
+   "namespace": "content",
+   "name": "show",
+   "description": "Open a new content window on the user desktop to display text, code, markdown, a diff, an image, audio, video, a terminal stream, a URL preview, a 3D model, or a PDF (type \"pdf\" + absolute `path`; optional `page`, otherwise it resumes the last page read). For PDFs it returns {page, resumed}.",
+   "rpc_method": "showContent",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "type": {
+      "type": "string",
+      "enum": [
+       "text",
+       "diff",
+       "image",
+       "audio",
+       "video",
+       "terminal",
+       "markdown",
+       "stream",
+       "url",
+       "3d",
+       "pdf"
+      ],
+      "description": "Kind of content surface to render."
+     },
+     "title": {
+      "type": "string",
+      "description": "Window title shown to the user."
+     },
+     "content": {
+      "type": "string",
+      "description": "Inline content (text/markdown/code/url/base64 audio). Omit when `path` is provided for a file-backed window."
+     },
+     "path": {
+      "type": "string",
+      "description": "Absolute filesystem path for file-backed windows (image, diff, file viewer, 3D model)."
+     },
+     "oldText": {
+      "type": "string",
+      "description": "Original text for `type:\"diff\"` windows."
+     },
+     "newText": {
+      "type": "string",
+      "description": "Updated text for `type:\"diff\"` windows."
+     },
+     "mimeType": {
+      "type": "string",
+      "description": "MIME type for image/audio/video/base64 content when not inferable from `path`."
+     },
+     "streamId": {
+      "type": "string",
+      "description": "Stable id for streaming windows; subsequent `updateContent` calls reuse it."
+     },
+     "page": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "PDF only: page to open on. Omit to resume the last page read."
+     }
+    },
+    "required": [
+     "type",
+     "title"
+    ],
+    "additionalProperties": false
+   },
+   "metadata": {
+    "supportedTypes": [
+     "text",
+     "diff",
+     "image",
+     "audio",
+     "video",
+     "terminal",
+     "markdown",
+     "stream",
+     "url",
+     "3d",
+     "pdf"
+    ]
+   }
+  },
+  {
+   "namespace": "content",
+   "name": "update",
+   "description": "Patch an existing content window — replace its title, body content, or backing file path without closing it. PDF windows: `page` jumps to a page (error page_out_of_range with pageCount); `find` searches text from the page after the current one, wrapping around, jumps to and highlights the matches on that page and returns {page, matches, snippet} (error not_found); `snippet` is the text around the first match. Repeat the same `find` for the next match. `highlight` marks an exact passage for the user (from `page` if given, else the current page, wrapping) and scrolls to it; returns {page} (error not_found). Clicking the PDF clears marks.",
+   "rpc_method": "updateContent",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "windowId": {
+      "type": "string",
+      "description": "Id returned by `content.show`."
+     },
+     "content": {
+      "type": "string",
+      "description": "New body content; omit to keep existing."
+     },
+     "title": {
+      "type": "string",
+      "description": "New title; omit to keep existing."
+     },
+     "path": {
+      "type": "string",
+      "description": "New backing file path; omit to keep existing."
+     },
+     "page": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "PDF only: page to show."
+     },
+     "find": {
+      "type": "string",
+      "description": "PDF only: text to search (case and accent insensitive)."
+     },
+     "highlight": {
+      "type": "string",
+      "description": "PDF only: exact passage to mark, a short quote copied from a `find` snippet or the selection."
+     }
+    },
+    "required": [
+     "windowId"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "namespace": "content",
+   "name": "close",
+   "description": "Close one window by id: a content window, or an app window listed by list_windows with kind \"app\" (specs, settings, config-graph).",
+   "rpc_method": "closeContent",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "windowId": {
+      "type": "string",
+      "description": "Id of the window to close."
+     }
+    },
+    "required": [
+     "windowId"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "namespace": "content",
+   "name": "close_by_source",
+   "description": "Close every content window that was opened from a given source (e.g. a specific ACP session id or the `voice-agent` source).",
+   "rpc_method": "closeContentBySource",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "sourceId": {
+      "type": "string",
+      "description": "Source identifier as set when the window was opened."
+     }
+    },
+    "required": [
+     "sourceId"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "namespace": "content",
+   "name": "list_windows",
+   "description": "List currently open windows: content windows, ACP panels and app windows (kind \"app\": specs, settings, config-graph). Optionally filter by `kind`, content `type`, or `sourceId`. Also returns which content window and which panel are active.",
+   "rpc_method": "listWindows",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "content",
+       "panel",
+       "app"
+      ],
+      "description": "Limit results to content windows, ACP panels or app windows."
+     },
+     "type": {
+      "type": "string",
+      "enum": [
+       "text",
+       "diff",
+       "image",
+       "audio",
+       "video",
+       "terminal",
+       "markdown",
+       "stream",
+       "url",
+       "3d",
+       "pdf"
+      ],
+      "description": "Limit content windows to a specific type. Ignored for panels."
+     },
+     "sourceId": {
+      "type": "string",
+      "description": "Limit content windows to those opened by this source. Ignored for panels."
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "namespace": "acp",
+   "name": "send",
+   "description": "Send an instruction to a code agent (ACP) session managed by the desktop client. Two modes. Event mode (default, waitForResponse false): returns {success, session, turnId} at once; confirm to the user that the agent is working, and the result reaches you later as a spoken notice correlated by turnId. Inline mode (waitForResponse true): blocks up to 20 s and returns the reply; ONLY for short questions the user needs answered now. {success: false, error: \"busy\"} means the panel is mid-turn: tell the user and retry later.",
+   "rpc_method": "sendToAcp",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "message": {
+      "type": "string",
+      "description": "Instruction or question for the code agent."
+     },
+     "session": {
+      "type": "string",
+      "description": "ACP session id from acp.list_sessions. Omit to use the default (active) session."
+     },
+     "waitForResponse": {
+      "type": "boolean",
+      "description": "Inline mode: block until the agent answers and return the reply. Only for short questions. Default false (event mode)."
+     }
+    },
+    "required": [
+     "message"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "namespace": "acp",
+   "name": "cancel",
+   "description": "Stop the turn in progress of a code agent (ACP) session. The session stays open with its context; send \"continúa\" with acp.send to resume. Closes any permission confirmation that turn had open. Returns {success}.",
+   "rpc_method": "cancelAcp",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "type": "string",
+      "description": "ACP session id from acp.list_sessions. Omit to use the active session."
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "namespace": "acp",
+   "name": "list_sessions",
+   "description": "List the open code agent (ACP) sessions and their panels on the desktop client. Each entry has session, cwd, profileName, connected, isActive, busy, state (needs_permission: waiting for the user to approve a tool; working: turn in progress; error: last turn or agent process failed; idle), plan ({done, total} or null) and stopReason (how the last turn ended, or null).",
+   "rpc_method": "listAcpSessions",
+   "input_schema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "namespace": "acp",
+   "name": "list_history",
+   "description": "List the SAVED past conversations of the code agent (ACP session/list), not the open panels (use acp.list_sessions for those). Each entry has sessionId, cwd, title and updatedAt. A saved session must be restored with acp.load_session before anything can be sent to it. Errors: no_agent (no connected panel to ask), unsupported (agent keeps no history).",
+   "rpc_method": "listAcpHistory",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "cwd": {
+      "type": "string",
+      "description": "Only sessions of this project directory. Omit for all known sessions."
+     },
+     "session": {
+      "type": "string",
+      "description": "Panel whose agent to ask. Omit for the active panel."
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "namespace": "acp",
+   "name": "read_last_turns",
+   "description": "Last replies of a saved session, without opening it. To tell what the agent finished. To keep working in it, use acp.load_session. Returns {success, sessionId, cwd, title, updatedAt, turns: [{text, at}]}, newest first (turns[0] is the last reply). With only cwd it reads the most recent session of that folder, worktrees included. Errors: unsupported (that agent keeps no readable transcript), not_found, cwd_required, read_failed (with detail).",
+   "rpc_method": "readAcpLastTurns",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "sessionId": {
+      "type": "string",
+      "description": "sessionId as returned by acp.list_history. Omit to read the most recent session of cwd."
+     },
+     "cwd": {
+      "type": "string",
+      "description": "Project directory. Required when sessionId is omitted."
+     },
+     "count": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5,
+      "description": "How many replies, newest first. Default 2."
+     },
+     "profile": {
+      "type": "string",
+      "description": "Agent profile whose transcript to read. Omit for the active panel or the default."
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "namespace": "acp",
+   "name": "load_session",
+   "description": "Restore a saved conversation from acp.list_history into a panel whose working directory matches (an existing idle panel, or a new one). Returns {success, session, cwd}; send follow-up instructions to that session with acp.send. Errors: unsupported, session_not_found, cwd_mismatch, load_failed (with detail), no_agent.",
+   "rpc_method": "loadAcpSession",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "sessionId": {
+      "type": "string",
+      "description": "sessionId as returned by acp.list_history."
+     },
+     "cwd": {
+      "type": "string",
+      "description": "cwd of that session as returned by acp.list_history. Omit to look it up."
+     }
+    },
+    "required": [
+     "sessionId"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "namespace": "acp",
+   "name": "create_session",
+   "description": "Open a new code agent (ACP) session in the given working directory, optionally with a specific agent profile (e.g. \"claude\", \"Hermes\", \"opencode\") and a first instruction. Inside a git repo the agent works in its own git worktree and branch (returned as `branch`) so parallel sessions do not collide. Returns the new session id, the effective `cwd` and `isolated`.",
+   "rpc_method": "createAcpSession",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "cwd": {
+      "type": "string",
+      "description": "Absolute working directory for the agent. Omit for the default."
+     },
+     "message": {
+      "type": "string",
+      "description": "First instruction to send once the session is ready."
+     },
+     "profile": {
+      "type": "string",
+      "description": "Agent profile name as configured in the client (acp.get_options lists them). Omit for the default profile."
+     },
+     "isolate": {
+      "type": "boolean",
+      "description": "false to work directly in the original directory instead of a separate worktree (only when the user asks for it). Default true."
+     },
+     "model": {
+      "type": "string",
+      "description": "Model to start with (e.g. fable[1m], sonnet, opus). Applied before the first message; use this instead of acp.set_option right after creating."
+     },
+     "mode": {
+      "type": "string",
+      "description": "Permission mode to start with (default, acceptEdits, plan, auto). Applied before the first message."
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "namespace": "acp",
+   "name": "get_options",
+   "description": "Read the current options of a code agent session: available and selected model, reasoning effort, Claude Code agent (subagent persona) and permission mode, plus the configured agent profiles. Call before changing an option so you use valid values.",
+   "rpc_method": "getAcpOptions",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "type": "string",
+      "description": "Session id. Omit for the active/default session."
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "namespace": "acp",
+   "name": "set_option",
+   "description": "Change one option of a live code agent session: \"model\" (e.g. fable[1m], sonnet, opus), \"effort\" (low, medium, high, xhigh, max), \"agent\" (a Claude Code agent such as senior-architect-orchestrator) or \"mode\" (default, acceptEdits, plan, auto). Values must come from acp.get_options. Takes effect on the next message.",
+   "rpc_method": "setAcpOption",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "configId": {
+      "type": "string",
+      "enum": [
+       "model",
+       "effort",
+       "agent",
+       "mode"
+      ],
+      "description": "Which option to change."
+     },
+     "value": {
+      "type": "string",
+      "description": "New value, one of the ids listed by acp.get_options."
+     },
+     "session": {
+      "type": "string",
+      "description": "Session id. Omit for the active/default session."
+     }
+    },
+    "required": [
+     "configId",
+     "value"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "namespace": "acp",
+   "name": "close_panel",
+   "description": "Close the ACP panel (chat surface) for the given session id.",
+   "rpc_method": "closePanel",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "sessionId": {
+      "type": "string",
+      "description": "ACP session id whose panel should be closed."
+     }
+    },
+    "required": [
+     "sessionId"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "namespace": "acp",
+   "name": "close_panel_content",
+   "description": "Close every content window opened by the given ACP session (uses the session id as source). Useful for tearing down windows produced by a single panel.",
+   "rpc_method": "closeContentBySource",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "sourceId": {
+      "type": "string",
+      "description": "ACP session id whose spawned content windows should be closed."
+     }
+    },
+    "required": [
+     "sourceId"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "namespace": "presentation",
+   "name": "set",
+   "description": "Switch how Eurus is shown on the desktop: \"orb\" (the floating orb, default) or \"immersive\" (a thin glowing halo around every screen edge that mirrors your state while the orb is tucked away). Use when the user asks for immersive mode, the halo, or to bring the orb back. Returns {ok, code}.",
+   "rpc_method": "setPresentation",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "mode": {
+      "type": "string",
+      "enum": [
+       "orb",
+       "immersive"
+      ],
+      "description": "Presentation to apply."
+     }
+    },
+    "required": [
+     "mode"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "namespace": "screen",
+   "name": "share",
+   "description": "Start or stop sharing the user primary screen with you as low-rate video. While shared, `look_at_screen` can read its latest frame. Call with active true when the user asks you to look at or watch their screen and it is not shared yet; false to stop. Returns {ok, code} (sharing | stopped | permission_denied | unavailable).",
+   "rpc_method": "setScreenShare",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "active": {
+      "type": "boolean",
+      "description": "true to share, false to stop."
+     }
+    },
+    "required": [
+     "active"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "namespace": "app",
+   "name": "restart",
+   "description": "Restart the desktop client itself (all its windows and code agent panels; the voice connection drops and comes back in a few seconds). Use only when the user explicitly asks to restart or relaunch the app, typically after changing its settings or code. Tell the user you will be back shortly before calling it.",
+   "rpc_method": "restartApp",
+   "input_schema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "namespace": "editor",
+   "name": "get_context",
+   "description": "Return the active editor context (focused content window): file path, language, cursor position, selection text, and candidate sessions. For a PDF window language is \"pdf\" and editor has page, pageCount, selectedText (null when nothing is marked), selection ({page, anchor} ready for pdf_comments add: text, region or image anchor; null without selection), images (images on the visible page in anchor order, {index, rect} as page fractions) and activeComment (id open in the comments panel, or null). Returns null when no editor surface is focused.",
+   "rpc_method": "getEditorContext",
+   "input_schema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  }
+ ]
+}

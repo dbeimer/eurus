@@ -1,0 +1,70 @@
+# Local credentials (keep shareable templates)
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Python environments and caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Build and packaging artifacts
+/build/
+/dist/
+*.egg-info/
+
+# Test coverage reports
+.coverage
+.coverage.*
+/htmlcov/
+/coverage.xml
+
+# Generated logs and prompt snapshots
+/eurus/storage/logs/
+/eurus/storage/traces/
+/eurus/storage/flow_runs/
+/eurus/storage/skill_approvals.json
+/eurus/storage/tool_scripts/
+/eurus/skills/**/scripts/eurus_tools.py
+/storage/logs/
+/storage/traces/
+
+# Personal, mutable agent memory (keep SOUL.md versioned)
+/eurus/memory/USER.md
+/eurus/memory/MEMORY.md
+/eurus/memory/VOCABULARY.md
+/eurus/memory/projects/
+/storage/active_project
+
+# macOS metadata
+.DS_Store
+._*
+
+# Downloaded local speech models
+/storage/models/
+/storage/bin/
+
+# OAuth credentials
+/storage/auth/
+/storage/conversation.json
+/storage/config.overrides.yaml
+/storage/settings.json
+/storage/conversations/
+/storage/dataset/
+/eurus/storage/dataset/
+/storage/stt-bench/audio/
+/storage/stt-bench/results/
+/storage/stt-bench/models/
+/storage/stt-bench/models/
+/storage/phoenix/
+
+# Local-only state and tooling
+/eurus/storage/
+/storage/
+.claude/
+.warp/
+.agents/
+openspec/

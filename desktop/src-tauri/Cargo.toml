@@ -1,0 +1,57 @@
+[package]
+name = "eurus-tauri"
+version = "0.1.0"
+description = "Eurus Desktop: macOS overlay client for the Eurus voice agent"
+authors = ["dbeimer"]
+license = "MIT"
+repository = "https://github.com/dbeimer/eurus"
+edition = "2021"
+default-run = "eurus-tauri"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "eurus_tauri_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["macos-private-api"] }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-dialog = "2"
+tokio = { version = "1", features = ["full"] }
+futures = "0.3"
+# Official SDKs: MCP (Eurus tools + probes), LiveKit server (access tokens).
+rmcp = { version = "3.10", features = ["server", "client", "transport-io", "transport-child-process", "transport-streamable-http-client-reqwest"] }
+livekit-api = { version = "0.10", default-features = false, features = ["access-token"] }
+livekit-protocol = "0.8"
+notify = "8"
+tiny_http = "0.12"
+http = "1"
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+regex = "1"
+base64 = "0.22"
+fastrand = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+window-vibrancy = "0.5"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+mac-notification-sys = "0.6.15"
+objc = "0.2"
+# AirPods Press to Mute (app/airpods.rs): ya vienen con tauri, misma versión.
+objc2 = "0.6"
+block2 = "0.6"
+
+
+# Smaller and faster dev builds: line tables for our crate, no debug info for dependencies.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

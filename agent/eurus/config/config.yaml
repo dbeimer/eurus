@@ -1,0 +1,245 @@
+# Realtime fallback (currently unused): provider: openai, voice: cedar.
+# llm:
+#   provider: openai
+#   voice: cedar
+
+logging:
+  level: INFO
+  file: storage/logs/eurus.log
+  rotation: 10 MB
+
+# console_v2 --mode overrides this setting. Also applies to console/dev workers.
+voice:
+  mode: "pipeline"
+
+pipeline:
+  # STT: Whisper local en Metal con MLX (macOS con Apple Silicon); ver docs/mlx-whisper-stt.md.
+  # Alternativas: macos_stt (nativo de macOS 26+, docs/macos-speech.md) y elevenlabs (nube).
+  stt_provider: mlx_whisper
+  mlx_whisper:
+    model: small # tiny, base, small, medium, large-v3, large-v3-turbo(-8bit).
+    download_root: storage/models/whisper-mlx # Relative to the repository root.
+    language: es
+    # Base context; terms from eurus/memory/VOCABULARY.md (memory tool) are appended per utterance.
+    prompt: Conversación en español con Eurus, un asistente de voz.
+  # macos_stt:
+  #   binary_path: storage/bin/stt-helper # sh helpers/macos-stt/build.sh
+  #   locale: es-MX
+  #   model: dictation # dictation admite vocabulario; transcriber es el modelo nuevo, sin vocabulario.
+  #   startup_timeout_seconds: 30
+  #   vocabulary: [Eurus, LiveKit, Claude Code]
+  # Palabra de activación (docs/wake-word.md): Eurus empieza dormido y solo atiende cuando lo
+  # llamas «Eurus». Sin el modelo acústico decide solo la transcripción. `enabled: false` la apaga:
+  # Eurus escucha siempre.
+  wake_word:
+    enabled: true
+    model_path: storage/models/wakeword/eurus.onnx # Opcional; relativo a la raíz del repo.
+    threshold: 0.5 # Confianza del detector acústico (0-1); súbela si despierta solo.
+    sleep_after_seconds: 120 # Silencio sin turnos antes de volver a dormir.
+    reply_window_seconds: 15 # Tiempo para contestar a una pregunta de Eurus sin decir su nombre.
+  vad:
+    activation_threshold: 0.8 # Higher = less sensitive to background noise.
+    min_speech_duration: 0.25 # Short noises must not open a turn: Whisper hallucinates on them.
+    min_silence_duration: 0.45 # Avoid splitting short pauses within a phrase.
+    prefix_padding_duration: 0.5 # Preserve the beginning of the utterance.
+  interruption:
+    min_duration: 0.8 # Sustained speech required to interrupt Eurus.
+    min_words: 0 # Whisper is batch: waiting for words would delay barge-in.
+  # End of turn: a local audio model decides whether the sentence sounds finished.
+  # `smart_turn` = Pipecat Smart Turn v3.2 (downloaded on first use to storage/models/smart-turn);
+  # `model` = LiveKit turn-detector-v1-mini; `vad` = fixed silence only.
+  turn_detection: smart_turn
+  endpointing:
+    mode: dynamic # Adapts the wait to your recent pauses; `fixed` uses min_delay only.
+    min_delay: 0.2 # Wait after end of speech when the model says the turn is complete.
+    max_delay: 1.2 # Wait when the model thinks you are still mid-sentence.
+  # LLM: Claude Haiku por la API de Anthropic (EURUS_ANTHROPIC_API_KEY en .env).
+  llm_provider: anthropic
+  llm_model: claude-haiku-5-5
+  # Alternativas rápidas:
+  # llm_provider: openai        # EURUS_OPENAI_API_KEY
+  # llm_model: <modelo rápido de OpenAI>
+  # llm_provider: openrouter    # EURUS_OPENROUTER_API_KEY
+  # llm_model: anthropic/claude-haiku-5.5
+  # llm_provider: ollama        # local, sin clave
+  # llm_model: qwen3:4b
+  # llm_provider: acp           # un agente ACP (Claude Code, OpenCode...) como LLM; docs/acp.md
+  # llm_model: haiku
+  # acp:
+  #   profile: claude           # Id o nombre del perfil en acp-settings.json.
+  #   timeout: 30               # Segundos hasta el primer evento del agente.
+  # TTS: Phonon local (docs/phonon-tts.md). Requiere aceptar las condiciones del modelo en
+  # Hugging Face y HF_TOKEN en .env. Alternativas: macos_tts, elevenlabs, openai.
+  tts_provider: phonon
+  phonon:
+    model: spanish
+    language: es
+    voice: default # Voz del checkpoint. Una voz propia: voice: <nombre> + voice_path: <.safetensors>
+    segment_chars: 120 # Cut at punctuation; 120 chars is only a cap for long sentences.
+    segment_timeout_ms: 1000 # Only cut mid-sentence after 1 s without tokens (sentence mode).
+  # macos_tts:
+  #   voice: Paulina # Prefijo del nombre; gana la de mayor calidad instalada.
+  #   language: es
+  #   rate: 0.5
+  #   pitch: 1.0
+
+# Puente de voz con un agente de código (docs/code-agents.md, «Modo puente»): en puente solo
+# llega a Eurus lo que empieza por `name`, un alias o algo parecido por encima del umbral; el
+# resto va directo al agente. Las frases fijas (`phrases`: enter, exit, queued, empty, more)
+# tienen defaults en español.
+bridge:
+  name: Eurus
+  aliases: [euros]
+  fuzzy_threshold: 0.8 # Parecido (0-1) de la primera palabra con el nombre para contar como Eurus.
+  spoken_cap: 600 # Caracteres hablados por respuesta del agente; el resto queda en recall.
+
+# Respuesta autónoma (docs/code-agents.md, «Respuesta autónoma»): al avisar del fin de un turno,
+# Eurus puede contestar al agente lo que el usuario ya decidió y lo dice en voz alta.
+# Tras `auto_reply_limit` respuestas seguidas a una sesión sin que hable el usuario, se le pasa.
+code_agents:
+  auto_reply: true
+  auto_reply_limit: 4
+  # Comandos que Eurus aprueba sin preguntar (docs/code-agents.md, «Flujo de un permiso»).
+  # Expresiones regulares sobre el inicio de cada tramo de una cadena (`&&`, `;`, `|`, `||`):
+  # todos los tramos deben encajar. `[]` desactiva la lista.
+  trusted_commands:
+    - '^(uv run )?(python -m )?pytest\b' # Pruebas de Python.
+    - '^(uv run )?ruff (check|format)\b' # Lint y formato de Python.
+    - '^cargo (test|build|check|clippy)\b' # Pruebas, compilación y lint de Rust.
+    - '^pnpm (test|typecheck|build)\b' # Pruebas, tipos y compilación del frontend.
+    - '^(npx )?tsc\b' # Comprobación de tipos de TypeScript.
+    - '^npm test\b' # Pruebas con npm.
+    - '^go test\b' # Pruebas de Go.
+
+# Agente de código que escribe los scripts de las skills (`skill_build`, docs/skills.md).
+# Por defecto Claude Code con su modelo predeterminado.
+# skills:
+#   builder:
+#     profile: claude
+#     model: opus
+
+# Modo código (docs/tool-scripts.md): Eurus escribe un script que llama a sus tools por una API
+# local (docs/tool-api.md) y solo recibe el resultado final. Apagado: no existe `script_run`, no se
+# levanta la API y `skill_run` es como siempre. También se cambia por voz («activa el modo
+# código», tool `settings`); lo guardado por voz está en storage/settings.json y prevalece sobre
+# este archivo.
+tool_scripts:
+  enabled: false
+  keep_days: 14 # Los scripts de storage/tool_scripts/ más viejos se borran al arrancar (log.jsonl no).
+  # Juez de seguridad de un script nuevo. Sin `judge` usa el modelo de voz; mejor uno distinto.
+  # judge: {provider: anthropic, model: claude-haiku-5-5}
+  # Tools que un script no puede llamar por la API (403 `forbidden`).
+  exclude: [script_run, skill_run, skill_manage, new_conversation, sleep, stay_silent, tool_context, permission_choose, permission_describe, recall, settings]
+  # Tools que, si el script las llama, pasan al usuario aunque el juez diga `allow` (patrones glob).
+  reserved_tools: ["*send*", "*mail*", "*pay*", "*publish*"]
+
+# Active transcript on disk; restored only when the client reconnects with `resume: true`
+# (after restarting itself). See docs/conversation-resume.md.
+conversation:
+  transcript: storage/conversation.json
+  resume_limit: 40 # Messages put back into the model history on resume.
+  # Un archivo pequeño por conversación (resumen + eventos) para ofrecer retomarla al arrancar.
+  context_dir: storage/conversations
+  context_max_bytes: 8192 # Al pasarse se borran los eventos más antiguos; el resumen queda.
+  context_keep: 30 # Conversaciones conservadas; 0 desactiva los archivos.
+  context_window: 20 # Últimos mensajes que lee el resumen de una conversación larga.
+
+# Avisos y entradas pendientes de Eurus (docs/architecture.md, «Voz proactiva»). Por fuente, y
+# por `kind` dentro de ella: `hold` = segundos que espera desde la primera llegada para reunir lo
+# que llega casi a la vez; `expires` = segundos hasta descartarlo sin decirlo. 0 y null = nada.
+# Cada productor puede sobrescribirlo en su entrada. `hold: 0` y `focus_window: 0` lo apagan.
+mailbox:
+  focus_window: 120 # Segundos que una sesión sigue «en foco» tras dirigirte a ella con una tool.
+  sources:
+    acp: {hold: 2.0, kinds: {subagent_started: {hold: 3.0, expires: 20}}}
+    flow: {hold: 2.0}
+    terminal: {hold: 1.0}
+    tool: {hold: 1.0} # Resultados tardíos: cada entrada ya lo fija con su HOLD.
+    notify: {hold: 0} # El payload de `notify` puede fijarlo.
+
+# Shared screen: the client publishes it as video; Eurus keeps the last frame and looks
+# only when asked (`look_at_screen`). See docs/screen.md.
+screen:
+  width: 1280 # Inference width of the frame sent to the model.
+
+# Ventana de contexto (tokens) por modelo, para el relleno del cubo. Clave = `llm_model` tal cual
+# (o `llm.model` en realtime); sin entrada se usa `default`.
+context_windows:
+  default: 128000
+  anthropic/claude-haiku-5.5: 200000
+  claude-haiku-5-5: 200000
+  gpt-6.1-sol: 400000
+
+# Local images Eurus can look at by path (`look_at_screen` with `path`). See docs/screen.md.
+files:
+  roots: ["~"] # Same scope as the filesystem MCP; narrow it to restrict access.
+  max_file_mb: 20
+  max_image_side: 1568 # Longer side in px; larger images are downscaled before sending.
+
+# Fichas de proyectos y metas (docs/projects.md): una carpeta por ficha (`<nombre>/PROJECT.md`
+# y sus recursos) más `general.md`, siempre cargada. Relativa a la raíz del repositorio; se
+# cambia también desde Ajustes («Eurus»).
+projects:
+  dir: eurus/memory/projects
+
+# Búsqueda web: la búsqueda de Claude con este modelo; sin
+# EURUS_ANTHROPIC_API_KEY o si falla, DuckDuckGo. `country`: ISO de dos letras (p. ej. PE), opcional.
+web_search:
+  model: claude-sonnet-5-5
+  max_uses: 3
+  effort: medium
+  country: ""
+
+# Tool contexts: which tools the model sees in each situation (docs/tool-contexts.md).
+# `exclude` lists, per context, the tools of actions the user does in the window while that
+# context is active. A list present replaces the default; an empty list re-enables all.
+# `client_window_close` is not excluded by default (closing by id is an asked action); the
+# retired `client_content_close` and `client_acp_close_panel` only warn if listed.
+# tool_contexts:
+#   exclude:
+#     pdf: ["client_content_close_by_source"]
+#     code: ["client_acp_close_panel_content"]
+
+# Reading tool: reads a text file or a PDF open in the viewer aloud with the local TTS engine
+# (phonon or macos_tts). Nothing it reads reaches the model or the transcript.
+# See docs/reading.md.
+reading:
+  max_file_mb: 5
+  lead_seconds: 1.0 # Audio synthesized ahead of playback; raise it if the voice stutters.
+  resume_delay_seconds: 1.5 # Quiet time after the user's turn before reading resumes.
+  auto_resume: true # false: an interruption leaves it paused until the user asks to go on.
+  # Own reading voice on the same Phonon engine:
+  # voice: <nombre>
+  # voice_path: storage/models/phonon-voices/<nombre>.safetensors
+
+# MCP is optional. Enable only servers you trust; configuration applies next session.
+# See docs/mcp.md. These examples never start processes or require credentials.
+mcp:
+  servers:
+    # Archivos locales; pon la carpeta que Eurus puede leer y escribir (ruta absoluta).
+    filesystem:
+      enabled: false
+      transport: stdio
+      command: npx
+      args: ["-y", "@modelcontextprotocol/server-filesystem", "/ruta/a/tu/carpeta"]
+      connect_timeout_seconds: 60
+    local_example:
+      enabled: false
+      transport: stdio
+      command: uv
+      args: [run, --no-sync, python, examples/mcp_echo.py]
+      cwd: .
+      connect_timeout_seconds: 10
+      call_timeout_seconds: 30
+    http_example:
+      enabled: false
+      transport: streamable_http
+      url: https://example.com/mcp
+      headers_from_env:
+        Authorization: MCP_HTTP_AUTHORIZATION
+    sse_example:
+      enabled: false
+      transport: sse
+      url: https://example.com/sse
+      headers_from_env:
+        Authorization: MCP_SSE_AUTHORIZATION

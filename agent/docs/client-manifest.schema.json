@@ -1,0 +1,210 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "client-manifest.schema.json",
+  "title": "Manifiesto de capacidades del cliente (getCapabilities)",
+  "description": "Contrato en docs/client-contexts.md. Todo campo fuera de `tools` es opcional; los desconocidos se ignoran.",
+  "type": "object",
+  "required": [
+    "tools"
+  ],
+  "properties": {
+    "client": {
+      "type": "object",
+      "required": [
+        "id",
+        "form",
+        "os"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "form": {
+          "type": "string",
+          "description": "desktop, mobile o cli; otro valor se acepta con un aviso"
+        },
+        "os": {
+          "type": "string",
+          "description": "macos, linux, windows, ios o android; otro valor se acepta con un aviso"
+        },
+        "version": {
+          "type": "string"
+        }
+      }
+    },
+    "contexts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "description"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/contextName"
+          },
+          "description": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_.-]{0,63}$"
+          },
+          "exclude": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "clients": {
+            "$ref": "#/$defs/clients"
+          }
+        }
+      }
+    },
+    "tools": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "namespace",
+          "name",
+          "description",
+          "rpc_method",
+          "input_schema"
+        ],
+        "properties": {
+          "namespace": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "rpc_method": {
+            "type": "string"
+          },
+          "input_schema": {
+            "type": "object"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "context": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/contextName"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/contextName"
+                }
+              }
+            ]
+          },
+          "activates": {
+            "$ref": "#/$defs/rules"
+          },
+          "releases": {
+            "$ref": "#/$defs/rules"
+          },
+          "clients": {
+            "$ref": "#/$defs/clients"
+          },
+          "target": {
+            "const": "window",
+            "description": "La herramienta actúa sobre una ventana de un tipo de su `context` (windowId opcional)"
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "El cliente la ofrece a los demás participantes de la sala (docs/client-contexts.md, «Herramientas compartidas»)"
+          }
+        }
+      }
+    },
+    "window_types": {
+      "type": "array",
+      "description": "Tipos de ventana (docs/windows.md); cada uno puede ligar un contexto",
+      "items": {
+        "type": "object",
+        "required": [
+          "type",
+          "label"
+        ],
+        "properties": {
+          "type": {
+            "$ref": "#/$defs/contextName"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "context": {
+            "$ref": "#/$defs/contextName"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "contextName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "contexts"
+        ],
+        "properties": {
+          "when": {
+            "type": "object",
+            "propertyNames": {
+              "pattern": "^(ok|code|args\\..+)$"
+            },
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "contexts": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/$defs/contextName"
+            }
+          }
+        }
+      }
+    },
+    "clients": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "form",
+          "os"
+        ],
+        "properties": {
+          "form": {
+            "type": "string"
+          },
+          "os": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

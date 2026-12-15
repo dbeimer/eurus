@@ -1,0 +1,1122 @@
+import asyncio
+import contextlib
+import json
+import os
+import time
+from typing import Literal
+
+from livekit.agents import Agent, RunContext, StopResponse, function_tool, llm
+
+from eurus.adapters.observability.logging import logger
+from eurus.agent import dataset
+from eurus.agent.contexts import DEFAULT_EXCLUDE, ENABLEABLE, ContextRegistry, default_contexts
+from eurus.agent.prompts import build_instructions, build_prompt
+from eurus.agent.windows import WindowState
+from eurus.application import event_types as ET
+from eurus.application import settings_registry
+from eurus.application.events import emit
+from eurus.config import paths
+from eurus.config.settings import files_options, tool_scripts_options
+from eurus.tools import projects_tool
+from eurus.tools import terminal_tool as terminal_tools
+from eurus.tools.acp_tool import acp_tools
+from eurus.tools.files_tool import FileError, load_image, resolve_allowed
+from eurus.tools.memory_tool import memory as _memory_action
+from eurus.tools.pdf_comments_tool import (
+    add_comment,
+    delete_comment,
+    export_comments,
+    list_comments,
+    reply,
+    set_status,
+)
+from eurus.tools.reading_tool import ReadingError, Source, load_text
+from eurus.tools.recall_tool import recall
+from eurus.tools.settings_tool import settings as _settings_action
+from eurus.tools.skills_tool import note_user_turn, skill_run, skill_view, skills_list
+from eurus.tools.skills_tool import skill_manage as _skill_manage_action
+from eurus.tools.specs_tool import focus_line
+from eurus.tools.terminal_tool import terminal
+from eurus.tools.time_tool import get_time
+from eurus.tools.tool_scripts import ToolScripts
+from eurus.tools.web_search_tool import web_search
+
+
+def _reading_tool(agent):
+    """The `reading` tool as a standalone function tool: it exists only with a reader."""
+
+    @function_tool()
+    async def reading(
+        context: RunContext,
+        action: Literal["start", "pause", "continue", "stop", "status"],
+        path: str | None = None,
+        page: int | None = None,
+    ) -> str:
+        """
+        Read a document aloud, literally, with the reading voice. The text never reaches you:
+        every result is only name, size, progress and state. Text files are read from disk; a
+        PDF must be open in the desktop viewer, which follows the reading on screen.
+
+        Args:
+            action: "start" to read `path`; "pause" to hold until asked to go on; "continue"
+                after a pause; "stop" to end the reading; "status" for progress.
+            path: Absolute or ~ path of the document (start).
+            page: PDF only: page to start at. Omit to start at the page the user is on.
+        """
+        with agent.event_context().bind() if agent.event_context else contextlib.nullcontext():
+            await emit(ET.TOOL_CALLED, {"tool": "reading", "action": action, "path": path})
+            result = await agent._reading(action, path, page)
+            await emit(ET.TOOL_RESULT, {"tool": "reading", "result": result})
+            return result
+
+    return reading
+
+
+def _wake_tools(agent):
+    """`sleep` and `stay_silent`: they exist only while the asleep state applies."""
+
+    @function_tool()
+    async def sleep(context: RunContext) -> str:
+        """
+        Go back to sleep: stop attending until the user says your name again. Only when the
+        user explicitly asks you to sleep or says goodbye. Sleep starts after your reply
+        finishes playing: say at most a couple of words.
+        """
+        if agent.conversation is None:
+            return "unavailable"
+        agent.conversation.sleep_requested = True  # SessionRuntime sleeps after playout
+        return "ok: you fall asleep when you finish speaking; say at most a couple of words"
+
+    @function_tool()
+    async def stay_silent(context: RunContext) -> None:
+        """
+        Say nothing this turn and stay awake. Call it alone, with no text, when the user is
+        clearly talking to someone else and not to you.
+        """
+        if agent.wake is not None:
+            agent.wake.turn_ignored()  # a turn for someone else does not keep Eurus awake
+        raise StopResponse()
+
+    return [sleep, stay_silent]
+
+
+CONTINUE_NOTE = "[continue: answer what is still pending; do not repeat what you already said]"
+
+
+def end_with_user_turn(chat_ctx):
+    """Newer models reject a request that ends with an assistant message (prefill). It happens
+    when something spoken during a tool step (`session.say`, e.g. the resume filler) lands after
+    the tool results; a short user note closes the turn instead."""
+    last = next(
+        (
+            i
+            for i in reversed(chat_ctx.items)
+            if not (i.type == "message" and i.role == "system")
+            and i.type in ("message", "function_call", "function_call_output")
+        ),
+        None,
+    )
+    if last is None or last.type != "message" or last.role != "assistant":
+        return chat_ctx
+    chat_ctx = chat_ctx.copy()
+    chat_ctx.add_message(role="user", content=CONTINUE_NOTE)
+    return chat_ctx
+
+
+class EurusVoiceAgent(Agent):
+    """
+    Eurus voice agent — realtime mode (OpenAI Realtime).
+    Tools se registran como function_tool en __init__ para que el modelo las vea.
+    """
+
+    dictation = False  # the client writes what the user says: transcribe, never answer
+    # Preemptive reply (SDK, before the end of turn): (message id, text, notes, started).
+    _preflight: tuple[str, str, float] | None = None
+    _noted: tuple[str | None, ...] = ()  # user message ids already through the turn hook
+    preflight_lead: float | None = None  # seconds the last adopted-looking preflight ran early
+    wake = None  # WakeState, set by enable_wake when the asleep state applies
+    resume_offer = None  # ResumeOffer while the startup offer to resume is open
+    projects_dir = None  # project cards folder (None = the default); set by __init__
+    active_project: str | None = None
+    _project_stamp: tuple | None = None  # mtimes at the last build; None = not built yet
+    on_turn = None  # (heard: bool) -> None per user turn; dropped = never reached the model
+
+    def __init__(
+        self,
+        *,
+        tts_provider: str | None = None,
+        event_context=None,
+        tools=None,
+        files=None,
+        reader=None,
+        exclude=None,
+        tool_scripts=None,
+        projects_dir=None,
+        only_tools=None,
+    ):
+        self.event_context = event_context
+        # Only these tools, whatever the contexts say (`pipeline.<llm_provider>.tools`): a small
+        # local model trained on a few tools gets those and their guidance, not all ~100.
+        self.only_tools = frozenset(only_tools) if only_tools else None
+        # Project cards (add-active-project-context): folder and the one card loaded, if any.
+        self.projects_dir = projects_dir
+        self.active_project: str | None = None
+        # `tool_scripts` options (add-tool-scripts); `enabled` flips by voice (settings tool).
+        self.tool_scripts = tool_scripts or tool_scripts_options({})
+        self.files = files or files_options({})
+        self.tts_provider = tts_provider
+        # Reader of the reading tool, only with a local synthesizer; without it the tool
+        # does not exist. `pdf_source` is set by the worker while a client has a PDF viewer.
+        self.reader = reader
+        self.pdf_source = None
+        # Flags for build_instructions; the worker updates them as clients come and go.
+        self.prompt_flags = {
+            # Delegation guidance: the ACP host is part of Eurus; see docs/acp.md.
+            "code_agents": True,
+            "screen_share": False,
+            "specs": False,  # a client with the Specs window (client_specs_* tools)
+            "windows": False,  # a client that declared window types (WINDOWS_GUIDANCE)
+        }
+        self.spec_focus = None  # dict from the client's `eurus.state.specs`, set by the worker
+        self.client = None  # the manifest's `client` block, set by the worker
+        self.windows = WindowState()  # the client's open windows (add-window-layer)
+        tools = list(tools or [])
+        self.mcp_tools = list(tools)  # published after every other origin (D8)
+        if reader is not None:
+            tools.append(_reading_tool(self))
+        tools.extend(acp_tools())  # code agents live in the core: Eurus's own (docs/acp.md)
+        super().__init__(instructions="", tools=tools)
+        self.base_tools = list(self.tools)
+        self.client_tools: list = []  # set by the worker from the client manifest
+        self.registry = ContextRegistry()  # which candidates are published; see contexts.py
+        for context in default_contexts(DEFAULT_EXCLUDE if exclude is None else exclude):
+            self.registry.register(context)
+        self.scripts = ToolScripts(
+            self.tool_scripts,
+            tools=self.published,
+            session=self._live_session,
+            bind=self._bind_events,
+            voice_llm=lambda: self.session.llm,
+        )
+        settings_registry.bind(
+            "tool_scripts.enabled", self.tool_scripts["enabled"], self._apply_code_mode
+        )
+        self._warned_excluded: set[str] = set()
+        self._warned_duplicate: set[str] = set()
+        self._rebuild_lock = asyncio.Lock()
+        self._announced: frozenset[str] = frozenset()  # active contexts last reported
+        # Before the session starts nothing can be "updated": the initial list and prompt are
+        # already the generals, so a console without client never sees a specific tool.
+        base = [t for t in self.base_tools if self._gated(t)]
+        names = self._resolve(t.id for t in base)
+        self._tools = [t for t in base if t.id in names]
+        self._instructions = build_instructions(
+            compact=self.only_tools is not None,
+            tts_provider=tts_provider,
+            tool_names=names,
+            tool_scripts=self.tool_scripts["enabled"],
+            projects_dir=self.projects_dir,
+            **self.prompt_flags,
+        )
+        self._project_stamp = self._stamp()
+        self._last_build: tuple[frozenset[str], str, frozenset[int]] | None = (
+            frozenset(names),
+            self._instructions,
+            frozenset(id(t) for t in self._tools),
+        )
+        logger.info("EurusVoiceAgent init | instructions_chars={}", len(self._instructions))
+        self.acp = None  # AcpVoice, set by acp_rpc.register when a client can host code agents
+        self.flows = None  # FlowEngine, set by the worker: the flow tools
+        self.screen = None  # ScreenWatch, set by the worker; holds the last shared frame
+        self.conversation = None  # ConversationState, set by SessionRuntime.start
+
+    def _gated(self, tool) -> bool:
+        """`script_run` exists only with the code mode on."""
+        return tool.id != "script_run" or self.tool_scripts["enabled"]
+
+    def published(self) -> dict[str, object]:
+        """The tools the model sees now, by name: what the scripts' API exposes (D3)."""
+        candidates = self.candidates()
+        return {n: candidates[n] for n in self._resolve(candidates)}
+
+    def _resolve(self, candidates) -> set[str]:
+        """The context registry's choice, narrowed to `only_tools` when set."""
+        names = self.registry.resolve(candidates)
+        return names & self.only_tools if self.only_tools is not None else names
+
+    def _live_session(self):
+        try:
+            return self.session
+        except RuntimeError:  # not started (console before `start`, tests)
+            return None
+
+    def _bind_events(self):
+        return self.event_context().bind() if self.event_context else contextlib.nullcontext()
+
+    async def _apply_code_mode(self, value: bool) -> None:
+        """`settings(set, tool_scripts.enabled)`: publish or withdraw `script_run` and its
+        guidance in the same turn."""
+        self.tool_scripts["enabled"] = value
+        await self.rebuild()
+
+    def enable_wake(self, wake) -> None:
+        """Gate turns on the wake state and publish `sleep`/`stay_silent` on the next rebuild."""
+        self.wake = wake
+        self.base_tools = [*self.base_tools, *_wake_tools(self)]
+
+    def candidates(self) -> dict[str, object]:
+        """Every tool that could be published, by name (add-window-layer D8): Eurus's own,
+        `AcpVoice`'s, the clients' in connection order, then MCP. The first name wins and
+        each collision is warned once."""
+        acp = [*self.acp.tools, self.acp.skill_build_tool] if self.acp is not None else []
+        mcp = {t.id for t in self.mcp_tools}
+        own = [t for t in self.base_tools if t.id not in mcp]
+        out: dict[str, object] = {}
+        offer = [self.resume_offer.tool] if self.resume_offer is not None else []
+        engine = getattr(self, "flows", None)
+        flows = list(engine.tools) if engine is not None else []
+        for tool in own + offer + acp + flows + self.client_tools + self.mcp_tools:
+            if not self._gated(tool):
+                continue
+            if tool.id not in out:
+                out[tool.id] = tool
+            elif tool.id not in self._warned_duplicate:
+                self._warned_duplicate.add(tool.id)
+                logger.warning("Tool published once, later origin ignored | {}", tool.id)
+        return out
+
+    async def rebuild(self) -> None:
+        """The only path that publishes instructions and tools: candidates go through the
+        context registry, and nothing is sent when neither names nor instructions changed."""
+        async with self._rebuild_lock:
+            candidates = self.candidates()
+            registry = self.registry
+            names = self._resolve(candidates)
+            active = frozenset(registry.active)
+            excluded = set().union(
+                *(registry.contexts[n].exclude for n in active if n in registry.contexts)
+            )
+            instructions, blocks = build_prompt(
+                compact=self.only_tools is not None,
+                tts_provider=self.tts_provider,
+                tool_names=names,
+                tool_scripts=self.tool_scripts["enabled"],
+                projects_dir=self.projects_dir,
+                active_project=self.active_project,
+                contexts=active,
+                excluded=excluded & set(candidates),
+                client=self.client,
+                client_contexts=[
+                    (c.name, c.description)
+                    for c in registry.contexts.values()
+                    if c.owner is not None
+                ],
+                **self.prompt_flags,
+            )
+            if self.client_tools:  # the manifest is in: an excluded name nobody publishes
+                for name in sorted(excluded - set(candidates) - self._warned_excluded):
+                    self._warned_excluded.add(name)
+                    logger.warning("tool_contexts.exclude names an unknown tool | {}", name)
+            # Same names can hide new objects (a client that reconnects): compare both.
+            objects = frozenset(id(candidates[n]) for n in names)
+            build = (frozenset(names), instructions, objects)
+            last = self._last_build
+            published = last[0] if last is not None else frozenset()
+            tools_added, tools_removed = build[0] - published, published - build[0]
+            if last is None or last[1] != instructions:
+                await self.update_instructions(instructions)
+                await self._emit_prompt(instructions, blocks, registry.last_cause)
+            if last is None or last[2] != objects:
+                await self.update_tools([t for t in candidates.values() if t.id in names])
+                logger.info(
+                    "Tools published | added={} | removed={}",
+                    sorted(tools_added),
+                    sorted(tools_removed),
+                )
+            self._last_build = build
+            self._project_stamp = self._stamp()
+            if active != self._announced:
+                payload = {
+                    "active": sorted(active),
+                    "added": sorted(active - self._announced),
+                    "removed": sorted(self._announced - active),
+                    "tools_added": sorted(tools_added),
+                    "tools_removed": sorted(tools_removed),
+                    "cause": registry.last_cause,
+                    "form": registry.client[0] if registry.client else None,
+                    "os": registry.client[1] if registry.client else None,
+                }
+                self._announced = active
+                bound = self.event_context().bind() if self.event_context else None
+                with bound or contextlib.nullcontext():
+                    await emit(ET.TOOL_CONTEXT, payload)
+
+    async def _emit_prompt(self, text: str, blocks, cause) -> None:
+        """PROMPT_BUILT: the published text and where each block of it starts and ends."""
+        out, start = [], 0
+        for b in blocks:
+            end = start + len(b.text)
+            out.append({**b._asdict(), "start": start, "end": end})
+            del out[-1]["text"]
+            start = end + 2  # the "\n\n" between blocks
+        payload = {"text": text, "cause": cause, "blocks": out}
+        with self.event_context().bind() if self.event_context else contextlib.nullcontext():
+            await emit(ET.PROMPT_BUILT, payload)
+
+    async def apply_pending(self) -> None:
+        """Releases take effect here, at a turn change (design D7); one publication if any."""
+        if await self.registry.apply_pending():
+            await self.rebuild()
+
+    @function_tool()
+    async def tool_context(
+        self,
+        context: RunContext,
+        action: Literal["list", "enable"],
+        name: str | None = None,
+    ) -> str:
+        """
+        Tool contexts: groups of tools that exist only while their context is active.
+        `list` shows each context, its state and its tools; `enable` activates one so its
+        tools become usable on the next turn, which starts by itself: say at most a few words.
+
+        Args:
+            action: "list" or "enable".
+            name: Context to enable (`code`, `pdf`, `reading`, `admin`).
+        """
+        registry, present = self.registry, set(self.candidates())
+        order = {n: i for i, n in enumerate(ENABLEABLE)}
+        names = sorted(registry.contexts, key=lambda n: (order.get(n, len(order)), n))
+
+        def tools_of(ctx) -> list[str]:
+            return [t for t in sorted(ctx.tools) if t in present]
+
+        if action == "list":
+            lines = []
+            for n in names:
+                ctx = registry.contexts[n]
+                state = "active" if n in registry.active else "inactive"
+                line = f"{n} [{state}]: {', '.join(tools_of(ctx)) or '-'}"
+                if ctx.exclude:
+                    line += " | excluded while active: " + ", ".join(sorted(ctx.exclude))
+                lines.append(line)
+            return "\n".join(lines)
+        if name not in registry.contexts:
+            return f"error unknown-context: valid: {', '.join(names)}"
+        if name in registry.active and name not in registry.pending:
+            return f"unchanged {name}"
+        registry.activate({name}, "tool_context")
+        await self.rebuild()
+        if self.conversation is not None:
+            self.conversation.continue_requested = True
+        tools = ", ".join(tools_of(registry.contexts[name])) or "no tools in this session"
+        return (
+            f"enabled {name}: {tools}. They are usable from the next turn, which starts by "
+            "itself: say at most a few words now."
+        )
+
+    async def on_user_turn_completed(self, turn_ctx, new_message) -> None:
+        """Voice bridge: a turn for the code agent skips the model; one for Eurus loses the name."""
+        if self.dictation:
+            self._turn_heard(False)
+            raise StopResponse()  # the transcript already reached the client's input
+        text = new_message.text_content or ""
+        wake, woke = self.wake, False
+        if wake is not None:
+            was_awake = wake.awake
+            addressed = None  # asleep and named: a light model tells address from mention
+            if not was_awake and wake.mentioned(text):
+                if len(text.split()) == 1:  # "¡Eurus!" alone is a call, nothing to classify
+                    addressed = True
+                elif wake.classify is not None:
+                    addressed = await wake.classify(text)
+            if not wake.accepts_turn(text, addressed):
+                self._turn_heard(False)
+                raise StopResponse()  # asleep: neither the model nor the bridge hears it
+            wake.user_turn()
+            woke = not was_awake  # it called Eurus by name: the bridge does not take it
+        self._turn_heard(True)
+        note_user_turn()
+        await self.apply_pending()  # released contexts leave before this reply
+        stamp = self._project_stamp  # general.md or the card edited on disk
+        if stamp is not None and self._stamp() != stamp:
+            await self.rebuild()
+        if self.resume_offer is not None:
+            await self.resume_offer.user_turn()
+        if self.acp is not None and not woke:
+            routed = await self.acp.route_turn(text)
+            if routed is None:
+                raise StopResponse()
+            if routed != text:
+                new_message.content = [routed]
+        # A preemptive reply with the same text is adopted; otherwise the SDK discards it.
+        pre, self._preflight, self.preflight_lead = self._preflight, None, None
+        if pre is not None and pre[1].strip() == text.strip():
+            self.preflight_lead = time.monotonic() - pre[2]
+            self._noted = (getattr(new_message, "id", None), pre[0])
+        else:
+            self._noted = (getattr(new_message, "id", None),)
+
+    def _turn_heard(self, heard: bool) -> None:
+        if self.on_turn is not None:
+            self.on_turn(heard)
+
+    async def llm_node(self, chat_ctx, tools, model_settings):
+        """A preemptive reply (voice turn the hook has not seen yet) that would be dropped
+        anyway (dictation, asleep and unnamed) never reaches the LLM. Turns carry nothing but
+        what the user said: current state is read with tools when needed."""
+        msg = next((m for m in reversed(chat_ctx.items) if m.type == "message"), None)
+        if (
+            msg is not None
+            and msg.role == "user"
+            and msg.transcript_confidence is not None  # voice: text turns come without it
+            and msg.id not in self._noted
+        ):
+            text = msg.text_content or ""
+            wake = self.wake
+            if self.dictation or (wake is not None and not wake.awake and not wake.mentioned(text)):
+                return
+            if self._preflight is None or self._preflight[0] != msg.id:
+                self._preflight = (msg.id, text, time.monotonic())
+        chat_ctx = end_with_user_turn(chat_ctx)
+        text, calls, done = [], [], False
+        try:
+            async for chunk in Agent.default.llm_node(self, chat_ctx, tools, model_settings):
+                delta = chunk if isinstance(chunk, str) else getattr(chunk, "delta", None)
+                if isinstance(delta, str):
+                    text.append(delta)
+                elif delta is not None:
+                    text.append(delta.content or "")
+                    calls.extend(delta.tool_calls or [])
+                yield chunk
+            done = True
+        finally:  # also when the reply is interrupted: the generator is closed mid-stream
+            if text or calls:
+                dataset.record(chat_ctx, tools, "".join(text), calls, interrupted=not done)
+
+    async def _reading(self, action: str, path: str | None, page: int | None) -> str:
+        reader = self.reader
+        try:
+            if action == "start":
+                if not path:
+                    raise ReadingError("a path is required")
+                roots = self.files["roots"]
+                if path.lower().endswith(".pdf"):
+                    if self.pdf_source is None:
+                        raise ReadingError(
+                            "a PDF is read through the desktop viewer and no client with a "
+                            "viewer is connected"
+                        )
+                    try:
+                        resolve_allowed(path, roots)
+                    except FileError as exc:
+                        raise ReadingError(str(exc)) from None
+                    # The viewer knows the window by the path it was opened with.
+                    source = await self.pdf_source(os.path.abspath(os.path.expanduser(path)), page)
+                else:
+                    name, text = await asyncio.to_thread(load_text, path, reader.opts, roots)
+                    source = Source(name, text)
+                status = await reader.start(source)
+                return (
+                    f"{status}. Announce it in one short sentence; the tool reads it aloud by "
+                    "itself once you finish speaking."
+                )
+            if action == "pause":
+                return f"{await reader.pause()}. It waits until the user asks to go on."
+            if action == "continue":
+                if reader.state == "interrupted":
+                    return f"{reader.status()}. It resumes by itself when this turn ends."
+                return f"{await reader.continue_()}. Say at most a few words."
+            if action == "stop":
+                return await reader.stop()
+            return reader.status()
+        except ReadingError as exc:
+            return f"cannot read that: {exc}"
+
+    async def _attach(self, image, *, source: str = "screen", **image_kwargs) -> None:
+        """Put one image in the model context; the model sees it on its next step."""
+        ctx = self.chat_ctx.copy()
+        ctx.add_message(
+            role="user",
+            content=["Here is the image.", llm.ImageContent(image=image, **image_kwargs)],
+        )
+        await self.update_chat_ctx(ctx)
+        # origin and size only, never the pixels
+        size = (
+            len(image.partition(",")[2]) * 3 // 4
+            if isinstance(image, str) and image.startswith("data:")
+            else None
+        )
+        await self._emit_attached({"kind": "image", "source": source, "bytes": size})
+
+    async def _emit_attached(self, payload: dict) -> None:
+        with self.event_context().bind() if self.event_context else contextlib.nullcontext():
+            await emit(ET.CONTEXT_ATTACHED, payload)
+
+    async def attach_names(self, names: list[str]) -> None:
+        """Note the files attached to the next typed message, apart from its text."""
+        ctx = self.chat_ctx.copy()
+        ctx.add_message(role="user", content=[f"[adjuntos: {', '.join(names)}]"])
+        await self.update_chat_ctx(ctx)
+        for name in names:
+            await self._emit_attached({"kind": "file", "source": name})
+
+    @function_tool()
+    async def look_at_screen(self, context: RunContext, path: str | None = None) -> str:
+        """
+        Look at the user's shared screen, or at a local image file when `path` is given.
+        Use without `path` only when the user asks about something visible on their screen.
+        Use with `path` for an image on the computer (PNG, JPEG, WebP, GIF), whether the user
+        names it or you found it with another tool. Documents such as PDF are not images:
+        use the client PDF viewer if there is one, otherwise a code agent. Attaches the
+        image so you can answer from it.
+
+        Args:
+            path: Optional absolute or ~ path of a local image. Omit it to look at the screen.
+        """
+        with self.event_context().bind() if self.event_context else contextlib.nullcontext():
+            await emit(ET.TOOL_CALLED, {"tool": "look_at_screen", "path": path})
+            if path:
+                result = await self._look_at_file(path)
+            else:
+                frame = self.screen.frame if self.screen is not None else None
+                if frame is None:
+                    result = "screen not shared: tell the user you cannot see their screen"
+                else:
+                    await self._attach(frame, inference_width=self.screen.width)
+                    result = "frame attached: answer from the screenshot in one or two sentences"
+            await emit(ET.TOOL_RESULT, {"tool": "look_at_screen", "result": result})
+            return result
+
+    async def _look_at_file(self, path: str) -> str:
+        try:
+            image = await asyncio.to_thread(load_image, path, self.files)
+        except FileError as exc:
+            return f"cannot look at that file: {exc}"
+        await self._attach(image.data_url, source=image.name)
+        note = ", downscaled" if image.resized else ""
+        return (
+            f"image attached: {image.name} {image.width}x{image.height}{note}. "
+            "Answer from it in one or two sentences."
+        )
+
+    @function_tool()
+    async def pdf_comments(
+        self,
+        context: RunContext,
+        action: Literal["add", "list", "reply", "set_status", "delete", "export"],
+        path: str,
+        page: int | None = None,
+        anchor: str | None = None,
+        kind: Literal["comment", "correction"] = "comment",
+        text: str | None = None,
+        proposal: str | None = None,
+        author: Literal["user", "assistant"] = "user",
+        id: str | None = None,
+        status: Literal["open", "applied", "resolved"] | None = None,
+        to: str | None = None,
+        overwrite: bool = False,
+    ) -> str:
+        """
+        Comments and corrections on a PDF, kept in `<name>.comments.json` next to it and shown
+        in the desktop viewer. Never edits the PDF itself.
+
+        Args:
+            action: "add", "list", "reply", "set_status", "delete" or "export".
+            path: Absolute path of the PDF.
+            page: Page of the anchor (add); take it from `selection.page` when there is one.
+            anchor: JSON anchor (add): `selection.anchor` from the editor context as given, or
+                {"type":"image","index":N} or {"type":"text","quote":"…"} or
+                {"type":"region","text":"…"}.
+            kind: "comment", or "correction" when there is a proposed change (add).
+            text: The comment or reply text (add, reply).
+            proposal: What the passage should say, or the change to make (correction).
+            author: "user" when writing the user's words, "assistant" for your own proposals.
+            id: Comment id such as "c3" (reply, set_status, delete).
+            status: New status (set_status); filter (list).
+            to: Absolute path of the .md report to create (export).
+            overwrite: Replace an existing destination, only if the user said so (export).
+        """
+        with self.event_context().bind() if self.event_context else contextlib.nullcontext():
+            await emit(ET.TOOL_CALLED, {"tool": "pdf_comments", "action": action})
+            roots = self.files["roots"]
+            try:
+                if action == "add":
+                    result = await asyncio.to_thread(
+                        add_comment,
+                        path,
+                        page or 0,
+                        anchor or "",
+                        kind,
+                        text or "",
+                        proposal or "",
+                        author,
+                        roots,
+                    )
+                elif action == "list":
+                    result = await asyncio.to_thread(list_comments, path, roots, status)
+                elif action == "reply":
+                    result = await asyncio.to_thread(
+                        reply, path, id or "", text or "", author, roots
+                    )
+                elif action == "set_status":
+                    result = await asyncio.to_thread(
+                        set_status, path, id or "", status or "", roots
+                    )
+                elif action == "delete":
+                    result = await asyncio.to_thread(delete_comment, path, id or "", roots)
+                else:
+                    result = await asyncio.to_thread(
+                        export_comments, path, to or "", roots, overwrite
+                    )
+            except FileError as exc:
+                result = f"cannot do that: {exc}"
+            await emit(ET.TOOL_RESULT, {"tool": "pdf_comments", "result": result})
+            return result
+
+    @function_tool()
+    async def new_conversation(self, context: RunContext) -> str:
+        """
+        Start a new conversation when the user explicitly asks to start over or forget this one.
+        The reset runs after your reply finishes playing: answer with one short phrase.
+        """
+        if self.conversation is None:
+            return "unavailable"
+        self.conversation.reset_requested = True  # SessionRuntime resets after playout
+        return "ok: the conversation clears when you finish speaking; say one short phrase"
+
+    @function_tool()
+    async def specs_focus(self, context: RunContext) -> str:
+        """
+        What the user is looking at in the desktop Specs window right now (project, tree,
+        change or spec, artifact, progress), or that nothing is in focus. Call it when the user
+        says "this change", "this spec", "this task" or "what am I looking at".
+        """
+        focus = self.spec_focus
+        if not focus:
+            return "no focus: the Specs window is closed or shows nothing"
+        keys = ("root", "project", "tree", "change", "spec", "artifact", "done", "total", "status")
+        found = {k: focus[k] for k in keys if focus.get(k) not in (None, "")}
+        return json.dumps({"line": focus_line(focus), **found}, ensure_ascii=False)
+
+    @function_tool()
+    async def get_time(self, context: RunContext) -> str:
+        """Get the current date and time."""
+        with self.event_context().bind() if self.event_context else contextlib.nullcontext():
+            return await get_time(context)
+
+    @function_tool()
+    async def web_search(self, context: RunContext, query: str) -> str:
+        """
+        Search the web for up-to-date information.
+        Summarize findings in 2-3 spoken sentences. Never read URLs aloud.
+
+        Args:
+            query: The search query.
+        """
+        with self.event_context().bind() if self.event_context else contextlib.nullcontext():
+            return await web_search(context, query)
+
+    @function_tool()
+    async def recall(
+        self,
+        context: RunContext,
+        ref: str,
+        pattern: str | None = None,
+        start_line: int | None = None,
+        end_line: int | None = None,
+    ) -> str:
+        """
+        Read back a long tool result that was stored under a ref (shown as "[ref rN: ...]").
+        Use only when the user asks for details the preview lacks. Narrow with `pattern`
+        (case-insensitive line filter) or a 1-based line range; output is capped.
+
+        Args:
+            ref: The ref from the preview, e.g. "r3".
+            pattern: Substring to keep only matching lines.
+            start_line: First line to include.
+            end_line: Last line to include.
+        """
+        return await recall(context, ref, pattern, start_line, end_line)
+
+    @function_tool()
+    async def terminal(
+        self, context: RunContext, command: str, terminal_id: str = "eurus", wait: int = 30
+    ) -> str:
+        """
+        Run a shell command and get its output. It runs in one of your real terminals on the
+        server, which every client can watch: yours ("eurus") by default, or any other by id
+        ("eurus:<name>", "session:<panelId>"; see terminal_list). Waits until the command
+        finishes or `wait` seconds pass; a command still running keeps going there.
+        There is no blocklist: judge from the conversation before anything destructive.
+
+        Args:
+            command: The shell command to execute.
+            terminal_id: Which terminal runs it. Default "eurus".
+            wait: Seconds to wait for it to finish (1-120). Default 30.
+        """
+        with self.event_context().bind() if self.event_context else contextlib.nullcontext():
+            return await terminal(context, command, terminal_id, wait)
+
+    @function_tool()
+    async def terminal_list(self, context: RunContext) -> str:
+        """List your terminals on the server: [{id, title, cwd, alive}]."""
+        return await terminal_tools.terminal_list()
+
+    @function_tool()
+    async def terminal_open(
+        self, context: RunContext, name: str = "", cwd: str = "", command: str = ""
+    ) -> str:
+        """
+        Open (or reuse) a terminal and optionally start a command in it without waiting:
+        servers, `tail -f` of logs, anything long. Returns {id}. To put it on the user's
+        screen, then call client_terminal_show with that id.
+
+        Args:
+            name: Named terminal "eurus:<name>" (a-z, 0-9, -), e.g. "tauri". Empty = yours.
+            cwd: Starting folder of a new terminal (absolute or ~).
+            command: Command typed into it, e.g. "pnpm tauri dev".
+        """
+        return await terminal_tools.terminal_open(name, cwd, command)
+
+    @function_tool()
+    async def terminal_read(self, context: RunContext, terminal_id: str, lines: int = 60) -> str:
+        """
+        Read the latest output of a terminal as plain text (any of them, also the ones the
+        user opened or a session's).
+
+        Args:
+            terminal_id: Terminal id from terminal_list.
+            lines: Last N lines (1-200). Default 60.
+        """
+        return await terminal_tools.terminal_read(terminal_id, lines)
+
+    @function_tool()
+    async def terminal_close(self, context: RunContext, terminal_id: str) -> str:
+        """
+        End a terminal: its shell and whatever runs in it stop, and every client's view of it
+        closes. To only hide it on a screen, close that client's window instead.
+
+        Args:
+            terminal_id: Terminal id from terminal_list.
+        """
+        return await terminal_tools.terminal_close(terminal_id)
+
+    def _stamp(self) -> tuple:
+        """`mtime` of general.md and the active card: an edit on disk shows in the next turn."""
+        folder = projects_tool._dir(self.projects_dir)
+        names = ["general", *([self.active_project] if self.active_project else [])]
+        out = []
+        for name in names:
+            try:
+                out.append(projects_tool.card_path(folder, name).stat().st_mtime_ns)
+            except OSError:
+                out.append(None)
+        return tuple(out)
+
+    @function_tool()
+    async def project(
+        self,
+        context: RunContext,
+        action: Literal["list", "activate", "deactivate", "create", "patch"],
+        name: str = "",
+        section: str = "",
+        content: str = "",
+        field: str = "",
+        value: str = "",
+    ) -> str:
+        """
+        Project and personal-goal cards (see <available_projects> and the project guidance).
+
+        ACTIONS:
+        - list: every card, closed ones too.
+        - activate: load the card `name` (name or alias) as the active one.
+        - deactivate: unload the active card.
+        - create: name, field=tipo ('proyecto'|'personal'), value=estado, content=description.
+        - patch: name ('general' too) + section (Ritmo, Metas, Contexto, Tareas, Materiales)
+          with content (replaces the whole section), or field + value (frontmatter).
+
+        Args:
+            action: One of the actions above.
+            name: Card name or alias.
+            section: Section title for patch.
+            content: New section body (patch) or description (create).
+            field: Frontmatter field (patch) or tipo (create).
+            value: New field value (patch) or estado (create).
+        """
+        with self.event_context().bind() if self.event_context else contextlib.nullcontext():
+            return await self._project(action, name, section, content, field, value)
+
+    async def _project(self, action, name, section, content, field, value) -> str:
+        err, ok = projects_tool._error, projects_tool._ok
+        out = None
+        if action == "activate":
+            status, found = projects_tool.find_card(name, self.projects_dir)
+            if status == "ambiguous":
+                return err("ambiguous", candidates=found)
+            if found is None:
+                folder = projects_tool._dir(self.projects_dir)
+                return err("unknown_project", name=name, available=projects_tool._names(folder))
+            self.active_project = found.name
+            try:
+                paths.ACTIVE_PROJECT_PATH.parent.mkdir(parents=True, exist_ok=True)
+                paths.ACTIVE_PROJECT_PATH.write_text(found.name, encoding="utf-8")
+            except OSError as exc:
+                logger.warning("active_project not saved | {}", exc)
+            out = ok(name=found.name, estado=found.meta["estado"])
+            self.registry.evaluate("project", {"action": "activate"}, out, False)
+            await self.rebuild()
+            await self._emit_attached(
+                {
+                    "kind": "file",
+                    "source": f"project:{found.name}",
+                    "path": str(found.path),
+                    "bytes": found.path.stat().st_size,
+                }
+            )
+            return out
+        if action == "deactivate":
+            self.active_project = None
+            paths.ACTIVE_PROJECT_PATH.unlink(missing_ok=True)
+            out = ok(active=None)
+            self.registry.evaluate("project", {"action": "deactivate"}, out, False)
+            await self.rebuild()
+            return out
+        out = await projects_tool.project_action(
+            action, name, section, content, field, value, projects_dir=self.projects_dir
+        )
+        if action in ("create", "patch") and json.loads(out).get("ok"):
+            if name == self.active_project and field == "estado" and value.strip() == "cerrado":
+                return await self._project("deactivate", name, "", "", "", "")
+            await self.rebuild()
+        return out
+
+    @function_tool()
+    async def memory(
+        self,
+        context: RunContext,
+        action: Literal["add", "replace", "remove"],
+        target: Literal["user", "memory", "vocabulary"],
+        content: str = "",
+        old_text: str = "",
+    ) -> str:
+        """
+        Save, update, or remove durable information in persistent memory.
+        Call PROACTIVELY whenever you learn something worth remembering across sessions.
+
+        WHEN TO SAVE (proactively):
+        - User shares a preference, habit, or personal detail (name, role, timezone)
+        - User corrects you or says "remember this"
+        - You discover environment facts (OS, tools, project structure)
+        - Stable facts useful in future sessions
+
+        DO NOT SAVE (common mistakes):
+        - Observations about current conversation: "User asked X, indicating Y"
+        - Inferences/guesses about user state
+        - Task progress, completed-work logs, PR/issue numbers
+        - Anything stale in 7 days
+
+        Write as DECLARATIVE FACTS, not observations:
+            OK:  "User works on multiple AI agent projects in parallel"
+            NO:  "User asked for clarification, indicating they might work on multiple things"
+
+        THREE TARGETS:
+        - 'user': who the user is — name, role, preferences, goals
+        - 'memory': your notes — environment facts, project conventions
+        - 'vocabulary': one proper noun or jargon term per entry, spelled exactly ("TaskHub").
+          Speech recognition uses it from the next utterance. Add one when the user corrects
+          a misheard name or introduces a new person, company or product.
+
+        ACTIONS:
+        - 'add': insert a new entry (provide `content`)
+        - 'replace': update existing entry (provide `old_text` to find it, `content` for new value)
+        - 'remove': delete an entry (provide `old_text` to find it)
+
+        If you don't remember what's saved, call with action+target only — entries are listed back.
+
+        Args:
+            action: 'add', 'replace', or 'remove'.
+            target: 'user', 'memory' or 'vocabulary'.
+            content: New entry text. Required for 'add' and 'replace'.
+            old_text: Substring identifying an existing entry. Required for 'replace' and 'remove'.
+        """
+        with self.event_context().bind() if self.event_context else contextlib.nullcontext():
+            return await _memory_action(context, action, target, content, old_text)
+
+    @function_tool()
+    async def settings(
+        self,
+        context: RunContext,
+        action: Literal["list", "get", "set"],
+        key: str = "",
+        value: str = "",
+    ) -> str:
+        """
+        List, read or change Eurus's switches (modes and options) by voice. The change applies
+        at once and is kept for the next sessions.
+
+        Args:
+            action: 'list' (keys, description, type, value), 'get' (one value) or 'set'.
+            key: The switch key, e.g. 'tool_scripts.enabled'. Required for get and set.
+            value: The new value for 'set' ('true', 'false', a number or a listed choice).
+        """
+        return await _settings_action(context, action, key, value)
+
+    @function_tool()
+    async def script_run(
+        self,
+        context: RunContext,
+        purpose: str,
+        code: str,
+        language: Literal["python", "bash"] = "python",
+        args: list[str] | None = None,
+        timeout: int = 120,
+        approved: bool = False,
+    ) -> str:
+        """
+        Run a script you write when a task chains 3+ tool calls or needs filtering, crossing
+        or summarizing results before you answer. The script calls your tools through the
+        `eurus_tools` module (`eurus_tools.web_search(query="...")`, `eurus_tools.list()`);
+        only what it prints comes back to you, so print just the final result. Python runs
+        with `uv run --script` (declare dependencies in a PEP 723 header), bash with bash.
+        A new script is reviewed by a safety judge first. Answers needs_approval with a
+        reason (deny, judge_unavailable, reserved): fix the script or tell the user the
+        reason, and only after their explicit yes in a later turn call again with
+        approved=true. The code is shown in the Scripts window: never read it aloud, say in
+        one sentence what you did.
+
+        Args:
+            purpose: One short sentence: what the script is for.
+            code: The full script.
+            language: 'python' or 'bash'.
+            args: Arguments, passed literally.
+            timeout: Seconds, default 120, max 600.
+            approved: True only after the user said yes to a needs_approval.
+        """
+        with self._bind_events():
+            return await self.scripts.script_run(purpose, code, language, args, timeout, approved)
+
+    @function_tool()
+    async def skills_list(self, context: RunContext) -> str:
+        """List all available skills by name and description."""
+        with self.event_context().bind() if self.event_context else contextlib.nullcontext():
+            return await skills_list(context)
+
+    @function_tool()
+    async def skill_view(self, context: RunContext, skill_name: str, file_path: str = "") -> str:
+        """
+        Load the full content of a skill, plus the list of its supporting files
+        (scripts/, references/, assets/). With `file_path`, read that file instead.
+
+        Args:
+            skill_name: The exact skill folder name (e.g. 'deploy-nginx').
+            file_path: Optional supporting file, e.g. 'references/api.md'.
+        """
+        with self.event_context().bind() if self.event_context else contextlib.nullcontext():
+            return await skill_view(context, skill_name, file_path)
+
+    @function_tool()
+    async def skill_run(
+        self,
+        context: RunContext,
+        skill: str,
+        script: str,
+        args: list[str] | None = None,
+        timeout: int = 120,
+        approved: bool = False,
+    ) -> str:
+        """
+        Run a script from a skill's scripts/ folder (`.py` via `uv run --script`, `.sh` via
+        bash) inside the skill's folder. Returns the exit code and the output.
+        If it answers needs_approval, show the code to the user with client_content_show
+        (type "code"), explain it in a sentence, ask for their yes, and only after they
+        answer call again with approved=true.
+
+        Args:
+            skill: The skill folder name.
+            script: Script name inside scripts/ (e.g. 'convert.py').
+            args: Arguments, passed literally.
+            timeout: Seconds, default 120, max 600 (ask for more only for heavy installs).
+            approved: True only after the user said yes to a needs_approval.
+        """
+        with self.event_context().bind() if self.event_context else contextlib.nullcontext():
+            scripts = self.scripts if self.tool_scripts["enabled"] else None
+            return await skill_run(context, skill, script, args, timeout, approved, scripts)
+
+    @function_tool()
+    async def skill_manage(
+        self,
+        context: RunContext,
+        action: Literal["create", "edit", "patch", "delete", "write_file", "remove_file"],
+        name: str,
+        content: str = "",
+        category: str = "",
+        old_string: str = "",
+        new_string: str = "",
+        replace_all: bool = False,
+        file_path: str = "",
+    ) -> str:
+        """
+        Create, edit, patch, or delete a skill, or write/remove its supporting files.
+        Skills are your procedural memory — reusable workflows (commands, steps,
+        pitfalls) that survive across sessions.
+
+        WHEN TO CREATE (confirm with user first):
+        - A non-trivial multi-step task succeeded and is likely to recur
+        - User taught you a specific workflow worth saving
+        - You discovered an environment quirk worth capturing
+
+        WHEN TO PATCH/EDIT:
+        - You used a skill and hit something it didn't cover
+        - Instructions are stale or missing steps
+
+        ACTIONS:
+        - create: new skill. Required: name, content (full SKILL.md). Optional: category.
+        - edit:   full SKILL.md rewrite. Required: name, content. (skill_view first.)
+        - patch:  targeted find/replace. Required: name, old_string, new_string.
+        - delete: remove a skill. Required: name.
+        - write_file / remove_file: file in scripts/, references/ or assets/ (file_path
+          relative, e.g. scripts/convert.py; write_file also needs content).
+
+        Scripts: use one instead of instructions for repeatable steps, calculations, file
+        formats and APIs. Python scripts declare dependencies in a PEP 723 header
+        (`# /// script` + `# dependencies = ["pypdf"]` + `# ///`). SKILL.md must say which
+        script to run and with which arguments. Delegate writing scripts to `skill_build`;
+        use write_file only for trivial ones (<30 lines, no dependencies) or when there is
+        no code-agent client: first say what it does, show the code with client_content_show
+        (type "code") and write only after the user's yes. Then test it with `skill_run`.
+
+        SKILL.md must start with YAML frontmatter:
+            ---
+            name: skill-name
+            description: One-line summary
+            category: optional
+            ---
+            # Title
+            ## When to use ...
+            ## Steps ...
+
+        Naming: lowercase, hyphens/underscores. Confirm with user before create/delete.
+
+        Args:
+            action: 'create', 'edit', 'patch', or 'delete'.
+            name: Skill folder name.
+            content: Full SKILL.md text. Required for 'create'/'edit'.
+            category: Optional category subdirectory. Only used with 'create'.
+            old_string: Text to find. Required for 'patch'.
+            new_string: Replacement text. Required for 'patch' (empty = delete match).
+            replace_all: Replace all matches instead of requiring a unique match.
+            file_path: Supporting file path for 'write_file'/'remove_file'.
+        """
+        with self.event_context().bind() if self.event_context else contextlib.nullcontext():
+            return await _skill_manage_action(
+                context,
+                action,
+                name,
+                content,
+                category,
+                old_string,
+                new_string,
+                replace_all,
+                file_path,
+            )

@@ -1,0 +1,151 @@
+# Configuración remota de Eurus
+
+El cliente de escritorio consulta y cambia los ajustes de Eurus desde la pestaña «Eurus» de
+Ajustes, sin editar `config.yaml` a mano ni reiniciar el worker. Eurus es la única fuente de
+verdad: publica el esquema (tipos, opciones, límites, descripción) y valida cada cambio con las
+mismas reglas que al arrancar. El cliente solo pinta el formulario.
+
+## Archivos y qué prevalece
+
+- `eurus/config/config.yaml`: el archivo del usuario, con sus comentarios. Nunca se reescribe.
+- `storage/config.overrides.yaml`: los cambios guardados desde el cliente, como mapa anidado con
+  solo las claves cambiadas. No se versiona (`.gitignore`).
+
+`load_settings()` combina los dos: los mapas se mezclan por clave y las listas y escalares se
+sustituyen. Para un ajuste presente en ambos prevalece el cambio del cliente. Worker, consola y
+`mcp_cli` leen la misma combinación. Sin archivo de cambios todo es como antes.
+
+Un archivo de cambios dañado o con un valor que ya no valida (por ejemplo tras actualizar Eurus)
+hace fallar la carga antes de adquirir recursos, con un error que nombra el ajuste y el archivo y
+dice cómo quitarlo; nunca contiene credenciales.
+
+### Interruptores por voz: `storage/settings.json`
+
+Los interruptores registrados (`tool_scripts.enabled`, `code_agents.auto_reply`,
+`reading.auto_resume`; `eurus/application/settings_registry.py`) se cambian por voz con la tool
+`settings` y se guardan como JSON plano `{"<clave con puntos>": valor}` en
+`storage/settings.json` (no se versiona). `load_settings()` lo aplica justo después del YAML y
+antes de los cambios del cliente, solo para claves registradas: una clave que ya no existe se
+ignora con un aviso en el log, y un valor que ya no valida falla el arranque nombrando la clave y
+el archivo. `settings(list)` muestra el origen de cada valor (`yaml` o `voz`). Para volver al
+YAML, borra el archivo.
+
+La pestaña «Agente» de Ajustes muestra los mismos interruptores: lee el RPC `settingsList`
+(`{"settings": [{key, description, kind, choices, value, source}]}`) y cambia con `settingsSet`
+(`{key, value}` → la misma respuesta que `settings(set)`, p. ej. `invalid_value`). Cada cambio,
+por voz o por RPC, publica el atributo `eurus.settings` (`{key, value, n}`) y la pestaña relee.
+Código: `eurus/adapters/livekit/settings_rpc.py`; en el escritorio, `AgentSwitches.tsx`.
+
+**Restablecer**: desde el formulario, el botón «restablecer» de un ajuste con origen `client`
+envía `null` para esa ruta y vuelve al valor de `config.yaml`. Para volver atrás del todo, borra
+`storage/config.overrides.yaml`.
+
+## RPC
+
+Los dos RPC se registran en `eurus/bootstrap/worker.py` (`_register_rpc`) y los acepta cualquier
+participante de la sala, igual que `setBridge`. La lógica vive en `eurus/config/remote.py`.
+
+### `getAgentConfig`
+
+Petición: `{"offset": 0}` (opcional). LiveKit limita cada respuesta a 15 KiB, así que el esquema
+se entrega en páginas de 40 ajustes; `next` es el `offset` de la siguiente o `null` en la última.
+Cada página trae los valores y el origen de sus propios ajustes; credenciales y `pendingRestart`
+van completos en todas.
+
+```json
+{
+  "schema": [
+    {"path": "pipeline.tts_provider", "type": "choice", "section": "Motores",
+     "description": "Síntesis de voz.", "apply": "session", "readonly": false,
+     "choices": ["openai", "elevenlabs", "phonon", "macos_tts"]}
+  ],
+  "values": {"pipeline.tts_provider": "phonon"},
+  "origin": {"pipeline.tts_provider": "file"},
+  "credentials": [{"name": "EURUS_OPENROUTER_API_KEY", "set": true, "required": true}],
+  "pendingRestart": [],
+  "next": 40
+}
+```
+
+- `type`: `text`, `number`, `integer`, `boolean`, `choice` (con `choices`) o `list` (de textos).
+  `number` e `integer` pueden traer `min` y `max`.
+- `apply`: `live` surte efecto en la sesión en curso; `session`, en la próxima sesión de sala
+  (el worker carga la configuración al empezar cada sesión, no al arrancar el proceso).
+- `when` (opcional): `{ruta: valor}` que deben cumplirse para que el ajuste se use, por ejemplo
+  `{"voice.mode": "pipeline", "pipeline.stt_provider": "macos_stt"}`. El cliente agrupa así el
+  pipeline: el selector del que dependen otros ajustes (modo, motor, activación) va en la cabecera
+  de su sección, solo se ven los ajustes del motor elegido y un `pendingRestart` de un motor sin
+  uso no pide reinicio.
+- `origin`: `file` (`config.yaml`), `client` (archivo de cambios) o `default` (ninguno lo fija;
+  el valor es el por defecto del componente).
+- `credentials`: nombre, si está definida en el entorno y si la configuración activa la exige.
+  Nunca el valor, ni parcial. Ningún RPC escribe credenciales; `.env` se edita a mano.
+- `pendingRestart`: rutas `session` cambiadas en esta sesión; la lista vive en memoria y empieza
+  vacía en la siguiente.
+
+### `setAgentConfig`
+
+Petición: `{"changes": {"ruta": valor}}`. `null` quita el cambio del cliente para esa ruta.
+
+La petición se aplica entera o no se aplica:
+
+1. cada ruta debe estar en el esquema (`unknown_setting`) y no ser de solo lectura (`read_only`);
+2. se comprueban tipo y límites del esquema, y después la configuración completa resultante con
+   `settings_from_dict`, igual que al arrancar (`invalid`, con `setting` y `message`);
+3. solo entonces se escribe el archivo (temporal + `os.replace`) y se aplican los `live`.
+
+Respuestas:
+
+```json
+{"ok": true, "applied": ["code_agents.auto_reply_limit"], "pendingRestart": []}
+{"ok": false, "error": "invalid", "setting": "pipeline.tts_provider", "message": "pipeline.tts_provider: usa openai, elevenlabs, phonon, macos_tts"}
+{"ok": false, "error": "read_only", "setting": "pipeline.macos_stt.binary_path"}
+{"ok": false, "error": "unknown_setting", "setting": "EURUS_OPENROUTER_API_KEY"}
+```
+
+## Qué se aplica al momento
+
+Al abrir la sesión, el worker registra un aplicador por sección (`_agent_config`). Cada uno
+actualiza en sitio lo que el componente ya lee en cada uso:
+
+| Sección | `live` | Cómo se aplica |
+|---|---|---|
+| `code_agents` | `auto_reply`, `auto_reply_limit` | `AcpVoice.agents_cfg.update` |
+| `bridge` | `name`, `aliases`, `fuzzy_threshold`, `spoken_cap`, `phrases.*` | `AcpVoice.cfg.update` |
+| `pipeline.endpointing` | `mode`, `min_delay`, `max_delay` | `AgentSession.update_options(endpointing_opts=…)` |
+| `files` | `roots`, `max_file_mb`, `max_image_side` | `agent.files.update` |
+| `screen` | `width` | `ScreenWatch.width` |
+| `reading` | `max_file_mb`, `lead_seconds`, `resume_delay_seconds`, `auto_resume` | `Reader.opts.update` (solo con TTS local) |
+| `conversation` | `resume_limit` | `transcript.configure` |
+| `pipeline` | `stt_provider`, `tts_provider` | `swap_voice`: cierra el STT/TTS/VAD en uso (libera sus modelos locales, p. ej. `MlxWhisperSTT.aclose`) y después carga el nuevo en la sesión viva (`Agent.update_options`). En segundo plano: la voz no responde mientras carga. |
+
+Todo lo demás es `session`: el LLM y las opciones de cada motor, `voice.mode`, VAD,
+interrupción y detección de turno, y las voces de Phonon y de lectura (se registran al cargar el
+motor); se aplica al reconectar.
+
+## Solo lectura
+
+Se publican para verlos, pero Eurus rechaza cambiarlos con `read_only`:
+
+- las secciones `mcp` (servidores, sin `headers_from_env`, `env` ni `headers`), `logging`,
+  `context_windows`, `tool_contexts` y `tool_scripts` (el modo código ejecuta programas);
+- las rutas de binarios, modelos, cachés, voces y transcript: `pipeline.macos_stt.binary_path`,
+  `pipeline.phonon.model_path`, `voice_path`, `*.download_root`,
+  `reading.voice_path`, `conversation.transcript`.
+
+Las voces de Phonon (`pipeline.phonon.voice`, `reading.voice`) se publican como `choice` con los
+archivos `*.safetensors` de `storage/models/phonon-voices`; elegir una fija también su
+`voice_path` a ese archivo. Una voz que no está en la carpeta se rechaza con `invalid`.
+
+La excepción es `projects.dir` (carpeta de las fichas de proyectos, docs/projects.md): es
+editable porque solo contiene Markdown que Eurus lee y escribe; se aplica en la siguiente sesión.
+
+Motivo: la sala de LiveKit es de confianza para conversar, no para elegir qué programa ejecuta la
+máquina de Eurus ni qué archivo carga. Nada de lo editable lanza procesos ni lee credenciales.
+
+## Añadir un ajuste
+
+Un ajuste nuevo en `config.yaml` necesita su `Field` en `eurus/config/schema.py` (o quedar bajo
+una sección de solo lectura); `tests/config/test_schema.py` falla si falta. Si es `live`, añade
+su sección a `NORMALIZERS` en `remote.py` y un aplicador en `worker._agent_config`. El cliente no
+cambia.

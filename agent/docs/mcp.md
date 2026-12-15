@@ -1,0 +1,142 @@
+# Herramientas MCP
+
+Eurus admite herramientas por **stdio**, **Streamable HTTP** y **SSE** explícito.
+Las herramientas se suman a las integradas, tanto en texto como en voz y en consola
+como en worker. No admite recursos/prompts MCP, OAuth interactivo MCP, sampling,
+elicitation ni instalación automática de servidores. Configura solo servidores de
+confianza: una herramienta puede modificar sistemas externos.
+
+## Dos fuentes: la aplicación y el agente
+
+| Fuente | Dónde vive | Quién la cambia |
+| --- | --- | --- |
+| Aplicación | Ajustes → MCP del cliente de escritorio (`mcpServers` y la selección «MCPs de Eurus») | El usuario en Ajustes, o Eurus desde la conversación |
+| Agente | `mcp.servers` de `eurus/config/config.yaml` | Solo a mano; es de solo lectura para Eurus y para el RPC de configuración |
+
+La aplicación envía los servidores seleccionados en los metadatos de la sala y el agente los
+suma a los suyos. Si un id coincide, gana `config.yaml`.
+
+Eurus gestiona sus propios MCPs **solo en la aplicación**, con las herramientas del cliente
+`client_mcp_list`, `client_mcp_add`, `client_mcp_test`, `client_mcp_enable`, `client_mcp_disable` y
+`client_mcp_remove`. Están en el contexto `admin`.
+
+- **Alta:** `add` registra el servidor sin activarlo.
+- **Activación:** `enable` lo prueba y lo marca para Eurus. Ese mismo turno se conecta en la sesión
+  (`MCPManager.add_server`) y sus herramientas quedan disponibles.
+- **Baja:** `disable` y `remove` cierran el servidor en la sesión (`remove_server`) y retiran sus
+  herramientas.
+- **Secretos:** nunca se dictan. Tokens, cabeceras y variables de entorno se añaden a mano en
+  Ajustes → MCP, y las respuestas muestran solo sus nombres.
+- **Servidores del agente:** se listan con origen `agent`, pero `remove`, `enable` y `disable`
+  sobre ellos se rechazan antes de llegar al cliente (`adapters/livekit/mcp_manage.py`). Tampoco se
+  puede agregar un id que ya exista en cualquiera de las dos fuentes.
+- **Eventos:** cada acción emite `TOOL_MCP` con `stage: "manage"`, `action`, `origin` y `code`.
+
+## Ejemplo local listo para ejecutar
+
+Desde la raíz del proyecto, después de instalar las dependencias:
+
+```sh
+uv run eurus mcp --config examples/mcp-local.yaml test local_example
+uv run eurus mcp --config examples/mcp-local.yaml call local_example echo --arguments '{"text":"Hola Eurus"}'
+```
+
+`examples/mcp-local.yaml` inicia `examples/mcp_echo.py` por stdio. Publica una
+herramienta `echo` que devuelve el texto recibido, sin credenciales ni servicios
+externos. El segundo comando devuelve `structuredContent` con `{"echo":"Hola Eurus"}`.
+
+Para usarla con el asistente, cambia `mcp.servers.local_example.enabled` a `true`
+en `eurus/config/config.yaml` y reinicia la sesión. Esa entrada ya apunta al mismo
+servidor local; los ejemplos HTTP y SSE permanecen desactivados.
+
+## Agregar un servidor
+
+Edita `eurus/config/config.yaml`: `mcp.servers` es un mapa por identificador estable
+(letras minúsculas, números y guiones bajos). El archivo incluye ejemplos completos
+**desactivados** de los tres transportes. Sin bloque MCP no se abre ninguna conexión.
+`enabled` es `true` por defecto; reinicia la sesión para aplicar cambios.
+
+Para stdio usa `transport: stdio`, `command`, `args` (lista, sin shell), `cwd`
+opcional relativo al proyecto, `env` con valores literales no secretos y `env_from`
+con pares `VARIABLE_HIJO: VARIABLE_ENTORNO_EURUS`. No se instalan paquetes ni se
+expanden expresiones de shell. El proceso recibe el entorno mínimo heredado del
+SDK y las variables configuradas; declara explícitamente sus credenciales.
+
+Para HTTP usa `transport: streamable_http` o `sse`, `url`, `headers` para cabeceras
+no secretas y `headers_from_env` con pares `CABECERA: VARIABLE_ENTORNO_EURUS`.
+La variable contiene el valor completo, por ejemplo `Bearer …` para Authorization.
+No se permiten credenciales, query ni fragmento en URL. Las claves literales y
+referenciadas no pueden repetirse (las cabeceras ignoran mayúsculas).
+
+`disabled_tools` (opcional) es una lista de nombres de herramienta del servidor que Eurus no
+publica al modelo ni permite llamar; sirve para recortar servidores amplios (ver AXterminator en
+`config.yaml`). Un nombre que el servidor no tiene se ignora.
+
+`context` (opcional) asigna las herramientas del servidor a un contexto de herramientas
+(`code`, `pdf`, `reading`, `admin`, `permission`): se publican solo mientras ese contexto
+está activo. Sin la clave son generales. Un nombre desconocido impide el arranque con
+`mcp.servers.<id>.context: contexto desconocido <nombre>`. El diagnóstico `eurus mcp` las
+lista e invoca igual, sin depender de ningún contexto. Ver [tool-contexts](tool-contexts.md).
+
+`connect_timeout_seconds` (10 por defecto) acota negociación y descubrimiento;
+`call_timeout_seconds` (30) acota cada llamada. Deben ser números finitos positivos.
+Se valida la estructura de todas las entradas; solo las habilitadas resuelven
+variables de entorno. `.env` se carga desde la raíz del proyecto. Un valor ausente
+informa servidor y nombre de variable, nunca otras credenciales.
+
+## Revisar de forma interactiva
+
+```sh
+uv run eurus mcp
+# Abrir directamente un servidor, o usar una configuración de ejemplo:
+uv run eurus mcp inspect local_example
+uv run eurus mcp --config examples/mcp-local.yaml inspect
+```
+
+El menú muestra los servidores configurados, su transporte y si están habilitados.
+Selecciona uno para conectar y descubrir sus herramientas; después elige una
+herramienta para ver su descripción y esquema de argumentos. Usa `0` para volver
+o salir; también puedes finalizar con Ctrl+C o Ctrl+D.
+
+Puedes elegir un servidor desactivado: se conecta únicamente para esa revisión,
+sin modificar el YAML ni habilitarlo para el asistente. Las credenciales se resuelven
+solo para el servidor elegido, por lo que una variable ausente de otro MCP no
+impide recorrer el menú. Se muestran los nombres de las variables requeridas,
+nunca sus valores. Las conexiones se cierran antes de explorar los detalles.
+La revisión no ejecuta herramientas; para invocar una usa `mcp call` explícitamente.
+
+## Probar y usar
+
+1. Configura el servidor y sus variables, y establece `enabled: true`.
+2. Ejecuta `uv run eurus mcp test` o `uv run eurus mcp test local_example`.
+   La prueba negocia y lista nombres originales y esquemas, **sin llamar herramientas**.
+3. Si deseas ejecutar una acción explícita, usa
+   `uv run eurus mcp call local_example echo --arguments '{"text":"hola"}'`.
+   Solo se invoca ese destino y se muestra su resultado. El JSON debe ser un objeto
+   válido según el esquema de entrada. No ejecutes acciones que no desees realizar.
+4. Inicia `uv run eurus console_v2` o el worker habitual para usarlo conversacionalmente.
+   El asistente recibe nombres `mcp_<servidor>_<herramienta>` estables, saneados y
+   acotados a 64 caracteres, con hash cuando sea necesario. El CLI usa nombres originales.
+
+Para usar otro archivo de configuración: `uv run eurus mcp --config /ruta/config.yaml test`.
+
+Los comandos MCP no crean sesión de voz, dispositivos ni clientes LLM, y no requieren
+credenciales OpenAI o de sala LiveKit. Código 0: éxito; 1: conexión, protocolo o llamada;
+2: uso, configuración, servidor desactivado/desconocido, herramienta o argumentos inválidos.
+Un servidor inaccesible no impide usar los demás ni las herramientas integradas.
+
+## Límites y diagnósticos
+
+No hay reconexión ni reintentos automáticos de acciones: una sesión o prueba nueva
+vuelve a conectar. Texto y datos estructurados llegan al asistente; imágenes, audio,
+recursos y otros bloques se indican como omitidos, sin decodificarlos. El esquema
+de entrada se conserva; un esquema inválido hace fallar el descubrimiento del servidor.
+Los diagnósticos usan servidor, etapa y código, sin URL completa, argumentos, cabeceras,
+stderr ni excepciones remotas. La salida explícita de `call` contiene el resultado
+solicitado y no se copia a logs persistentes por defecto. Descripciones, esquemas y
+resultados son datos remotos: evita incluir secretos en el catálogo del servidor.
+
+Cada sesión posee sus conexiones y procesos. Limpiar cancela llamadas pendientes,
+drena las entregas de la conversación anterior y conserva catálogo y conexiones
+sanas. Cancelar **no revierte** efectos remotos ya ejecutados. Cerrar libera todos
+los clientes incluso si uno falla; stderr stdio se descarta para evitar filtraciones.

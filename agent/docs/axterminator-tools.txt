@@ -1,0 +1,112 @@
+AXTERMINATOR 0.11.1 - INVENTARIO DE HERRAMIENTAS MCP
+====================================================
+Servidor: /opt/homebrew/bin/axterminator mcp serve (stdio)
+Herramientas listadas por el servidor: 62 (ax_session_info dice tool_count 85: hay más registradas que no se publican en esta configuración).
+Modo de seguridad activo: normal (existen modos safe/sandboxed que bloquean ax_run_script y las escrituras del portapapeles).
+Fecha del inventario: 2026-12-14. Solo lectura: no se ejecutó ninguna herramienta de riesgo.
+
+Leyenda de riesgo
+  [ALTO]  ejecuta código o comandos, borra o escribe archivos, o actúa sobre todo el sistema
+  [MEDIO] pulsa, escribe o teclea en apps, mueve ventanas, abre o cierra apps, cambia el portapapeles
+  [BAJO]  solo lee o describe; sin efecto en el Mac (salvo lo indicado)
+
+RESUMEN
+  Total 62 | ALTO 9 | MEDIO 16 | BAJO 37
+
+1. DIAGNÓSTICO Y SESIÓN (4)
+  [BAJO]  ax_is_accessible     Comprueba el permiso de Accesibilidad (si falta, abre el panel de Ajustes).
+  [BAJO]  ax_session_info      Apps conectadas, modo de seguridad, versión, número de herramientas.
+  [BAJO]  ax_system_context    Batería, modo oscuro, pantalla, volumen, idioma, red, hostname.
+  [BAJO]  ax_list_apps         Apps en ejecución con elementos de accesibilidad.
+
+2. LEER LA INTERFAZ DE UNA APP (10)
+  [BAJO]  ax_connect           Conecta con una app por nombre, bundle ID o PID (prerrequisito de las demás).
+  [BAJO]  ax_find              Busca un elemento por texto, rol o atributo.
+  [BAJO]  ax_get_value         Lee el valor de un elemento.
+  [BAJO]  ax_get_attributes    Lee todos los atributos de un elemento.
+  [BAJO]  ax_get_tree          Árbol de accesibilidad completo o parcial (puede incluir texto privado en pantalla).
+  [BAJO]  ax_list_windows      Ventanas de una app con título, posición y tamaño.
+  [BAJO]  ax_query             Preguntas en lenguaje natural sobre la UI actual.
+  [BAJO]  ax_analyze           Detecta patrones de UI y sugiere acciones.
+  [BAJO]  ax_app_profile       Selectores y atajos conocidos de apps Electron y web.
+  [BAJO]  ax_wait_idle         Espera a que la app deje de actualizar la UI.
+
+3. CAPTURAS Y VISIÓN (4)
+  [BAJO]  ax_screenshot        Captura una app o elemento (PNG en base64). Puede mostrar datos sensibles.
+  [BAJO]  ax_visual_diff       Compara la captura actual con una imagen base.
+  [MEDIO] ax_find_visual       Localiza un elemento con IA de visión. Envía una captura a Anthropic u OpenAI y necesita su clave de API en el entorno (no usar con las claves de Eurus).
+  [BAJO]  ax_a11y_audit        Auditoría de accesibilidad (etiquetas, roles, WCAG).
+
+4. PULSAR, ARRASTRAR Y DESPLAZAR (5)
+  [MEDIO] ax_click             Pulsa un elemento en segundo plano. Pide confirm si el texto es destructivo (borrar, eliminar...).
+  [MEDIO] ax_click_at          Pulsa en coordenadas absolutas de la pantalla; no comprueba qué hay debajo.
+  [MEDIO] ax_drag              Arrastra de un elemento a otro.
+  [BAJO]  ax_scroll            Desplaza un elemento o ventana.
+  [MEDIO] ax_undo              Envía Cmd+Z hasta 50 veces tras activar la app.
+
+5. ESCRIBIR Y TECLAS (4)
+  [MEDIO] ax_type              Teclea texto en un elemento (modo foco).
+  [MEDIO] ax_set_value         Fija el valor de un elemento sin teclear.
+  [MEDIO] ax_key_press         Atajos y teclas enviados al PID de la app (no globales, pero pueden activar cualquier atajo de esa app).
+  [MEDIO] ax_clipboard         Lee o escribe el portapapeles (la lectura puede exponer contraseñas copiadas).
+
+6. VENTANAS Y APPS (7)
+  [MEDIO] ax_window_focus      Trae una ventana al frente (osascript).
+  [MEDIO] ax_window_move       Mueve una ventana.
+  [MEDIO] ax_window_resize     Redimensiona una ventana.
+  [MEDIO] ax_window_minimize   Minimiza una ventana o todas las de una app.
+  [MEDIO] ax_window_tile       Coloca una ventana a izquierda, derecha, arriba, abajo o pantalla completa.
+  [BAJO]  ax_window_list       Ventanas visibles de todas las apps.
+  [ALTO]  ax_app_launch        Abre una app o la cierra por PID o nombre (puede perder trabajo sin guardar).
+
+7. COMANDOS Y SCRIPTS (8)
+  [ALTO]  ax_exec              Ejecuta cualquier comando de shell (/bin/sh -c), sin límite de tiempo.
+  [ALTO]  ax_run_script        Ejecuta AppleScript o JXA: control total de apps y menús. Bloqueado en modo safe.
+  [ALTO]  ax_term_start        Abre una terminal interactiva (PTY) con cualquier comando.
+  [ALTO]  ax_term_send         Envía entrada a esa terminal, como si se tecleara.
+  [BAJO]  ax_term_read         Lee la salida pendiente de una terminal.
+  [ALTO]  ax_term_close        Cierra la terminal y mata el proceso (acepta señal).
+  [BAJO]  ax_term_list         Lista las terminales activas.
+  [BAJO]  ax_process_list      Procesos con PID, CPU y memoria.
+
+8. ARCHIVOS (5)
+  [BAJO]  ax_fs_read           Lee un archivo (hasta 10 MB) en cualquier ruta, sin límite de carpetas.
+  [BAJO]  ax_fs_list           Lista un directorio.
+  [BAJO]  ax_fs_search         Busca un patrón con grep.
+  [ALTO]  ax_fs_write          Crea o sobrescribe un archivo; crea carpetas padre.
+  [ALTO]  ax_fs_edit           Reemplaza texto en un archivo (con copia .bak opcional).
+  [ALTO]  ax_fs_delete         Borra un archivo o directorio (con recursive).
+
+9. SISTEMA Y RED (7)
+  [BAJO]  ax_system_memory     Memoria, swap y consumidores principales.
+  [BAJO]  ax_system_disk       Espacio libre en disco.
+  [BAJO]  ax_system_network    Interfaces de red con IP y MAC.
+  [BAJO]  ax_system_power      Batería, carga, térmica, CPU, uptime.
+  [BAJO]  ax_system_launchd    Agentes launchd del usuario.
+  [MEDIO] ax_http_get          Petición HTTP GET a cualquier URL; puede enviar datos del Mac a un servidor externo por la propia URL o cabeceras.
+  [BAJO]  ax_notify            Muestra una notificación en el Centro de Notificaciones (osascript).
+
+10. PRUEBAS, GRABACIÓN Y FLUJOS (8)
+  [MEDIO] ax_test_run          Ejecuta pasos de prueba: lanzar app, pulsar, escribir, capturar.
+  [BAJO]  ax_record            Graba interacciones para generar un script de prueba.
+  [BAJO]  ax_track_workflow    Registra transiciones entre apps y detecta patrones.
+  [BAJO]  ax_workflow_create   Crea un plan de pasos (solo guarda estado; no ejecuta acciones).
+  [BAJO]  ax_workflow_step     Avanza al siguiente paso del plan (solo estado).
+  [BAJO]  ax_workflow_status   Consulta el avance del plan.
+  [BAJO]  ax_assert            Comprueba una propiedad de un elemento (nunca falla, devuelve passed).
+  (ax_find_visual aparece en el grupo 3.)
+
+NOTAS DE RIESGO
+  - Las 9 de riesgo ALTO: ax_exec, ax_run_script, ax_term_start, ax_term_send, ax_term_close,
+    ax_fs_write, ax_fs_edit, ax_fs_delete y ax_app_launch.
+  - ax_fs_read y ax_fs_search no tienen carpeta raíz permitida, a diferencia de la herramienta de
+    archivos de Eurus (files.roots). Pueden leer claves, .env y datos de otras apps.
+  - ax_exec y ax_term_* equivalen a una shell completa: cualquier otra restricción queda sin efecto.
+  - Pulsar y teclear no tiene confirmación salvo ax_click con textos destructivos conocidos.
+  - No se encontró ninguna herramienta de teclas globales: ax_key_press se envía al PID de la app.
+    ax_undo y ax_click_at sí activan la app o actúan sobre la pantalla.
+
+SI SE QUIERE REDUCIR EL RIESGO
+  Eurus ya filtra herramientas por contexto (campo `context` del servidor en config.yaml) pero no
+  por herramienta individual dentro de un servidor. Opciones: ejecutar el servidor en modo safe/
+  sandboxed si el binario lo permite, o añadir una lista de herramientas permitidas en el manager.

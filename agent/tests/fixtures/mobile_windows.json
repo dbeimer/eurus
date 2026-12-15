@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "epoch": "1794592464557",
+  "rev": 3,
+  "active": "note-2",
+  "windows": [
+    {"id": "note-1", "type": "note", "title": "Lista de la compra",
+     "actions": ["close", "focus"], "pinned": false, "maximized": false},
+    {"id": "note-2", "type": "note", "title": "Ideas para el viaje",
+     "actions": ["close", "focus"], "pinned": false, "maximized": false}
+  ]
+}

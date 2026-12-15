@@ -1,0 +1,204 @@
+"""The ACP host's shared state: clients, sessions, pending requests and end-of-turn notices.
+
+One asyncio loop owns it, so plain functions that don't await are atomic.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from eurus.code_agents.host import store
+from eurus.code_agents.host.acp import Conn, Replay, dig
+
+
+def dir() -> Path:
+    return Path(store.home()) / ".eurus"
+
+
+def socket_path() -> Path:
+    return dir() / "acp.sock"
+
+
+def state_file() -> Path:
+    return dir() / "code-agents.json"
+
+
+def now_ms() -> int:
+    return time.time_ns() // 1_000_000
+
+
+class HostError(Exception):
+    """An op failed: answered as `{req, error}`."""
+
+
+@dataclass(eq=False)
+class Client:
+    writer: asyncio.StreamWriter
+    voice: bool = False
+
+    def send(self, line: str) -> None:
+        if not self.writer.is_closing():
+            self.writer.write(line.encode() + b"\n")
+
+
+@dataclass(eq=False)
+class Pending:
+    """Something an agent waits on: a permission (answer = optionId) or a file write (answer =
+    the final text). None rejects."""
+
+    request: dict
+    proposed: str | None
+    reply: asyncio.Future
+
+
+@dataclass(eq=False)
+class Session:
+    id: str
+    profile: dict = field(default_factory=dict)
+    cwd: str = ""
+    worktree: str | None = None
+    default: bool = False
+    hidden: bool = False
+    title: str | None = None
+    gen: int = 0
+    conn: Conn | None = None
+    session_id: str | None = None
+    capabilities: dict = field(default_factory=dict)
+    init: dict | None = None
+    options: dict | None = None
+    model_option: str | None = None
+    instructed: bool = False
+    commands: list = field(default_factory=list)
+    plan: list | None = None
+    replay: Replay = field(default_factory=Replay)
+    busy: bool = False
+    failed: bool = False
+    starting: bool = False
+    # [turnId, final text so far]
+    turn: list | None = None
+    last_task: str = ""
+    last_stop: object = None
+    cancelled: bool = False
+    viewers: set = field(default_factory=set)  # {(client, sub)}
+    # Who sent the turn in progress: it already drew its own bubble.
+    origin: tuple | None = None
+    # Subagents seen per toolCallId: [name, report announced].
+    subagents: dict = field(default_factory=dict)
+    # Eurus' voice brain (`open{llm: true}`): hidden, no worktree, only `llm_mcp`, no Eurus
+    # instructions, own tools off, permissions decided here, out of the working sessions.
+    llm: bool = False
+    llm_mcp: list = field(default_factory=list)
+
+    def connected(self) -> bool:
+        return self.conn is not None and self.session_id is not None
+
+    def init_state(self) -> dict | None:
+        """The panel's initialization result with the options as they are now."""
+        if not isinstance(self.init, dict):
+            return None
+        return {**self.init, **(self.options or {}), "sessionId": self.session_id}
+
+    def model(self) -> str | None:
+        m = dig(self.options, "models", "currentModelId")
+        return m if isinstance(m, str) else None
+
+
+class Core:
+    def __init__(self) -> None:
+        self.sessions: dict[str, Session] = {}
+        self.order: list[str] = []
+        self.pending: dict[str, Pending] = {}
+        self.clients: dict[int, Client] = {}
+        self.next_client = 0
+        # Voice clients in connection order; notices go to the newest.
+        self.voices: list[int] = []
+        # End-of-turn notices until a voice client acknowledges them: [notice, sent to].
+        self.notices: list[list] = []
+        self.active: str | None = None
+        # The `eurus` MCP entry the desktop app announces (its bridge); none without the app.
+        self.eurus_mcp: dict | None = None
+        self.gen = 0
+        self.counter = 0
+        self.releasing: set[str] = set()
+        # `prompt` callers waiting for the end of their turn, by turnId.
+        self.waiters: dict[str, asyncio.Future] = {}
+        self.persisting = True
+
+    def send(self, client: int, msg: dict) -> None:
+        if c := self.clients.get(client):
+            c.send(json.dumps(msg))
+
+    def broadcast(self, msg: dict) -> None:
+        line = json.dumps(msg)
+        for c in list(self.clients.values()):
+            c.send(line)
+
+    def to_viewers(self, s: Session | str | None, msg: dict, skip: tuple | None = None) -> None:
+        """To every viewer of a session (each `(client, sub)` gets its own copy), except `skip`."""
+        if isinstance(s, str):
+            s = self.sessions.get(s)
+        if s is None:
+            return
+        for v in list(s.viewers):
+            if v != skip:
+                self.send(v[0], {**msg, "id": s.id, "sub": v[1]})
+
+    def changed(self) -> None:
+        """The list changed (created, ended, busy, plan, waiting): clients re-read it."""
+        self.broadcast({"ev": "sessions"})
+        self.persist()
+
+    def post_notice(self, notice: dict) -> None:
+        self.counter += 1
+        notice["key"] = f"n{now_ms()}-{self.counter}"
+        self.notices.append([notice, None])
+        self.flush_notices()
+
+    def drop_notices(self, session: str) -> None:
+        self.notices = [n for n in self.notices if n[0].get("session") != session]
+
+    def flush_notices(self) -> None:
+        """Unsent notices go to the newest voice client; it acknowledges each with `ack`."""
+        if not self.voices:
+            return
+        to = self.voices[-1]
+        for n in self.notices:
+            if n[1] is None:
+                n[1] = to
+                self.send(to, {"ev": "notice", "notice": n[0]})
+
+    # ── Persist ─────────────────────────────────────────────────────────────
+
+    def persist(self) -> None:
+        """Open sessions, so a restarted host loads them again."""
+        if not self.persisting:
+            return
+        listed = [
+            saved(s)
+            for s in (self.sessions.get(i) for i in self.order)
+            if s is not None and (not s.starting or s.session_id is not None)
+        ]
+        path = state_file()
+        tmp = path.with_suffix(".json.tmp")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps({"sessions": listed}, indent=2, ensure_ascii=False))
+            tmp.replace(path)
+        except OSError:
+            pass
+
+
+def saved(s: Session) -> dict:
+    return {
+        "id": s.id, "profileId": s.profile.get("id"), "cwd": s.cwd, "worktree": s.worktree,
+        "sessionId": s.session_id, "model": s.model(), "default": s.default, "hidden": s.hidden,
+        "title": s.title, "busy": s.busy, "llm": s.llm,
+        "mcpServers": s.llm_mcp if s.llm else None,
+    }  # fmt: skip
+
+
+CORE = Core()

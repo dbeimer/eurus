@@ -1,0 +1,106 @@
+# Reanudar la conversación
+
+Cada conexión abre una sala nueva y un agente con el contexto vacío. Para que un reinicio
+del cliente (por ejemplo "Eurus, reinicia la app") no pierda el hilo, Eurus guarda la
+conversación activa en disco y la retoma solo cuando el cliente lo pide.
+
+## Cómo funciona
+
+- **Guardado**: `eurus/application/transcript.py` escribe `storage/conversation.json` (lista
+  de pares `[rol, texto]`) tras cada mensaje de usuario o asistente, incluidos los turnos
+  del puente. Escritura atómica; un fallo se registra y no interrumpe nada.
+- **Vaciado**: `resetContext`, una conversación nueva y cualquier arranque sin la marca
+  `resume` dejan el archivo vacío. Un arranque normal siempre es una conversación nueva.
+- **Reanudación**: si los metadatos de la sala traen `{"resume": true}`, el worker carga los
+  últimos `conversation.resume_limit` mensajes en el `chat_ctx` del agente y en el estado
+  visible, emite `SESSION_RETRIEVED` y saluda retomando ("seguimos donde estábamos") en vez
+  de presentarse. En Realtime se comprueba que el servidor aceptó los mensajes; si no, se
+  registra y se sigue.
+- **Quién pide `resume`**: el cliente de escritorio, en la primera conexión de **todo
+  arranque** (también en frío, no solo tras `app.restart`, `Cmd+Shift+R` o IPC), para que el
+  contexto del modelo coincida con la transcripción que el cliente restaura. Consume la marca
+  al emitir el primer token; la segunda conexión del mismo arranque no la lleva. El
+  auto-reinicio sigue usando `--resume`, que además enciende el micro solo (conecta la voz). El saludo de retoma va en el idioma de los mensajes restaurados.
+
+## Contexto por conversación
+
+Aparte de la transcripción, cada conversación deja un archivo de texto pequeño con lo mínimo
+para retomarla: `storage/conversations/<id>.md`. El id es la hora de inicio
+(`YYYYMMDD-HHMMSS`, con `-2`, `-3`… si coincide el segundo), y `storage/conversations/last`
+guarda el de la última conversación escrita. Código: `eurus/application/context_files.py`
+(archivos) y `eurus/adapters/livekit/conversation_context.py` (eventos, resumen y oferta).
+
+```text
+# Conversación 20261118-093012
+
+## Resumen
+Se revisó el informe anual y se pidió a Claude que corrigiera la tabla 3 en `informes`;
+quedó confirmada la corrección, falta enviarlo. El panel de `informes · claude` estaba abierto.
+
+## Eventos
+09:31 ventana abierta: «Informe anual.pdf» (pdf, content-3)
+09:35 tarea a informes · claude: corrige la tabla 3 del informe
+09:41 informes · claude terminó: Tabla 3 corregida.
+```
+
+- **Nace con su primer evento o resumen**: una conversación sin nada no deja archivo. Al
+  crear uno se actualiza `last` y se borran los más antiguos por encima de `context_keep`.
+- **Eventos sin modelo**: un suscriptor del bus escribe una línea `HH:MM tipo: detalle` por
+  evento. Sirven de evidencia para el resumen, no son una lista cerrada de lo que importa:
+  - `WINDOWS`: cada ventana abierta o cerrada, con título, tipo e id;
+  - `CODE_AGENT_OUTBOX` en `sent`: la tarea enviada a una sesión de agente (su propósito);
+  - `CODE_AGENT_TURN_DONE` en `received`: cómo terminó la sesión (su último estado);
+  - `TOOL_CALLED`: lectura en voz alta e imagen vista, con su ruta;
+  - `SESSION_RETRIEVED`: la reanudación por el cliente.
+
+  Un cierre añade su línea y no borra la de apertura: la referencia y el propósito siguen
+  como historia.
+- **Resumen al reiniciar**: antes de vaciar la conversación (tecla, RPC o `new_conversation`),
+  una llamada aparte al modelo escribe el resumen con los últimos `context_window` mensajes y
+  las líneas de eventos. El criterio es el contexto mínimo cuya pérdida obligaría a repetir
+  explicaciones, decisiones o búsquedas, sin categorías fijas, separando lo confirmado de lo
+  pendiente. Las sesiones y ventanas se describen como estaban, nunca como abiertas ahora.
+  Un resumen nuevo sustituye al anterior. Tiempo límite de 8 s; un fallo se registra y el
+  reinicio sigue. Sin mensajes del usuario no hay llamada. Reiniciar la app no resume.
+- **Tamaño**: al pasar de `context_max_bytes` se borran las líneas de eventos más antiguas;
+  el resumen se conserva y, si solo él se pasa, se recorta por el final.
+
+## Ofrecer retomar al arrancar
+
+Sin la marca `resume`, el worker (`_opening`) mira `last`:
+
+- **Sin archivo**: saludo normal.
+- **Con archivo**: en vez del saludo, Eurus pregunta en una frase si quiere retomar lo último,
+  diciendo cuándo fue (hoy por la mañana, ayer o la fecha), aunque sea de hace un rato. No
+  dice de qué iba, no lo resume y no carga nada. Mientras la oferta está abierta existe la
+  herramienta `resume_last_conversation`, y las líneas de eventos esperan en memoria.
+- **El usuario acepta**: el modelo llama a la herramienta. Si el archivo no tiene resumen
+  (Eurus se apagó sin reiniciar la conversación), dice «Un momento, estoy leyendo de qué se
+  trataba.», lo genera con la cola de la transcripción y los eventos, y lo guarda. Después
+  entra al contexto del modelo solo el archivo (sin mensajes de la transcripción), Eurus
+  presenta el resumen y sigue escribiendo en ese mismo archivo con el mismo id. No reabre
+  ventanas ni sesiones.
+- **Rechaza o cambia de tema**: si su respuesta no lleva a la herramienta, la oferta se cierra
+  en el turno siguiente; la conversación nueva escribe en otro archivo y no se vuelve a
+  ofrecer. Un reinicio también cierra la oferta.
+
+Con `resume: true` manda la reanudación del cliente: no hay oferta, y los eventos siguen en el
+archivo de `last`. Como el cliente la envía en todo arranque (escenario «Arranque en frío» de
+`restore-desktop-state`), la oferta solo suena cuando la transcripción está vacía, es decir,
+tras una conversación nueva; una marca sin transcripción se trata como arranque normal.
+
+## Configuración
+
+```yaml
+conversation:
+  transcript: storage/conversation.json
+  resume_limit: 40
+  context_dir: storage/conversations
+  context_max_bytes: 8192 # mínimo 512
+  context_keep: 30 # 0 desactiva los archivos y la oferta
+  context_window: 20
+```
+
+El archivo contiene lo que se dijo en la conversación: está en `.gitignore` y no debe
+compartirse. Las sesiones de los agentes de código no pasan por aquí; Claude Code las guarda
+y se recuperan con `acp_load_session`.

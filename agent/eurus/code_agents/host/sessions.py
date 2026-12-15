@@ -1,0 +1,1228 @@
+"""Code-agent sessions in the ACP host: agent process, ACP, turn state, permissions and writes,
+worktrees and restore."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import random
+import string
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from eurus.code_agents.host import acp, store
+from eurus.code_agents.host.acp import AcpError, Conn, dig
+from eurus.code_agents.host.core import CORE, HostError, Pending, Session, now_ms
+
+
+def log(text: str) -> None:
+    print(f"[acp-host] {text}", file=sys.stderr, flush=True)
+
+
+def rand36(n: int) -> str:
+    return "".join(random.choices(string.digits + string.ascii_lowercase, k=n))
+
+
+def new_turn_id() -> str:
+    return f"turn-{now_ms()}-{rand36(6)}"
+
+
+def is_direct(turn: str) -> bool:
+    return turn.startswith("direct-")
+
+
+def is_flow(turn: str) -> bool:
+    return turn.startswith("flow-")
+
+
+def is_llm(turn: str) -> bool:
+    """A turn of the voice brain (`llm` session): sent as is, no notice."""
+    return turn.startswith("llm-")
+
+
+def new_id() -> str:
+    CORE.counter += 1
+    return f"acp-{now_ms()}-{CORE.counter}"
+
+
+def resolve_path(p: str | None) -> str | None:
+    """`~` expansion and absolute path."""
+    if not p:
+        return None
+    if p.startswith("~"):
+        p = store.home() + p[1:]
+    return os.path.normpath(os.path.join(os.getcwd(), p))
+
+
+def realpath(p: str) -> str | None:
+    try:
+        return os.path.realpath(p, strict=True)
+    except OSError:
+        return None
+
+
+def text(v) -> str | None:
+    return v if isinstance(v, str) and v else None
+
+
+def _spawn(coro) -> None:
+    task = asyncio.create_task(coro)
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+
+
+_tasks: set[asyncio.Task] = set()
+
+
+# ── Listing ─────────────────────────────────────────────────────────────────
+
+
+def list_sessions() -> list[dict]:
+    c = CORE
+    out = []
+    for s in (c.sessions.get(i) for i in c.order):
+        if s is None or s.llm:
+            continue
+        waiting = any(p.request.get("session") == s.id for p in c.pending.values())
+        state = (
+            "starting" if s.starting else "needs_permission" if waiting
+            else "working" if s.busy else "error" if s.failed else "idle"
+        )  # fmt: skip
+        plan = None
+        if s.plan:
+            done = sum(1 for e in s.plan if dig(e, "status") == "completed")
+            plan = {"done": done, "total": len(s.plan)}
+        item = {
+            "session": s.id, "title": s.title, "cwd": s.cwd, "profileName": s.profile.get("name"),
+            "profileId": s.profile.get("id"), "connected": s.connected(), "busy": s.busy,
+            "state": state, "plan": plan, "stopReason": s.last_stop,
+            "isActive": c.active == s.id, "default": s.default, "hidden": s.hidden,
+            "worktree": s.worktree,
+        }  # fmt: skip
+        if wt := store.worktree_by_path(s.worktree):
+            item["repo"], item["branch"] = wt.get("repo"), wt.get("branch")
+        out.append(item)
+    return out
+
+
+def target(id: str | None) -> str | None:
+    """The session a message without one goes to: the active one, else the default assistant,
+    else the newest. Never an `llm` session."""
+    c = CORE
+    if id is not None:
+        return id if id in c.sessions else None
+
+    def work(i) -> bool:
+        return i in c.sessions and not c.sessions[i].llm
+
+    if c.active and work(c.active):
+        return c.active
+    found = next((i for i in c.order if work(i) and c.sessions[i].default), None)
+    return found or next((i for i in reversed(c.order) if work(i)), None)
+
+
+# ── Open ────────────────────────────────────────────────────────────────────
+
+
+@dataclass
+class OpenOpts:
+    id: str | None = None
+    cwd: str | None = None
+    profile: str | None = None
+    model: str | None = None
+    mode: str | None = None
+    isolate: bool | None = None
+    worktree: str | None = None
+    default: bool = False
+    hidden: bool = False
+    message: object = None
+    turn_id: str | None = None
+    resume: str | None = None  # `session/load` this agent session instead of a new one
+    title: str | None = None
+    llm: bool = False
+    mcp: list | None = None  # ACP `mcpServers` of an `llm` session
+
+    @classmethod
+    def from_msg(cls, m: dict) -> OpenOpts:
+        return cls(
+            id=text(m.get("id")), cwd=text(m.get("cwd")), profile=text(m.get("profile")),
+            model=text(m.get("model")), mode=text(m.get("mode")),
+            isolate=m["isolate"] if isinstance(m.get("isolate"), bool) else None,
+            worktree=text(m.get("worktree")), default=m.get("default") is True,
+            hidden=m.get("hidden") is True, message=m.get("message"), turn_id=text(m.get("turnId")),
+            resume=text(m.get("resume")), llm=m.get("llm") is True,
+            mcp=m["mcpServers"] if isinstance(m.get("mcpServers"), list) else None,
+        )  # fmt: skip
+
+
+def resolve_profile(profile: str | None) -> dict:
+    """Profile by id or name (case-insensitive); the active one when not given."""
+    wanted = (profile or "").strip()
+    if not wanted or wanted.lower() in ("null", "none"):  # the model sometimes sends "null"
+        return store.active_profile()
+    profiles = [p for p in store.read().get("profiles") or [] if isinstance(p, dict)]
+    lower = wanted.lower()
+    for p in profiles:
+        name = p.get("name")
+        if p.get("id") == wanted or (isinstance(name, str) and name.lower() == lower):
+            return p
+    names = ", ".join(p["name"] for p in profiles if isinstance(p.get("name"), str))
+    raise HostError(f'Unknown profile "{wanted}". Available: {names}')
+
+
+async def open_session(o: OpenOpts) -> dict:
+    """Creates the session if it does not exist (agent, initialize, session/new or load) and
+    returns its state. An existing id (or the existing default assistant) is returned as is."""
+    c = CORE
+    if o.llm:
+        o.hidden, o.isolate, o.worktree = True, False, None
+        if o.cwd is None:
+            llm_dir = Path(store.home()) / ".eurus" / "llm"
+            llm_dir.mkdir(parents=True, exist_ok=True)
+            o.cwd = str(llm_dir)
+        # A dead `llm` session (agent exited) is opened again: the caller passes `resume`.
+        s = c.sessions.get(o.id) if o.id else None
+        if s and s.llm and not s.starting and not s.connected():
+            end(o.id)
+    try:
+        profile, profile_error = resolve_profile(o.profile), None
+    except HostError as exc:
+        profile, profile_error = None, exc
+    base = resolve_path(o.cwd)
+    existing = o.id if o.id in c.sessions else None
+    if existing is None and o.default and o.id is None:
+        existing = next((i for i in c.order if c.sessions[i].default), None)
+    if existing is not None:
+        return await _existing(existing, o)
+    if profile_error:
+        raise profile_error
+    if base and not os.path.isdir(base):
+        raise HostError(f"Directory not found: {base}")
+    base = base or store.home()
+    sid = o.id or new_id()
+    c.gen += 1
+    gen = c.gen
+    c.sessions[sid] = Session(
+        id=sid, profile=profile, cwd=base, default=o.default, hidden=o.hidden, gen=gen,
+        starting=True, title=o.title, llm=o.llm, llm_mcp=o.mcp or [],
+    )  # fmt: skip
+    c.order.append(sid)
+    c.changed()
+    try:
+        out = await start(sid, gen, o, profile, base)
+    except Exception:
+        end(sid)
+        raise
+    if o.message is not None:
+        turn = o.turn_id or new_turn_id()
+        out["turnId"] = turn
+        _spawn(_quiet(prompt(sid, o.message, turn, None, None)))
+    return out
+
+
+async def _quiet(coro) -> None:
+    try:
+        await coro
+    except Exception as exc:
+        log(f"background: {exc}")
+
+
+async def _existing(sid: str, o: OpenOpts) -> dict:
+    await wait_started(sid)
+    s = CORE.sessions.get(sid)
+    # The voice brain's MCP server moved (new Eurus process): load the same agent session
+    # again with the new one.
+    if o.mcp is not None and o.llm and s and s.llm and s.llm_mcp != o.mcp:
+        s.llm_mcp = o.mcp
+        if s.session_id:
+            try:
+                await load_into(sid, s.session_id)
+            except LoadError as exc:
+                raise HostError(f"{exc.code}: {exc.detail}") from None
+    s = CORE.sessions.get(sid)
+    if s is None:
+        raise HostError("Session closed")
+    return {"session": sid, "existed": True, "init": s.init_state(), "cwd": s.cwd}
+
+
+async def wait_started(sid: str) -> None:
+    for _ in range(1200):
+        s = CORE.sessions.get(sid)
+        if not (s and s.starting):
+            return
+        await asyncio.sleep(0.1)
+
+
+def live(sid: str, gen: int) -> Session | None:
+    s = CORE.sessions.get(sid)
+    return s if s is not None and s.gen == gen else None
+
+
+async def start(sid: str, gen: int, o: OpenOpts, profile: dict, base: str) -> dict:
+    cwd, isolated, branch = base, False, None
+    if o.worktree:
+        if e := store.worktree_by_path(o.worktree):
+            try:
+                await restore_worktree(e)
+            except store.GitError as exc:
+                raise HostError(f"worktree_missing: {exc}") from None
+            branch = e.get("branch")
+            store.update_worktree(o.worktree, {"panelId": sid})
+            isolated = True
+            if not Path(cwd).is_relative_to(o.worktree):
+                cwd = o.worktree
+    elif (o.isolate if o.isolate is not None else not o.default) and o.resume is None:
+        try:
+            made = await isolate_cwd(sid, base)
+        except (store.GitError, OSError) as exc:
+            raise HostError(f"worktree_failed: {exc}") from None
+        if made:
+            cwd, branch, path = made
+            isolated = True
+            if s := CORE.sessions.get(sid):
+                s.worktree = path
+    s = CORE.sessions.get(sid)
+    worktree = o.worktree or (s.worktree if s else None)
+    if s:
+        s.cwd, s.worktree = cwd, worktree
+    conn = await Conn.spawn(profile, cwd, _Inbound(sid, gen))
+    try:
+        init = await conn.request(
+            "initialize",
+            {"protocolVersion": 1,
+             "clientCapabilities": {"fs": {"readTextFile": True, "writeTextFile": True}}},
+        )  # fmt: skip
+        caps = acp.capabilities(init)
+        llm, mcp = session_mcp(sid)
+        if o.resume and caps["loadSession"]:
+            params = {"sessionId": o.resume, "cwd": cwd, "mcpServers": mcp}
+            session = await conn.request("session/load", session_params(llm, params, caps))
+            session["sessionId"] = o.resume
+        else:
+            params = {"cwd": cwd, "mcpServers": mcp}
+            session = await conn.request("session/new", session_params(llm, params, caps))
+    except BaseException:
+        conn.kill()
+        raise
+    session_id = session.get("sessionId") if isinstance(session.get("sessionId"), str) else ""
+    options = acp.state_from(session)
+    version = init.get("protocolVersion")
+    init_state = {
+        "protocolVersion": version if isinstance(version, str) else json.dumps(version),
+        "sessionId": session_id, "cwd": cwd, "profileName": profile.get("name"),
+        "models": acp.extract_models(session),
+        "effort": options["effort"] if options else None,
+        "agent": options["agent"] if options else None,
+        "mode": options["mode"] if options else None,
+        "capabilities": caps,
+    }  # fmt: skip
+    s = live(sid, gen)
+    if s is None:
+        conn.kill()
+        raise HostError("Session closed")
+    s.conn, s.session_id = conn, session_id
+    s.instructed = llm or caps["systemPrompt"] or o.resume is not None
+    s.capabilities = caps
+    s.model_option = acp.model_option_id(session)
+    s.options = options
+    s.init = init_state
+    if o.model:
+        try:
+            await set_model(sid, o.model)
+        except Exception as exc:
+            log(f"{sid}: model {o.model}: {exc}")
+    if o.mode:
+        try:
+            await set_config(sid, "mode", o.mode)
+        except Exception as exc:
+            log(f"{sid}: mode {o.mode}: {exc}")
+    if worktree:
+        patch = {"sessionId": session_id}
+        if (s := CORE.sessions.get(sid)) and s.model():
+            patch["model"] = s.model()
+        store.update_worktree(worktree, patch)
+    if o.resume is not None:
+        await publish_title(sid, session_id)
+    s = CORE.sessions.get(sid)
+    if s is None:
+        raise HostError("Session closed")
+    s.starting = False
+    out = {"session": sid, "existed": False, "init": s.init_state(), "cwd": s.cwd,
+           "isolated": isolated}  # fmt: skip
+    if branch is not None:
+        out["branch"] = branch
+    CORE.changed()
+    return out
+
+
+def mcp_servers() -> list[dict]:
+    """ACP `mcpServers`: the desktop's `eurus` entry (when it announced one) and the user's."""
+    servers = acp.mcp_servers(store.read())
+    return ([CORE.eurus_mcp] if CORE.eurus_mcp else []) + servers
+
+
+def session_mcp(sid: str) -> tuple[bool, list]:
+    """The session's `mcpServers`: an `llm` session's own, else the shared ones."""
+    s = CORE.sessions.get(sid)
+    if s and s.llm:
+        return True, s.llm_mcp
+    return False, mcp_servers()
+
+
+# Built-in tools an `llm` session keeps: reading the announced server's resources (skills).
+LLM_TOOLS = ["ListMcpResourcesTool", "ReadMcpResourceTool"]
+
+
+def session_params(llm: bool, params: dict, caps: dict) -> dict:
+    """`session/new` / `session/load` params. An `llm` session gets no Eurus instructions and
+    asks the agent to drop its own tools (Claude Code's `_meta`; other agents ignore it)."""
+    if not llm:
+        return acp.session_params(params, caps)
+    names = [m["name"] for m in params.get("mcpServers") or [] if isinstance(dig(m, "name"), str)]
+    allowed = [f"mcp__{n}" for n in names] + LLM_TOOLS
+    params["_meta"] = {
+        "disableBuiltInTools": True,
+        "claudeCode": {"options": {"tools": LLM_TOOLS, "allowedTools": allowed}},
+    }
+    return params
+
+
+def llm_permission(mcp: list, params: dict) -> str | None:
+    """An `llm` session's permission: allow a tool of an announced MCP server, reject the rest."""
+    names = [m["name"] for m in mcp or [] if isinstance(dig(m, "name"), str)]
+    tc = dig(params, "toolCall")
+    cc = dig(tc, "_meta", "claudeCode")
+    tool = dig(cc, "toolName")
+    if not isinstance(tool, str):
+        tool = dig(tc, "title") if isinstance(dig(tc, "title"), str) else ""
+    server = dig(cc, "mcpServer", "name")
+    ours = any(server == n or tool.startswith(f"mcp__{n}__") for n in names) or tool in LLM_TOOLS
+    if not ours:
+        return None
+    options = dig(params, "options") or []
+    for kind in ("allow_once", "allow_always"):
+        for o in options:
+            if dig(o, "kind") == kind and isinstance(dig(o, "optionId"), str):
+                return o["optionId"]
+    return None
+
+
+# ── What the agent sends ────────────────────────────────────────────────────
+
+
+class _Inbound(acp.Inbound):
+    def __init__(self, sid: str, gen: int) -> None:
+        self.sid, self.gen = sid, gen
+
+    def update(self, update: dict) -> None:
+        on_update(self.sid, self.gen, update)
+
+    def permission(self, params: dict, reply: asyncio.Future) -> None:
+        s = live(self.sid, self.gen)
+        if s is None or s.cancelled:  # cancelled turn: nobody is asked
+            reply.set_result(None)
+            return
+        if s.llm:
+            reply.set_result(llm_permission(s.llm_mcp, params))  # nobody is asked
+            return
+        rid = f"perm-{now_ms()}-{rand36(6)}"
+        request = {
+            "id": rid, "session": self.sid, "kind": "permission", "task": s.last_task,
+            "toolCall": params.get("toolCall"), "options": params.get("options"),
+        }  # fmt: skip
+        add_request(rid, request, None, reply)
+
+    def write(self, path: str, old: str, is_new: bool, new: str, reply: asyncio.Future) -> None:
+        s = live(self.sid, self.gen)
+        if s is None or s.llm:
+            reply.set_result(None)
+            return
+        rid = f"edit-{now_ms()}-{rand36(6)}"
+        request = {
+            "id": rid, "session": self.sid, "kind": "write", "path": path, "oldText": old,
+            "newText": new, "isNew": is_new,
+        }  # fmt: skip
+        add_request(rid, request, new, reply)
+
+    def exited(self, reason: str) -> None:
+        s = live(self.sid, self.gen)
+        if s is None:
+            return
+        s.conn = s.session_id = None
+        s.failed, s.busy = True, False
+        release_requests(self.sid)
+        CORE.to_viewers(s, {"ev": "error", "message": f"Agent process exited ({reason})"})
+        CORE.changed()
+
+
+def emit_update(sid: str, update: dict) -> None:
+    """Records and sends one update to the session's viewers."""
+    s = CORE.sessions.get(sid)
+    if s is None:
+        return
+    kind = update.get("sessionUpdate")
+    if s.turn is not None:
+        # Only the text after the last tool call is the final message.
+        if kind == "agent_message_chunk" and dig(update, "content", "type") == "text":
+            chunk = dig(update, "content", "text")
+            s.turn[1] += chunk if isinstance(chunk, str) else ""
+        elif kind == "tool_call":
+            s.turn[1] = ""
+    if kind == "session_info_update":
+        title = update.get("title")
+        if isinstance(title, str) and title.strip():
+            s.title = title.strip()
+    s.replay.record(update)
+    CORE.to_viewers(s, {"ev": "update", "update": update})
+
+
+def on_update(sid: str, gen: int, update: dict) -> None:
+    s = live(sid, gen)
+    if s is None:
+        return
+    changed = False
+    kind = update.get("sessionUpdate")
+    if kind == "available_commands_update":
+        s.commands = [
+            {"name": dig(x, "name"), "description": dig(x, "description"),
+             "hint": dig(x, "input", "hint")}
+            for x in update.get("availableCommands") or [] if isinstance(x, dict)
+        ]  # fmt: skip
+    elif kind == "plan":
+        s.plan = update["entries"] if isinstance(update.get("entries"), list) else []
+        changed = True
+    elif kind == "session_info_update":
+        changed = True
+    elif kind in ("tool_call", "tool_call_update"):
+        if ev := subagent_event(s, update):
+            CORE.broadcast(ev)
+    elif kind == "config_option_update":
+        co = update.get("configOptions")
+        update["effort"] = acp.extract_select(co, "effort")
+        update["agent"] = acp.extract_select(co, "agent")
+        update["mode"] = acp.extract_select(co, "mode")
+        models = acp.extract_models({"configOptions": co})
+        if models is not None:
+            update["models"] = models
+        if (st := acp.state_from(update)) is not None:
+            s.options = st
+    emit_update(sid, update)
+    if changed:
+        CORE.changed()
+
+
+def subagent_event(s: Session, update: dict) -> dict | None:
+    """Claude Code puts the delegated subagent and its final report under `_meta.claudeCode`:
+    Eurus announces when one starts and what it reported (`tool_call` event)."""
+    tid = update.get("toolCallId")
+    if not isinstance(tid, str):
+        return None
+    response = dig(update, "_meta", "claudeCode", "toolResponse")
+    name = dig(update, "rawInput", "subagent_type")
+    if not isinstance(name, str):
+        name = dig(response, "agentType") if isinstance(dig(response, "agentType"), str) else None
+    report = dig(response, "handbackReport", "text")
+    report = report if isinstance(report, str) else None
+    entry = s.subagents.get(tid)
+    base = {"ev": "tool_call", "session": s.id, "toolCallId": tid}
+    if entry is None and name is not None:
+        s.subagents[tid] = [name, False]
+        return {**base, "kind": "subagent_started", "title": name}
+    if entry is not None and not entry[1] and report is not None:
+        entry[1] = True
+        return {**base, "kind": "subagent_completed", "title": entry[0], "status": "completed",
+                "report": report}  # fmt: skip
+    return None
+
+
+def add_request(rid: str, request: dict, proposed: str | None, reply: asyncio.Future) -> None:
+    CORE.pending[rid] = Pending(request, proposed, reply)
+    CORE.broadcast({"ev": "request", "request": request})
+    CORE.changed()
+
+
+def _answer(fut: asyncio.Future, value) -> None:
+    if not fut.done():
+        fut.set_result(value)
+
+
+def respond(rid: str, m: dict) -> bool:
+    """`respond`: the first answer wins; the rest of the clients close their card."""
+    p = CORE.pending.pop(rid, None)
+    if p is None:
+        return False
+    if p.request.get("kind") == "write":
+        answer = None
+        if m.get("accepted") is True:
+            content = m.get("content")
+            answer = content if isinstance(content, str) else (p.proposed or "")
+    else:
+        answer = text(m.get("option"))
+    option = m.get("option") if answer is not None else None
+    _answer(p.reply, answer)
+    CORE.broadcast(
+        {"ev": "resolved", "request": rid, "session": p.request.get("session"), "option": option}
+    )
+    CORE.changed()
+    return True
+
+
+def release_requests(sid: str) -> None:
+    """Everything session `sid` waits on is rejected (cancel, exit, end)."""
+    for rid in [k for k, p in CORE.pending.items() if p.request.get("session") == sid]:
+        p = CORE.pending.pop(rid)
+        _answer(p.reply, None)
+        CORE.broadcast({"ev": "resolved", "request": rid, "session": sid, "option": None})
+
+
+# ── Turns ───────────────────────────────────────────────────────────────────
+
+
+async def prompt(
+    id: str | None, content, turn_id: str | None, origin: tuple | None, wait: int | None
+) -> dict:
+    """One user turn (text or content blocks). Answers at once with the turnId, or with `wait`
+    at the end of the turn (`response`) or when the wait runs out (`timeout`)."""
+    c = CORE
+    turn = turn_id or f"direct-{now_ms()}-{rand36(6)}"
+    sid = target(id)
+    if sid is None:
+        raise HostError("Session not found")
+    s = c.sessions[sid]
+    if s.busy:
+        return {"session": sid, "error": "busy"}
+    if not s.connected():
+        return {"session": sid, "error": "Not connected"}
+    fut = None
+    if wait is not None:
+        fut = asyncio.get_running_loop().create_future()
+        c.waiters[turn] = fut
+    if isinstance(content, str):
+        blocks = [{"type": "text", "text": content}]
+    elif isinstance(content, list):
+        blocks = list(content)
+    else:
+        blocks = []
+    typed = "\n".join(
+        b["text"] for b in blocks if dig(b, "type") == "text" and isinstance(dig(b, "text"), str)
+    )
+    # The bubble: recorded for later viewers, sent to the others now.
+    bubbles = []
+    if typed:
+        bubbles.append({"sessionUpdate": "user_message_chunk",
+                        "content": {"type": "text", "text": typed}})  # fmt: skip
+    bubbles += [
+        {"sessionUpdate": "user_message_chunk", "content": b}
+        for b in blocks if dig(b, "type") == "image"
+    ]  # fmt: skip
+    instructed, s.instructed = s.instructed, True
+    s.last_task = typed
+    s.busy, s.failed, s.cancelled = True, False, False
+    s.turn = [turn, ""]
+    s.origin = origin
+    gen = s.gen
+    for b in bubbles:
+        s.replay.record(b)
+    for b in bubbles:
+        c.to_viewers(s, {"ev": "update", "update": b}, origin)
+    if not (is_direct(turn) or is_flow(turn) or is_llm(turn)):
+        blocks.insert(0, {"type": "text", "text": acp.EURUS_VOICE_TAG})
+    if not instructed:
+        blocks.insert(0, {"type": "text", "text": acp.EURUS_INSTRUCTIONS})
+    c.changed()
+    _spawn(_run_turn(sid, gen, turn, s.conn, {"sessionId": s.session_id, "prompt": blocks}))
+    out = {"session": sid, "turnId": turn}
+    if fut is not None:
+        try:
+            done = await asyncio.wait_for(fut, wait)
+            out["response"] = done.get("response")
+        except TimeoutError:
+            c.waiters.pop(turn, None)
+            out["timeout"] = True
+    return out
+
+
+async def _run_turn(sid: str, gen: int, turn: str, conn: Conn, params: dict) -> None:
+    try:
+        result, error = await conn.request("session/prompt", params), None
+    except AcpError as exc:
+        result, error = None, str(exc)
+    # The agent's process kept a stale login (another process refreshed the token): a new
+    # process resumes the session with the current credentials and retries once.
+    if error and "Authentication required" in error:
+        log(f"{sid}: authentication required, restarting the agent process")
+        try:
+            gen, conn = await respawn(sid, gen)
+            result, error = await conn.request("session/prompt", params), None
+        except AcpError as exc:
+            error = str(exc)
+        except HostError as exc:
+            error = f"Authentication required (restart failed: {exc})"
+            # respawn already moved the session to a new gen: close the turn there, or it
+            # stays busy forever with no process behind it.
+            if (s := CORE.sessions.get(sid)) is not None:
+                gen = s.gen
+    turn_ended(sid, gen, turn, result, error)
+
+
+async def respawn(sid: str, gen: int) -> tuple[int, Conn]:
+    """Kills the session's agent process and starts a new one that `session/load`s the same agent
+    session, under a new `gen` (the old process's late messages are dropped). The turn in
+    progress stays busy; viewers wipe their transcript and get the replayed history."""
+    c = CORE
+    c.gen += 1
+    new_gen = c.gen
+    s = live(sid, gen)
+    if s is None:
+        raise HostError("Session closed")
+    if s.session_id is None:
+        raise HostError("Not connected")
+    agent_sid = s.session_id
+    if s.conn is not None:
+        s.conn.kill()
+        s.conn = None
+    s.gen = new_gen
+    s.plan = None
+    s.replay.clear()
+    o = OpenOpts(model=s.model(), worktree=s.worktree, isolate=False, resume=agent_sid)
+    turn, s.turn = s.turn, None
+    c.to_viewers(
+        s, {"ev": "update", "update": {"sessionUpdate": "session_loading", "sessionId": agent_sid}}
+    )
+    error = None
+    try:
+        await start(sid, new_gen, o, s.profile, s.cwd)
+    except Exception as exc:
+        error = exc
+    s = live(sid, new_gen)
+    if s is None:
+        raise HostError("Session closed")
+    # The replayed history is not this turn's answer.
+    s.turn = [turn[0], ""] if turn else None
+    if error is not None:
+        raise HostError(str(error))
+    if s.conn is None:
+        raise HostError("Not connected")
+    return new_gen, s.conn
+
+
+def turn_ended(sid: str, gen: int, turn: str, result: dict | None, error: str | None) -> None:
+    c = CORE
+    s = live(sid, gen)
+    if s is None:
+        return
+    reply = s.turn[1] if s.turn else ""
+    s.turn = None
+    s.busy = False
+    s.origin = None
+    if error is None:
+        stop = dig(result, "stopReason")
+    else:
+        s.failed = True
+        stop = "error"
+    s.last_stop = stop
+    task = s.last_task
+    response = reply if error is None else f"{reply}{chr(10) * 2 if reply else ''}Error: {error}"
+    c.to_viewers(s, {"ev": "turn_ended", "turnId": turn, "stopReason": stop, "error": error})
+    c.changed()
+    if (fut := c.waiters.pop(turn, None)) is not None:
+        _answer(fut, {"response": response})
+        return
+    if is_llm(turn):
+        return
+    notice = {"session": sid, "turnId": turn, "response": response, "stopReason": stop}
+    if is_direct(turn):
+        notice["direct"] = True
+        notice["message"] = task
+    c.post_notice(notice)
+
+
+def cancel(sid: str) -> dict:
+    s = CORE.sessions.get(sid)
+    if s is None:
+        return {"success": False, "error": "Session not found"}
+    s.cancelled = True
+    if s.conn is not None and s.session_id is not None:
+        s.conn.notify("session/cancel", {"sessionId": s.session_id})
+    release_requests(sid)
+    return {"success": True}
+
+
+def end(sid: str) -> None:
+    """Ends the session for every client: agent, requests, notices, worktree."""
+    c = CORE
+    release_requests(sid)
+    s = c.sessions.pop(sid, None)
+    if s is None:
+        return
+    c.order = [x for x in c.order if x != sid]
+    if c.active == sid:
+        c.active = None
+    c.drop_notices(sid)
+    if s.conn is not None:
+        s.conn.kill()
+    c.to_viewers(s, {"ev": "closed"})
+    c.broadcast({"ev": "closed", "id": sid})
+    c.changed()
+    if s.worktree:
+        _spawn(release_worktree(s.worktree))
+
+
+# ── Options ─────────────────────────────────────────────────────────────────
+
+
+def options(id: str | None) -> dict:
+    sid = target(id)
+    if sid is None:
+        return {"error": "Session not found"}
+    s = CORE.sessions[sid]
+    profiles = [p.get("name") for p in store.read().get("profiles") or [] if isinstance(p, dict)]
+    return {"session": sid, "profileName": s.profile.get("name"), "cwd": s.cwd,
+            "options": s.options, "profiles": profiles}  # fmt: skip
+
+
+def conn_of(sid: str) -> tuple[Conn, str, int]:
+    s = CORE.sessions.get(sid)
+    if s is None:
+        raise HostError("Session not found")
+    if s.conn is None or s.session_id is None:
+        raise HostError("Not connected")
+    return s.conn, s.session_id, s.gen
+
+
+async def set_config(sid: str, config: str, value) -> dict | None:
+    conn, session, gen = conn_of(sid)
+    result = await conn.request(
+        "session/set_config_option", {"sessionId": session, "configId": config, "value": value}
+    )
+    state = acp.state_from(result)
+    if state is not None and (s := live(sid, gen)):
+        s.options = state
+    return state
+
+
+async def set_model(sid: str, model: str) -> dict | None:
+    s = CORE.sessions.get(sid)
+    if s and s.model_option:
+        return await set_config(sid, s.model_option, model)
+    conn, session, gen = conn_of(sid)
+    await conn.request("session/set_model", {"sessionId": session, "modelId": model})
+    s = live(sid, gen)
+    if s is None:
+        return None
+    base = dict(s.options or {"models": None, "effort": None, "agent": None, "mode": None})
+    models = base.get("models")
+    base["models"] = {
+        **(models if isinstance(models, dict) else {"availableModels": []}),
+        "currentModelId": model,
+    }
+    s.options = base
+    return base
+
+
+async def set_option(id: str | None, config: str, value) -> dict:
+    """Changes one option and tells the viewers (`config_option_update`); a model is remembered
+    in the worktree entry so a resume restores it."""
+    sid = target(id)
+    if sid is None:
+        raise HostError("Session not found")
+    try:
+        if config == "model":
+            state = await set_model(sid, value if isinstance(value, str) else "")
+        else:
+            state = await set_config(
+                sid, config, value if isinstance(value, str) else json.dumps(value)
+            )
+    except (HostError, AcpError) as exc:
+        return {"session": sid, "error": str(exc)}
+    s = CORE.sessions.get(sid)
+    if config == "model" and s and s.worktree:
+        store.update_worktree(s.worktree, {"model": value})
+    if state is not None:
+        CORE.to_viewers(
+            sid, {"ev": "update", "update": {"sessionUpdate": "config_option_update", **state}}
+        )
+    current = s.options if s else None
+    return {"session": sid, "options": current if state is None else state}
+
+
+# ── History and load ────────────────────────────────────────────────────────
+
+
+async def agent_sessions(sid: str, cwd: str | None) -> list:
+    """`session/list` through session `sid`'s agent."""
+    s = CORE.sessions.get(sid)
+    if not (s and s.capabilities.get("listSessions") is True):
+        return []
+    try:
+        conn, _, _ = conn_of(sid)
+        result = await conn.request("session/list", {"cwd": cwd} if cwd else {})
+    except (HostError, AcpError):
+        return []
+    found = result.get("sessions")
+    return found if isinstance(found, list) else []
+
+
+async def history(id: str | None, cwd: str | None) -> dict:
+    """Saved conversations (a repo's history includes its worktrees)."""
+    source = target(id)
+    s = CORE.sessions.get(source) if source else None
+    if s is None or not s.connected():
+        return {"success": False, "error": "no_agent"}
+    if s.capabilities.get("listSessions") is not True:
+        return {"success": False, "error": "unsupported"}
+    root = resolve_path(cwd)
+    found = await agent_sessions(source, root)
+    repo = await store.repo_root(realpath(root) or root) if root else None
+    if repo:
+        seen = {x.get("sessionId") for x in found if isinstance(x, dict)}
+        for e in store.worktrees():
+            if e.get("repo") != repo:
+                continue
+            for x in await agent_sessions(source, text(e.get("path"))):
+                sid = dig(x, "sessionId")
+                if isinstance(sid, str) and sid not in seen:
+                    seen.add(sid)
+                    found.append(x)
+    for x in found:
+        if isinstance(x, dict) and (wt := store.worktree_by_path(text(x.get("cwd")))):
+            x["branch"] = wt.get("branch")
+    return {"success": True, "sessions": found}
+
+
+async def last_turns(p: dict) -> dict:
+    """Last replies of a saved session from the agent's transcript on disk (Claude Code only)."""
+    settings = store.read()
+    profiles = [x for x in settings.get("profiles") or [] if isinstance(x, dict)]
+    if text(p.get("profile")):
+        try:
+            picked = resolve_profile(p["profile"])
+        except HostError:
+            picked = None
+    else:
+        t = target(None)
+        name = CORE.sessions[t].profile.get("name") if t else None
+        picked = next((x for x in profiles if name is not None and x.get("name") == name), None)
+        picked = picked or next(
+            (x for x in profiles if x.get("id") == settings.get("activeProfileId")), None
+        )
+    if not store.has_reader(picked):
+        return {"success": False, "error": "unsupported"}
+    sid, cwd = text(p.get("sessionId")), text(p.get("cwd"))
+    if sid is None and cwd is None:
+        return {"success": False, "error": "cwd_required"}
+    count = p.get("count")
+    if isinstance(count, str):
+        count = int(count) if count.strip().lstrip("-").isdigit() else None
+    count = max(1, min(5, count if isinstance(count, int) and not isinstance(count, bool) else 2))
+    root = resolve_path(cwd)
+    dirs = []
+    if root:
+        dirs.append(root)
+        if repo := await store.repo_root(realpath(root) or root):
+            dirs += [e["path"] for e in store.worktrees()
+                     if e.get("repo") == repo and isinstance(e.get("path"), str)]  # fmt: skip
+    file = store.find_transcript(sid, dirs, store.claude_root())
+    if file is None:
+        return {"success": False, "error": "not_found"}
+    try:
+        r = store.read_last_turns(file, count)
+    except OSError as exc:
+        return {"success": False, "error": "read_failed", "detail": str(exc)}
+    if not r["turns"]:
+        return {"success": False, "error": "not_found"}
+    return {"success": True, "sessionId": file.stem, "cwd": root, "title": r["title"],
+            "updatedAt": r["updatedAt"], "turns": r["turns"]}  # fmt: skip
+
+
+class LoadError(Exception):
+    def __init__(self, code: str, detail: str) -> None:
+        super().__init__(f"{code}: {detail}")
+        self.code, self.detail = code, detail
+
+
+async def load_into(sid: str, session_id: str) -> dict:
+    """`session/load` into session `sid` (its agent stays).
+    Errors: unsupported | load_failed."""
+    s = CORE.sessions.get(sid)
+    if s is None or s.conn is None:
+        raise LoadError("unsupported", "Not connected")
+    if s.capabilities.get("loadSession") is not True:
+        raise LoadError("unsupported", "Agent does not support loading sessions")
+    conn, caps, cwd, gen = s.conn, s.capabilities, s.cwd, s.gen
+    s.plan = None
+    s.replay.clear()
+    # Viewers wipe their transcript before the agent replays the history.
+    CORE.to_viewers(
+        s, {"ev": "update", "update": {"sessionUpdate": "session_loading", "sessionId": session_id}}
+    )
+    llm, mcp = session_mcp(sid)
+    params = {"sessionId": session_id, "cwd": cwd, "mcpServers": mcp}
+    try:
+        await conn.request("session/load", session_params(llm, params, caps))
+    except AcpError as exc:
+        raise LoadError("load_failed", str(exc)) from None
+    if s := live(sid, gen):
+        s.session_id = session_id
+        s.instructed = True
+    await publish_title(sid, session_id)
+    CORE.changed()
+    return {"success": True, "session": sid, "cwd": cwd}
+
+
+async def publish_title(sid: str, session_id: str) -> None:
+    """A loaded session's title, from `session/list`."""
+    s = CORE.sessions.get(sid)
+    listed = await agent_sessions(sid, s.cwd if s else None)
+    found = next((x for x in listed if dig(x, "sessionId") == session_id), None)
+    title = dig(found, "title")
+    if isinstance(title, str) and title.strip():
+        emit_update(sid, {"sessionUpdate": "session_info_update", "title": title.strip()})
+
+
+async def load(session_id: str, cwd: str | None, profile: str | None, model: str | None) -> dict:
+    """A saved conversation into an idle session with the same cwd, or a new one."""
+    if not session_id:
+        return {"success": False, "error": "session_not_found"}
+    target_cwd = resolve_path(cwd)
+    if target_cwd is None:
+        source = target(None)
+        if source is None:
+            return {"success": False, "error": "no_agent"}
+        known = await agent_sessions(source, None)
+        found = next((x for x in known if dig(x, "sessionId") == session_id), None)
+        if not isinstance(dig(found, "cwd"), str):
+            return {"success": False, "error": "session_not_found"}
+        target_cwd = found["cwd"]
+    wt = store.worktree_by_path(target_cwd)
+    reuse = next(
+        (i for i in CORE.order
+         if (s := CORE.sessions[i]).connected() and not s.busy and not s.default and not s.llm
+         and s.cwd == target_cwd),
+        None,
+    )  # fmt: skip
+    if reuse is not None:
+        try:
+            await load_into(reuse, session_id)
+        except LoadError as exc:
+            return {"success": False, "error": exc.code, "detail": exc.detail, "session": reuse}
+        sid = reuse
+    else:
+        o = OpenOpts(
+            cwd=target_cwd, profile=profile, model=model or text(dig(wt, "model")), isolate=False,
+            worktree=text(dig(wt, "path")), resume=session_id,
+        )  # fmt: skip
+        try:
+            sid = (await open_session(o))["session"]
+        except Exception as exc:
+            return {"success": False, "error": "load_failed", "detail": str(exc)}
+    out = {"success": True, "session": sid, "cwd": target_cwd}
+    if wt:
+        out["branch"] = wt.get("branch")
+        if isinstance(wt.get("model"), str):
+            out["model"] = wt["model"]
+    return out
+
+
+async def reset(sid: str) -> dict:
+    """Fresh session with the same cwd and MCP servers; the agent process stays."""
+    conn, session, gen = conn_of(sid)
+    s = CORE.sessions[sid]
+    # Only the voice brain keeps its model across a reset (chosen in Settings, not the agent's
+    # default); work sessions keep today's behaviour.
+    keep = s.model() if s.llm else None
+    if s.busy:
+        conn.notify("session/cancel", {"sessionId": session})
+    llm, mcp = session_mcp(sid)
+    fresh = await conn.request(
+        "session/new", session_params(llm, {"cwd": s.cwd, "mcpServers": mcp}, s.capabilities)
+    )
+    x = live(sid, gen)
+    if x is None:
+        raise HostError("Session closed")
+    x.session_id = fresh["sessionId"] if isinstance(fresh.get("sessionId"), str) else None
+    x.instructed = x.llm or x.capabilities.get("systemPrompt") is True
+    x.plan = None
+    x.replay.clear()
+    x.title = None
+    x.model_option = acp.model_option_id(fresh)
+    x.options = acp.state_from(fresh)
+    if keep and x.model() != keep:
+        try:
+            await set_model(sid, keep)
+        except Exception as exc:
+            log(f"{sid}: model {keep} after reset: {exc}")
+    x = live(sid, gen)
+    if x is None:
+        raise HostError("Session closed")
+    out = {"sessionId": fresh.get("sessionId"), "models": acp.extract_models(fresh),
+           **(x.options or {})}  # fmt: skip
+    CORE.changed()
+    return out
+
+
+# ── Worktrees ───────────────────────────────────────────────────────────────
+
+
+def worktree_root() -> Path:
+    return Path(store.home()) / ".eurus" / "worktrees"
+
+
+async def isolate_cwd(sid: str, cwd: str) -> tuple[str, str, str] | None:
+    """`(cwd, branch, worktree path)` when `cwd` is in a git repo; None when not a repo."""
+    real = realpath(cwd) or cwd
+    repo = await store.repo_root(real)
+    if repo is None:
+        return None
+    digest = hashlib.sha1(repo.encode()).hexdigest()[:8]
+    wt = str(worktree_root() / f"{os.path.basename(repo)}-{digest}" / sid)
+    branch = f"eurus/{sid}"
+    base = await store.head_commit(repo)
+    await store.add_worktree_git(repo, wt, branch, base)
+    store.add_worktree({"repo": repo, "path": wt, "branch": branch, "base": base,
+                        "panelId": sid, "sessionId": None})  # fmt: skip
+    try:
+        rel = Path(real).relative_to(repo)
+    except ValueError:
+        rel = Path()
+    return str(Path(wt) / rel).rstrip("/"), branch, wt
+
+
+async def release_worktree(path: str) -> None:
+    """Close rules: remove a clean worktree; delete its branch only without new commits; keep
+    everything otherwise. Never forced. The registry entry stays so the session can resume."""
+    e = store.worktree_by_path(path)
+    if e is None:
+        return
+    wt = str(e.get("path") or "")
+    if wt in CORE.releasing:
+        return
+    CORE.releasing.add(wt)
+    try:
+        if os.path.exists(wt):
+            repo, base, branch = (str(e.get(k) or "") for k in ("repo", "base", "branch"))
+            if await store.is_clean(wt):
+                await store.remove_worktree_git(repo, wt)
+                if await store.commits_ahead(repo, base, branch) == 0:
+                    await store.delete_branch(repo, branch)
+    except (store.GitError, OSError) as exc:
+        log(f"worktree release {wt} failed: {exc}")
+    finally:
+        CORE.releasing.discard(wt)
+
+
+async def restore_worktree(e: dict) -> None:
+    """Recreates a missing worktree from its branch, or from its base commit if it is gone."""
+    repo, path, branch, base = (str(e.get(k) or "") for k in ("repo", "path", "branch", "base"))
+    if os.path.exists(path):
+        return
+    try:
+        await store.prune_worktrees(repo)
+    except store.GitError:
+        pass
+    if await store.branch_exists(repo, branch):
+        await store.add_worktree_git(repo, path, branch, None)
+    else:
+        await store.add_worktree_git(repo, path, branch, base)
+
+
+async def prune_worktree_registry() -> None:
+    """Registry entries that can no longer be recreated are dropped."""
+    entries = store.worktrees()
+    for repo in sorted({e["repo"] for e in entries if isinstance(e.get("repo"), str)}):
+        try:
+            await store.prune_worktrees(repo)
+        except (store.GitError, OSError):
+            pass
+    for e in entries:
+        repo, path, branch, base = (str(e.get(k) or "") for k in ("repo", "path", "branch", "base"))
+        if os.path.exists(path) or await store.branch_exists(repo, branch):
+            continue
+        if not await store.commit_exists(repo, base):
+            store.remove_worktree(path)
+
+
+# ── Restore ─────────────────────────────────────────────────────────────────
+
+
+def restore_opts(p: dict) -> OpenOpts:
+    """How a saved session (`core.saved`) is opened again."""
+    return OpenOpts(
+        id=text(p.get("id")), cwd=text(p.get("cwd")), profile=text(p.get("profileId")),
+        model=text(p.get("model")), isolate=False, worktree=text(p.get("worktree")),
+        default=p.get("default") is True, hidden=p.get("hidden") is True,
+        resume=text(p.get("sessionId")), title=text(p.get("title")), llm=p.get("llm") is True,
+        mcp=p["mcpServers"] if isinstance(p.get("mcpServers"), list) else None,
+    )  # fmt: skip
+
+
+def legacy_sessions() -> list[dict]:
+    """First start after the desktop owned the agents: its saved panels (`desktop-state.json`)
+    become the ACP host's sessions, so nothing open is lost in the move."""
+    try:
+        doc = json.loads(store.store_path().with_name("desktop-state.json").read_text())
+    except (OSError, ValueError):
+        return []
+    out = []
+    for w in dig(doc, "windows") or []:
+        if dig(w, "kind") != "acp" or not isinstance(dig(w, "sessionId"), str):
+            continue
+        wt = store.worktree_by_path(text(w.get("cwd")))
+        out.append({
+            "id": w.get("panelId"), "profileId": w.get("profileId"), "cwd": w.get("cwd"),
+            "sessionId": w["sessionId"], "model": w.get("model"), "busy": w.get("busy"),
+            "worktree": wt.get("path") if wt else None,
+        })  # fmt: skip
+    return out
+
+
+def _saved_sessions() -> list[dict] | None:
+    from eurus.code_agents.host.core import state_file
+
+    try:
+        doc = json.loads(state_file().read_text())
+    except (OSError, ValueError):
+        return None
+    listed = dig(doc, "sessions")
+    return [p for p in listed if isinstance(p, dict)] if isinstance(listed, list) else []
+
+
+async def restore() -> None:
+    """At start: each saved session comes back with `session/load`. A turn cut by the restart
+    or a session that cannot come back becomes a notice for Eurus."""
+    await prune_worktree_registry()
+    saved = _saved_sessions()
+    for p in saved if saved is not None else legacy_sessions():
+        o = restore_opts(p)
+        if o.id is None:
+            continue
+        # The voice brain's turns are LiveKit's: a cut one is retried there, not announced.
+        busy, title, llm, sid = p.get("busy") is True, o.title, o.llm, o.id
+        try:
+            await open_session(o)
+        except Exception as exc:
+            log(f"session {sid} not restored: {exc}")
+            if not llm:
+                CORE.post_notice(
+                    {
+                        "session": sid,
+                        "turnId": new_turn_id(),
+                        "stopReason": "closed",
+                        "response": "La sesión se cerró con el reinicio del host ACP.",
+                    }
+                )
+            continue
+        if busy and not llm:
+            CORE.post_notice(
+                {
+                    "session": sid,
+                    "turnId": new_turn_id(),
+                    "stopReason": "interrupted",
+                    "response": "El turno se interrumpió por el reinicio del host ACP.",
+                }
+            )
+        elif not busy and title and (s := CORE.sessions.get(sid)) and s.title is None:
+            s.title = title

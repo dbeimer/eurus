@@ -1,0 +1,817 @@
+@import "tailwindcss";
+
+@theme {
+  --animate-pulse-slow: pulse-slow 3s ease-in-out infinite;
+  --animate-ring-expand: ring-expand 1.5s ease-out infinite;
+
+  /* Reference tokens so Tailwind utilities (bg-bg, text-fg, etc.) work.
+     Actual values are defined on :root below. */
+  --color-bg: var(--color-bg);
+  --color-surface: var(--color-surface);
+  --color-surface-alt: var(--color-surface-alt);
+  --color-surface-dim: var(--color-surface-dim);
+  --color-surface-hover: var(--color-surface-hover);
+  --color-surface-active: var(--color-surface-active);
+  --color-surface-tool: var(--color-surface-tool);
+  --color-overlay: var(--color-overlay);
+  --color-fg: var(--color-fg);
+  --color-fg-2: var(--color-fg-2);
+  --color-fg-secondary: var(--color-fg-secondary);
+  --color-fg-icon: var(--color-fg-icon);
+  --color-fg-tertiary: var(--color-fg-tertiary);
+  --color-fg-placeholder: var(--color-fg-placeholder);
+  --color-fg-muted: var(--color-fg-muted);
+  --color-fg-faint: var(--color-fg-faint);
+  --color-fg-ghost: var(--color-fg-ghost);
+  --color-fg-dim: var(--color-fg-dim);
+  --color-edge: var(--color-edge);
+  --color-edge-secondary: var(--color-edge-secondary);
+  --color-edge-soft: var(--color-edge-soft);
+  --color-edge-faint: var(--color-edge-faint);
+  --color-edge-badge: var(--color-edge-badge);
+  --color-accent: var(--color-accent);
+  --color-accent-bg: var(--color-accent-bg);
+  --color-accent-border: var(--color-accent-border);
+  --color-accent-border-strong: var(--color-accent-border-strong);
+  --color-accent-solid: var(--color-accent-solid);
+  --color-green: var(--color-green);
+  --color-green-glow: var(--color-green-glow);
+  --color-green-dot: var(--color-green-dot);
+  --color-orange: var(--color-orange);
+  --color-danger: var(--color-danger);
+  --color-danger-bg: var(--color-danger-bg);
+  --color-danger-border: var(--color-danger-border);
+  --color-danger-text: var(--color-danger-text);
+  --color-status-running: var(--color-status-running);
+  --color-status-done: var(--color-status-done);
+  --color-status-error: var(--color-status-error);
+  --color-status-default: var(--color-status-default);
+  --color-clip-text: var(--color-clip-text);
+  --color-clip-url: var(--color-clip-url);
+  --color-clip-path: var(--color-clip-path);
+  --color-clip-code: var(--color-clip-code);
+  --color-clip-color: var(--color-clip-color);
+  --color-clip-image: var(--color-clip-image);
+  --color-url: var(--color-url);
+}
+
+/* Glass theme — the only theme. Surfaces stay translucent so the native
+   window vibrancy shows through. */
+:root {
+  --eu-lights: 90px; /* where AppKit puts the first item of a unified toolbar: lights end at 79, 11 px gap */
+  --eu-titlebar: 52px; /* unified macOS titlebar height */
+  --color-bg: #000000;
+  --color-surface: rgba(30, 30, 30, 0.95);
+  --color-surface-alt: rgba(255, 255, 255, 0.04);
+  --color-surface-dim: rgba(255, 255, 255, 0.02);
+  --color-surface-hover: rgba(255, 255, 255, 0.07);
+  --color-surface-active: rgba(255, 255, 255, 0.06);
+  --color-surface-tool: rgba(255, 255, 255, 0.03);
+  --color-overlay: rgba(0, 0, 0, 0.5);
+  --color-fg: rgba(255, 255, 255, 0.85);
+  --color-fg-2: rgba(255, 255, 255, 0.8);
+  --color-fg-secondary: rgba(255, 255, 255, 0.6);
+  --color-fg-icon: rgba(255, 255, 255, 0.5);
+  --color-fg-tertiary: rgba(255, 255, 255, 0.4);
+  --color-fg-placeholder: rgba(255, 255, 255, 0.35);
+  --color-fg-muted: rgba(255, 255, 255, 0.3);
+  --color-fg-faint: rgba(255, 255, 255, 0.25);
+  --color-fg-ghost: rgba(255, 255, 255, 0.2);
+  --color-fg-dim: rgba(255, 255, 255, 0.15);
+  --color-edge: rgba(255, 255, 255, 0.12);
+  --color-edge-secondary: rgba(255, 255, 255, 0.1);
+  --color-edge-soft: rgba(255, 255, 255, 0.08);
+  --color-edge-faint: rgba(255, 255, 255, 0.06);
+  --color-edge-badge: rgba(255, 255, 255, 0.15);
+  --color-accent: rgba(96, 165, 250, 0.9);
+  --color-accent-bg: rgba(96, 165, 250, 0.08);
+  --color-accent-border: rgba(96, 165, 250, 0.3);
+  --color-accent-border-strong: rgba(96, 165, 250, 0.4);
+  --color-accent-solid: rgba(96, 165, 250, 0.8);
+  --color-green: rgba(52, 211, 153, 0.9);
+  --color-green-glow: rgba(52, 211, 153, 0.5);
+  --color-green-dot: rgba(52, 211, 153, 0.7);
+  --color-orange: rgba(245, 158, 11, 0.8);
+  --color-danger: rgba(248, 113, 113, 0.8);
+  --color-danger-bg: rgba(248, 113, 113, 0.15);
+  --color-danger-border: rgba(248, 113, 113, 0.3);
+  --color-danger-text: rgba(248, 113, 113, 0.9);
+  --color-status-running: rgba(245, 158, 11, 0.7);
+  --color-status-done: rgba(52, 211, 153, 0.7);
+  --color-status-error: rgba(248, 113, 113, 0.7);
+  --color-status-default: rgba(255, 255, 255, 0.2);
+  --color-clip-text: rgba(255, 255, 255, 0.15);
+  --color-clip-url: rgba(96, 165, 250, 0.3);
+  --color-clip-path: rgba(251, 191, 36, 0.3);
+  --color-clip-code: rgba(167, 139, 250, 0.3);
+  --color-clip-color: rgba(244, 114, 182, 0.3);
+  --color-clip-image: rgba(52, 211, 153, 0.3);
+  --color-url: rgba(96, 165, 250, 0.9);
+}
+
+/* ── Keyframes ────────────────────────────────────────────────── */
+@keyframes pulse-slow {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.08); }
+}
+
+@keyframes ring-expand {
+  0% { transform: scale(1); opacity: 0.8; }
+  100% { transform: scale(2.5); opacity: 0; }
+}
+
+@keyframes thinking {
+  0%, 100% { transform: scale(1); box-shadow: 0 4px 20px rgba(0,0,0,0.4), 0 0 0 0 rgba(255,255,255,0); }
+  50% { transform: scale(0.85); box-shadow: 0 4px 20px rgba(0,0,0,0.4), 0 0 20px 6px rgba(255,255,255,0.3); }
+}
+
+@keyframes border-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes thinking-dot-bounce {
+  0%, 80%, 100% { opacity: 0.25; transform: scale(0.8); }
+  40% { opacity: 1; transform: scale(1); }
+}
+
+.thinking-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--color-green-dot);
+  animation: thinking-dot-bounce 1.4s infinite ease-in-out;
+}
+.thinking-dot:nth-child(2) { animation-delay: 0.2s; }
+.thinking-dot:nth-child(3) { animation-delay: 0.4s; }
+
+details[open] > summary .thought-arrow {
+  transform: rotate(90deg);
+}
+
+details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.orb-action:hover {
+  color: var(--color-fg-secondary) !important;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+/* ── Scrollbar theme ─────────────────────────────────────────── */
+*,
+*::before,
+*::after {
+  scrollbar-color: var(--color-edge-secondary) transparent;
+  scrollbar-width: thin;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--color-edge-secondary);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-fg-dim);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Monaco editor scrollbars */
+.monaco-editor .scrollbar > .slider {
+  background: var(--color-edge-secondary) !important;
+  border-radius: 3px;
+}
+.monaco-editor .scrollbar > .slider:hover {
+  background: var(--color-fg-dim) !important;
+}
+
+/* Force transparent backgrounds on every Monaco surface for editors
+   running under our `cr-transparent` theme. Monaco only honors a few
+   color keys via theme; the rest (margin, overflow-guard, scrollable
+   wrapper) keep their solid fill regardless. CSS overrides cover them
+   without touching the inherited `vs-dark` palette. */
+.monaco-editor.cr-transparent,
+.monaco-editor.cr-transparent .monaco-editor-background,
+.monaco-editor.cr-transparent .overflow-guard,
+.monaco-editor.cr-transparent .margin,
+.monaco-editor.cr-transparent .margin-view-overlays,
+.monaco-editor.cr-transparent .monaco-scrollable-element,
+.monaco-diff-editor.cr-transparent,
+.monaco-diff-editor.cr-transparent .editor.modified,
+.monaco-diff-editor.cr-transparent .editor.original {
+  background-color: transparent !important;
+}
+
+/* Select & textarea native scroll override */
+select,
+textarea {
+  scrollbar-color: var(--color-edge-secondary) transparent;
+  scrollbar-width: thin;
+  color-scheme: dark;
+}
+
+html, body, #root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  -webkit-app-region: no-drag;
+  user-select: none;
+}
+
+/* App-wide background overlay sitting on top of native macOS vibrancy.
+   Adjustable via Settings → Apariencia → Intensidad de fondo. The variable
+   is updated at runtime by `applyAppearance.ts`. */
+html, body {
+  background: transparent;
+  /* Default text and native controls (buttons, summary, pre) light: without it they render black. */
+  color: var(--color-fg);
+  color-scheme: dark;
+}
+#root {
+  background: var(--app-bg-overlay, rgba(0, 0, 0, 0.35));
+}
+
+/* Grain over the blur (Settings → Apariencia → Grano). One fixed layer over the
+   whole window so every translucent panel gets it; overlay blend keeps text legible.
+   ponytail: global layer, per-panel grain only if content (PDF/images) looks dirty. */
+#root::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2147483647;
+  opacity: var(--app-noise, 0.25);
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 160px 160px;
+}
+
+/* ── Shiki code block overrides ──────────────────────────────── */
+.shiki-block pre {
+  margin: 0;
+  padding: 12px 14px;
+  overflow: auto;
+  scrollbar-width: thin;
+  font-size: 12px;
+  line-height: 1.5;
+  font-family: ui-monospace, "SF Mono", Monaco, "Cascadia Code", Menlo, monospace;
+  border-radius: 0;
+}
+
+/* Design rule: one thin line weight for every icon (Endel-style linework); overrides each
+   icon's own strokeWidth prop. */
+svg.lucide { stroke-width: 1.25; }
+
+/* ── Eurus glass (InputWindow) ───────────────────────────────── */
+/* One 8px gutter everywhere: window edge → header controls → well → well
+   controls. Header controls and well controls are all 32px. Radii step down
+   inward (window 12 → well 10 → controls 8): rounded squares by choice, not
+   strictly concentric.
+   No border of its own: macOS already draws the window outline; the radius
+   matches it so the corners don't show a double line. Inner lines are 0.5px
+   (one device pixel on Retina). */
+/* Design rule: the Eurus glass light, on every window (.eu-card) and card. White only, top to
+   bottom layer: glints on the top-right (stronger) and bottom-left corners, then equal soft bands
+   at the top and bottom (30% of the height). Cards with their own surface use
+   `background: var(--eu-glass), <surface color>`. */
+:root {
+  --eu-glass:
+    radial-gradient(120px circle at 100% 0, rgba(255, 255, 255, 0.06), transparent 70%),
+    radial-gradient(160px circle at 0 100%, rgba(255, 255, 255, 0.025), transparent 70%),
+    linear-gradient(0deg, rgba(255, 255, 255, 0.02), rgba(255, 255, 255, 0) 30%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.02), rgba(255, 255, 255, 0) 30%);
+}
+.eu-card {
+  border-radius: 12px;
+  background: var(--eu-glass);
+}
+/* Rim glow: light only, never a line of its own. Gradients use
+   background-attachment: fixed, i.e. window coordinates, so one light falls on
+   every edge at once (the window's native outline and the controls' borders).
+   ::before = two lights travelling the perimeter while Eurus is busy (mic on,
+   thinking, speaking: data-mic / data-voice on <html>), never under Reduce
+   Motion; ::after = a light at the cursor (--mx/--my, set on pointermove).
+   Each is a 1px ring (mask excludes the content box), invisible without light. */
+@property --lx { syntax: "<percentage>"; inherits: true; initial-value: 0%; }
+@property --ly { syntax: "<percentage>"; inherits: true; initial-value: 0%; }
+@property --lx2 { syntax: "<percentage>"; inherits: true; initial-value: 100%; }
+@property --ly2 { syntax: "<percentage>"; inherits: true; initial-value: 100%; }
+@keyframes eu-orbit {
+  0% { --lx: 0%; --ly: 0%; }
+  41% { --lx: 100%; --ly: 0%; }
+  50% { --lx: 100%; --ly: 100%; }
+  91% { --lx: 0%; --ly: 100%; }
+  100% { --lx: 0%; --ly: 0%; }
+}
+@keyframes eu-orbit2 {
+  0% { --lx2: 100%; --ly2: 100%; }
+  41% { --lx2: 0%; --ly2: 100%; }
+  50% { --lx2: 0%; --ly2: 0%; }
+  91% { --lx2: 100%; --ly2: 0%; }
+  100% { --lx2: 100%; --ly2: 100%; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:is([data-mic="true"], [data-voice="thinking"], [data-voice="speaking"]) .eu-card {
+    animation: eu-orbit 12s linear infinite, eu-orbit2 12s linear infinite;
+  }
+  :root:is([data-mic="true"], [data-voice="thinking"], [data-voice="speaking"])
+    :is(.eu-card, .eu-well, .eu-btn, .eu-kbd)::before {
+    background-image:
+      radial-gradient(200px circle at var(--lx) var(--ly), rgba(255, 255, 255, 0.35), transparent 70%),
+      radial-gradient(160px circle at var(--lx2) var(--ly2), rgba(255, 255, 255, 0.18), transparent 70%);
+  }
+}
+.eu-well, .eu-btn, .eu-kbd { position: relative; }
+.eu-card::before, .eu-well::before, .eu-btn::before, .eu-kbd::before,
+.eu-card::after, .eu-well::after, .eu-btn::after, .eu-kbd::after {
+  content: "";
+  position: absolute;
+  inset: -0.5px;
+  z-index: 1;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background-attachment: fixed;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.2));
+  transition: opacity 0.4s ease;
+}
+.eu-card::before, .eu-card::after { inset: 0; z-index: 60; filter: drop-shadow(0 0 3px rgba(255, 255, 255, 0.25)); }
+.eu-card::after, .eu-well::after, .eu-btn::after, .eu-kbd::after {
+  background-image: radial-gradient(160px circle at var(--mx, 50%) var(--my, 0%), rgba(255, 255, 255, 0.45), transparent 70%);
+  opacity: 0;
+}
+.eu-card:hover::after, .eu-card:hover :is(.eu-card, .eu-well, .eu-btn, .eu-kbd)::after { opacity: 1; }
+.eu-btn:disabled::before, .eu-btn:disabled::after { display: none; }
+/* Working agent box: the cursor light (same size and strength) travels the 1px ring by itself,
+   in the box's own coordinates. Idle or finished: nothing, only the hover light. */
+.eu-working-rim {
+  position: absolute;
+  inset: 0;
+  z-index: 70;
+  padding: 1px;
+  border-radius: 10px;
+  pointer-events: none;
+  background-image: radial-gradient(160px circle at var(--lx) var(--ly), rgba(255, 255, 255, 0.45), transparent 70%);
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  filter: drop-shadow(0 0 3px rgba(255, 255, 255, 0.25));
+  animation: eu-orbit 4s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .eu-working-rim { animation: none; --lx: 50%; --ly: 0%; }
+}
+/* :where keeps it a default: a button class (.eu-tab, .eu-primary…) sets its own font. */
+:where(.eu-card) button { font: inherit; cursor: pointer; }
+:where(.eu-card) button:disabled { cursor: default; }
+
+/* Design rule: window controls (pin, close) stay hidden until the cursor is right over each
+   one. Keyboard focus shows them too. */
+/* Doubled class: beats .eu-ghost's own transition further down. */
+.eu-winctl.eu-winctl { opacity: 0; transition: opacity 0.2s ease, background 0.15s, color 0.15s; }
+.eu-winctl.eu-winctl:is(:hover, :focus-visible) { opacity: 1; }
+/* Icon only, no box behind it: !important beats .eu-ghost's hover/pinned fill and the inline
+   fills of the content window's buttons. */
+.eu-winctl { background: transparent !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+.eu-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 48px;
+  padding: 0 8px;
+  flex-shrink: 0;
+}
+/* Windows under the native titlebar (every common header): taller band, room for the lights. */
+.eu-header.eu-lights { height: var(--eu-titlebar); padding-left: var(--eu-lights); }
+/* The mark's icon sits centred in a 32 px box: pull the box back so the icon, not the box, starts at --eu-lights. */
+.eu-header.eu-lights > .eu-mark:first-child { margin-left: -8px; }
+.eu-mark {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  /* Just the cube: no box, border or rim glow. */
+  border: none;
+  background: none;
+  color: #fff;
+  overflow: hidden; /* the cube canvas */
+}
+/* Endel-style air: separators keep their spacing but draw no line. */
+.eu-sep { width: 0.5px; height: 18px; background: rgba(255, 255, 255, 0.16); flex-shrink: 0; visibility: hidden; }
+.eu-title {
+  background: none;
+  border: none;
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.eu-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.62);
+  white-space: nowrap;
+}
+.eu-dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(255, 255, 255, 0.75); }
+.eu-dot[data-state="connecting"] { animation: border-pulse 1.2s ease-in-out infinite; }
+.eu-dot[data-state="error"] { background: var(--color-danger); }
+.eu-dot[data-state="disconnected"] { background: rgba(255, 255, 255, 0.25); }
+.eu-menu { display: flex; align-items: center; gap: 2px; }
+.eu-ghost {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.6);
+  transition: background 0.15s, color 0.15s;
+}
+.eu-ghost:hover:not(:disabled) { background: rgba(255, 255, 255, 0.07); color: rgba(255, 255, 255, 0.95); }
+.eu-ghost[data-active="true"] { background: rgba(255, 255, 255, 0.1); color: #fff; }
+.eu-ghost:disabled { opacity: 0.35; }
+/* Bare icon, no container in any state: the icon itself shows it (Mic / MicOff). */
+.eu-plain:hover:not(:disabled), .eu-plain[data-active="true"] { background: transparent; }
+
+.eu-well {
+  margin: 0 8px 8px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  border-radius: 10px;
+  border: 0.5px solid rgba(255, 255, 255, 0.1);
+  /* Lighter than the shell (reference: shell ≈ 24, well ≈ 33 of 255). */
+  background: rgba(255, 255, 255, 0.072);
+}
+/* Read-only content (agent replies): the well's layout without its box; boxes are for editable fields. */
+.eu-well.eu-bare, .eu-well:has([data-reading]) { background: transparent; border: 0; }
+.eu-well.eu-bare::before, .eu-well.eu-bare::after,
+.eu-well:has([data-reading])::before, .eu-well:has([data-reading])::after { display: none; }
+.eu-text[data-scrolled="true"] { mask-image: linear-gradient(transparent, #000 18px); }
+.eu-input::placeholder { color: rgba(255, 255, 255, 0.5); }
+.eu-actions { display: flex; align-items: center; gap: 8px; }
+.eu-btn {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.035);
+  color: rgba(255, 255, 255, 0.72);
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.eu-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.24); color: #fff; }
+.eu-btn[data-active="true"] { background: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.3); color: #fff; }
+.eu-btn:disabled { opacity: 0.35; }
+.eu-kbd {
+  flex-shrink: 0;
+  min-width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  border: 0.5px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.7);
+  font-family: inherit;
+}
+.eu-hint { font-size: 13px; color: rgba(255, 255, 255, 0.5); white-space: nowrap; margin-right: 4px; }
+.eu-send {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: none;
+  background: #fff;
+  color: #111;
+  transition: background 0.15s, color 0.15s, transform 0.1s;
+}
+.eu-send:active:not(:disabled) { transform: scale(0.96); }
+.eu-send:disabled { background: rgba(255, 255, 255, 0.14); color: rgba(255, 255, 255, 0.4); box-shadow: none; }
+/* Voice view: stop/call blends into the dark shell instead of a solid white square. */
+.eu-long .eu-send:not(:disabled) { background: rgba(255, 255, 255, 0.1); color: rgba(255, 255, 255, 0.78); }
+.eu-long .eu-send:hover:not(:disabled) { background: rgba(255, 255, 255, 0.16); color: rgba(255, 255, 255, 0.92); }
+
+/* Voice: compact square (the orb, 168×168) and long view (560×420). */
+.eu-square { position: absolute; inset: 0; }
+.eu-sq-tl, .eu-sq-tr, .eu-sq-bl, .eu-sq-br { position: absolute; z-index: 2; } /* above the cube's drag area */
+.eu-sq-tl { top: 8px; left: 8px; }
+.eu-sq-tr { top: 8px; right: 8px; }
+.eu-sq-br { bottom: 8px; right: 8px; }
+.eu-sq-bl { bottom: 8px; left: 8px; }
+.eu-sq-wake { position: absolute; top: 32px; left: 32px; width: 56px; height: 56px; border: none; background: none; border-radius: 50%; cursor: pointer; }
+.eu-sq-orb {
+  position: absolute;
+  top: 24px; /* centred in the 168px square */
+  left: 50%;
+  width: 120px;
+  height: 120px;
+  margin-left: -60px;
+  display: grid;
+  place-items: center;
+  cursor: grab;
+}
+.eu-chip {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  /* Plain text: it only reports state, nothing to press. */
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.eu-voice-wave {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.eu-voice-wave span {
+  flex-shrink: 0;
+  width: 3px;
+  border-radius: 2px;
+  background: #fff;
+  filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.6));
+  transition: height 0.08s linear;
+}
+.eu-voice-wave[data-state="off"] span { opacity: 0.35; filter: none; }
+/* Long view: thinner bars, fading toward the ends like the reference. */
+.eu-voice-wave-long {
+  flex: 1;
+  gap: 4px;
+  mask-image: linear-gradient(90deg, transparent, #000 20%, #000 80%, transparent);
+}
+.eu-voice-wave-long span { width: 2px; filter: drop-shadow(0 0 3px rgba(255, 255, 255, 0.5)); }
+@media (prefers-reduced-motion: no-preference) {
+  .eu-voice-wave[data-state="thinking"] span { animation: border-pulse 1.2s ease-in-out infinite; }
+  .eu-voice-wave[data-state="thinking"] span:nth-child(odd) { animation-delay: 0.3s; }
+}
+/* Long view = the cube on the left; on its right the bar (title · the user's voice · mic ·
+   stop · •••) with the latest lines underneath. */
+.eu-long { display: flex; height: 100%; }
+.eu-long-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+/* The shared cube (InputWindow): voice = the 116×138 left column at zoom 1; text = the 32px
+   header mark, i.e. scale 0.3 around the same centre moved to (24, 24). Clicks go to the
+   buttons underneath. */
+.eu-orb-cube {
+  position: absolute; left: 0; top: 0; width: 116px; height: 138px; z-index: 3;
+  pointer-events: none; transform-origin: 58px 69px;
+}
+.eu-orb-cube[data-mode="text"] { transform: translate(-34px, -45px) scale(0.3); }
+/* The outgoing view's snapshot while it fades out (lib/morph): no second shell or rim glow. */
+.eu-card[data-ghost] { background: none; }
+.eu-card[data-ghost]::before, .eu-card[data-ghost]::after { display: none; }
+.eu-orb {
+  width: 116px; flex-shrink: 0; align-self: stretch;
+  display: grid; place-items: center;
+  border: none; background: none; overflow: hidden; /* the cube canvas */
+}
+.eu-long .eu-header { padding-left: 0; height: 40px; } /* 138 tall: ~5 lines of text below */
+.eu-long .eu-title { flex-shrink: 0; } /* the name never gets squeezed out by the controls */
+.eu-titles { display: flex; flex-direction: column; gap: 1px; }
+.eu-subtitle { display: flex; align-items: center; gap: 5px; font-size: 12px; color: rgba(255, 255, 255, 0.55); white-space: nowrap; }
+/* Voice mode: the pair of turns under the title, right of the cube — Beimer's last turn on top,
+   Eurus' last turn below; each new turn replaces its own. useLiveFit sizes them: both share one
+   text size (14px down to 11px); while they fit together each takes just its lines and the pair
+   sits centred; past that, a short turn keeps its lines and the long one gets the rest (half
+   each when both are long), keeping its newest words in view as older ones glide up under the
+   top fade. */
+.eu-live-pair {
+  flex: 1; min-height: 0;
+  display: flex; flex-direction: column; justify-content: center;
+  /* Lifts the centre 8px, so the pair reads centred under the header instead of sinking. */
+  padding-bottom: 16px;
+}
+.eu-live {
+  flex: none; min-height: 0; overflow: hidden;
+  display: flex; flex-direction: column; justify-content: flex-end;
+  /* 5px top padding is the fade, only touched by overflow. Plain text on the shell: no box,
+     border or text cursor. */
+  padding: 5px 20px 2px 0;
+  mask-image: linear-gradient(180deg, transparent, #000 5px);
+  font-size: 14px; line-height: 1.5; /* relative, so it follows the shrink */
+  overflow-wrap: anywhere; user-select: text; cursor: default;
+}
+/* Same system font for both turns: Eurus in white, Beimer a touch dimmer; Eurus' answer dims
+   further while Beimer starts a new turn. */
+.eu-live p { margin: 0; flex-shrink: 0; color: rgba(255, 255, 255, 0.62); transition: color 240ms ease; animation: eu-live-in 180ms ease-out; }
+.eu-live span[data-final="false"] { opacity: 0.7; } /* still being heard */
+.eu-live-reply p { color: rgba(255, 255, 255, 0.92); }
+.eu-live-reply[data-stale="true"] p { color: rgba(255, 255, 255, 0.32); }
+.eu-live-track { display: flex; flex-direction: column; gap: 3px; flex-shrink: 0; will-change: transform; }
+@keyframes eu-live-in { from { opacity: 0; transform: translateY(2px); } }
+
+/* Dictation row */
+.eu-wave {
+  display: flex;
+  align-items: center;
+  gap: 3.5px;
+  height: 32px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 2px;
+  mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+}
+.eu-wave span { flex-shrink: 0; width: 2px; border-radius: 1px; background: rgba(255, 255, 255, 0.85); transition: height 0.07s linear; }
+.eu-timer { flex-shrink: 0; padding: 0 7px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.eu-kbd-text { padding: 0 6px; font-size: 11px; font-weight: 500; }
+.eu-text-btn {
+  background: none;
+  border: none;
+  padding: 0 4px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.62);
+  transition: color 0.15s;
+}
+.eu-text-btn:hover { color: #fff; }
+.eu-primary {
+  height: 32px;
+  flex-shrink: 0;
+  padding: 0 18px 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 999px;
+  border: none;
+  background: #fff;
+  color: #111;
+  font-size: 13px;
+  font-weight: 500;
+  transition: transform 0.1s;
+}
+.eu-primary:active { transform: scale(0.97); }
+.eu-primary:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* ── Other windows (EuCard / EuHeader in components/EuWindow.tsx) ── */
+/* A well that takes the rest of the window; its one child fills it. */
+.eu-fill { flex: 1; min-height: 0; padding: 0; overflow: hidden; justify-content: flex-start; }
+.eu-fill > * { flex: 1; min-height: 0; }
+/* Small tag in a header (type, usage, count). */
+.eu-badge {
+  height: 22px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 999px;
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 11px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+/* Native <select> drawn like a badge (own chevron; the system one is 29px tall). */
+.eu-select {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 22px;
+  padding: 0 24px 0 10px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='rgba(255,255,255,0.6)' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  border-radius: 999px;
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  background-color: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 11px;
+  font-family: inherit;
+  max-width: 140px;
+  text-overflow: ellipsis;
+  outline: none;
+  cursor: pointer;
+  flex-shrink: 1;
+  transition: background 0.15s, color 0.15s;
+}
+.eu-select:hover { background-color: rgba(255, 255, 255, 0.08); color: #fff; }
+.eu-select option { background: #1e1e1e; color: #fff; }
+/* Tab strip in the header, after the title; scrolls sideways when full. */
+.eu-tabs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.eu-tabs > * { flex-shrink: 0; }
+/* Agents window: the line between two boxes, visible on hover or while dragged. */
+.eu-grid-line { border-radius: 4px; transition: background 0.12s; touch-action: none; }
+.eu-grid-line:hover, .eu-grid-line:active { background: rgba(255, 255, 255, 0.14); }
+.eu-tab {
+  height: 26px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.eu-tab:hover { background: rgba(255, 255, 255, 0.07); color: rgba(255, 255, 255, 0.9); }
+.eu-tab[data-active="true"] { background: rgba(255, 255, 255, 0.1); color: #fff; }
+/* Full-width choice (Confirmation). data-intent="allow" is the primary one. */
+.eu-option {
+  width: 100%;
+  min-height: 36px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  border-radius: 18px;
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.035);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 13px;
+  text-align: left;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.eu-option:hover { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.24); color: #fff; }
+.eu-option[data-intent="allow"], .eu-option[data-intent="allow"]:hover { background: #fff; color: #111; border-color: transparent; }
+/* Dropdown anchored to a header button (Panel ••• menu). */
+.eu-pop {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  margin-top: 4px;
+  z-index: 20;
+  min-width: 200px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: 16px;
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  background: rgba(30, 30, 30, 0.96);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+/* One-line footer (file path). */
+.eu-footer {
+  flex-shrink: 0;
+  height: 32px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.5);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Reduce Transparency: opaque surfaces instead of vibrancy (all windows). */
+@media (prefers-reduced-transparency: reduce) {
+  #root { background: #1e1e1e; }
+  .eu-well { background: #141414; }
+}
+/* Increase Contrast: real 1px borders, brighter secondary text, no glow. */
+@media (prefers-contrast: more) {
+  .eu-well, .eu-btn, .eu-kbd, .eu-badge, .eu-select, .eu-option, .eu-pop { border-width: 1px; border-color: rgba(255, 255, 255, 0.45); }
+  .eu-card::before, .eu-card::after, .eu-card *::before, .eu-card *::after { display: none; }
+  .eu-input::placeholder, .eu-hint, .eu-status, .eu-ghost { color: rgba(255, 255, 255, 0.8); }
+}
+
+
+/* «Diseño»: Excalidraw fills the window under macOS's titlebar; its UI starts below the titlebar. */
+.eu-canvas .excalidraw .layer-ui__wrapper { top: 28px; height: calc(100% - 28px); }

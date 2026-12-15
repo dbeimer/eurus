@@ -1,0 +1,303 @@
+import { usePanelApi } from '../hooks/usePanelApi'
+import { Wrench, FileText, FilePen, Loader, CheckCircle, AlertCircle, ArrowUpRight, Play, Music, Film, Image as ImageIcon } from 'lucide-react'
+import type { Message, Part } from '../types/acp'
+import { groupToolRuns, summarizeCounts } from './toolGroups'
+import { toolMedia, type ToolMedia } from './toolMedia'
+import MarkdownRenderer from './MarkdownRenderer'
+import RawDebug from './RawDebug'
+import DiffView from './DiffView'
+import Collapsible from './Collapsible'
+import SubagentCard from './SubagentCard'
+import type { ToolCallPart } from '../types/acp'
+
+interface MessageBubbleProps {
+  message: Message
+  agentName: string
+  panelId?: string
+}
+
+function ToolStatusIcon({ status }: { status: string }) {
+  if (status === 'running') return <Loader size={11} strokeWidth={1.5} style={{ color: 'var(--color-orange)', animation: 'spin 2s linear infinite' }} />
+  if (status === 'completed') return <CheckCircle size={11} strokeWidth={1.5} style={{ color: 'var(--color-status-done)' }} />
+  if (status === 'error') return <AlertCircle size={11} strokeWidth={1.5} style={{ color: 'var(--color-danger)' }} />
+  return <Wrench size={11} strokeWidth={1.5} style={{ color: 'var(--color-fg-muted)' }} />
+}
+
+// Horizontal strip of the media some tool calls returned (images, video, audio, local files);
+// a click opens it in a content window.
+function MediaStrip({ parts, panelId }: { parts: ToolCallPart[]; panelId?: string }) {
+  const eurus = usePanelApi()
+  const media = toolMedia(parts)
+  if (!media.length) return null
+  const open = (m: ToolMedia) => eurus.contentShow({
+    type: m.kind,
+    title: m.local ? m.src.split('/').pop()! : parts[0]?.title || 'Multimedia',
+    ...(m.local ? { path: m.src } : { content: m.src }),
+    source: { sourceType: 'panel', sourceId: panelId || 'unknown' },
+  })
+  const tile: React.CSSProperties = { height: '120px', flexShrink: 0, borderRadius: '8px', border: '1px solid var(--color-edge-soft)', cursor: 'zoom-in', background: 'var(--color-surface-tool)', objectFit: 'cover' }
+  return (
+    <div style={{ display: 'flex', gap: '6px', overflowX: 'auto', padding: '4px 0 2px', alignItems: 'center' }}>
+      {media.map((m) => {
+        if (m.kind === 'image' && !m.local) {
+          return <img key={m.src} src={m.thumb ?? m.src} alt="" loading="lazy" title="Abrir" onClick={() => open(m)} style={{ ...tile, width: 'auto' }} />
+        }
+        if (m.kind === 'video' && !m.local) {
+          return (
+            <div key={m.src} onClick={() => open(m)} title="Reproducir" style={{ position: 'relative', flexShrink: 0 }}>
+              <video src={m.src} preload="metadata" muted playsInline style={{ ...tile, display: 'block', pointerEvents: 'none' }} />
+              <Play size={22} strokeWidth={1.5} style={{ position: 'absolute', inset: 0, margin: 'auto', color: '#fff', filter: 'drop-shadow(0 1px 3px rgba(0,0,0,0.6))', pointerEvents: 'none' }} />
+            </div>
+          )
+        }
+        // Audio and local files: a chip with the file name.
+        const Icon = m.kind === 'audio' ? Music : m.kind === 'video' ? Film : ImageIcon
+        const name = m.src.startsWith('data:') ? m.kind : decodeURIComponent(m.src.split('?')[0].split('/').pop() || m.kind)
+        return (
+          <button key={m.src} onClick={() => open(m)} title={m.src.startsWith('data:') ? 'Abrir' : m.src}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0, maxWidth: 220, padding: '5px 10px', borderRadius: 8, border: '1px solid var(--color-edge-soft)', background: 'var(--color-surface-tool)', color: 'var(--color-fg-2)', fontSize: 11, cursor: 'pointer' }}>
+            <Icon size={13} strokeWidth={1.5} style={{ flexShrink: 0 }} />
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+export default function MessageBubble({ message, agentName, panelId }: MessageBubbleProps) {
+  const eurus = usePanelApi()
+  const isUser = message.role === 'user'
+  const isAgent = message.role === 'agent'
+
+  // Tool calls run by a subagent carry `parentToolUseId`; group them under their `Agent`
+  // call and hide them from the top level. Orphans (no matching parent) stay flat.
+  const toolCalls = message.parts.filter((p): p is ToolCallPart & { _raw?: unknown } => p.type === 'tool_call')
+  const agentIds = new Set(toolCalls.filter((p) => p.meta?.toolName === 'Agent').map((p) => p.toolCallId))
+  const childrenOf = new Map<string, ToolCallPart[]>()
+  for (const p of toolCalls) {
+    const parent = p.meta?.parentToolUseId
+    if (parent && agentIds.has(parent)) childrenOf.set(parent, [...(childrenOf.get(parent) ?? []), p])
+  }
+  const nested = new Set([...childrenOf.values()].flat().map((p) => p.toolCallId))
+
+  // Subagent children render inside their SubagentCard, so they never join a top-level run.
+  const visibleParts = message.parts.filter((p) => !(p.type === 'tool_call' && nested.has(p.toolCallId)))
+
+  const renderPart = (part: Part, i: number, inGroup = false) => {
+    let content: React.ReactNode = null
+
+    if (part.type === 'text') {
+      content = isUser ? (
+        <p style={{ margin: 0, whiteSpace: 'pre-wrap', lineHeight: 1.6, color: 'var(--color-fg)', fontSize: '13px' }}>
+          {part.text}
+        </p>
+      ) : (
+        <MarkdownRenderer content={part.text} />
+      )
+    } else if (part.type === 'thought') {
+      content = (
+        <details style={{ margin: 0, fontSize: '12px', color: 'var(--color-fg-tertiary)', borderLeft: '2px solid var(--color-edge-secondary)', paddingLeft: '10px' }}>
+          <summary style={{ cursor: 'pointer', fontStyle: 'italic', fontSize: '11px', color: 'var(--color-fg-placeholder)', userSelect: 'none', listStyle: 'none', display: 'flex', alignItems: 'center', gap: '4px' }}>
+            <span style={{ fontSize: '8px', transition: 'transform 0.15s' }} className="thought-arrow">{'\u25B6'}</span>
+            Pensamiento
+          </summary>
+          <p style={{ margin: '6px 0 0', whiteSpace: 'pre-wrap', lineHeight: 1.5, color: 'var(--color-fg-tertiary)', fontStyle: 'italic', fontSize: '12px' }}>
+            {part.text}
+          </p>
+        </details>
+      )
+    } else if (part.type === 'tool_call' && nested.has(part.toolCallId)) {
+      return null
+    } else if (part.type === 'tool_call' && part.meta?.toolName === 'Agent') {
+      content = <SubagentCard part={part} children={childrenOf.get(part.toolCallId) ?? []} />
+    } else if (part.type === 'tool_call' && typeof (part.rawInput as { command?: unknown } | undefined)?.command === 'string') {
+      // Terminal: the command is the headline; description + output only when expanded.
+      const input = part.rawInput as { command: string; description?: string }
+      // Output arrives as content[] text blocks, or rawOutput as a string / text-block list.
+      const texts = (blocks: unknown): string[] =>
+        Array.isArray(blocks)
+          ? blocks.map((b) => {
+            const c = (b as { content?: { text?: string }; text?: string })
+            return c.content?.text ?? c.text ?? ''
+          }).filter(Boolean)
+          : typeof blocks === 'string' ? [blocks] : []
+      const output = [...texts(part.content), ...(part.content?.length ? [] : texts(part.rawOutput))].join('\n')
+      const statusColor =
+        part.status === 'running' ? 'var(--color-status-running)'
+          : part.status === 'completed' ? 'var(--color-status-done)'
+            : part.status === 'error' ? 'var(--color-status-error)'
+              : 'var(--color-fg-ghost)'
+      content = (
+        <details style={{ margin: 0, fontSize: '11px', borderLeft: `2px solid ${statusColor}`, paddingLeft: '10px' }}>
+          <summary style={{ cursor: 'pointer', listStyle: 'none', display: 'flex', alignItems: 'center', gap: '6px', userSelect: 'none' }}>
+            <ToolStatusIcon status={part.status} />
+            <code style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '11px', color: 'var(--color-fg-faint)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%' }}>
+              {input.command}
+            </code>
+          </summary>
+          {input.description && (
+            <p style={{ margin: '4px 0 0', color: 'var(--color-fg-tertiary)', fontStyle: 'italic' }}>{input.description}</p>
+          )}
+          {output && (
+            <Collapsible text={output}>
+              {(t) => (
+                <pre style={{ margin: '4px 0 0', fontSize: '10px', color: 'var(--color-fg-tertiary)', whiteSpace: 'pre-wrap', maxHeight: '240px', overflow: 'auto', lineHeight: 1.5 }}>
+                  {t}
+                </pre>
+              )}
+            </Collapsible>
+          )}
+        </details>
+      )
+    } else if (part.type === 'tool_call') {
+      const statusColor =
+        part.status === 'running' ? 'var(--color-status-running)'
+          : part.status === 'completed' ? 'var(--color-status-done)'
+            : part.status === 'error' ? 'var(--color-status-error)'
+              : 'var(--color-fg-ghost)'
+      content = (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '4px 10px', borderRadius: '6px', border: `1px solid ${statusColor}`, background: 'var(--color-surface-tool)', fontSize: '11px', width: 'fit-content' }}>
+          <ToolStatusIcon status={part.status} />
+          <span style={{ color: 'var(--color-fg-2)' }}>{part.title}</span>
+          <span style={{ fontSize: '10px', color: 'var(--color-fg-placeholder)', marginLeft: '4px' }}>{part.status}</span>
+        </div>
+      )
+    } else if (part.type === 'fs_read') {
+      content = (
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: 'var(--color-fg-tertiary)', padding: '2px 6px', borderRadius: '4px' }}>
+          <FileText size={11} strokeWidth={1.5} style={{ color: 'var(--color-fg-icon)' }} />
+          <span style={{ fontWeight: 600, color: 'var(--color-fg-secondary)' }}>Read</span>
+          <code style={{ fontSize: '10px', color: 'var(--color-fg-icon)', fontFamily: 'ui-monospace, monospace' }}>{part.path}</code>
+          <button
+            onClick={async () => {
+              const fileContent = await eurus.acpReadFile(part.path)
+              if (fileContent != null) {
+                eurus.contentShow({
+                  type: 'text', title: part.path, path: part.path,
+                  content: fileContent,
+                  source: { sourceType: 'panel', sourceId: panelId || 'unknown' },
+                })
+              }
+            }}
+            style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: '1px', color: 'var(--color-fg-muted)', display: 'flex', alignItems: 'center' }}
+            title="View file"
+          >
+            <ArrowUpRight size={11} strokeWidth={1.5} />
+          </button>
+        </div>
+      )
+    } else if (part.type === 'fs_write') {
+      content = (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: 'var(--color-fg-tertiary)', padding: '2px 6px', borderRadius: '4px' }}>
+            <FilePen size={11} strokeWidth={1.5} style={{ color: 'var(--color-fg-icon)' }} />
+            <span style={{ fontWeight: 600, color: 'var(--color-fg-secondary)' }}>Write</span>
+            <code style={{ fontSize: '10px', color: 'var(--color-fg-icon)', fontFamily: 'ui-monospace, monospace' }}>{part.path}</code>
+            {part.newText != null && (
+              <button
+                onClick={() => eurus.contentShow({
+                  type: 'diff', title: part.path, path: part.path,
+                  oldText: part.oldText ?? '', newText: part.newText!,
+                  source: { sourceType: 'panel', sourceId: panelId || 'unknown' },
+                })}
+                style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: '1px', color: 'var(--color-fg-muted)', display: 'flex', alignItems: 'center' }}
+                title="Pop out"
+              >
+                <ArrowUpRight size={11} strokeWidth={1.5} />
+              </button>
+            )}
+          </div>
+          {part.newText != null && (
+            <Collapsible text={part.newText}>
+              {() => <DiffView path={part.path} oldText={part.oldText ?? null} newText={part.newText!} />}
+            </Collapsible>
+          )}
+        </div>
+      )
+    } else if (part.type === 'system') {
+      content = (
+        <pre style={{ margin: 0, fontSize: '10px', color: 'var(--color-fg-placeholder)', whiteSpace: 'pre-wrap', borderLeft: '2px solid var(--color-edge-soft)', paddingLeft: '10px', lineHeight: 1.6 }}>
+          {part.text}
+        </pre>
+      )
+    }
+
+    if (!content) return null
+    // A group shows its media once, under its summary.
+    const strip = part.type === 'tool_call' && !inGroup && part.meta?.toolName !== 'Agent'
+      ? <MediaStrip parts={[part]} panelId={panelId} /> : null
+    return (
+      <div key={i} style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+        <div style={{ flex: 1, minWidth: 0 }}>{content}{strip}</div>
+        {part._raw !== undefined && <RawDebug data={part._raw} chunks={part._chunks} />}
+      </div>
+    )
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', maxWidth: '100%', contentVisibility: 'auto', containIntrinsicSize: 'auto 120px' }}>
+      {(isUser || isAgent) && (
+        <div
+          style={{
+            fontSize: '10px',
+            fontWeight: 700,
+            letterSpacing: '0.06em',
+            textTransform: 'uppercase',
+            color: isUser ? 'var(--color-accent)' : 'var(--color-green)',
+          }}
+        >
+          {isUser ? 'Tu' : agentName}
+        </div>
+      )}
+      {/* User-attached images */}
+      {message.images && message.images.length > 0 && (
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+          {message.images.map((img, i) => (
+            <img
+              key={i}
+              src={`data:${img.mimeType};base64,${img.data}`}
+              alt=""
+              style={{ maxWidth: '160px', maxHeight: '120px', objectFit: 'cover', borderRadius: '8px', border: '1px solid var(--color-edge-soft)' }}
+            />
+          ))}
+        </div>
+      )}
+      {message.files && message.files.length > 0 && (
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+          {message.files.map((name, i) => (
+            <span key={i} title={name} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: 200, padding: '3px 8px', borderRadius: 6, border: '1px solid var(--color-edge-soft)', fontSize: 12, color: 'var(--color-fg-2)' }}>
+              <FileText size={12} strokeWidth={1.5} style={{ flexShrink: 0 }} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
+            </span>
+          ))}
+        </div>
+      )}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+        {groupToolRuns(visibleParts).map((seg) => {
+          if (seg.type === 'part') return renderPart(seg.part, seg.index)
+          return (
+            <div key={seg.items[0].part.toolCallId}>
+            <details style={{ margin: 0, fontSize: '11px', borderLeft: '2px solid var(--color-edge-secondary)', paddingLeft: '10px' }}>
+              <summary style={{ cursor: 'pointer', listStyle: 'none', display: 'flex', alignItems: 'center', gap: '6px', userSelect: 'none', color: 'var(--color-fg-tertiary)' }}>
+                {seg.running ? <ToolStatusIcon status="running" /> : <span style={{ fontSize: '8px' }} className="thought-arrow">{'\u25B6'}</span>}
+                {summarizeCounts(seg.counts)}
+              </summary>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '6px' }}>
+                {seg.items.map(({ part, index }) => renderPart(part, index, true))}
+              </div>
+            </details>
+            <MediaStrip parts={seg.items.map(({ part }) => part)} panelId={panelId} />
+            </div>
+          )
+        })}
+        {/* 'stop' is Eurus' end-of-turn marker (useEurusMessages), not worth showing. */}
+        {message.stopReason && message.stopReason !== 'stop' && (
+          <div style={{ fontSize: '10px', color: 'var(--color-fg-faint)', marginTop: '4px' }}>
+            [{message.stopReason}]
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

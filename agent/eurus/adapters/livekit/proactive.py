@@ -1,0 +1,177 @@
+"""The proactive queue on a LiveKit session: its voice port, the plain-text source and the
+one shared instance per runtime (eurus/application/proactive.py)."""
+
+from __future__ import annotations
+
+import json
+
+from loguru import logger
+
+from eurus.application.mailbox import Merge
+from eurus.application.proactive import Entry, ProactiveQueue, Source
+
+STALE_TEXT = "(aviso antiguo, pide detalles si los quieres)"
+# One instruction for every source (docs/code-agents.md, «Avisos»). Each line it points at
+# starts with `[notification]`; its shape says how much context it needs (queue.line).
+NOTICE_INSTRUCTIONS = (
+    "{count} new notice(s) for the user, in arrival order, as `[notification]` lines.{items}\n\n"
+    "Tell the user in their language, in one or two spoken sentences per topic, as one natural "
+    "report. Talk about the result. A line without «sobre» is about what you were just "
+    "discussing with the user: link it to that conversation and do not name the subject. A "
+    "line «sobre «topic»» is about that topic: refer to it by those words. The name in "
+    "parentheses after the topic (project and agent, flow, terminal) appears only the first "
+    "time: say it once; without it, do not name anything. Never say «the session says» or "
+    "read an id. Never read file paths or code aloud. Say only what is new in this "
+    "conversation. Offer details if they want them."
+)
+CONTINUES_NOTE = (
+    "\n\nThis continues what you were just saying about the same topic: add only what is new, "
+    "with no greeting or recap of what you already said."
+)
+CUT_NOTE = (
+    "\n\nWhat you were saying was cut off because the state changed: acknowledge it in one "
+    "brief, natural transition and carry on with the current state."
+)
+
+
+def notice_notes(batch: list[Entry]) -> str:
+    """What the instruction adds when the batch continues or replaces what was being said."""
+    if any(e.cut for e in batch):
+        return CUT_NOTE
+    return CONTINUES_NOTE if any(e.continues for e in batch) else ""
+
+
+class LiveKitVoice:
+    def __init__(self, runtime) -> None:
+        self.runtime = runtime
+
+    def is_safe(self) -> bool:
+        session = self.runtime.session
+        speech = session.current_speech
+        return (
+            not self.runtime.stopped.is_set()  # closing session: say()/generate_reply() raise
+            and session.agent_state == "listening"
+            # The SDK reports "listening" before it clears the just-finished speech.
+            and (speech is None or speech.done())
+            and session.user_state != "speaking"
+        )
+
+    def speech(self):
+        speech = self.runtime.session.current_speech
+        return speech if speech is not None and not speech.done() else None
+
+    def wake(self) -> None:
+        """A notice always wakes Eurus; the mic is the user's alone."""
+        wake = getattr(self.runtime, "wake", None)
+        if wake is not None:
+            wake.set_awake(True)
+
+
+class TextSource(Source):
+    """Any source without its own: the model says the batch's lines."""
+
+    def __init__(self, runtime) -> None:
+        self.runtime = runtime
+
+    def merge(self, old: Entry, new: Entry) -> Merge:
+        """A client notice with `supersedes` replaces the previous one of its origin."""
+        if _supersedes(new):
+            return Merge(new, obsolete=True)
+        return super().merge(old, new)
+
+    def contradicts(self, playing: Entry, new: Entry) -> bool:
+        return _supersedes(new)
+
+    def topic(self, entry: Entry) -> str | None:
+        return entry.kind
+
+    def name(self, entry: Entry) -> str | None:
+        return entry.source
+
+    def body(self, entry: Entry) -> str:
+        return STALE_TEXT if entry.stage == "stale" else entry.text
+
+    async def deliver(self, batch: list[Entry]):
+        queue = self.runtime.proactive
+        items = "\n".join(queue.line(e) for e in batch)
+        instructions = NOTICE_INSTRUCTIONS.format(count=len(batch), items=f"\n\n{items}")
+        try:
+            handle = self.runtime.session.generate_reply(
+                instructions=instructions + notice_notes(batch), tool_choice="none"
+            )
+        except Exception as exc:
+            logger.warning("Notice not spoken | {}", exc)
+            return None
+        return handle, False
+
+
+def _supersedes(entry: Entry) -> bool:
+    return isinstance(entry.data, dict) and bool(entry.data.get("supersedes"))
+
+
+def _notifier(runtime, room):
+    """`on_spoken`: tells the client once per delivered batch (docs/notifications.md)."""
+
+    async def on_spoken(batch: list[Entry]) -> None:
+        first = batch[0]
+        payload = {
+            "source": first.source,
+            "kind": first.kind,
+            "key": first.key if isinstance(first.key, str) else list(first.key),
+            "text": "\n".join(e.text for e in batch if e.text),
+            "ref": runtime.proactive.source(first.source).ref(first),
+        }
+        try:
+            await room.local_participant.perform_rpc(
+                destination_identity=next(iter(room.remote_participants.values())).identity,
+                method="proactiveNotice",
+                payload=json.dumps(payload, ensure_ascii=False),
+                response_timeout=3.0,
+            )
+        except Exception as exc:
+            logger.warning("proactiveNotice failed | {}", exc)
+        else:
+            logger.info("proactiveNotice sent | key={}", payload["key"])
+
+    return on_spoken
+
+
+def queue_for(runtime, room=None) -> ProactiveQueue:
+    """The runtime's queue, created on first use and fed by the session events. `room` (when
+    given on creation) makes it tell the client about each delivered batch."""
+    queue = getattr(runtime, "proactive", None)
+    if queue is not None:
+        if room is not None and queue.on_spoken is None:  # created earlier without the room
+            queue.on_spoken = _notifier(runtime, room)
+        return queue
+
+    async def emit(kind: str, payload: dict) -> None:
+        await runtime.bus.emit(kind, payload, conversation_id=runtime.state.conversation_id)
+
+    queue = ProactiveQueue(
+        LiveKitVoice(runtime),
+        emit,
+        TextSource(runtime),
+        _notifier(runtime, room) if room is not None else None,
+        getattr(runtime, "mailbox_defaults", None),
+    )
+    queue.focus_window = getattr(runtime, "focus_window", queue.focus_window)
+    runtime.proactive = queue
+    session = runtime.session
+
+    @session.on("agent_state_changed")
+    def _state(event) -> None:
+        if getattr(event, "new_state", None) == "listening":
+            queue.on_listening()
+
+    @session.on("user_state_changed")
+    def _user_state(event) -> None:
+        if getattr(event, "new_state", None) == "speaking":
+            queue.on_user_speaking()
+
+    @session.on("user_input_transcribed")
+    def _transcript(event) -> None:
+        if getattr(event, "is_final", False):
+            queue.on_user_turn()
+
+    return queue

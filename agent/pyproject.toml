@@ -1,0 +1,70 @@
+[project]
+name = "eurus"
+version = "0.1.0"
+description = "Eurus: a local-first personal voice assistant built on LiveKit Agents"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "dbeimer" }]
+keywords = ["voice-assistant", "livekit", "agents", "speech", "acp"]
+
+dependencies = [
+    "aiohttp>=3.10,<4",
+    "anthropic>=1.17",
+    "duckduckgo-search>=8.1.1",
+    "httpx2>=2.16",
+    "jsonschema>=4.26",
+    "livekit-agents[anthropic,mcp,openai]~=1.8",
+    "livekit-plugins-noise-cancellation~=0.3",
+    "loguru>=0.7.3",
+    "numpy>=2",
+    "onnxruntime>=1.20",
+    "opentelemetry-exporter-otlp-proto-http>=1.30",
+    "opentelemetry-sdk>=1.30",
+    "python-dotenv>=1.1.0",
+    "pillow>=11,<14",
+    "pyyaml>=6.0.2",
+    "rich>=13.9",
+    "sounddevice>=0.5",
+]
+
+[project.urls]
+Homepage = "https://github.com/dbeimer/eurus"
+Issues = "https://github.com/dbeimer/eurus/issues"
+
+[project.scripts]
+eurus = "eurus.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.26",
+    "ruff>=0.11",
+]
+# Local STT/TTS (Whisper, Phonon, MLX). A default group: `uv sync` installs them and never
+# removes them (they used to live in requirements-*.txt and every sync uninstalled them).
+voice = [
+    "huggingface-hub>=0.30",
+    "livekit-agents[elevenlabs]~=1.8",
+    "mlx-whisper>=0.4.3,<0.5; sys_platform == 'darwin'",
+    "ptts==0.6.0",
+    "pyobjc-framework-AVFoundation>=11; sys_platform == 'darwin'",
+]
+
+[tool.uv]
+default-groups = ["dev", "voice"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]

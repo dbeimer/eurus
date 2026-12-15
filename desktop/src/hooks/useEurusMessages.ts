@@ -1,0 +1,225 @@
+import { useMemo } from 'react'
+import type { Message, Part } from '../types/acp'
+import type { BrainEvent } from './useLiveKit'
+import type { UserSentMessage } from '../components/ConversationTranscript'
+
+export interface SegmentLike {
+  id: string
+  text: string
+  final?: boolean
+  firstReceivedTime?: number
+  lastReceivedTime?: number
+}
+
+interface OrderedItem {
+  ts: number
+  kind: 'user-text' | 'user-voice' | 'agent-voice' | 'brain'
+  id: string
+  payload: unknown
+}
+
+function getSegTs(seg: { firstReceivedTime?: number; lastReceivedTime?: number }): number {
+  return seg.firstReceivedTime ?? seg.lastReceivedTime ?? Date.now()
+}
+
+function brainEventToPart(e: BrainEvent): Part | null {
+  if (e.kind === 'thought') {
+    return { type: 'thought', text: e.text ?? '', _raw: e }
+  }
+  if (e.kind === 'fs_read') {
+    return { type: 'fs_read', path: e.path ?? '', _raw: e }
+  }
+  if (e.kind === 'fs_write') {
+    return {
+      type: 'fs_write',
+      path: e.path ?? '',
+      oldText: undefined,
+      newText: undefined,
+      _raw: e,
+    }
+  }
+  if (e.kind === 'tool_call') {
+    // Map BrainEvent's status enum (in_progress/completed/failed/...) to
+    // MessageBubble's expected enum (running/completed/error). Anything
+    // unknown stays as-is so we don't lose info.
+    const status =
+      e.status === 'in_progress' || e.status === 'pending'
+        ? 'running'
+        : e.status === 'failed'
+          ? 'error'
+          : e.status ?? 'completed'
+    return {
+      type: 'tool_call',
+      toolCallId: e.toolCallId ?? `evt-${e.id}`,
+      title: e.title || e.toolKind || 'tool',
+      status,
+      locations: (e.locations || []).map((p) => ({ path: p })),
+      kind: e.toolKind,
+      content: undefined,
+      rawOutput: e.content, // scanned for images (toolMedia)
+      _raw: e,
+    }
+  }
+  return null
+}
+
+/**
+ * Produces a unified Message[] for the Eurus conversation, mirroring the
+ * shape used by ACP panels so the same MessageBubble can render everything.
+ *
+ * Turn boundaries: every user input (typed or finalized voice) starts a new
+ * turn. Agent transcriptions and brain events that arrive while a turn is
+ * "open" (the most recent user input) attach to the current agent message
+ * — text accumulates on a `text` part; brain events become individual parts
+ * (thought / tool_call / fs_read / fs_write).
+ */
+export function useEurusMessages(
+  userMessages: UserSentMessage[],
+  userVoiceSegments: SegmentLike[],
+  agentTranscriptions: SegmentLike[],
+  brainEvents: BrainEvent[],
+): Message[] {
+  return useMemo(() => {
+    const items: OrderedItem[] = []
+
+    for (const m of userMessages) {
+      items.push({ ts: m.timestamp, kind: 'user-text', id: m.id, payload: m })
+    }
+    for (const seg of userVoiceSegments ?? []) {
+      if (!seg.text) continue
+      items.push({ ts: getSegTs(seg), kind: 'user-voice', id: seg.id, payload: seg })
+    }
+    for (const seg of agentTranscriptions ?? []) {
+      if (!seg.text) continue
+      items.push({ ts: getSegTs(seg), kind: 'agent-voice', id: seg.id, payload: seg })
+    }
+    for (const e of brainEvents) {
+      items.push({ ts: e.ts, kind: 'brain', id: String(e.id), payload: e })
+    }
+
+    items.sort((a, b) => a.ts - b.ts)
+
+    const messages: Message[] = []
+    let currentAgentId: string | null = null
+
+    const ensureAgentMessage = (ts: number): Message => {
+      if (currentAgentId) {
+        const existing = messages.find((m) => m.id === currentAgentId)
+        if (existing) return existing
+      }
+      const id = `agent-${messages.length}-${Date.now()}`
+      const msg: Message = { id, role: 'agent', parts: [], ts }
+      messages.push(msg)
+      currentAgentId = id
+      return msg
+    }
+
+    for (const item of items) {
+      if (item.kind === 'user-text') {
+        const m = item.payload as UserSentMessage
+        messages.push({
+          id: `user-text-${m.id}`,
+          role: 'user',
+          parts: [{ type: 'text', text: m.text, _raw: m }],
+          images: m.images,
+          files: m.files,
+          ts: item.ts,
+        })
+        currentAgentId = null
+        continue
+      }
+
+      if (item.kind === 'user-voice') {
+        const seg = item.payload as SegmentLike
+        // Update existing voice message with same id, or create new.
+        const id = `user-voice-${seg.id}`
+        const existing = messages.find((m) => m.id === id)
+        if (existing) {
+          existing.parts = [{ type: 'text', text: seg.text, _raw: seg }]
+        } else {
+          messages.push({
+            id,
+            role: 'user',
+            parts: [{ type: 'text', text: seg.text, _raw: seg }],
+            ts: item.ts,
+          })
+          currentAgentId = null
+        }
+        continue
+      }
+
+      if (item.kind === 'agent-voice') {
+        const seg = item.payload as SegmentLike
+        const msg = ensureAgentMessage(item.ts)
+        // Maintain a single text part with the latest accumulated text from
+        // all agent segments seen so far in this turn. Track each segment
+        // payload as a "chunk" so the raw debug shows the full streaming
+        // history (matches how ACP messages render their _chunks).
+        const textPart = msg.parts.find((p) => p.type === 'text') as
+          | { type: 'text'; text: string; _raw?: unknown; _chunks?: unknown[] }
+          | undefined
+        if (textPart) {
+          textPart.text = seg.text.length > textPart.text.length ? seg.text : textPart.text
+          textPart._raw = seg
+          const prevChunks = textPart._chunks ?? []
+          textPart._chunks = [...prevChunks, seg]
+        } else {
+          // Insert text part at the BEGINNING so it reads as the agent's
+          // intent, with tools/thoughts following it visually.
+          msg.parts.unshift({
+            type: 'text',
+            text: seg.text,
+            _raw: seg,
+            _chunks: [seg],
+          })
+        }
+        if (seg.final) msg.stopReason = msg.stopReason ?? 'stop'
+        continue
+      }
+
+      if (item.kind === 'brain') {
+        const e = item.payload as BrainEvent
+        const part = brainEventToPart(e)
+        if (!part) continue
+        const msg = ensureAgentMessage(item.ts)
+
+        // Merge tool_call updates: same toolCallId → replace existing,
+        // but accumulate the raw events as _chunks so raw debug shows the
+        // full status transition history.
+        if (part.type === 'tool_call') {
+          const idx = msg.parts.findIndex(
+            (p) => p.type === 'tool_call' && p.toolCallId === part.toolCallId,
+          )
+          if (idx >= 0) {
+            const prev = msg.parts[idx]
+            const prevChunks = prev._chunks ?? (prev._raw !== undefined ? [prev._raw] : [])
+            msg.parts[idx] = {
+              ...part,
+              _chunks: [...prevChunks, part._raw],
+            }
+            continue
+          }
+          part._chunks = part._raw !== undefined ? [part._raw] : undefined
+        }
+
+        // Merge thoughts: append text into trailing thought if same messageId.
+        if (part.type === 'thought') {
+          const last = msg.parts[msg.parts.length - 1]
+          if (last?.type === 'thought') {
+            last.text = (last.text ? last.text + '\n' : '') + part.text
+            const prevChunks = last._chunks ?? (last._raw !== undefined ? [last._raw] : [])
+            last._raw = part._raw
+            last._chunks = [...prevChunks, part._raw]
+            continue
+          }
+          part._chunks = part._raw !== undefined ? [part._raw] : undefined
+        }
+
+        msg.parts.push(part)
+        continue
+      }
+    }
+
+    return messages
+  }, [userMessages, userVoiceSegments, agentTranscriptions, brainEvents])
+}

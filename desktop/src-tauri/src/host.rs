@@ -1,0 +1,569 @@
+//! Native plumbing for the backend: windows, the message channel to each webview, dialogs,
+//! the pasteboard and display geometry. Nothing here knows what Eurus does with them.
+
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::Mutex;
+use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+
+/// Corner radius for vibrancy windows: the renderer paints a square `#root`, so the
+/// content view is rounded instead.
+const CORNER: f64 = 10.0;
+/// Messages for a window that hasn't connected yet (still loading) wait here.
+const OUTBOX_CAP: usize = 500;
+
+// ── Renderer channels ───────────────────────────────────────────────────────
+
+/// One ordered channel per webview (label), opened by the renderer once its listeners exist.
+#[derive(Default)]
+pub struct Channels {
+    open: Mutex<HashMap<String, Channel>>,
+    outbox: Mutex<HashMap<String, Vec<String>>>,
+}
+
+impl Channels {
+    /// Delivers `payload` (JSON text) or keeps it until the window connects.
+    pub fn deliver(&self, label: &str, payload: String) {
+        if let Some(ch) = self.open.lock().unwrap().get(label) {
+            if ch.send(InvokeResponseBody::Json(payload.clone())).is_ok() {
+                return;
+            }
+        }
+        let mut outbox = self.outbox.lock().unwrap();
+        let queue = outbox.entry(label.to_string()).or_default();
+        if queue.len() < OUTBOX_CAP {
+            queue.push(payload);
+        }
+    }
+
+    /// Opens `label`'s channel and flushes what waited. Returns whether it is a reconnect.
+    pub fn connect(&self, label: &str, channel: Channel) -> bool {
+        for payload in self.outbox.lock().unwrap().remove(label).unwrap_or_default() {
+            let _ = channel.send(InvokeResponseBody::Json(payload));
+        }
+        self.open.lock().unwrap().insert(label.to_string(), channel).is_some()
+    }
+
+    pub fn forget(&self, label: &str) {
+        self.open.lock().unwrap().remove(label);
+        self.outbox.lock().unwrap().remove(label);
+    }
+}
+
+/// Sends `channel(...args)` to one window: what src/api.ts dispatches to its `on` listeners.
+pub fn emit(app: &AppHandle, label: &str, channel: &str, args: Vec<Value>) {
+    let payload = json!({ "channel": channel, "args": args, "u": [] }).to_string();
+    app.state::<Channels>().deliver(label, payload);
+}
+
+// ── Windows ─────────────────────────────────────────────────────────────────
+
+#[derive(Clone, Debug, Default)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Rect {
+    pub fn json(&self) -> Value {
+        json!({ "x": self.x.round(), "y": self.y.round(), "width": self.width.round(), "height": self.height.round() })
+    }
+}
+
+/// How to build one window: geometry, style and the `?query` it loads.
+#[derive(Clone, Debug)]
+pub struct WindowSpec {
+    pub label: String,
+    pub query: String,
+    pub title: String,
+    pub bounds: Rect,
+    pub min: Option<(f64, f64)>,
+    pub transparent: bool,
+    pub always_on_top: bool,
+    pub resizable: bool,
+    pub focusable: bool,
+    pub skip_taskbar: bool,
+    pub shadow: bool,
+    pub vibrancy: Option<String>,
+    /// Clicking it doesn't activate the app.
+    pub panel: bool,
+    /// macOS titlebar over the content (traffic lights, no title) instead of no decorations.
+    pub native_titlebar: bool,
+}
+
+impl WindowSpec {
+    pub fn new(label: &str, query: &str, bounds: Rect) -> Self {
+        Self {
+            label: label.into(), query: query.into(), title: String::new(), bounds, min: None,
+            transparent: true, always_on_top: false, resizable: true, focusable: true,
+            skip_taskbar: true, shadow: true, vibrancy: None, panel: false, native_titlebar: false,
+        }
+    }
+}
+
+/// What a window reports back to the app.
+pub enum WinEvent {
+    Focus(bool),
+    CloseRequested,
+    Destroyed,
+    Moved,
+    Resized,
+}
+
+/// Creates a hidden window; the app shows it once its renderer connected. Window events go to `on_event` on the main thread.
+pub fn create(app: &AppHandle, spec: &WindowSpec, on_event: fn(&AppHandle, &str, WinEvent)) -> tauri::Result<WebviewWindow> {
+    let b = &spec.bounds;
+    let url = WebviewUrl::App(format!("index.html?{}", spec.query).into());
+    let mut builder = WebviewWindowBuilder::new(app, &spec.label, url)
+        .title(&spec.title)
+        .inner_size(b.width, b.height)
+        .position(b.x, b.y)
+        .visible(false)
+        .transparent(spec.transparent)
+        .decorations(false)
+        .always_on_top(spec.always_on_top)
+        .resizable(spec.resizable)
+        .skip_taskbar(spec.skip_taskbar)
+        .shadow(spec.shadow)
+        .accept_first_mouse(true);
+    if let Some((w, h)) = spec.min {
+        builder = builder.min_inner_size(w, h);
+    }
+    #[cfg(target_os = "macos")]
+    if spec.native_titlebar {
+        builder = builder.decorations(true).title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+    }
+    let win = builder.build()?;
+    if spec.native_titlebar {
+        unified_titlebar(&win);
+    }
+    if !spec.focusable {
+        let _ = win.set_focusable(false);
+    }
+    if spec.panel {
+        make_panel(&win);
+    }
+    if let Some(mode) = &spec.vibrancy {
+        set_vibrancy(&win, Some(mode));
+        if !spec.native_titlebar {
+            round_corners(&win); // a decorated window has the system's corners
+        }
+    }
+    let (app2, label) = (app.clone(), spec.label.clone());
+    win.on_window_event(move |event| {
+        let ev = match event {
+            WindowEvent::Focused(f) => WinEvent::Focus(*f),
+            WindowEvent::Moved(_) => WinEvent::Moved,
+            WindowEvent::Resized(_) => WinEvent::Resized,
+            WindowEvent::CloseRequested { api, .. } => {
+                api.prevent_close(); // the app decides (the orb only hides)
+                WinEvent::CloseRequested
+            }
+            WindowEvent::Destroyed => {
+                app2.state::<Channels>().forget(&label);
+                WinEvent::Destroyed
+            }
+            _ => return,
+        };
+        on_event(&app2, &label, ev);
+    });
+    Ok(win)
+}
+
+pub fn bounds(win: &WebviewWindow) -> Option<Rect> {
+    let scale = win.scale_factor().ok()?;
+    let pos = win.outer_position().ok()?.to_logical::<f64>(scale);
+    let size = win.outer_size().ok()?.to_logical::<f64>(scale);
+    Some(Rect { x: pos.x.round(), y: pos.y.round(), width: size.width.round(), height: size.height.round() })
+}
+
+/// Size first, then position: on macOS a resize keeps the bottom-left corner, so resizing after
+/// placing moved the top edge by the height difference (restored windows crept up, off-screen).
+pub fn set_bounds(win: &WebviewWindow, r: &Rect) {
+    let _ = win.set_size(LogicalSize::new(r.width, r.height));
+    let _ = win.set_position(LogicalPosition::new(r.x, r.y));
+}
+
+/// Bring the window up without taking focus.
+pub fn show_inactive(win: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        use objc::{msg_send, runtime::Object, sel, sel_impl};
+        if let Ok(ns) = win.ns_window() {
+            unsafe {
+                let _: () = msg_send![ns as *mut Object, orderFrontRegardless];
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = win.show();
+}
+
+pub fn show(win: &WebviewWindow, focus: bool) {
+    if focus {
+        let _ = win.show();
+        let _ = win.set_focus();
+    } else {
+        show_inactive(win);
+    }
+}
+
+/// Shows a window on the Space the user is on: an unpinned window joins every Space for a
+/// moment and is released right after showing (port of windowPinning.showOnCurrentSpace).
+pub fn show_here(win: &WebviewWindow, pinned: bool, focus: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        if !pinned {
+            let _ = win.set_visible_on_all_workspaces(true);
+        }
+        show(win, focus);
+        if !pinned {
+            let _ = win.set_visible_on_all_workspaces(false);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = pinned;
+        show(win, focus);
+    }
+}
+
+/// Pins a window to every Space (macOS); `full_screen` also lets it sit over fullscreen apps.
+pub fn set_pinned(win: &WebviewWindow, pinned: bool, full_screen: bool) {
+    let _ = win.set_visible_on_all_workspaces(pinned);
+    set_fullscreen_auxiliary(win, pinned && full_screen);
+}
+
+pub fn set_vibrancy(win: &WebviewWindow, mode: Option<&str>) {
+    #[cfg(target_os = "macos")]
+    {
+        use window_vibrancy::{apply_vibrancy, clear_vibrancy, NSVisualEffectMaterial as M, NSVisualEffectState};
+        let _ = clear_vibrancy(win);
+        let material = match mode {
+            None | Some("none") => return,
+            Some("titlebar") => M::Titlebar,
+            Some("selection") => M::Selection,
+            Some("menu") => M::Menu,
+            Some("popover") => M::Popover,
+            Some("sidebar") => M::Sidebar,
+            Some("header") => M::HeaderView,
+            Some("sheet") => M::Sheet,
+            Some("window") => M::WindowBackground,
+            Some("fullscreen-ui") => M::FullScreenUI,
+            Some("tooltip") => M::Tooltip,
+            Some("content") => M::ContentBackground,
+            Some("under-window") => M::UnderWindowBackground,
+            Some("under-page") => M::UnderPageBackground,
+            Some(_) => M::HudWindow,
+        };
+        if let Err(err) = apply_vibrancy(win, material, Some(NSVisualEffectState::Active), Some(CORNER)) {
+            eprintln!("[eurus] vibrancy: {err}");
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (win, mode);
+}
+
+/// Taller transparent titlebar with the lights centred (an empty unified NSToolbar) and a green
+/// button that zooms instead of entering fullscreen.
+fn unified_titlebar(win: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        use objc::{class, msg_send, runtime::Object, sel, sel_impl};
+        const TOOLBAR_STYLE_UNIFIED: i64 = 3;
+        const FULL_SCREEN_NONE: u64 = 1 << 9;
+        if let Ok(ns) = win.ns_window() {
+            unsafe {
+                let ns = ns as *mut Object;
+                let id: *mut Object = msg_send![class!(NSString), stringWithUTF8String: c"eurus.titlebar".as_ptr()];
+                let tb: *mut Object = msg_send![class!(NSToolbar), alloc];
+                let tb: *mut Object = msg_send![tb, initWithIdentifier: id];
+                let _: () = msg_send![ns, setToolbar: tb];
+                let _: () = msg_send![ns, setToolbarStyle: TOOLBAR_STYLE_UNIFIED];
+                let current: u64 = msg_send![ns, collectionBehavior];
+                let _: () = msg_send![ns, setCollectionBehavior: current | FULL_SCREEN_NONE];
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = win;
+}
+
+fn round_corners(win: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        use objc::{msg_send, runtime::{Object, YES}, sel, sel_impl};
+        if let Ok(ns) = win.ns_window() {
+            unsafe {
+                let cv: *mut Object = msg_send![ns as *mut Object, contentView];
+                let _: () = msg_send![cv, setWantsLayer: YES];
+                let layer: *mut Object = msg_send![cv, layer];
+                let _: () = msg_send![layer, setCornerRadius: CORNER];
+                let _: () = msg_send![layer, setMasksToBounds: YES];
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = win;
+}
+
+/// Always-on-top by named level (`floating`, `screen-saver`, …), as NSWindow levels.
+pub fn set_always_on_top(win: &WebviewWindow, on: bool, level: &str) {
+    let _ = win.set_always_on_top(on);
+    #[cfg(target_os = "macos")]
+    if on {
+        use objc::{msg_send, runtime::Object, sel, sel_impl};
+        let n: i64 = match level {
+            "normal" => 0,
+            "modal-panel" => 8,
+            "main-menu" => 24,
+            "status" => 25,
+            "pop-up-menu" => 101,
+            "screen-saver" => 1000,
+            _ => 3, // "floating", "torn-off-menu"
+        };
+        if let Ok(ns) = win.ns_window() {
+            unsafe {
+                let _: () = msg_send![ns as *mut Object, setLevel: n];
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = level;
+}
+
+fn set_fullscreen_auxiliary(win: &WebviewWindow, on: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        use objc::{msg_send, runtime::Object, sel, sel_impl};
+        const FULL_SCREEN_AUXILIARY: u64 = 1 << 8;
+        if let Ok(ns) = win.ns_window() {
+            unsafe {
+                let ns = ns as *mut Object;
+                let current: u64 = msg_send![ns, collectionBehavior];
+                let next = if on { current | FULL_SCREEN_AUXILIARY } else { current & !FULL_SCREEN_AUXILIARY };
+                let _: () = msg_send![ns, setCollectionBehavior: next];
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (win, on);
+}
+
+/// Panel behaviour: clicking the window must not bring Eurus (and its Space) to the
+/// front. `_setPreventsActivation:` is the private NSWindow call Chromium uses; it keeps tao's
+/// own window class (swapping the class for NSPanel crashed when the window closed).
+fn make_panel(win: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        use objc::runtime::{Object, BOOL, YES};
+        use objc::{msg_send, sel, sel_impl};
+        if let Ok(ns) = win.ns_window() {
+            unsafe {
+                let ns = ns as *mut Object;
+                let can: BOOL = msg_send![ns, respondsToSelector: sel!(_setPreventsActivation:)];
+                if can == YES {
+                    let _: () = msg_send![ns, _setPreventsActivation: YES];
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = win;
+}
+
+// ── Displays ────────────────────────────────────────────────────────────────
+
+#[derive(Clone, Debug)]
+pub struct Display {
+    pub bounds: Rect,
+    pub work_area: Rect,
+    pub primary: bool,
+}
+
+pub fn displays(app: &AppHandle) -> Vec<Display> {
+    let primary = app.primary_monitor().ok().flatten().and_then(|m| m.name().cloned());
+    app.available_monitors().unwrap_or_default().iter().enumerate().map(|(i, m)| {
+        let s = m.scale_factor();
+        let (p, z, wa) = (m.position(), m.size(), m.work_area());
+        Display {
+            bounds: Rect { x: p.x as f64 / s, y: p.y as f64 / s, width: z.width as f64 / s, height: z.height as f64 / s },
+            work_area: Rect {
+                x: wa.position.x as f64 / s, y: wa.position.y as f64 / s,
+                width: wa.size.width as f64 / s, height: wa.size.height as f64 / s,
+            },
+            primary: primary.as_ref().map_or(i == 0, |n| m.name() == Some(n)),
+        }
+    }).collect()
+}
+
+pub fn primary_display(app: &AppHandle) -> Display {
+    let all = displays(app);
+    all.iter().find(|d| d.primary).or(all.first()).cloned().unwrap_or(Display {
+        bounds: Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 },
+        work_area: Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 },
+        primary: true,
+    })
+}
+
+/// The display a rect overlaps most, else the primary.
+pub fn display_matching(app: &AppHandle, r: &Rect) -> Display {
+    let mut best = primary_display(app);
+    let mut best_area = 0.0;
+    for d in displays(app) {
+        let b = &d.bounds;
+        let w = (r.x + r.width).min(b.x + b.width) - r.x.max(b.x);
+        let h = (r.y + r.height).min(b.y + b.height) - r.y.max(b.y);
+        let area = if w > 0.0 && h > 0.0 { w * h } else { 0.0 };
+        if area > best_area {
+            best_area = area;
+            best = d;
+        }
+    }
+    best
+}
+
+/// Saved positions can point at a monitor that is gone: pull new windows into the display they
+/// overlap most so they never open off-screen.
+pub fn on_screen(app: &AppHandle, r: Rect) -> Rect {
+    clamp_into(&display_matching(app, &r).work_area, r)
+}
+
+fn clamp_into(area: &Rect, r: Rect) -> Rect {
+    let clamp = |v: f64, min: f64, size: f64, room: f64| v.min(min + room - size).max(min);
+    Rect {
+        x: clamp(r.x, area.x, r.width.min(area.width), area.width).round(),
+        y: clamp(r.y, area.y, r.height.min(area.height), area.height).round(),
+        ..r
+    }
+}
+
+#[cfg(test)]
+mod clamp_tests {
+    use super::*;
+
+    #[test]
+    fn inside_stays_and_outside_is_pulled_in() {
+        let area = Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 };
+        let inside = Rect { x: 100.0, y: 80.0, width: 600.0, height: 400.0 };
+        assert_eq!(clamp_into(&area, inside.clone()).json(), inside.json());
+        let gone = clamp_into(&area, Rect { x: 3000.0, y: -500.0, width: 600.0, height: 400.0 });
+        assert_eq!((gone.x, gone.y, gone.width, gone.height), (840.0, 0.0, 600.0, 400.0));
+    }
+}
+
+// ── Dialogs (blocking: call them off the main thread) ───────────────────────
+
+pub fn pick_folder(app: &AppHandle) -> Option<String> {
+    use tauri_plugin_dialog::DialogExt;
+    app.dialog().file().blocking_pick_folder().map(|p| p.to_string())
+}
+
+pub fn pick_files(app: &AppHandle) -> Vec<String> {
+    use tauri_plugin_dialog::DialogExt;
+    app.dialog().file().blocking_pick_files().unwrap_or_default().into_iter().map(|p| p.to_string()).collect()
+}
+
+pub fn save_file(app: &AppHandle, default_path: Option<&str>) -> Option<String> {
+    use tauri_plugin_dialog::DialogExt;
+    let mut file = app.dialog().file();
+    if let Some(p) = default_path.filter(|p| !p.is_empty()) {
+        let path = std::path::Path::new(p);
+        if let Some(dir) = path.parent().filter(|d| d.is_dir()) {
+            file = file.set_directory(dir);
+        }
+        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+            file = file.set_file_name(name);
+        }
+    }
+    file.blocking_save_file().map(|p| p.to_string())
+}
+
+/// Native yes/no question.
+pub fn confirm(app: &AppHandle, question: &str) -> bool {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+    app.dialog().message(question)
+        .buttons(MessageDialogButtons::OkCancelCustom("Sí".into(), "No".into()))
+        .blocking_show()
+}
+
+// ── Pasteboard (macOS) ──────────────────────────────────────────────────────
+
+#[cfg(target_os = "macos")]
+mod pasteboard {
+    use objc::{class, msg_send, runtime::Object, sel, sel_impl};
+    use std::ffi::{CStr, CString};
+
+    unsafe fn ns_string(s: &str) -> *mut Object {
+        let c = CString::new(s).unwrap();
+        msg_send![class!(NSString), stringWithUTF8String: c.as_ptr()]
+    }
+
+    unsafe fn bytes(data: *mut Object) -> Vec<u8> {
+        let len: usize = msg_send![data, length];
+        let ptr: *const u8 = msg_send![data, bytes];
+        std::slice::from_raw_parts(ptr, len).to_vec()
+    }
+
+    pub fn change_count() -> isize {
+        unsafe {
+            let pb: *mut Object = msg_send![class!(NSPasteboard), generalPasteboard];
+            msg_send![pb, changeCount]
+        }
+    }
+
+    /// Text, or a PNG when there is no text.
+    pub fn read() -> (String, Option<Vec<u8>>) {
+        objc::rc::autoreleasepool(|| unsafe {
+            let pb: *mut Object = msg_send![class!(NSPasteboard), generalPasteboard];
+            let s: *mut Object = msg_send![pb, stringForType: ns_string("public.utf8-plain-text")];
+            if !s.is_null() {
+                let c: *const std::os::raw::c_char = msg_send![s, UTF8String];
+                if !c.is_null() {
+                    let text = CStr::from_ptr(c).to_string_lossy().into_owned();
+                    if !text.is_empty() {
+                        return (text, None);
+                    }
+                }
+            }
+            let png: *mut Object = msg_send![pb, dataForType: ns_string("public.png")];
+            if !png.is_null() {
+                return (String::new(), Some(bytes(png)));
+            }
+            let tiff: *mut Object = msg_send![pb, dataForType: ns_string("public.tiff")];
+            if tiff.is_null() {
+                return (String::new(), None);
+            }
+            let rep: *mut Object = msg_send![class!(NSBitmapImageRep), imageRepWithData: tiff];
+            if rep.is_null() {
+                return (String::new(), None);
+            }
+            let props: *mut Object = msg_send![class!(NSDictionary), dictionary];
+            // NSBitmapImageFileTypePNG = 4
+            let png: *mut Object = msg_send![rep, representationUsingType: 4usize properties: props];
+            (String::new(), if png.is_null() { None } else { Some(bytes(png)) })
+        })
+    }
+}
+
+/// Calls `on_change(text, png)` whenever the pasteboard changes (polled every 500 ms).
+pub fn watch_pasteboard(on_change: impl Fn(String, Option<Vec<u8>>) + Send + 'static) {
+    #[cfg(target_os = "macos")]
+    std::thread::spawn(move || {
+        let mut last = pasteboard::change_count();
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let count = pasteboard::change_count();
+            if count != last {
+                last = count;
+                let (text, png) = pasteboard::read();
+                on_change(text, png);
+            }
+        }
+    });
+    #[cfg(not(target_os = "macos"))]
+    let _ = on_change; // ponytail: clipboard suggestions are macOS-only for now
+}
