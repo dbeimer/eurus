@@ -39,6 +39,13 @@ async def test_enable_publishes_the_context_and_asks_for_a_chained_turn():
     assert agent.conversation.continue_requested
     event = events.queue.get_nowait()
     assert event.type == "TOOL_CONTEXT"
+    tools = {t["name"]: t for t in event.payload.pop("tools")}
+    assert tools["skill_manage"] == {
+        "name": "skill_manage",
+        "on": True,
+        "off": False,
+        "contexts": ["admin"],
+    }
     assert event.payload == {
         "active": ["admin"],
         "added": ["admin"],
@@ -76,3 +83,17 @@ async def test_list_shows_state_tools_and_exclusions():
 
 def test_tool_context_is_among_the_names_bootstrap_reserves_against_mcp():
     assert "tool_context" in {t.id for t in find_function_tools(EurusVoiceAgent)}
+
+
+@pytest.mark.asyncio
+async def test_a_tool_switched_off_is_withdrawn_saved_and_reported():
+    from eurus.config import paths
+
+    agent, events = await _agent()
+    assert await agent.set_tool("get_time", False) and "get_time" not in _names(agent)
+    tools = {t["name"]: t for t in events.queue.get_nowait().payload["tools"]}
+    assert tools["get_time"]["off"] and not tools["get_time"]["on"]
+    assert EurusVoiceAgent().tools_off == {"get_time"}  # read back from `TOOLS_OFF_PATH`
+    assert paths.TOOLS_OFF_PATH.exists()
+    assert await agent.set_tool("get_time", True) and "get_time" in _names(agent)
+    assert not await agent.set_tool("no_such_tool", False)

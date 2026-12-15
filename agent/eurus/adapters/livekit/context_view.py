@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from datetime import UTC, datetime
 
 from loguru import logger
 
@@ -23,6 +24,8 @@ EVENTS = {
     ET.MEMORY_UPDATED,
     ET.CONVERSATION_RESET,
 }
+# Any of these sends `SKILLS`: the whole list again, with what changed.
+SKILL_EVENTS = {ET.SKILL_LOADED, ET.SKILL_CREATED, ET.SKILL_EDITED, ET.SKILL_DELETED}
 
 
 class ContextView:
@@ -31,7 +34,9 @@ class ContextView:
         self.room = None
         self.identity: str | None = None
         self.prompt: dict | None = None  # last PROMPT_BUILT message, for `contextSnapshot`
+        self.tools: dict | None = None  # last TOOL_CONTEXT message: the published tools
         self.attached: list[dict] = []  # CONTEXT_ATTACHED messages of this conversation
+        self.loaded: set[str] = set()  # skills read (`skill_view`) in this conversation
         self._replays: set[asyncio.Task] = set()
 
     def bind(self, room, identity: str | None) -> None:
@@ -41,17 +46,39 @@ class ContextView:
     def register(self, participant) -> None:
         participant.register_rpc_method("contextSnapshot", self._snapshot)
 
+    def _skills(self, change: str = "", skill: str = "") -> dict:
+        """The `SKILLS` message: every skill, `loaded` in this conversation or switched `off`."""
+        from eurus.tools.skills_tool import skills_state
+
+        skills = [{**s, "loaded": s["name"] in self.loaded} for s in skills_state()]
+        payload = {"skills": skills, "change": change, "skill": skill}
+        return {"event": "SKILLS", "at": datetime.now(UTC).isoformat(), "payload": payload}
+
+    async def skills_changed(self, change: str = "", skill: str = "") -> None:
+        await self._send(self._skills(change, skill))
+
     async def on_event(self, event) -> None:
+        if event.type in SKILL_EVENTS:
+            name = str(event.payload.get("skill", ""))
+            if event.type == ET.SKILL_LOADED:
+                self.loaded.add(name)
+            await self.skills_changed(event.type, name)
+            return
         if event.type not in EVENTS:
             return
         message = {"event": event.type, "at": event.timestamp, "payload": event.payload}
         if event.type == ET.PROMPT_BUILT:
             self.prompt = message
+        elif event.type == ET.TOOL_CONTEXT:
+            self.tools = message
         elif event.type == ET.CONTEXT_ATTACHED:
             self.attached.append(message)
         elif event.type == ET.CONVERSATION_RESET:
             self.attached.clear()
+            self.loaded.clear()
         await self._send(message)
+        if event.type == ET.CONVERSATION_RESET:
+            await self.skills_changed()
 
     async def reset(self) -> None:
         """`before_reset` hook; the bus event keeps the reset in order with the rest."""
@@ -67,7 +94,7 @@ class ContextView:
         return json.dumps({"ok": True})
 
     async def _replay(self) -> None:
-        for message in (self.prompt, *self.attached):
+        for message in (self.prompt, self.tools, self._skills(), *self.attached):
             if message is not None:
                 await self._send({**message, "replay": True})
 

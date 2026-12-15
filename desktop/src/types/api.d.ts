@@ -536,6 +536,12 @@ export interface EurusAPI {
   onFlowsState: (cb: (value: string | null) => void) => () => void
   settingsState: (value: string | null) => void
   onSettingsState: (cb: (value: string | null) => void) => () => void
+  // «Contexto en vivo» window: Eurus' `contextEvent` RPC, joined by the orb
+  openContextWindow: () => void
+  contextEvent: (value: string) => void
+  onContextEvent: (cb: (value: string) => void) => () => void
+  // «Conversaciones» window: Eurus's saved conversations; its data comes over agentRpc
+  openConversationsWindow: () => void
   onFlowsSelect: (cb: (sel: { flow: string | null; run: string | null }) => void) => () => void
   /** A proactive notice Eurus just finished saying; Rust shows a notification if `input` is unfocused. */
   proactiveNotice: (payload: NoticePayload) => void

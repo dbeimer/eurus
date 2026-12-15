@@ -41,6 +41,7 @@ from livekit.agents import RunContext
 from eurus.adapters.observability.logging import logger
 from eurus.application import event_types as ET
 from eurus.application.events import emit
+from eurus.config import paths
 from eurus.config.paths import SKILL_APPROVALS_PATH, SKILLS_DIR
 from eurus.tools.markdown_docs import (
     MAX_NAME_LENGTH,
@@ -96,6 +97,44 @@ categorías como subcarpetas)."""
             meta["_path"] = d
             skills.append(meta)
     return skills
+
+
+def skills_off() -> set[str]:
+    """Skills the user switched off in the client: out of the index, and not loadable."""
+    try:
+        return set(json.loads(paths.SKILLS_OFF_PATH.read_text()))
+    except (OSError, ValueError):
+        return set()
+
+
+def set_skill(name: str, enabled: bool) -> bool:
+    """Switch a skill on or off (`skillSet` RPC). False: no skill has that folder name."""
+    if _find_skill(name) is None:
+        return False
+    off = skills_off() - {name} if enabled else skills_off() | {name}
+    paths.SKILLS_OFF_PATH.parent.mkdir(parents=True, exist_ok=True)
+    paths.SKILLS_OFF_PATH.write_text(json.dumps(sorted(off)))
+    return True
+
+
+def skills_state() -> list[dict]:
+    """Every skill for the client's list: `[{name, category, description, off}]`."""
+    off = skills_off()
+    return [
+        {
+            "name": s["_folder"],
+            "category": s.get("category", "uncategorized"),
+            "description": s["description"],
+            "off": s["_folder"] in off,
+        }
+        for s in _iter_skills()
+    ]
+
+
+def _listed() -> list[dict]:
+    """The skills Eurus is told about: all but the ones switched off."""
+    off = skills_off()
+    return [s for s in _iter_skills() if s["_folder"] not in off]
 
 
 def _find_skill(name: str) -> Path | None:
@@ -357,7 +396,7 @@ async def _do_remove_file(name: str, file_path: str) -> str:
 
 async def skills_list(context: RunContext) -> str:
     """List all available skills with their descriptions. Groups by category if defined."""
-    skills = _iter_skills()
+    skills = _listed()
     if not skills:
         return "No skills available."
 
@@ -389,6 +428,8 @@ async def skill_view(context: RunContext, skill_name: str, file_path: str = "") 
     skill_dir = _find_skill(skill_name)
     if not skill_dir:
         return f"Skill '{skill_name}' not found. Use skills_list to see what's available."
+    if skill_name in skills_off():
+        return f"Skill '{skill_name}' is switched off by the user; it can't be loaded."
 
     if file_path:
         target, err = _support_path(skill_dir, file_path)
@@ -644,7 +685,7 @@ def build_skills_index() -> str:
     Genera el índice de skills al estilo Eurus: agrupado por categoría,
     con descripciones cortas extraídas del frontmatter.
     """
-    skills = _iter_skills()
+    skills = _listed()
     if not skills:
         return ""
 

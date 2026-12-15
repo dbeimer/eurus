@@ -216,6 +216,10 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
         }
         "settings:open-window" => windows::create_settings(app, st),
         "flows:open-window" => windows::create_flows(app, st, s(&a(0)), s(&a(1))),
+        "context:open-window" => windows::create_context(app, st),
+        "conversations:open-window" => windows::create_conversations(app, st),
+        // `contextEvent` RPC from Eurus, already joined: the «Contexto en vivo» window applies it.
+        "context:event" => emit(app, "context", "context:event", vec![a(0)]),
         // Eurus' `eurus.flows` attribute ({rev, runs}): the «Flujos» window re-reads on a new rev.
         "flows:state" => emit(app, "flows", "flows:state", vec![a(0)]),
         // Eurus' `eurus.settings` attribute: a switch changed (voice or RPC); «Agente» re-reads.

@@ -158,6 +158,11 @@ class EurusVoiceAgent(Agent):
         # Only these tools, whatever the contexts say (`pipeline.<llm_provider>.tools`): a small
         # local model trained on a few tools gets those and their guidance, not all ~100.
         self.only_tools = frozenset(only_tools) if only_tools else None
+        # Tools the user switched off in the client; never published, whatever the contexts say.
+        try:
+            self.tools_off: set[str] = set(json.loads(paths.TOOLS_OFF_PATH.read_text()))
+        except (OSError, ValueError, TypeError):
+            self.tools_off = set()
         # Project cards (add-active-project-context): folder and the one card loaded, if any.
         self.projects_dir = projects_dir
         self.active_project: str | None = None
@@ -205,6 +210,7 @@ class EurusVoiceAgent(Agent):
         self._warned_duplicate: set[str] = set()
         self._rebuild_lock = asyncio.Lock()
         self._announced: frozenset[str] = frozenset()  # active contexts last reported
+        self._announced_off: frozenset[str] | None = None  # switched-off tools last reported
         # Before the session starts nothing can be "updated": the initial list and prompt are
         # already the generals, so a console without client never sees a specific tool.
         base = [t for t in self.base_tools if self._gated(t)]
@@ -241,8 +247,22 @@ class EurusVoiceAgent(Agent):
 
     def _resolve(self, candidates) -> set[str]:
         """The context registry's choice, narrowed to `only_tools` when set."""
-        names = self.registry.resolve(candidates)
+        names = self.registry.resolve(candidates) - self.tools_off
         return names & self.only_tools if self.only_tools is not None else names
+
+    async def set_tool(self, name: str, enabled: bool) -> bool:
+        """The client's switch of one tool: saved, and published or withdrawn at once. False
+        for a name that is not a tool of this session."""
+        if name not in self.candidates():
+            return False
+        self.tools_off = self.tools_off - {name} if enabled else self.tools_off | {name}
+        try:
+            paths.TOOLS_OFF_PATH.parent.mkdir(parents=True, exist_ok=True)
+            paths.TOOLS_OFF_PATH.write_text(json.dumps(sorted(self.tools_off)))
+        except OSError as exc:
+            logger.warning("Tools switched off not saved | {}", exc)
+        await self.rebuild()
+        return True
 
     def _live_session(self):
         try:
@@ -335,9 +355,29 @@ class EurusVoiceAgent(Agent):
                 )
             self._last_build = build
             self._project_stamp = self._stamp()
-            if active != self._announced:
+            off = frozenset(self.tools_off)
+            if (
+                active != self._announced
+                or tools_added
+                or tools_removed
+                or off != self._announced_off
+            ):
+                self._announced_off = off
                 payload = {
                     "active": sorted(active),
+                    # Every tool of the session for the client's list: published now (`on`),
+                    # switched off by the user (`off`), and the contexts it waits for.
+                    "tools": [
+                        {
+                            "name": n,
+                            "on": n in names,
+                            "off": n in off,
+                            "contexts": sorted(
+                                c.name for c in registry.contexts.values() if n in c.tools
+                            ),
+                        }
+                        for n in sorted(candidates)
+                    ],
                     "added": sorted(active - self._announced),
                     "removed": sorted(self._announced - active),
                     "tools_added": sorted(tools_added),

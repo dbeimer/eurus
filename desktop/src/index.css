@@ -815,3 +815,172 @@ svg.lucide { stroke-width: 1.25; }
 
 /* «Diseño»: Excalidraw fills the window under macOS's titlebar; its UI starts below the titlebar. */
 .eu-canvas .excalidraw .layer-ui__wrapper { top: 28px; height: calc(100% - 28px); }
+
+/* ── Panes of «Contexto en vivo» and «Conversaciones»: `eu-pane-*` is shared, `eu-ctx-*` is the
+   context window's (tools, prompt blocks) and `eu-conv-*` the conversations window's ── */
+.eu-pane { font-size: 12px; color: var(--color-fg); }
+.eu-pane ::selection { background: rgba(255, 255, 255, 0.24); }
+.eu-pane-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 16px 20px; }
+/* Section heading: more room above than below, so each one belongs to what follows. */
+.eu-pane-label {
+  margin: 20px 0 6px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--color-fg-secondary);
+}
+.eu-split-scroll .eu-pane-label { margin: 16px 8px 4px; }
+.eu-split-scroll .eu-pane-label:first-child { margin-top: 0; }
+.eu-pane-label > span { font-weight: 400; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; }
+.eu-pane-hint { margin: 12px 0 0; max-width: 70ch; font-size: 11px; line-height: 1.5; color: var(--color-fg-secondary); }
+.eu-split-scroll .eu-pane-hint { margin: 0 8px; }
+.eu-pane-empty { margin: 56px auto 0; max-width: 40ch; text-align: center; font-size: 13px; line-height: 1.5; color: var(--color-fg-secondary); }
+.eu-pane-num { margin-left: auto; font-size: 11px; font-variant-numeric: tabular-nums; opacity: 0.6; }
+.eu-header .eu-pane-num { margin-left: 0; }
+
+.eu-conv-item {
+  width: 100%;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  transition: background 0.15s;
+}
+.eu-conv-item:hover:not(:disabled) { background: var(--color-surface-hover); }
+.eu-conv-item[aria-current="true"] { background: rgba(255, 255, 255, 0.1); }
+.eu-conv-item:disabled:not([aria-current="true"]) { opacity: 0.5; }
+.eu-conv-when { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.eu-conv-tag { display: inline-flex; align-items: center; gap: 5px; font-size: 10px; font-weight: 400; color: var(--color-fg-secondary); }
+.eu-conv-tag .eu-dot { width: 6px; height: 6px; }
+.eu-conv-summary {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--color-fg-secondary);
+}
+
+/* The search field of the title row. */
+.eu-ctx-search {
+  width: 200px;
+  flex-shrink: 1;
+  min-width: 96px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 0.5px solid var(--color-edge-secondary);
+  background: var(--color-surface-alt);
+  color: var(--color-fg-secondary);
+}
+.eu-ctx-search:focus-within { border-color: rgba(255, 255, 255, 0.4); }
+.eu-ctx-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--color-fg); font: inherit; caret-color: #fff; }
+.eu-ctx-search input::placeholder { color: rgba(255, 255, 255, 0.5); }
+
+/* As many columns as fit: 84 tools read as a checklist, not as a scroll. */
+.eu-ctx-tools { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); column-gap: 24px; }
+.eu-ctx-tool { min-width: 0; min-height: 28px; display: flex; align-items: center; gap: 8px; }
+.eu-pane-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; }
+.eu-pane-note { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--color-fg-secondary); }
+.eu-ctx-tool:not([data-state="on"]) .eu-pane-name { color: var(--color-fg-secondary); }
+.eu-pane-size { margin-left: auto; flex-shrink: 0; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--color-fg-secondary); }
+
+.eu-ctx-block > summary {
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 -8px;
+  padding: 0 8px;
+  border-radius: 6px;
+  list-style: none;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.eu-ctx-block > summary::-webkit-details-marker { display: none; }
+.eu-ctx-block > summary:hover { background: var(--color-surface-hover); }
+.eu-ctx-block > summary > svg { flex-shrink: 0; color: var(--color-fg-secondary); transition: transform 0.15s; }
+.eu-ctx-block[open] > summary > svg { transform: rotate(90deg); }
+.eu-ctx-block > pre {
+  margin: 4px 0 12px 21px;
+  padding: 10px 12px;
+  max-width: 92ch;
+  border-radius: 8px;
+  border: 0.5px solid var(--color-edge-faint);
+  background: var(--color-surface-dim);
+  color: var(--color-fg-2);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.eu-pane-row { min-height: 26px; display: flex; align-items: center; gap: 12px; }
+.eu-pane-line { align-items: baseline; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.eu-pane-line:first-child { margin-top: 12px; }
+.eu-pane-line time { flex-shrink: 0; color: var(--color-fg-secondary); font-variant-numeric: tabular-nums; }
+.eu-pane :is(button, summary):focus-visible { outline: 1.5px solid rgba(255, 255, 255, 0.6); outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) {
+  .eu-conv-item, .eu-ctx-block > summary, .eu-ctx-block > summary > svg { transition: none; }
+}
+/* The names lead, not 80 white switches: smaller, and dimmed while the tool is not published. */
+.eu-ctx-tool > [role="switch"] { transform: scale(0.82); margin: 0 -2px; }
+/* !important: `Toggle` sets its opacity inline. */
+.eu-ctx-tool[data-state="waiting"] > [role="switch"] { opacity: 0.45 !important; }
+
+/* ── Title row of every window (one line: mark, title, state · tabs … actions) ──
+   The row reads left to right as one sentence; no phantom separators, no stacked subtitle. */
+.eu-header.eu-lights, .eu-split-main > .eu-header { gap: 8px; }
+.eu-header.eu-lights > .eu-sep, .eu-split-main > .eu-header > .eu-sep { display: none; }
+.eu-header.eu-lights > .eu-mark, .eu-split-main > .eu-header > .eu-mark {
+  width: auto;
+  height: auto;
+  overflow: visible;
+  color: rgba(255, 255, 255, 0.7);
+}
+.eu-header.eu-lights > .eu-mark:first-child { margin-left: 0; }
+/* A mark that is a button (Agents) keeps its 32 px target; pull it back so its icon aligns. */
+.eu-header > .eu-mark > .eu-ghost { margin: 0 -8px; }
+.eu-header.eu-lights .eu-title, .eu-split-main > .eu-header .eu-title { font-weight: 600; letter-spacing: 0; }
+.eu-header.eu-lights .eu-titles, .eu-split-main > .eu-header .eu-titles { flex-direction: row; align-items: baseline; gap: 8px; }
+.eu-header.eu-lights .eu-tabs, .eu-split-main > .eu-header .eu-tabs { margin-left: 8px; }
+.eu-header .eu-menu + .eu-ghost, .eu-header > .eu-ghost:last-child { margin-left: 0; }
+
+/* ── Window with a sidebar (EuSplit): the lights sit over the sidebar, the pane has the title ── */
+.eu-split { flex: 1; min-height: 0; display: flex; }
+.eu-split-side {
+  flex-shrink: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 0.5px solid var(--color-edge-soft);
+  background: rgba(255, 255, 255, 0.03);
+}
+.eu-split-lights { height: var(--eu-titlebar); flex-shrink: 0; cursor: grab; }
+.eu-split-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 12px; display: flex; flex-direction: column; }
+.eu-split-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+/* Same band as the lights; the title starts where the pane's content starts. */
+.eu-split-main > .eu-header { height: var(--eu-titlebar); padding: 0 8px 0 16px; }
+/* The pane's own controls (search, main button) close the row, flush with the content's edge; the pin goes before them. */
+.eu-split-main > .eu-header > .eu-menu { order: 1; margin-right: 8px; }
+/* Sidebar rows (a settings section, a saved session…): full width, left aligned. */
+.eu-split-scroll > .eu-tab { width: 100%; height: 28px; justify-content: flex-start; border-radius: 8px; padding: 0 8px; font-weight: 500; flex-shrink: 0; }
+.eu-split-rule { height: 0.5px; margin: 8px; background: var(--color-edge-soft); flex-shrink: 0; }
+
+/* «Conversaciones»: the summary reads as prose, the events as a timeline. */
+.eu-conv-text { margin: 0; max-width: 70ch; font-size: 13px; line-height: 1.6; color: var(--color-fg); white-space: pre-wrap; user-select: text; }

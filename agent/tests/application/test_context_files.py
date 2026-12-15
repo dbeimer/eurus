@@ -108,3 +108,19 @@ def test_keep_zero_writes_nothing(folder, monkeypatch):
     cf.start()
     cf.note("a")
     assert list(folder.iterdir()) == []
+
+
+def test_listing_is_newest_first_and_marks_the_current(folder):
+    import os
+
+    cf.start("20260101-100000")
+    cf.note("a")
+    cf.set_summary("x" * 500)
+    os.utime(folder / "20260101-100000.md", (1, 1))
+    cf.start("20260102-100000")
+    cf.note("b")
+    assert [(c["id"], c["current"], c["events"]) for c in cf.listing()] == [
+        ("20260102-100000", True, 1),
+        ("20260101-100000", False, 1),
+    ]
+    assert len(cf.listing()[1]["summary"]) == 200

@@ -112,6 +112,32 @@ export function useLiveKit() {
       },
     );
 
+    room.localParticipant.registerRpcMethod("showContext", async () => {
+      window.eurus?.openContextWindow();
+      return JSON.stringify({ ok: true, code: "opened" });
+    });
+
+    // «Contexto en vivo»: Eurus pushes each change; one over 12 KB arrives in parts
+    // {id, index, count, part} that are joined here. The window gets the whole JSON.
+    // Eurus keeps the state, and replays it when the window asks (`contextSnapshot`).
+    const contextParts = new Map<string, string[]>();
+    room.localParticipant.registerRpcMethod("contextEvent", async (data: RpcInvocationData) => {
+      const raw = data.payload || "{}";
+      const msg = JSON.parse(raw);
+      if (typeof msg.part !== "string") {
+        window.eurus?.contextEvent(raw);
+        return "ok";
+      }
+      const parts = contextParts.get(msg.id) ?? [];
+      parts[msg.index] = msg.part;
+      contextParts.set(msg.id, parts);
+      if (parts.filter((p) => p !== undefined).length === msg.count) {
+        contextParts.delete(msg.id);
+        window.eurus?.contextEvent(parts.join(""));
+      }
+      return "ok";
+    });
+
     room.localParticipant.registerRpcMethod(
       "showFlows",
       async (data: RpcInvocationData) => {

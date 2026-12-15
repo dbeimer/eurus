@@ -30,6 +30,7 @@ const CAPABILITIES = resolve(REPO_ROOT, 'src/client-capabilities.ts')
 // They handle UI relay, brain↔client signaling, telemetry, etc.
 const NON_TOOL_HANDLERS = new Set<string>([
   'confirmAction',
+  'contextEvent', // Eurus → window: pushed context changes (eurus-agent/docs/context-view.md)
   'proactiveNotice', // Eurus → app: desktop notification (docs/notifications.md)
   'requestPermissionFromBrain',
   'acpBrainEvent',

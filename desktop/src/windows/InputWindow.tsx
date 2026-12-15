@@ -52,6 +52,8 @@ const VoiceStateRelay: React.FC<{ connected: boolean }> = ({ connected }) => {
 // Slash commands that open an app window instead of being sent (D11).
 const APP_COMMANDS: Record<string, () => void> = {
   '/flujos': () => window.eurus?.openFlowsWindow(),
+  '/contexto': () => window.eurus?.openContextWindow(),
+  '/sesiones': () => window.eurus?.openConversationsWindow(),
   '/diseño': () => window.eurus?.canvasShow(),
 }
 

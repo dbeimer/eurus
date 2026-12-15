@@ -32,6 +32,8 @@ export const desktopWindowTypes: WindowTypeDecl[] = [
   { type: 'content', label: 'contenido', context: 'content' },
   { type: 'acp', label: 'panel de agente de código' },
   { type: 'flows', label: 'Flujos' },
+  { type: 'context', label: 'contexto en vivo' },
+  { type: 'conversations', label: 'conversaciones guardadas' },
   { type: 'canvas', label: 'diseño', context: 'canvas' },
   { type: 'settings', label: 'Ajustes' },
 ]
@@ -159,15 +161,23 @@ export const desktopCapabilities: ClientCapability[] = [
   {
     namespace: 'window',
     name: 'show',
-    description: 'Open (or bring to front) an app window by id: flows or settings. Returns {ok, code}.',
+    description: 'Open (or bring to front) an app window by id: flows, context, conversations (the saved conversations, to look at one or resume it) or settings. Returns {ok, code}.',
     rpc_method: 'showWindow',
     input_schema: {
       type: 'object',
       properties: {
-        windowId: { type: 'string', enum: ['flows', 'settings'], description: 'Which app window.' },
+        windowId: { type: 'string', enum: ['flows', 'context', 'conversations', 'settings'], description: 'Which app window.' },
       },
       required: ['windowId'],
     },
+  },
+  {
+    namespace: 'context',
+    name: 'show',
+    description:
+      'Open (or bring to front) the «Contexto en vivo» window: the tools and skills of the session with their switch, the real prompt by layers, the conversation attachments and a log of each context change. Use when the user asks to see the conversation context or to debug what Eurus knows. Do not read its content aloud. Returns {ok, code}.',
+    rpc_method: 'showContext',
+    input_schema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
     namespace: 'flows',

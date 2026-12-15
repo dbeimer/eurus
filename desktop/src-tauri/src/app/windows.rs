@@ -268,6 +268,18 @@ pub fn create_flows(app: &AppHandle, st: &mut State, flow: Option<String>, run: 
     }
 }
 
+/// The «Conversaciones» window: Eurus's saved conversations and resuming one. Its data comes
+/// from Eurus over `agentRpc` (`conversationList`, `conversationRead`, `conversationResume`).
+pub fn create_conversations(app: &AppHandle, st: &mut State) {
+    open_app_window(app, st, "conversations", "window=conversations", "conversations", (860.0, 600.0), (560.0, 400.0), true);
+}
+
+/// The «Contexto en vivo» window: the current conversation's tools, skills, prompt and log,
+/// fed by `context:event`.
+pub fn create_context(app: &AppHandle, st: &mut State) {
+    open_app_window(app, st, "context", "window=context", "context", (1100.0, 720.0), (720.0, 480.0), true);
+}
+
 fn urlencode(s: &str) -> String {
     s.bytes().map(|b| match b {
         b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
@@ -276,12 +288,14 @@ fn urlencode(s: &str) -> String {
 }
 
 /// The singletons the agent's window tools can list, show and close.
-pub const APP_WINDOWS: [(&str, &str); 3] = [("agents", "Agentes"), ("flows", "Flujos"), ("settings", "Ajustes")];
+pub const APP_WINDOWS: [(&str, &str); 5] = [("agents", "Agentes"), ("flows", "Flujos"), ("context", "Contexto en vivo"), ("conversations", "Conversaciones"), ("settings", "Ajustes")];
 
 pub fn open_app_window_by_id(app: &AppHandle, st: &mut State, id: &str) -> bool {
     match id {
         "agents" => show_agents(app, st, true),
         "flows" => create_flows(app, st, None, None),
+        "context" => create_context(app, st),
+        "conversations" => create_conversations(app, st),
         "settings" => create_settings(app, st),
         _ => return false,
     }
@@ -335,7 +349,7 @@ pub fn on_loaded(app: &AppHandle, st: &mut State, label: &str, first: bool) {
     } else if label == "agents" {
         show_here(app, st, label, false); // a new session must not take the focus
         input_show_inactive(app);
-    } else if matches!(label, "settings" | "flows") {
+    } else if matches!(label, "settings" | "flows" | "context" | "conversations") {
         show_here(app, st, label, true);
         input_show_inactive(app);
     } else if let Some(id) = label.strip_prefix("panel-") {
@@ -407,6 +421,8 @@ pub fn close(app: &AppHandle, st: &mut State, label: &str) {
         }
         "settings" => save_bounds(app, label, "settings", true),
         "flows" => save_bounds(app, label, "flows", true),
+        "context" => save_bounds(app, label, "context", true),
+        "conversations" => save_bounds(app, label, "conversations", true),
         "agents" => {
             save_bounds(app, label, "agents", true);
             if keep_agents(st.hosted.is_empty(), st.quitting) {
@@ -485,7 +501,7 @@ pub fn layer_id(label: &str) -> Option<String> {
     if let Some(id) = label.strip_prefix("panel-") {
         return Some(id.to_string());
     }
-    if label.starts_with("content-") || matches!(label, "settings" | "flows") {
+    if label.starts_with("content-") || matches!(label, "settings" | "flows" | "context" | "conversations") {
         return Some(label.to_string());
     }
     None
@@ -495,6 +511,8 @@ fn layer_kind_title(st: &State, label: &str) -> Option<(String, String)> {
     match label {
         "settings" => Some(("settings".into(), "Ajustes".into())),
         "flows" => Some(("flows".into(), "Flujos".into())),
+        "context" => Some(("context".into(), "Contexto en vivo".into())),
+        "conversations" => Some(("conversations".into(), "Conversaciones".into())),
         l if l.starts_with("panel-") => {
             let d = &st.panels.get(&l[6..])?.data;
             let title = d["title"].as_str().filter(|t| !t.is_empty()).map(String::from)
@@ -590,7 +608,8 @@ pub fn layer_changed(app: &AppHandle, st: &mut State) {
 fn min_size(label: &str) -> (f64, f64) {
     match label {
         "settings" => (360.0, 400.0),
-        "flows" => (720.0, 480.0),
+        "flows" | "context" => (720.0, 480.0),
+        "conversations" => (560.0, 400.0),
         _ => (280.0, 180.0),
     }
 }

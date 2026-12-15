@@ -42,6 +42,8 @@ def isolated_active_project(monkeypatch, tmp_path):
     from eurus.config import paths
 
     monkeypatch.setattr(paths, "ACTIVE_PROJECT_PATH", tmp_path / "active_project")
+    monkeypatch.setattr(paths, "TOOLS_OFF_PATH", tmp_path / "tools_off.json")
+    monkeypatch.setattr(paths, "SKILLS_OFF_PATH", tmp_path / "skills_off.json")
     monkeypatch.setattr(paths, "PROJECTS_DIR", tmp_path / "no-projects")
 
 
