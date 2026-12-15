@@ -71,10 +71,8 @@ macOS desktop app made with Tauri.
 
 ## Download
 
-- **Desktop app:** download the signed and notarized `Eurus_<version>_aarch64.dmg` from the
-  [latest release](https://github.com/dbeimer/eurus/releases/latest), open it and drag
-  **Eurus** to **Applications**.
-- **Agent:** it runs from source (step 2 below), so clone the repo:
+Eurus is installed from source for now; a signed and notarized `.dmg` of the desktop app is
+coming soon on the [releases page](https://github.com/dbeimer/eurus/releases).
 
 ```bash
 git clone https://github.com/dbeimer/eurus.git
@@ -123,8 +121,6 @@ Try it in the terminal (no app needed): `uv run eurus console`.
 Whisper, Smart Turn and Phonon models download automatically on first run.
 
 ### 3. Run the desktop app
-
-Open **Eurus** from Applications (the `.dmg` from the release). To run it from source instead:
 
 ```bash
 cd ../desktop
