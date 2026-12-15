@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { X, Plus, Trash2, Pencil, FolderOpen, Workflow } from 'lucide-react'
+import { X, Plus, Trash2, Pencil, FolderOpen, Network, Workflow } from 'lucide-react'
 import { profileColor } from '../lib/agentColor'
 import AgentConfigEditor, { fetchConfig } from './AgentConfigEditor'
 import AgentSwitches from './AgentSwitches'
@@ -778,7 +778,7 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
         brain: { ...w.brain, mcpServerIds: ids },
       }))
     }
-    const offs = [window.eurus?.onSettingsChanged(sync), window.eurus?.onConfigChanged(sync)]
+    const offs = [window.eurus?.onSettingsChanged(sync), window.eurus?.onConfigGraphChanged(sync)]
     return () => offs.forEach((off) => off?.())
   }, [])
 
@@ -910,6 +910,15 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
             </button>
           ))}
           <div style={{ height: 0.5, background: 'rgba(255,255,255,0.16)', margin: '8px 4px' }} />
+          <button
+            onClick={() => window.eurus?.openConfigGraphWindow()}
+            className="eu-tab"
+            style={{ justifyContent: 'flex-start', fontWeight: 500 }}
+            title="Abrir grafo de configuración (Fase 1: ACPs, MCPs y cerebro)"
+          >
+            <Network size={11} strokeWidth={1.6} />
+            Grafo
+          </button>
           <button
             onClick={() => window.eurus?.openFlowsWindow()}
             className="eu-tab"

@@ -10,6 +10,12 @@ def main() -> None:
 
         raise SystemExit(mcp_main(sys.argv[2:]))
 
+    if len(sys.argv) > 1 and sys.argv[1] == "oauth_setup":
+        from eurus.presentation.oauth_setup import main as setup_main
+
+        setup_main()
+        return
+
     if len(sys.argv) > 1 and sys.argv[1] == "console_v2":
         from eurus.presentation.console.app import main as console_main
 

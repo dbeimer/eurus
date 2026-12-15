@@ -145,7 +145,7 @@ una latencia de interrupción hasta medirla en hardware real.
 La configuración actual selecciona Phonon 40M español con la voz `default`.
 La primera carga puede descargar sus propios pesos q8; la caché multilingüe no los sustituye.
 Para rollback, restaura
-tu `tts_provider` anterior, conserva sus opciones y reinicia
+`tts_provider: pocket_tts` (o tu proveedor anterior), conserva sus opciones y reinicia
 la sesión.
 
 ## Evaluación a tu cargo
@@ -164,10 +164,11 @@ y [modelo](https://huggingface.co/gradium/phonon-40m-multilingual).
 ## Verificación de creación
 
 - `uv run --no-sync pytest`: **307 aprobadas, 3 fallos** en la suite completa.
-  Los fallos corresponden a expectativas anteriores de configuración: sección Realtime `llm` activa y lista exacta de claves en `.env.example` sin ElevenLabs.
+  Los fallos corresponden a expectativas anteriores de configuración: Kokoro activo,
+  sección Realtime `llm` activa y lista exacta de claves en `.env.example` sin ElevenLabs.
   Esas condiciones ya no se cumplían antes de añadir Phonon; no se cambió esa configuración
   para satisfacer las pruebas.
-- Pasaron todas las pruebas de Phonon y sesiones diferidas.
+- Pasaron todas las pruebas de Phonon, Pocket TTS, Kokoro y sesiones diferidas.
 - `uv run --no-sync ruff check .`: correcto.
 - `openspec validate add-phonon-tts-adapter --strict`: correcto.
 

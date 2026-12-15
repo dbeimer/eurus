@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react'
-import { CornerDownLeft, Settings, MessageSquare, Mic, Plus, LayoutPanelLeft, Network, Eraser, Scan, Paperclip, AudioLines, ArrowRight, Ellipsis, Check, MicOff, Square, Phone, Power } from 'lucide-react'
+import { CornerDownLeft, Settings, MessageSquare, Mic, Plus, LayoutPanelLeft, ListChecks, Network, Eraser, Scan, MonitorUp, Paperclip, AudioLines, ArrowRight, Ellipsis, Check, MicOff, Square, Phone, Power } from 'lucide-react'
 import type { AssistantState, LauncherStatus } from '../types/api'
 import { RoomContext, type AgentState, useLocalParticipant, useMultibandTrackVolume, useTrackTranscription, useTrackVolume, useVoiceAssistant } from '@livekit/components-react'
 import { Track, type LocalAudioTrack } from 'livekit-client'
@@ -51,7 +51,10 @@ const VoiceStateRelay: React.FC<{ connected: boolean }> = ({ connected }) => {
 // intent, so Eurus stays asleep then; Eurus going back to sleep later is left alone.
 // Slash commands that open an app window instead of being sent (D11).
 const APP_COMMANDS: Record<string, () => void> = {
+  '/specs': () => window.eurus?.openSpecsWindow(),
   '/flujos': () => window.eurus?.openFlowsWindow(),
+  '/terminal': () => window.eurus?.terminalShow('eurus'),
+  '/contexto': () => window.eurus?.openContextWindow(),
   '/diseño': () => window.eurus?.canvasShow(),
 }
 
@@ -269,6 +272,7 @@ const MuteButton: React.FC<{ micOn: boolean; className: string; size: number }> 
 interface VoiceViewProps {
   micOn: boolean
   voiceStatus: string
+  screenSharing: boolean
   dragHandlers: ReturnType<typeof useNativeDrag>
 }
 
@@ -290,7 +294,7 @@ const WakeToggle: React.FC<{ onToggle: (awake: boolean) => void }> = ({ onToggle
 const VoiceSquare: React.FC<VoiceViewProps & {
   onToggleVoice: () => void; onChat: () => void; onLong: () => void
   assistantState: AssistantState; onToggleAwake?: (awake: boolean) => void
-}> = ({ micOn, voiceStatus, dragHandlers, onToggleVoice, onChat, onLong, assistantState, onToggleAwake }) => {
+}> = ({ micOn, voiceStatus, screenSharing, dragHandlers, onToggleVoice, onChat, onLong, assistantState, onToggleAwake }) => {
   const label = useVoiceLabel(micOn, voiceStatus)
   return (
     <div className="eu-square">
@@ -309,6 +313,7 @@ const VoiceSquare: React.FC<VoiceViewProps & {
         {onToggleAwake && <WakeToggle onToggle={onToggleAwake} />}
       </div>
       <span className="eu-chip">
+        {screenSharing && <MonitorUp size={12} strokeWidth={1.5} aria-label="Pantalla compartida" />}
         {label}
       </span>
       <button className="eu-ghost eu-sq-br" onClick={onLong} title="Vista ampliada con transcripción">
@@ -381,7 +386,7 @@ const useLiveFit = (ref: React.RefObject<HTMLElement | null>) => {
 const VoiceLong: React.FC<VoiceViewProps & {
   onEnd: () => void; onCall: () => void; onCompact: () => void; onChat: () => void
   spoken: SpokenHistory; launch: LauncherStatus | null
-}> = ({ micOn, voiceStatus, dragHandlers, onEnd, onCall, onCompact, onChat, spoken, launch }) => {
+}> = ({ micOn, voiceStatus, screenSharing, dragHandlers, onEnd, onCall, onCompact, onChat, spoken, launch }) => {
   // Calling needs the LiveKit server: while it is down, the button starts it (local) or opens
   // Settings → LiveKit (remote). Until the first health check, calling is offered as before.
   const server = launch?.health?.server
@@ -418,6 +423,7 @@ const VoiceLong: React.FC<VoiceViewProps & {
         )}
         {/* Same place as the text view's status, so switching views keeps the header still. */}
         <span className="eu-status" data-flip="status">
+          {screenSharing && <MonitorUp size={14} strokeWidth={1.5} aria-label="Pantalla compartida" />}
           <span className="eu-dot" data-state={voiceStatus} />
           {label}
         </span>
@@ -506,7 +512,7 @@ const InputWindow: React.FC = () => {
     while ((await window.eurus?.launcherStatus())?.running) await new Promise((r) => setTimeout(r, 300))
     return connectRoom()
   }
-  const { room, status: voiceStatus, error: voiceError, connect: connectRoom, disconnect: voiceDisconnect, setMicEnabled, setOutputMode, setDictation, setAwake, brainEvents, resetVoiceContext, clearBrainEvents } = useLiveKit()
+  const { room, status: voiceStatus, error: voiceError, connect: connectRoom, disconnect: voiceDisconnect, setMicEnabled, setOutputMode, setDictation, setAwake, screenSharing, setScreenShare, brainEvents, resetVoiceContext, clearBrainEvents } = useLiveKit()
   const isConnected = voiceStatus === 'connected'
   // Tracks whether the user is in hearing (mic-on) mode. LiveKit connection is
   // separate — Eurus stays connected even when mic is off.
@@ -1020,12 +1026,12 @@ const InputWindow: React.FC = () => {
         </div>
       )}
       {view === 'square' && (
-        <VoiceSquare micOn={micOn} voiceStatus={voiceStatus} dragHandlers={dragHandlers}
+        <VoiceSquare micOn={micOn} voiceStatus={voiceStatus} screenSharing={screenSharing} dragHandlers={dragHandlers}
           onToggleVoice={micOn ? handleVoiceDisconnect : handleActionMic} onChat={handleOpenChat} onLong={handleOpenLong}
           assistantState={assistantState} onToggleAwake={isConnected ? setAwake : undefined} />
       )}
       {view === 'voice' && (
-        <VoiceLong micOn={micOn} voiceStatus={voiceStatus} dragHandlers={dragHandlers}
+        <VoiceLong micOn={micOn} voiceStatus={voiceStatus} screenSharing={screenSharing} dragHandlers={dragHandlers}
           onEnd={endCall} onCall={() => startCall()} onCompact={() => setVoiceLong(false)}
           onChat={handleOpenChat} spoken={spokenAll} launch={launch} />
       )}
@@ -1053,8 +1059,17 @@ const InputWindow: React.FC = () => {
             <div {...dragHandlers} style={{ flex: 1, alignSelf: 'stretch', cursor: 'grab' }} />
             {menuOpen ? (
               <div className="eu-menu">
+                {isConnected && (
+                  <button className="eu-ghost" data-active={screenSharing} onClick={() => setScreenShare(!screenSharing)}
+                    title={screenSharing ? 'Dejar de compartir pantalla' : 'Compartir pantalla con Eurus'}>
+                    <MonitorUp size={15} strokeWidth={1.5} />
+                  </button>
+                )}
                 <button className="eu-ghost" data-active={showOpenItems} onClick={() => setShowOpenItems((v) => !v)} title="Elementos abiertos">
                   <LayoutPanelLeft size={15} strokeWidth={1.5} />
+                </button>
+                <button className="eu-ghost" onClick={() => window.eurus?.openSpecsWindow()} title="Specs (también /specs)">
+                  <ListChecks size={15} strokeWidth={1.5} />
                 </button>
                 <button className="eu-ghost" data-active={showMap} disabled={!hasConversation} onClick={() => setShowMap((v) => !v)}
                   title={showMap ? 'Cerrar mapa' : 'Abrir mapa de conversación'}>
@@ -1073,6 +1088,7 @@ const InputWindow: React.FC = () => {
               </div>
             ) : (
               <span className="eu-status" data-flip="status">
+                {screenSharing && <MonitorUp size={14} strokeWidth={1.5} aria-label="Pantalla compartida" />}
                 {dictating ? <AudioLines size={15} strokeWidth={1.5} /> : <span className="eu-dot" data-state={voiceStatus} />}
                 {statusLabel}
               </span>

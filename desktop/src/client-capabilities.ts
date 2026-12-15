@@ -18,7 +18,7 @@ import type {
 } from './types/capabilities'
 
 // Client contract (eurus-agent/docs/client-contexts.md): who this client is, the contexts it
-// declares (`code` and `admin` belong to Eurus) and, per tool below,
+// declares (none of its own: `code`, `pdf` and `admin` belong to Eurus) and, per tool below,
 // `context`, `activates` and `releases`. Checked by scripts/check-capabilities-drift.ts.
 const OS_NAMES: Record<string, string> = { darwin: 'macos', win32: 'windows', linux: 'linux' }
 
@@ -30,10 +30,14 @@ export function desktopClient(platform: string, version: string): ClientInfo {
 // follows the open content windows through the derived key `windows.content`.
 export const desktopWindowTypes: WindowTypeDecl[] = [
   { type: 'content', label: 'contenido', context: 'content' },
+  { type: 'pdf', label: 'PDF', context: 'pdf' },
   { type: 'acp', label: 'panel de agente de código' },
+  { type: 'specs', label: 'Specs' },
   { type: 'flows', label: 'Flujos' },
+  { type: 'context', label: 'contexto en vivo' },
   { type: 'canvas', label: 'diseño', context: 'canvas' },
   { type: 'settings', label: 'Ajustes' },
+  { type: 'config-graph', label: 'mapa de configuración' },
 ]
 
 export const desktopContexts: ClientContext[] = [
@@ -56,7 +60,7 @@ const windowActions: ClientCapability[] = [
     rpc_method: 'listWindows',
     input_schema: {
       type: 'object',
-      properties: { type: { type: 'string', description: 'Only windows of this type (content, canvas, acp, flows, settings).' } },
+      properties: { type: { type: 'string', description: 'Only windows of this type (pdf, content, canvas, acp, specs, flows, context, settings, config-graph).' } },
       additionalProperties: false,
     },
   },
@@ -152,21 +156,81 @@ export const CONTENT_TYPES = [
   'stream',
   'url',
   '3d',
+  'pdf',
   'gallery',
 ] as const
 
 export const desktopCapabilities: ClientCapability[] = [
   {
+    namespace: 'specs',
+    name: 'list',
+    description:
+      'List the OpenSpec changes and specs of the project open in the Specs window (or of `root`): per tree, each change with status and done/total tasks, each spec with its requirement count. Use it for any question about status or what is pending. Returns text.',
+    rpc_method: 'listSpecs',
+    input_schema: {
+      type: 'object',
+      properties: {
+        root: { type: 'string', description: 'Absolute project folder. Omit for the active tab of the Specs window.' },
+        include_archived: { type: 'boolean', description: 'Also list archived changes.' },
+      },
+    },
+  },
+  {
+    namespace: 'specs',
+    name: 'view',
+    description:
+      'Read one artifact of an OpenSpec change (`artifact`: proposal, design, tasks or spec:<id>) or a main spec (`spec`) from the project open in the Specs window. With `tasks`, also returns the task list with ids. Returns {ok, title, text, tasks?}. Never read paths aloud; summarize.',
+    rpc_method: 'viewSpecs',
+    input_schema: {
+      type: 'object',
+      properties: {
+        change: { type: 'string', description: 'Exact change name as listed.' },
+        artifact: { type: 'string', description: 'proposal (default), design, tasks or spec:<id>.' },
+        spec: { type: 'string', description: 'Id of a main spec, instead of `change`.' },
+        tree: { type: 'string', description: 'Tree path as listed (e.g. "eurus-agent/openspec") when the name exists in several trees.' },
+        root: { type: 'string', description: 'Absolute project folder. Omit for the active tab.' },
+      },
+    },
+  },
+  {
+    namespace: 'terminal',
+    name: 'show',
+    description: 'Show one of your terminals in a window on this desktop (it opens or comes to the front). Use it after terminal_open, or when the user asks to see a terminal. Returns {id}.',
+    rpc_method: 'showTerminal',
+    input_schema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'Terminal id: "eurus", "eurus:<name>" or "session:<panelId>".' } },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
     namespace: 'window',
     name: 'show',
-    description: 'Open (or bring to front) an app window by id: flows or settings. Returns {ok, code}.',
+    description: 'Open (or bring to front) an app window by id: specs, flows, context, settings or config-graph. Returns {ok, code}.',
     rpc_method: 'showWindow',
     input_schema: {
       type: 'object',
       properties: {
-        windowId: { type: 'string', enum: ['flows', 'settings'], description: 'Which app window.' },
+        windowId: { type: 'string', enum: ['specs', 'flows', 'context', 'settings', 'config-graph'], description: 'Which app window.' },
       },
       required: ['windowId'],
+    },
+  },
+  {
+    namespace: 'specs',
+    name: 'show',
+    description:
+      'Open (or bring to front) the Specs window on the user desktop: OpenSpec changes and specs per project with status and progress. Optional `root` opens or activates the tab of that project folder. Use when the user asks to see the specs, the changes, or their progress. Returns {ok, code}.',
+    rpc_method: 'showSpecs',
+    input_schema: {
+      type: 'object',
+      properties: {
+        root: {
+          type: 'string',
+          description: 'Absolute path of a project folder to open as a tab. Omit to just show the window.',
+        },
+      },
     },
   },
   {
@@ -185,11 +249,20 @@ export const desktopCapabilities: ClientCapability[] = [
     },
   },
   {
+    namespace: 'context',
+    name: 'show',
+    description:
+      'Open (or bring to front) the «Contexto en vivo» window: the real prompt by layers, the conversation attachments and a log of each context change, read-only. Use when the user asks to see the conversation context or to debug what Eurus knows. Do not read its content aloud. Returns {ok, code}.',
+    rpc_method: 'showContext',
+    input_schema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
     namespace: 'content',
     name: 'show',
     shared: true, // offered to the other clients in the room
+    activates: [{ when: { 'args.type': 'pdf' }, contexts: ['pdf'] }],
     description:
-      'Open a new content window on the user desktop to display text, code, markdown, a diff, an image, audio, video, a URL preview, a 3D model, or a gallery of several images (type "gallery" + absolute `paths`). Windows follow their file: inline text/markdown is saved to a temp file (in the project\'s .eurus/tmp, else ~/.eurus/tmp) and its `path` is returned; to change what the window shows, edit that file (filesystem tools), never reopen it. To keep it elsewhere use content.save_as.',
+      'Open a new content window on the user desktop to display text, code, markdown, a diff, an image, audio, video, a URL preview, a 3D model, a gallery of several images (type "gallery" + absolute `paths`), or a PDF (type "pdf" + absolute `path`; optional `page`, otherwise it resumes the last page read). Windows follow their file: inline text/markdown is saved to a temp file (in the project\'s .eurus/tmp, else ~/.eurus/tmp) and its `path` is returned; to change what the window shows, edit that file (filesystem tools), never reopen it. To keep it elsewhere use content.save_as. For PDFs it returns {page, resumed}.',
     rpc_method: 'showContent',
     input_schema: {
       type: 'object',
@@ -208,7 +281,7 @@ export const desktopCapabilities: ClientCapability[] = [
         path: {
           type: 'string',
           description:
-            'Absolute path of the file to show (text, markdown, image, diff, 3D model). With inline `content` it only lends its extension (language).',
+            'Absolute path of the file to show (text, markdown, image, diff, 3D model, PDF). With inline `content` it only lends its extension (language).',
         },
         paths: {
           type: 'array',
@@ -227,6 +300,11 @@ export const desktopCapabilities: ClientCapability[] = [
           type: 'string',
           description: 'MIME type for image/audio/video/base64 content when not inferable from `path`.',
         },
+        page: {
+          type: 'integer',
+          minimum: 1,
+          description: 'PDF only: page to open on. Omit to resume the last page read.',
+        },
       },
       required: ['type', 'title'],
       additionalProperties: false,
@@ -240,15 +318,18 @@ export const desktopCapabilities: ClientCapability[] = [
     name: 'update',
     shared: true, // offered to the other clients in the room
     description:
-      'Retitle a content window. Never for changing what a window shows: edit its file instead (the window follows it).',
+      'Retitle a content window, or navigate a PDF window. Never for changing what a window shows: edit its file instead (the window follows it). PDF windows: `page` jumps to a page (error page_out_of_range with pageCount); `find` searches text from the page after the current one, wrapping around, jumps to and highlights the matches on that page and returns {page, matches, snippet} (error not_found); `snippet` is the text around the first match. Repeat the same `find` for the next match. `highlight` marks an exact passage for the user (from `page` if given, else the current page, wrapping) and scrolls to it; returns {page} (error not_found). Clicking the PDF clears marks.',
     rpc_method: 'updateContent',
-    context: 'content',
+    context: ['content', 'pdf'],
     target: 'window',
     input_schema: {
       type: 'object',
       properties: {
-        windowId: { type: 'string', description: 'Window id (from window.list or content.show). Omit for the active content window.' },
+        windowId: { type: 'string', description: 'Window id (from window.list or content.show). Omit for the active content or PDF window.' },
         title: { type: 'string', description: 'New title; omit to keep existing.' },
+        page: { type: 'integer', minimum: 1, description: 'PDF only: page to show.' },
+        find: { type: 'string', description: 'PDF only: text to search (case and accent insensitive).' },
+        highlight: { type: 'string', description: 'PDF only: exact passage to mark, a short quote copied from a `find` snippet or the selection.' },
       },
       additionalProperties: false,
     },
@@ -334,6 +415,21 @@ export const desktopCapabilities: ClientCapability[] = [
       additionalProperties: false,
     },
   },
+  {
+    namespace: 'screen',
+    name: 'share',
+    description:
+      'Start or stop sharing the user primary screen with you as low-rate video. While shared, `look_at_screen` can read its latest frame. Call with active true when the user asks you to look at or watch their screen and it is not shared yet; false to stop. Returns {ok, code} (sharing | stopped | permission_denied | unavailable).',
+    rpc_method: 'setScreenShare',
+    input_schema: {
+      type: 'object',
+      properties: {
+        active: { type: 'boolean', description: 'true to share, false to stop.' },
+      },
+      required: ['active'],
+      additionalProperties: false,
+    },
+  },
   // Eurus's own MCP servers, kept in the app settings (add-agent-mcp-management). config.yaml
   // servers are read-only: Eurus refuses those actions before calling here.
   {
@@ -408,7 +504,7 @@ export const desktopCapabilities: ClientCapability[] = [
     namespace: 'editor',
     name: 'get_context',
     description:
-      'Return the active editor context (focused content window): file path, language, cursor position, selection text, and candidate sessions. Returns null when no editor surface is focused.',
+      'Return the active editor context (focused content window): file path, language, cursor position, selection text, and candidate sessions. For a PDF window language is "pdf" and editor has page, pageCount, selectedText (null when nothing is marked), selection ({page, anchor} ready for pdf_comments add: text, region or image anchor; null without selection), images (images on the visible page in anchor order, {index, rect} as page fractions) and activeComment (id open in the comments panel, or null). Returns null when no editor surface is focused.',
     rpc_method: 'getEditorContext',
     input_schema: {
       type: 'object',

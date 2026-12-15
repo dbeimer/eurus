@@ -88,7 +88,7 @@ async def test_pipeline_noise_settings_can_be_overridden(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider", ["openai", "elevenlabs"])
-async def test_cloud_tts_selection_does_not_load_phonon(monkeypatch, provider):
+async def test_cloud_tts_selection_does_not_load_pocket(monkeypatch, provider):
     import livekit.plugins
 
     monkeypatch.setenv("EURUS_ELEVENLABS_API_KEY", "test-not-used")
@@ -99,8 +99,8 @@ async def test_cloud_tts_selection_does_not_load_phonon(monkeypatch, provider):
     monkeypatch.setitem(sys.modules, "livekit.plugins.elevenlabs", plugin)
     monkeypatch.setattr(livekit.plugins, "elevenlabs", plugin, raising=False)
     monkeypatch.setattr(
-        "eurus.adapters.audio.phonon.PhononTTS",
-        Mock(side_effect=AssertionError("Phonon must not load")),
+        "eurus.adapters.audio.pocket_tts.PocketTTS",
+        Mock(side_effect=AssertionError("Pocket must not load")),
     )
     monkeypatch.setattr(
         "eurus.adapters.audio.mlx_whisper.MlxWhisperSTT",
@@ -180,7 +180,7 @@ async def test_swap_voice_closes_the_old_engines_before_loading_the_new_ones(mon
         return new_whisper, new_tts, new_vad
 
     monkeypatch.setattr(voice_session, "_load_voice", load)
-    await voice_session.swap_voice(session, {"pipeline": {"stt_provider": "macos_stt"}})
+    await voice_session.swap_voice(session, {"pipeline": {"stt_provider": "nemotron"}})
     assert order == ["close", "load"]
     old_tts.aclose.assert_awaited_once()
     old._vad.aclose.assert_awaited_once()

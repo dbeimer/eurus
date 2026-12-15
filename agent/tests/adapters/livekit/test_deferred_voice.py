@@ -28,7 +28,7 @@ async def test_text_starts_without_voice_and_prepares_once_without_replacing_ses
 
     async with http_context.open():
         session = await factory.create_session(
-            {"pipeline": {"tts_provider": "phonon"}}, "pipeline", interaction="text"
+            {"pipeline": {"tts_provider": provider}}, "pipeline", interaction="text"
         )
         state = ConversationState(interaction_mode="text")
         runtime = SessionRuntime(session, state)
@@ -63,7 +63,7 @@ async def test_voice_preparation_failure_leaves_text_usable_and_can_retry(monkey
     loader = AsyncMock(side_effect=RuntimeError("missing voice credential"))
     monkeypatch.setattr(factory, "_load_voice", loader)
     session = await factory.create_session(
-        {"pipeline": {"tts_provider": "phonon"}}, "pipeline", interaction="text"
+        {"pipeline": {"tts_provider": provider}}, "pipeline", interaction="text"
     )
     session.interrupt = AsyncMock()
     session.clear_user_turn = Mock()
@@ -122,11 +122,13 @@ async def test_partial_voice_load_releases_acquired_components(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_local_streaming_survives_real_session_mode_changes(monkeypatch):
+@pytest.mark.parametrize("provider", ["pocket_tts", "phonon"])
+async def test_local_streaming_survives_real_session_mode_changes(monkeypatch, provider):
     from eurus.adapters.audio.phonon import PhononTTS
+    from eurus.adapters.audio.pocket_tts import PocketTTS
 
     monkeypatch.setenv("EURUS_OPENAI_API_KEY", "unused")
-    speech = PhononTTS()
+    speech = PhononTTS() if provider == "phonon" else PocketTTS()
     completion = asyncio.Event()
 
     async def generate(text, timeout):
@@ -137,9 +139,13 @@ async def test_local_streaming_survives_real_session_mode_changes(monkeypatch):
     components = (Mock(aclose=AsyncMock()), speech, Mock(aclose=AsyncMock()))
     loader = AsyncMock(return_value=components)
     monkeypatch.setattr(factory, "_load_voice", loader)
+    monkeypatch.setattr(
+        "eurus.adapters.audio.pocket_tts.asyncio.create_subprocess_exec",
+        AsyncMock(side_effect=AssertionError("native models must stay unloaded")),
+    )
     async with http_context.open():
         session = await factory.create_session(
-            {"pipeline": {"tts_provider": "phonon"}}, "pipeline", interaction="text"
+            {"pipeline": {"tts_provider": provider}}, "pipeline", interaction="text"
         )
         runtime = SessionRuntime(session, ConversationState(interaction_mode="text"))
         agent = Agent(instructions="test")
@@ -168,10 +174,17 @@ async def test_local_streaming_survives_real_session_mode_changes(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_local_partial_failure_closes_tts_before_retry(monkeypatch):
+@pytest.mark.parametrize(
+    "provider, target",
+    [
+        ("pocket_tts", "eurus.adapters.audio.pocket_tts.PocketTTS"),
+        ("phonon", "eurus.adapters.audio.phonon.PhononTTS"),
+    ],
+)
+async def test_local_partial_failure_closes_tts_before_retry(monkeypatch, provider, target):
     speech = Mock(load=AsyncMock(), aclose=AsyncMock())
     constructor = Mock(return_value=speech)
-    monkeypatch.setattr("eurus.adapters.audio.phonon.PhononTTS", constructor)
+    monkeypatch.setattr(target, constructor)
     recognition = Mock(load=AsyncMock(side_effect=RuntimeError("missing STT")), aclose=AsyncMock())
     monkeypatch.setattr(
         "eurus.adapters.audio.mlx_whisper.MlxWhisperSTT", Mock(return_value=recognition)
@@ -179,7 +192,7 @@ async def test_local_partial_failure_closes_tts_before_retry(monkeypatch):
     cloud = Mock(side_effect=AssertionError("cloud TTS"))
     monkeypatch.setattr(factory.openai, "TTS", cloud)
     with pytest.raises(RuntimeError, match="missing STT"):
-        await factory._load_voice({"pipeline": {"tts_provider": "phonon"}})
+        await factory._load_voice({"pipeline": {"tts_provider": provider}})
     speech.load.assert_awaited_once()
     speech.aclose.assert_awaited_once()
     recognition.aclose.assert_awaited_once()
@@ -187,13 +200,13 @@ async def test_local_partial_failure_closes_tts_before_retry(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_missing_stt_binary_leaves_text_usable_and_can_retry(monkeypatch):
+async def test_missing_pocket_binary_leaves_text_usable_and_can_retry(monkeypatch):
     monkeypatch.setenv("EURUS_OPENAI_API_KEY", "unused")
     session = await factory.create_session(
         {
             "pipeline": {
-                "stt_provider": "macos_stt",
-                "macos_stt": {"binary_path": "missing-helper-binary"},
+                "tts_provider": "pocket_tts",
+                "pocket_tts": {"binary_path": "missing-rust-binary"},
             }
         },
         "pipeline",

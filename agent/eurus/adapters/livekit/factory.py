@@ -7,6 +7,7 @@ from livekit.agents import AgentSession, inference, stt
 from livekit.plugins import openai
 
 from eurus.adapters.livekit.resources import close_components
+from eurus.config.paths import TOKEN_PATH
 
 # Tool rounds per turn before LiveKit ends it with no reply (SDK default 3). Browsing with
 # playwright-cli chains find → click → find → ...; past the cap Eurus went silent mid-task.
@@ -18,14 +19,17 @@ _CREDENTIALS = {
     "openai": "EURUS_OPENAI_API_KEY",
     "openrouter": "EURUS_OPENROUTER_API_KEY",
     "anthropic": "EURUS_ANTHROPIC_API_KEY",
+    "unsloth": "EURUS_UNSLOTH_API_KEY",  # la imprime `unsloth run` al arrancar
 }
-LOCAL = ("ollama",)  # modelos en la Mac: prompt lento la primera vez
+LOCAL = ("ollama", "unsloth")  # modelos en la Mac: prompt lento la primera vez
 
 
 def provider_available(provider: str) -> bool:
     """Si el proveedor tiene credenciales, sin construir nada (para fallar antes de lanzar)."""
     if provider == "acp":
         return False  # solo cerebro de voz: ni juez ni etapas ``llm``
+    if provider == "openai_oauth":
+        return TOKEN_PATH.exists()
     if provider == "ollama":
         return True  # local, sin clave
     key = _CREDENTIALS.get(provider)
@@ -46,8 +50,9 @@ def _conn_options(provider: str | None):
 _PRELOADS: set = set()  # referencias: que el recolector no corte la carga en curso
 
 
-def _preload(url: str, body: dict, headers: dict, model: str) -> None:
-    """Pide al servidor local cargar el modelo; si no responde, el primer turno lo cargará."""
+def _preload(url: str, body: dict, headers: dict, model: str, loaded: str | None = None) -> None:
+    """Pide al servidor local cargar el modelo; si no responde, el primer turno lo cargará.
+    ``loaded``: lista de modelos ya en memoria (como /v1/models); si está ahí, no recarga."""
     import json
     import urllib.request
 
@@ -57,28 +62,39 @@ def _preload(url: str, body: dict, headers: dict, model: str) -> None:
         url, json.dumps(body).encode(), {"Content-Type": "application/json", **headers}
     )
     try:
+        if loaded:
+            listing = urllib.request.urlopen(
+                urllib.request.Request(loaded, headers=headers), timeout=10
+            )
+            if model in {m.get("id") for m in json.load(listing).get("data", [])}:
+                logger.info("Local model already loaded | model={}", model)
+                return
         urllib.request.urlopen(request, timeout=300).read()
         logger.info("Local model loaded | model={}", model)
     except Exception as exc:  # best effort, in a background task: log it, never raise
         logger.warning("Local model not preloaded | model={} | {!r}", model, exc)
 
 
-def _start_preload(url: str, body: dict, headers: dict, model: str) -> None:
+def _start_preload(url: str, body: dict, headers: dict, model: str, loaded=None) -> None:
     """Cargado desde que se elige en la configuración, no en el primer turno."""
-    load = asyncio.create_task(asyncio.to_thread(_preload, url, body, headers, model))
+    load = asyncio.create_task(asyncio.to_thread(_preload, url, body, headers, model, loaded))
     _PRELOADS.add(load)
     load.add_done_callback(_PRELOADS.discard)
 
 
 async def build_llm(provider: str, model: str | None = None, acp: dict | None = None):
     """LLM de un proveedor configurado: voz, juez de flujos y etapas ``llm``. ``acp`` son las
-    opciones del cerebro de voz ACP (``pipeline.acp``)."""
+    opciones del proveedor: ``pipeline.acp`` (el cerebro de voz ACP) o ``pipeline.unsloth``."""
     if provider == "acp":
         from eurus.adapters.livekit.acp_llm import AcpLLM
         from eurus.config.settings import acp_llm_options
 
         options = acp_llm_options(acp or {})
         return AcpLLM(profile=options["profile"], model=model, timeout=options["timeout"])
+    if provider == "openai_oauth":
+        from eurus.adapters.auth.openai_oauth import create_oauth_llm
+
+        return await create_oauth_llm(model)
     if provider == "openai":
         return openai.LLM(
             model=model or "gpt-4.1-mini", api_key=os.environ.get("EURUS_OPENAI_API_KEY")
@@ -108,6 +124,30 @@ async def build_llm(provider: str, model: str | None = None, acp: dict | None = 
             reasoning_effort="none",  # sin razonamiento: en voz solo suma latencia
             extra_body={"keep_alive": -1},
         )
+    if provider == "unsloth":
+        # Servidor de Unsloth Studio (`unsloth run --model ... --api-only`), API como OpenAI.
+        # Sirve GGUF (llama.cpp) y MLX; `model` es el id que lista su /v1/models.
+        model = model or "LiquidAI/LFM3-1.7B-MLX-4bit"
+        base_url = os.environ.get("EURUS_UNSLOTH_URL", "http://127.0.0.1:8888/v1")
+        key = os.environ["EURUS_UNSLOTH_API_KEY"]
+        # Sin razonamiento (en voz solo suma latencia) y sin las tools propias del servidor
+        # (búsqueda, terminal): Eurus ya trae las suyas.
+        # `pipeline.unsloth.thinking: true` razona antes de responder: mejor el LFM3 base (su
+        # modo recomendado; apagado a veces razona igual y lo mezcla en la respuesta), pero
+        # ~20 s más por turno. El servidor separa el razonamiento y Eurus no lo dice.
+        thinking = bool((acp or {}).get("thinking", False))
+        options = {"enable_thinking": thinking, "enable_tools": False}
+        # Si el modelo no está en memoria (la app de Unsloth lo cambió o lo descargó), se carga
+        # al elegirlo; sin esto el primer turno falla con «No model loaded».
+        root = base_url.removesuffix("/").removesuffix("/v1")
+        _start_preload(
+            root + "/api/inference/load",
+            {"model_path": model},
+            {"Authorization": f"Bearer {key}"},
+            model,
+            loaded=root + "/api/inference/loaded-models",
+        )
+        return openai.LLM(model=model, api_key=key, base_url=base_url, extra_body=options)
     if provider == "anthropic":
         from livekit.plugins import anthropic
         from livekit.plugins.anthropic import llm as anthropic_llm
@@ -222,14 +262,16 @@ def _deferred(config: dict):
     pipeline = config.get("pipeline", {})
     return VoiceResources(
         lambda: _load_voice(config),
-        tts_streaming=pipeline.get("tts_provider") in ("phonon", "macos_tts"),
-        stt_streaming=pipeline.get("stt_provider", "mlx_whisper") in ("elevenlabs", "macos_stt"),
+        tts_streaming=pipeline.get("tts_provider") in ("pocket_tts", "phonon", "macos_tts"),
+        stt_streaming=pipeline.get("stt_provider", "mlx_whisper")
+        in ("nemotron", "elevenlabs", "macos_stt", "whisperlivekit"),
     )
 
 
 async def _backlog(whisper, detector, pipeline: dict, previous=None):
     """Batch STT (no interim text) listens behind the VAD: asleep/muted no backlog.
-    `previous` hands over its policy."""
+    `previous` hands over its policy. The voiceprint is not here: it reads the session audio
+    whatever the STT (`SessionRuntime.attach_speaker`)."""
     if not isinstance(whisper, stt.STT) or whisper.capabilities.streaming:
         return whisper
     from eurus.adapters.livekit.stt_backlog import BacklogSTT
@@ -292,10 +334,22 @@ async def _load_voice(config: dict):
             speech.reading_voice_path = reading.get("voice_path")
             acquired.append(speech)
             await speech.load()
+        elif tts_provider == "pocket_tts":
+            from eurus.adapters.audio.pocket_tts import PocketTTS
+
+            speech = PocketTTS(**pipeline.get("pocket_tts", {}))
+            acquired.append(speech)
+            await speech.load()
         elif tts_provider == "macos_tts":
             from eurus.adapters.audio.macos_tts import MacosTTS
 
             speech = MacosTTS(**pipeline.get("macos_tts", {}))
+            acquired.append(speech)
+            await speech.load()
+        elif tts_provider == "kokoro":
+            from eurus.adapters.audio.kokoro import LocalKokoroTTS
+
+            speech = LocalKokoroTTS(**pipeline.get("kokoro", {}))
             acquired.append(speech)
             await speech.load()
         elif tts_provider == "openai":
@@ -309,7 +363,16 @@ async def _load_voice(config: dict):
         if speech not in acquired:
             acquired.append(speech)
         stt_provider = pipeline.get("stt_provider", "mlx_whisper")
-        if stt_provider == "macos_stt":
+        if stt_provider == "nemotron":
+            from eurus.adapters.audio.nemotron import LocalNemotronSTT
+
+            whisper = LocalNemotronSTT(manage_server=True, **pipeline.get("nemotron", {}))
+        elif stt_provider == "whisperlivekit":
+            from eurus.adapters.audio.whisperlivekit import WhisperLiveKitSTT
+
+            # Server started by hand (docs/whisperlivekit-stt.md); load() checks its model.
+            whisper = WhisperLiveKitSTT(**pipeline.get("whisperlivekit", {}))
+        elif stt_provider == "macos_stt":
             from eurus.adapters.audio.macos_stt import MacosSTT
 
             whisper = MacosSTT(**pipeline.get("macos_stt", {}))
@@ -334,7 +397,10 @@ async def _load_voice(config: dict):
                 **({"keyterms": terms} if terms else {}),
             )
         else:
-            raise ValueError("pipeline.stt_provider: usa mlx_whisper, macos_stt o elevenlabs")
+            raise ValueError(
+                "pipeline.stt_provider: usa mlx_whisper, nemotron, macos_stt, elevenlabs "
+                "o whisperlivekit"
+            )
         # Download/load before opening the microphone; inference never blocks the UI loop.
         acquired.append(whisper)
         if hasattr(whisper, "load"):

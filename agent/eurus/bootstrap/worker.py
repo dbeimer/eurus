@@ -48,6 +48,7 @@ async def entrypoint(ctx):
         ctx.add_shutdown_callback(lambda: asyncio.to_thread(tracing.flush))
     bridge = bridge_options(settings.data.get("bridge", {}))
     wake, detector_load = _start_wake_word(settings, bridge)  # loads beside Whisper
+    speaker_load = _start_speaker(settings)
     conversation = conversation_options(settings.data.get("conversation", {}))
     _configure_conversation(conversation)
     screen = ScreenWatch(ctx.room, screen_options(settings.data.get("screen", {}))["width"])
@@ -123,6 +124,11 @@ async def entrypoint(ctx):
             runtime.agent.enable_wake(wake)
             runtime.attach_wake(wake, detector)
             await runtime.agent.rebuild()  # `sleep` and `stay_silent` join the published tools
+        if speaker_load is not None and (check := await speaker_load) is not None:
+            from eurus.adapters.audio.speaker import SpeakerMeter
+
+            runtime.agent.speaker = meter = SpeakerMeter(check)
+            runtime.attach_speaker(meter)  # beside the STT: any engine, same check
         _wire_listening(ctx.room.local_participant, runtime, runtime.wake)
         participant = await ctx.wait_for_participant()
         _gate_backlog(ctx, runtime, participant)
@@ -239,6 +245,16 @@ def _start_wake_word(settings, bridge):
         loop.call_soon_threadsafe(wake.detected)
 
     return wake, asyncio.create_task(asyncio.to_thread(wakeword.load, options, on_detect))
+
+
+def _start_speaker(settings):
+    """Voiceprint load task (None when off or not the pipeline: a realtime model has no turn
+    hook). It reads the session audio, not the STT, so every STT engine gets the same check."""
+    from eurus.adapters.audio import speaker
+
+    if settings.engine != "pipeline" or not settings.speaker["enabled"]:
+        return None
+    return asyncio.create_task(asyncio.to_thread(speaker.load, settings.speaker))
 
 
 LISTENING_ATTRIBUTE = "eurus.listening"

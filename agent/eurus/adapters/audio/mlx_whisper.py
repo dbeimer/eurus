@@ -25,7 +25,7 @@ MAX_VOCABULARY = 60
 
 def vocabulary_terms():
     """VOCABULARY.md terms (memory tool), newest last; re-read on each call so edits apply at
-    once. Shared by every STT that can bias towards names (Whisper prompt, ElevenLabs)."""
+    once. Shared by every local STT that can bias towards names (Whisper prompt, Nemotron)."""
     path = MEMORY_DIR / "VOCABULARY.md"
     lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
     terms = [line[2:].strip() for line in lines if line.startswith("- ") and line[2:].strip()]

@@ -459,6 +459,8 @@ export interface EurusAPI {
   mcpProbe: (config: McpServerEntry) => Promise<{ tools?: { name: string; description: string }[]; error?: string }>
 
   // LiveKit
+  // Main display as a base64 JPEG (≤1280 px wide); throws `permission_denied` | `unavailable`
+  screenCapture: () => Promise<string>
   livekitGetConnectionDetails: () => Promise<{ serverUrl: string; participantToken: string }>
 
   // Content windows
@@ -467,14 +469,17 @@ export interface EurusAPI {
   contentClose: (id: string) => void
   contentResize: (id: string, width: number, height: number) => void
   contentGetData: (id: string) => Promise<import('./content').ContentWindowData | null>
-  /** Answer to a `content:<kind>-command` sent to this window (canvasCommand), routed by request id. */
-  contentCommandResult: (reqId: number, result: { ok: boolean; code?: string; [k: string]: unknown }) => void
-  /** add-architecture-canvas: open/create a diagram; the voice tools reach its window with canvasCommand (answered with contentCommandResult). */
+  contentPdfCommand: (id: string, cmd: import('./content').PdfCommand) => Promise<import('./content').PdfCommandResult>
+  contentPdfResult: (reqId: number, result: import('./content').PdfCommandResult) => void
+  onContentPdfCommand: (cb: (reqId: number, cmd: import('./content').PdfCommand) => void) => () => void
+  /** add-architecture-canvas: open/create a diagram; the voice tools reach its window with canvasCommand (answered with contentPdfResult). */
   canvasShow: (name?: string | null, path?: string | null) => Promise<{ id: string | null; path: string }>
   canvasCommand: (id: string, cmd: { op: string; args?: Record<string, unknown> }) => Promise<{ ok: boolean; code?: string; [k: string]: unknown }>
   onCanvasCommand: (cb: (reqId: number, cmd: { op: string; args?: Record<string, unknown> }) => void) => () => void
   canvasOpenRef: (diagram: string, ref: string) => Promise<{ ok: boolean; id?: string; path: string }>
   canvasBrokenRefs: (diagram: string, refs: string[]) => Promise<string[]>
+  contentPdfComments: (id: string, action: import('./content').PdfCommentsAction, args?: Record<string, unknown>) => Promise<import('./content').PdfCommentsResult>
+  onContentPdfCommentsChanged: (cb: () => void) => () => void
   contentPause: (id: string) => void
   contentResume: (id: string) => void
   listContentWindows: () => Promise<{
@@ -528,19 +533,59 @@ export interface EurusAPI {
     options: PermissionOption[]
   }) => Promise<{ decision: 'answered' | 'cancelled'; optionId: string | null }>
 
-  /** The settings file changed (an external edit included). */
-  onConfigChanged: (cb: () => void) => () => void
+  // Config graph (bidirectional config UI)
+  configGraphGet: () => Promise<import('./configGraph').ConfigGraph>
+  configGraphUpdateNode: (payload: {
+    id: string
+    kind: import('./configGraph').NodeKind
+    patch: Record<string, unknown>
+  }) => Promise<{ ok: boolean }>
+  configGraphCreateNode: (
+    payload: import('./configGraph').CreateNodeRequest,
+  ) => Promise<{ ok: boolean; id: string }>
+  configGraphDeleteNode: (payload: { id: string }) => Promise<{ ok: boolean }>
+  onConfigGraphChanged: (cb: () => void) => () => void
+  openConfigGraphWindow: () => void
+
+  // Specs window (OpenSpec per project; listed in main through the openspec CLI)
+  openSpecsWindow: (root?: string | null) => void
+  // Terminal windows (add-native-terminal). `id` = 'eurus' | 'eurus:<name>' | 'session:<panelId>'.
+  // The shells live in the agent; output reaches a window on its own binary channel
+  // (`terminal_attach`), fed by the orb (src/lib/terminalClient.ts).
+  terminalShow: (id: string) => Promise<{ id: string }>
+  terminalInput: (id: string, text: string) => Promise<null>
+  terminalResize: (id: string, cols: number, rows: number) => Promise<null>
+  /** Orb → Rust: output of `id` (base64) for its windows. */
+  terminalFeed: (id: string, data: string) => void
+  /** Orb → Rust: the shell ended. */
+  terminalClosed: (id: string) => void
+  /** Rust → orb: a window shows `id`; open the stream from the agent. */
+  onTerminalAttach: (cb: (p: { id: string; cwd: string | null }) => void) => () => void
+  /** Rust → orb: no window shows `id` any more. */
+  onTerminalDetach: (cb: (p: { id: string }) => void) => () => void
+  /** Rust → orb: call the agent (`terminalInput`, `terminalResize`, `terminalClose`). */
+  onTerminalOp: (cb: (p: { method: string; payload: Record<string, unknown> }) => void) => () => void
   // «Flujos» window (add-agent-flows D10); its data comes from Eurus over agentRpc
   openFlowsWindow: (flow?: string | null, run?: string | null) => void
   flowsState: (value: string | null) => void
   onFlowsState: (cb: (value: string | null) => void) => () => void
   settingsState: (value: string | null) => void
   onSettingsState: (cb: (value: string | null) => void) => () => void
+  // «Contexto en vivo» window (add-context-live-view): Eurus' `contextEvent` RPC, joined by the orb
+  openContextWindow: () => void
+  contextEvent: (value: string) => void
+  onContextEvent: (cb: (value: string) => void) => () => void
   onFlowsSelect: (cb: (sel: { flow: string | null; run: string | null }) => void) => () => void
+  onSpecsAddRoot: (cb: (root: string) => void) => () => void
+  specsList: (root?: string | null) => Promise<import('./specs').SpecsListResult>
+  specsListText: (payload?: { root?: string | null; archived?: boolean }) => Promise<string>
+  specsView: (payload: { root?: string | null; change?: string; spec?: string; artifact?: string; tree?: string }) => Promise<import('./specs').SpecsViewResult>
   /** A proactive notice Eurus just finished saying; Rust shows a notification if `input` is unfocused. */
   proactiveNotice: (payload: NoticePayload) => void
   /** The user clicked a notification. */
   onNoticeOpened: (cb: (payload: NoticePayload) => void) => () => void
+  specsFocus: (payload: import('./specs').SpecsFocus | null) => void
+  onSpecsFocus: (cb: (payload: import('./specs').SpecsFocus | null) => void) => () => void
   /** viewer-focus: the active design window's state, published by the orb as `eurus.state.viewer`. */
   viewerFocus: (payload: Record<string, unknown> | null) => void
   onViewerFocus: (cb: (payload: Record<string, unknown> | null) => void) => () => void
@@ -550,6 +595,12 @@ export interface EurusAPI {
   onWindowsSnapshot: (cb: (snapshot: WindowSnapshot) => void) => () => void
   windowAction: (id: string, action: string, args?: Record<string, unknown>) => Promise<{ ok: boolean; code: string }>
   onWindowPinned: (cb: (pinned: boolean) => void) => () => void
+  specsWatch: (paths: string[]) => void
+  onSpecsChanged: (cb: (event: { path: string }) => void) => () => void
+  specsTalk: () => void
+  specsGetTabs: () => Promise<import('./specs').SpecsTabs>
+  specsSetTabs: (tabs: import('./specs').SpecsTabs) => Promise<void>
+  specsRealpath: (p: string) => Promise<string | null>
   // Multi-agent window
   agentsList: () => Promise<{ panels: AgentBox[]; bridge: string | null }>
   onAgentsChanged: (cb: () => void) => () => void

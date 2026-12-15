@@ -6,7 +6,7 @@ interactiva en macOS/Linux. No necesita una sala ni credenciales de LiveKit.
 
 Pulsa **Tab** durante la sesión para alternar entre voz y texto, sin reiniciar ni
 perder el contexto. En texto, el micrófono y la reproducción quedan suspendidos;
-tampoco se ejecuta TTS (ElevenLabs, OpenAI, macOS o Phonon). Con Realtime se solicita
+tampoco se ejecuta TTS (ElevenLabs, OpenAI, Kokoro, Pocket TTS o Phonon). Con Realtime se solicita
 salida de solo texto al servidor, evitando generar audio. Las llamadas al modelo
 de texto siguen teniendo su consumo normal. Al volver a voz se conserva el
 estado anterior de silencio del micrófono. El
@@ -84,12 +84,12 @@ La consola original (`uv run eurus console`) sigue disponible.
 ### Pipeline con Whisper local
 
 Además de Realtime, `console_v2` permite separar transcripción, razonamiento y voz:
-Whisper local → LLM de texto → TTS configurable (ElevenLabs, OpenAI, macOS o Phonon).
+Whisper local → LLM de texto → TTS configurable (ElevenLabs, OpenAI, Kokoro, Pocket TTS o Phonon).
 Reutiliza herramientas, memoria,
 partículas, interrupciones y vista de logs.
 
 ```bash
-uv sync   # incluye el grupo voice (Whisper, Phonon, MLX)
+uv sync   # incluye el grupo voice (Whisper, Kokoro, Phonon, MLX)
 uv run eurus console_v2 --mode pipeline
 ```
 
@@ -104,7 +104,7 @@ transcripciones parciales mientras hablas; espera al final del turno.
 
 `pipeline.llm_model`, `tts_model` y `tts_voice` son independientes de Realtime.
 El LLM usa `gpt-4.1-mini` y necesita `EURUS_OPENAI_API_KEY`: el texto transcrito se
-envía a OpenAI. Con `tts_provider: phonon`, la síntesis de voz es local.
+envía a OpenAI. Con `tts_provider: kokoro`, la síntesis de voz es local.
 `gpt-4o-mini-tts` y `coral` se conservan para el proveedor TTS opcional `openai`.
 La latencia y el ahorro dependerán del equipo, modelos y uso.
 
@@ -145,12 +145,103 @@ grupo `voice` del `pyproject.toml`, que `uv sync` instala. Modelo, idioma
 y carpeta de descarga en `pipeline.mlx_whisper`; consulta
 [instalación, medidas y reversión](docs/mlx-whisper-stt.md).
 
+### STT local incremental con Nemotron
+
+`pipeline.stt_provider: nemotron` conecta a Nemotron 3.5 ASR Streaming Q8 mediante
+NeMo-Speech.cpp en loopback. Procesa voz mientras llega y entrega parciales; el
+VAD de LiveKit sigue confirmando los turnos. Es opcional: sin esa clave se conserva
+Whisper small int8. Consulta [instalación fijada, configuración, evaluación y
+reversión](docs/nemotron-stt.md). El servidor se inicia por separado; no requiere CUDA.
+
+### STT en streaming con WhisperLiveKit
+
+`pipeline.stt_provider: whisperlivekit` usa un servidor local de WhisperLiveKit (SimulStreaming)
+con el mismo MLX Whisper `small`: da texto parcial mientras hablas. Es opcional y se arranca
+aparte, desde `eurus-agent/`:
+
+```bash
+uv tool install whisperlivekit --with mlx-whisper
+HF_HUB_CACHE=$PWD/storage/models/whisper-mlx HF_HUB_OFFLINE=1 \
+  wlk serve --host 127.0.0.1 --port 8000 --backend mlx-whisper \
+    --backend-policy simulstreaming --model small --lan es --pcm-input -l WARNING
+```
+
+En esta Mac el texto final llega más tarde que con Whisper por lotes; consulta
+[configuración, funcionamiento y medidas](docs/whisperlivekit-stt.md).
+
+### TTS local con Kokoro
+
+Kokoro es una alternativa con `tts_provider: kokoro`: voz femenina española `ef_dora`,
+velocidad `1.0`, modelo Kokoro v1.0 en precisión completa y ONNX Runtime en CPU.
+Se ejecuta dentro del proceso de Eurus: no necesita Docker ni un servidor TTS.
+La síntesis ocurre en un hilo, por frases mediante el adaptador de LiveKit;
+la inferencia de una frase ya iniciada puede terminar en segundo plano al interrumpir.
+Se usan dos hilos de inferencia para compartir CPU con Whisper en el M1.
+
+```bash
+uv sync
+uv run eurus console_v2
+```
+
+La primera ejecución descarga el modelo y las voces desde las releases de
+[kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) a
+`storage/models/kokoro/` (aproximadamente 350 MB). Las descargas completadas se
+reutilizan; las incompletas no se usan como modelos. No se abre el micrófono
+hasta terminar de cargar. Después de esa descarga, el TTS funciona sin conexión.
+Puedes borrar esa carpeta con Eurus cerrado para liberar espacio.
+
+Configura `pipeline.kokoro.voice` (`ef_dora`, `em_alex` o `em_santa` para español),
+`language: es`, `speed`, `download_root` y `cpu_threads` en el YAML.
+La voz preferida es subjetiva; `ef_dora` es el punto de partida, no una garantía
+de superar a las otras voces. Si falla la carga de espeak-ng en macOS, instala
+`brew install espeak-ng` y vuelve a iniciar.
+
+Para volver al TTS de OpenAI, cambia `pipeline.tts_provider` a `openai`;
+`tts_model` y `tts_voice` se conservan para esa opción. Con Kokoro, el texto de la
+respuesta no se envía a una API TTS: solo el LLM de texto sigue usando OpenAI.
+
+### LLM con OAuth de OpenAI
+
+El login reutiliza el flujo PKCE del script `../agents/test.mjs`, guardando las
+credenciales sin mostrarlas en la terminal:
+
+```bash
+node scripts/openai-login.mjs
+```
+
+Abre la URL indicada y autoriza tu cuenta. Las credenciales quedan en
+`storage/auth/openai-oauth.json`, excluido de Git y con permisos privados.
+El acceso se renueva automáticamente cuando existe un refresh token.
+Para desconectar, elimina ese archivo con Eurus cerrado.
+
+En `pipeline`, selecciona `llm_provider: openai_oauth` y configura `llm_model`
+con un modelo disponible para tu cuenta. Después inicia
+`uv run --no-sync eurus console_v2`. Con Whisper y Kokoro locales, esta opción
+no requiere `EURUS_OPENAI_API_KEY`. Realtime y el TTS de OpenAI sí siguen requiriéndola.
+Se usa el adaptador Responses de LiveKit con streaming HTTP y `store: false`,
+conservando las herramientas del agente. El proveedor `openai` sigue disponible.
+La disponibilidad de modelos y los límites dependen de la cuenta autorizada.
+
 ### LLM con Claude vía OpenRouter
 
-Define `EURUS_OPENROUTER_API_KEY` en `.env` y en `pipeline` usa
+Alternativa sin OAuth: define `EURUS_OPENROUTER_API_KEY` en `.env` y en `pipeline` usa
 `llm_provider: openrouter` con `llm_model: anthropic/claude-haiku-5.5` (o cualquier
 modelo de OpenRouter). Usa la API compatible con OpenAI de LiveKit apuntando a
 `https://openrouter.ai/api/v1`.
+
+Para configurar OAuth de forma interactiva:
+
+```bash
+uv run --no-sync eurus oauth_setup
+```
+
+El asistente ofrece login por URL con guardado automático o pegar un access token
+con entrada oculta. Verifica el acceso, lista los modelos de la cuenta y permite
+seleccionar uno. Actualiza `voice.mode`, `pipeline.llm_provider` y `llm_model`;
+las credenciales se guardan separadamente en `storage/auth/openai-oauth.json`.
+Si pegas un token, indica su tiempo de validez restante: sin refresh token tendrás
+que repetir el asistente cuando expire. El login por navegador es la opción recomendada.
+
 
 ### ElevenLabs TTS
 
@@ -158,7 +249,15 @@ ElevenLabs es una alternativa desactivada; su bloque de configuración está com
 El modelo se configura en `pipeline.elevenlabs.model`.
 Añade `voice_id` en
 `pipeline.elevenlabs.voice_id` y tu clave a `.env` como `EURUS_ELEVENLABS_API_KEY`.
-El plugin viene en el grupo `voice` (`uv sync`); reinicia la consola.
+El plugin viene en el grupo `voice` (`uv sync`); reinicia la consola. Kokoro sigue disponible en
+el código; su bloque de configuración está comentado para la prueba.
+
+### Pocket TTS Rust local
+
+`tts_provider: pocket_tts` permite entrada de texto y salida de audio incrementales
+con un proceso Rust persistente, español por defecto e int8. No instala PyTorch ni
+MLX en Eurus. Es el proveedor activo, con español, voz `lola`, int8 y cuatro hilos.
+Consulta [instalación, preparación de caché, streaming y rollback](docs/pocket-tts.md).
 
 ### Phonon 40M Multilingual local
 

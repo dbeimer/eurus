@@ -22,10 +22,13 @@ from eurus.config.settings import (
     macos_stt_options,
     macos_tts_options,
     mlx_whisper_options,
+    nemotron_options,
     phonon_options,
+    pocket_tts_options,
     reading_options,
     screen_options,
     settings_from_dict,
+    whisperlivekit_options,
 )
 
 # Section → its normaliser: fills defaults for `origin: default` and feeds the live appliers
@@ -40,6 +43,9 @@ NORMALIZERS: dict[str, Callable[[Any], dict]] = {
     "pipeline": dict,  # the engines (`stt_provider`, `tts_provider`): the whole section
     "pipeline.endpointing": endpointing_options,
     "pipeline.phonon": phonon_options,
+    "pipeline.pocket_tts": pocket_tts_options,
+    "pipeline.nemotron": nemotron_options,
+    "pipeline.whisperlivekit": whisperlivekit_options,
     "pipeline.macos_stt": macos_stt_options,
     "pipeline.macos_tts": macos_tts_options,
     "pipeline.mlx_whisper": mlx_whisper_options,
@@ -50,6 +56,7 @@ CREDENTIALS = (
     "EURUS_OPENROUTER_API_KEY",
     "EURUS_ANTHROPIC_API_KEY",
     "EURUS_ELEVENLABS_API_KEY",
+    "EURUS_UNSLOTH_API_KEY",
     "LIVEKIT_URL",
     "LIVEKIT_API_KEY",
     "LIVEKIT_API_SECRET",
@@ -66,6 +73,7 @@ def credential_status(data: dict) -> list[dict]:
         or pipeline.get("tts_provider", "openai") == "openai",
         "EURUS_OPENROUTER_API_KEY": pipeline.get("llm_provider") == "openrouter",
         "EURUS_ANTHROPIC_API_KEY": pipeline.get("llm_provider") == "anthropic",
+        "EURUS_UNSLOTH_API_KEY": pipeline.get("llm_provider") == "unsloth",
         "EURUS_ELEVENLABS_API_KEY": "elevenlabs"
         in (pipeline.get("tts_provider"), pipeline.get("stt_provider")),
     }

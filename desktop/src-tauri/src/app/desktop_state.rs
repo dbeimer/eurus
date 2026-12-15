@@ -113,7 +113,7 @@ pub fn snapshot(app: &AppHandle, st: &State) -> Value {
         let Some((_, e)) = st.layer.entries.iter().find(|(x, _)| x == id) else { continue };
         let entry = match e.kind.as_str() {
             "acp" => st.panels.get(id).and_then(|p| panel_entry(id, p)),
-            "content" | "canvas" => st.contents.get(&e.label).and_then(|c| content_entry(&c.data)),
+            "content" | "pdf" | "canvas" => st.contents.get(&e.label).and_then(|c| content_entry(&c.data)),
             _ => Some(json!({ "kind": "app", "id": e.label })),
         };
         if let Some(mut entry) = entry {
@@ -148,6 +148,9 @@ pub fn content_entry(d: &Value) -> Option<Value> {
     let mut e = json!({ "kind": "content", "type": kind, "title": d["title"], "source": d["source"] });
     if d["path"].is_string() {
         e["path"] = d["path"].clone();
+        if kind == "pdf" {
+            e["page"] = d["page"].clone();
+        }
     } else if kind == "gallery" && d["paths"].is_array() {
         e["paths"] = d["paths"].clone();
     } else if matches!(kind, "text" | "markdown" | "diff") {
@@ -278,6 +281,8 @@ mod tests {
         assert!(content_entry(&big).is_none());
         let img = json!({ "type": "image", "content": "data:image/png;base64,AAAA" });
         assert!(content_entry(&img).is_none());
+        let pdf = json!({ "type": "pdf", "path": "/x/a.pdf", "page": 7 });
+        assert_eq!(content_entry(&pdf).unwrap()["page"], 7);
     }
 
     #[test]

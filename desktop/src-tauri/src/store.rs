@@ -167,6 +167,19 @@ pub fn save_input_pinned(pinned: bool) -> Notify {
     put(s, Notify::Quiet)
 }
 
+pub fn pdf_last_page(path: &str) -> Option<i64> {
+    read()["pdfLastPage"][path].as_i64()
+}
+
+pub fn save_pdf_last_page(path: &str, page: i64) -> Notify {
+    let mut s = read();
+    if !s["pdfLastPage"].is_object() {
+        s["pdfLastPage"] = json!({});
+    }
+    s["pdfLastPage"][path] = json!(page);
+    put(s, Notify::Quiet)
+}
+
 pub fn presentation() -> String {
     read()["presentation"].as_str().unwrap_or("orb").to_string()
 }

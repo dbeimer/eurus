@@ -178,7 +178,7 @@ pub fn livekit_connection_details(resume: bool) -> Result<Value, String> {
         .with_grants(VideoGrants {
             room: room.clone(),
             room_join: true,
-            // The orb publishes its `eurus.state.*` attributes; without this the server rejects them.
+            // The Specs window publishes `eurus.state.specs`; without this the server rejects it.
             can_update_own_metadata: Some(true),
             ..Default::default()
         })

@@ -178,7 +178,7 @@ export default function CanvasWindow({ data }: { data: ContentWindowData }) {
         baseline.current = { rev: getSceneVersion(api.getSceneElements()), elements: elements() }
         publish()
       }
-      window.eurus?.contentCommandResult(reqId, result as any)
+      window.eurus?.contentPdfResult(reqId, result as any)
     })
   }, [api, data.id, path, viewerState, publish, elements])
 

@@ -1,4 +1,4 @@
-//! Windows: the orb (input), halo, confirmation, settings, agents and flows, plus the
+//! Windows: the orb (input), halo, confirmation, settings, config graph and specs, plus the
 //! window layer and the generic window lifecycle.
 
 use super::*;
@@ -224,7 +224,7 @@ pub fn create_confirmation(app: &AppHandle) {
     }
 }
 
-// ── App windows (settings, agents, flows) ───────────────────────────────────
+// ── App windows (settings, config graph, specs) ─────────────────────────────
 
 fn open_app_window(app: &AppHandle, st: &mut State, label: &str, query: &str, key: &str, size: (f64, f64), min: (f64, f64), keep_size: bool) -> bool {
     if win(app, label).is_some() {
@@ -243,6 +243,10 @@ pub fn create_settings(app: &AppHandle, st: &mut State) {
     open_app_window(app, st, "settings", "window=settings", "settings", (420.0, 520.0), (360.0, 400.0), false);
 }
 
+pub fn create_config_graph(app: &AppHandle, st: &mut State) {
+    open_app_window(app, st, "config-graph", "window=config-graph", "configGraph", (1100.0, 720.0), (720.0, 480.0), true);
+}
+
 /// Shows the multi-agent window (creating it if needed). `focus` false = without taking focus.
 pub fn show_agents(app: &AppHandle, st: &mut State, focus: bool) {
     if win(app, "agents").is_some() {
@@ -252,6 +256,19 @@ pub fn show_agents(app: &AppHandle, st: &mut State, focus: bool) {
         return;
     }
     open_app_window(app, st, "agents", "window=agents", "agents", (1100.0, 720.0), (720.0, 480.0), true);
+}
+
+pub fn create_specs(app: &AppHandle, st: &mut State, root: Option<String>) {
+    let mut query = "window=specs".to_string();
+    if let Some(r) = &root {
+        query.push_str(&format!("&root={}", urlencode(r)));
+    }
+    let created = open_app_window(app, st, "specs", &query, "specs", (1100.0, 720.0), (720.0, 480.0), true);
+    if !created {
+        if let Some(r) = root {
+            emit(app, "specs", "specs:add-root", vec![json!(r)]);
+        }
+    }
 }
 
 /// The «Flujos» window (add-agent-flows D10): one instance; `flow`/`run` select inside it.
@@ -268,6 +285,11 @@ pub fn create_flows(app: &AppHandle, st: &mut State, flow: Option<String>, run: 
     }
 }
 
+/// The «Contexto en vivo» window (add-context-live-view): read-only, fed by `context:event`.
+pub fn create_context(app: &AppHandle, st: &mut State) {
+    open_app_window(app, st, "context", "window=context", "context", (1100.0, 720.0), (720.0, 480.0), true);
+}
+
 fn urlencode(s: &str) -> String {
     s.bytes().map(|b| match b {
         b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
@@ -276,13 +298,31 @@ fn urlencode(s: &str) -> String {
 }
 
 /// The singletons the agent's window tools can list, show and close.
-pub const APP_WINDOWS: [(&str, &str); 3] = [("agents", "Agentes"), ("flows", "Flujos"), ("settings", "Ajustes")];
+pub const APP_WINDOWS: [(&str, &str); 7] = [("terminal", "Terminal"), ("agents", "Agentes"), ("specs", "Specs"), ("flows", "Flujos"), ("context", "Contexto en vivo"), ("settings", "Ajustes"), ("config-graph", "Mapa de configuración")];
+
+/// The window label behind an `APP_WINDOWS` id (the Eurus terminal is `terminal-eurus`).
+pub fn app_window_label(id: &str) -> &str {
+    if id == "terminal" { "terminal-eurus" } else { id }
+}
+
+/// Terminal window (`terminal-eurus` / `terminal-<panelId>`): asking twice focuses the same one.
+pub fn create_terminal(app: &AppHandle, st: &mut State, id: &str) -> Result<(), String> {
+    if !terminal::valid_id(id) {
+        return Err(format!("Invalid terminal id {id}"));
+    }
+    open_app_window(app, st, &terminal::window_label(id), &format!("window=terminal&id={}", urlencode(id)), "terminal", (820.0, 520.0), (360.0, 240.0), true);
+    Ok(())
+}
 
 pub fn open_app_window_by_id(app: &AppHandle, st: &mut State, id: &str) -> bool {
     match id {
+        "terminal" => return create_terminal(app, st, "eurus").is_ok(),
         "agents" => show_agents(app, st, true),
+        "specs" => create_specs(app, st, None),
         "flows" => create_flows(app, st, None, None),
+        "context" => create_context(app, st),
         "settings" => create_settings(app, st),
+        "config-graph" => create_config_graph(app, st),
         _ => return false,
     }
     true
@@ -335,12 +375,12 @@ pub fn on_loaded(app: &AppHandle, st: &mut State, label: &str, first: bool) {
     } else if label == "agents" {
         show_here(app, st, label, false); // a new session must not take the focus
         input_show_inactive(app);
-    } else if matches!(label, "settings" | "flows") {
+    } else if matches!(label, "settings" | "config-graph" | "specs" | "flows" | "context") {
         show_here(app, st, label, true);
         input_show_inactive(app);
     } else if let Some(id) = label.strip_prefix("panel-") {
         sessions::on_panel_loaded(app, st, id);
-    } else if st.contents.contains_key(label) {
+    } else if st.contents.contains_key(label) || label.starts_with("terminal-") {
         show_here(app, st, label, true);
     }
 }
@@ -406,7 +446,10 @@ pub fn close(app: &AppHandle, st: &mut State, label: &str) {
             }
         }
         "settings" => save_bounds(app, label, "settings", true),
+        "config-graph" => save_bounds(app, label, "configGraph", true),
+        "specs" => save_bounds(app, label, "specs", true),
         "flows" => save_bounds(app, label, "flows", true),
+        "context" => save_bounds(app, label, "context", true),
         "agents" => {
             save_bounds(app, label, "agents", true);
             if keep_agents(st.hosted.is_empty(), st.quitting) {
@@ -416,6 +459,7 @@ pub fn close(app: &AppHandle, st: &mut State, label: &str) {
             }
         }
         l if l.starts_with("panel-") => save_bounds(app, label, "panel", true),
+        l if l.starts_with("terminal-") => save_bounds(app, label, "terminal", true),
         _ => {}
     }
     let _ = w.destroy();
@@ -428,12 +472,18 @@ pub fn on_closed(app: &AppHandle, st: &mut State, label: &str) {
     }
     st.loaded.remove(label);
     st.pinned.remove(label);
+    terminal::detach_window(app, st, label); // last window: the agent ends the shell (not `eurus`)
     if let Some(cwd) = st.git_subs.remove(label) {
         crate::git::unsubscribe(&cwd, label);
     }
     if label == "input" {
         let next = if st.panels.is_empty() { "idle" } else { "showing" };
         set_assistant_state(app, st, next);
+    } else if label == "specs" {
+        if let Some(w) = st.specs_watcher.as_mut() {
+            w.close();
+        }
+        emit(app, "input", "specs:focus", vec![Value::Null]); // the shared state clears even on a forced close
     } else if let Some(id) = label.strip_prefix("panel-") {
         if st.moving.remove(id) {
             sessions::broadcast_agents(app); // only the window left: the session lives on in `agents`
@@ -485,7 +535,7 @@ pub fn layer_id(label: &str) -> Option<String> {
     if let Some(id) = label.strip_prefix("panel-") {
         return Some(id.to_string());
     }
-    if label.starts_with("content-") || matches!(label, "settings" | "flows") {
+    if label.starts_with("content-") || matches!(label, "settings" | "config-graph" | "specs" | "flows" | "context") {
         return Some(label.to_string());
     }
     None
@@ -494,7 +544,10 @@ pub fn layer_id(label: &str) -> Option<String> {
 fn layer_kind_title(st: &State, label: &str) -> Option<(String, String)> {
     match label {
         "settings" => Some(("settings".into(), "Ajustes".into())),
+        "config-graph" => Some(("config-graph".into(), "Mapa de configuración".into())),
+        "specs" => Some(("specs".into(), "Specs".into())),
         "flows" => Some(("flows".into(), "Flujos".into())),
+        "context" => Some(("context".into(), "Contexto en vivo".into())),
         l if l.starts_with("panel-") => {
             let d = &st.panels.get(&l[6..])?.data;
             let title = d["title"].as_str().filter(|t| !t.is_empty()).map(String::from)
@@ -504,7 +557,7 @@ fn layer_kind_title(st: &State, label: &str) -> Option<(String, String)> {
         }
         l => {
             let d = &st.contents.get(l)?.data;
-            let kind = if d["type"] == "canvas" { "canvas" } else { "content" };
+            let kind = match d["type"].as_str() { Some("pdf") => "pdf", Some("canvas") => "canvas", _ => "content" };
             Some((kind.into(), d["title"].as_str().map(String::from).unwrap_or_else(|| l.to_string())))
         }
     }
@@ -590,7 +643,7 @@ pub fn layer_changed(app: &AppHandle, st: &mut State) {
 fn min_size(label: &str) -> (f64, f64) {
     match label {
         "settings" => (360.0, 400.0),
-        "flows" => (720.0, 480.0),
+        "config-graph" | "specs" | "flows" | "context" => (720.0, 480.0),
         _ => (280.0, 180.0),
     }
 }

@@ -98,7 +98,7 @@ export function createApi(asLabel?: string) {
     acpGetCwd: () => invoke('acp:getCwd'),
     acpGetCommands: () => invoke('acp:getCommands'),
     listPanels: (all) => invoke('panels:list', all === true),
-    // App windows (agents, flows, settings) for the agent's window tools.
+    // App windows (specs, settings, config graph) for the agent's window tools.
     listAppWindows: () => invoke('app-windows:list'),
     closeAppWindow: (id) => invoke('app-windows:close', id),
     showAppWindow: (id) => invoke('app-windows:show', id),
@@ -187,12 +187,16 @@ export function createApi(asLabel?: string) {
     contentPause: (id) => send('content:pause', id),
     contentResume: (id) => send('content:resume', id),
     contentGetData: (id) => invoke('content:get-data', id),
-    contentCommandResult: (reqId, result) => send('content:command-result', reqId, result),
+    contentPdfCommand: (id, cmd) => invoke('content:pdf-command', id, cmd),
+    contentPdfResult: (reqId, result) => send('content:pdf-result', reqId, result),
+    onContentPdfCommand: (cb) => on('content:pdf-command', cb),
     canvasShow: (name, path) => invoke('canvas:show', name ?? null, path ?? null),
     canvasCommand: (id, cmd) => invoke('canvas:command', id, cmd),
     onCanvasCommand: (cb) => on('content:canvas-command', cb),
     canvasOpenRef: (diagram, ref) => invoke('canvas:open-ref', diagram, ref),
     canvasBrokenRefs: (diagram, refs) => invoke('canvas:broken-refs', diagram, refs),
+    contentPdfComments: (id, action, args) => invoke('content:pdf-comments', id, action, args),
+    onContentPdfCommentsChanged: (cb) => on('content:pdf-comments-changed', cb),
     listContentWindows: () => invoke('content:list'),
     onContentUpdate: (cb) => on('content:update', cb),
     onContentStateChange: (cb) => on('content:state-change', cb),
@@ -214,6 +218,7 @@ export function createApi(asLabel?: string) {
 
     // LiveKit
     livekitGetConnectionDetails: () => invoke('livekit:get-connection-details'),
+    screenCapture: () => invoke('screen:capture'),
 
     // Active window tracking
     onActiveWindowUpdated: (cb) => on('active-window:updated', cb),
@@ -241,15 +246,46 @@ export function createApi(asLabel?: string) {
     // Used by useLiveKit when voice agent's brain RPC asks for permission.
     confirmationRequestFromBrain: (payload) => invoke('confirmation:request-from-brain', payload),
 
-    onConfigChanged: (cb) => on('config:changed', cb),
+    // ── Config graph (bidirectional config UI) ───────────────────────
+    configGraphGet: () => invoke('config:get-graph'),
+    configGraphUpdateNode: (payload) => invoke('config:update-node', payload),
+    configGraphCreateNode: (payload) => invoke('config:create-node', payload),
+    configGraphDeleteNode: (payload) => invoke('config:delete-node', payload),
+    onConfigGraphChanged: (cb) => on('config:changed', cb),
+    openConfigGraphWindow: () => send('config-graph:open-window'),
+
+    // ── Specs window (OpenSpec per project; listed in the backend through the openspec CLI) ──
+    openSpecsWindow: (root) => send('specs:open-window', root ?? null),
+    // ── Terminal windows (add-native-terminal): viewers of Eurus's terminals (in the agent).
+    // Keyboard bytes travel as base64; the orb relays them and feeds the output back in. ──
+    terminalShow: (id) => invoke('terminal:show', { id }),
+    terminalInput: (id, text) => {
+      const bin = Array.from(new TextEncoder().encode(text), (b) => String.fromCharCode(b)).join('')
+      return invoke('terminal:input', { id, data: btoa(bin) })
+    },
+    terminalResize: (id, cols, rows) => invoke('terminal:resize', { id, cols, rows }),
+    terminalFeed: (id, data) => send('terminal:feed', id, data),
+    terminalClosed: (id) => send('terminal:closed', id),
+    onTerminalAttach: (cb) => on('terminal:attach', cb),
+    onTerminalDetach: (cb) => on('terminal:detach', cb),
+    onTerminalOp: (cb) => on('terminal:op', cb),
     openFlowsWindow: (flow, run) => send('flows:open-window', flow ?? null, run ?? null),
     flowsState: (value) => send('flows:state', value),
     onFlowsState: (cb) => on('flows:state', cb),
     settingsState: (value) => send('settings:state', value),
     onSettingsState: (cb) => on('settings:state', cb),
+    openContextWindow: () => send('context:open-window'),
+    contextEvent: (value) => send('context:event', value),
+    onContextEvent: (cb) => on('context:event', cb),
     onFlowsSelect: (cb) => on('flows:select', cb),
+    onSpecsAddRoot: (cb) => on('specs:add-root', cb),
+    specsList: (root) => invoke('specs:list', root ?? null),
+    specsListText: (payload) => invoke('specs:list-text', payload ?? {}),
+    specsView: (payload) => invoke('specs:view', payload),
     proactiveNotice: (payload) => send('notice:show', payload),
     onNoticeOpened: (cb) => on('notice:opened', cb),
+    specsFocus: (payload) => send('specs:focus', payload),
+    onSpecsFocus: (cb) => on('specs:focus', cb),
     viewerFocus: (payload) => send('viewer:focus', payload),
     onViewerFocus: (cb) => on('viewer:focus', cb),
     // Window layer (eurus-agent/docs/windows.md)
@@ -260,6 +296,12 @@ export function createApi(asLabel?: string) {
     onWindowsSnapshot: (cb) => on('windows:snapshot', cb),
     windowAction: (id, action, args) => invoke('window:action', id, action, args),
     onWindowPinned: (cb) => on('window:pinned', cb),
+    specsWatch: (paths) => send('specs:watch', paths),
+    onSpecsChanged: (cb) => on('specs:changed', cb),
+    specsTalk: () => send('specs:talk'),
+    specsGetTabs: () => invoke('specs:get-tabs'),
+    specsSetTabs: (tabs) => invoke('specs:set-tabs', tabs),
+    specsRealpath: (p) => invoke('specs:realpath', p),
     agentsList: () => invoke('agents:list'),
     onAgentsChanged: (cb) => on('agents:changed', cb),
     onAgentsBridge: (cb) => on('agents:bridge', cb),

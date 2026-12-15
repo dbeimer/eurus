@@ -89,7 +89,8 @@ def gate_preemptive_generation() -> None:
 
 
 class WakeAudioTee(AudioInput):
-    """Hands every session frame on untouched and copies it to the wake detector's queue."""
+    """Hands every session frame on untouched and copies it to a queue (wake detector,
+    voiceprint meter)."""
 
     def __init__(self, source: AudioInput, queue: asyncio.Queue) -> None:
         super().__init__(label="WakeWordTee", source=source)
@@ -148,6 +149,36 @@ class SessionRuntime:
             self.session.input.audio = WakeAudioTee(self.session.input.audio, queue)
             self._spawn(self._feed_detector(detector, queue))
         self._spawn(self._tick_wake())
+
+    def attach_speaker(self, meter, maxsize: int = 1000) -> None:
+        """Tee the session audio into the voiceprint meter, whatever the STT (docs/wake-word.md):
+        frames plus the VAD's start/end of the user's speech, in order. Interrupting Eurus or a
+        false interruption resets the turn's mean. Call after `start()`."""
+        from eurus.adapters.audio.speaker import END, RESET, START
+
+        queue: asyncio.Queue = asyncio.Queue(maxsize)
+        self.session.input.audio = WakeAudioTee(self.session.input.audio, queue)
+
+        def mark(item) -> None:
+            if queue.full():
+                queue.get_nowait()
+            queue.put_nowait(item)
+
+        def on_user_state(event) -> None:
+            if event.new_state == "speaking":
+                if self.state.state == "speaking":  # barge-in: a new turn starts here
+                    mark(RESET)
+                mark(START)
+            elif event.old_state == "speaking":
+                mark(END)
+
+        for name, callback in (
+            ("user_state_changed", on_user_state),
+            ("agent_false_interruption", lambda event: mark(RESET)),
+        ):
+            self.session.on(name)(callback)
+            self._callbacks.append((name, callback))
+        self._spawn(self._feed_detector(meter, queue))
 
     async def _feed_detector(self, detector, queue: asyncio.Queue) -> None:
         while True:

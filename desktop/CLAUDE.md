@@ -22,7 +22,6 @@ pnpm tauri build    # .app / .dmg in src-tauri/target/release/bundle
 pnpm typecheck      # tsc --noEmit
 pnpm test           # cargo test --lib
 node scripts/check-capabilities-drift.ts   # capability manifest vs RPC handlers
-node scripts/check-tool-groups.ts          # assert-based check for toolGroups
 ```
 
 Rust-only build: `cd src-tauri && cargo build`.
@@ -37,22 +36,26 @@ window.eurus ── ipc_send / ipc_invoke ──▶ app/ipc.rs  on_send / on_inv
 
 - `src/api.ts` builds `window.eurus` over Tauri commands; its type is `EurusAPI` in `src/types/api.d.ts` (adding a method = both files + a handler in `app/ipc.rs`). The renderer connects its channel (`ipc_connect`) once the window component mounted: that is when the backend counts the window as loaded.
 - `app/` is the backend hub. **All backend state lives on the main thread** (`app::State` behind `app::Core`), like Node's event loop: handlers get `&mut State`; slow work (agents, git, files) runs on tokio and comes back with `app::on_main` / `app::main`. Never hold the state across an `.await`.
-  - `app/ipc.rs`: the `window.eurus` channels. `on_send` = fire-and-forget, `on_invoke` = request/reply (answers now or with a future); an `Err` reaches the renderer as a thrown `Error` with that text.
-  - `app/windows.rs`: orb (input), halo, confirmation, settings, agents, flows; window lifecycle (`close` → `on_closed`), window layer and actions.
+  - `app/ipc.rs`: the ~110 `window.eurus` channels. `on_send` = fire-and-forget, `on_invoke` = request/reply (answers now or with a future); an `Err` reaches the renderer as a thrown `Error` with that text.
+  - `app/windows.rs`: orb (input), halo, confirmation, settings, config graph, specs; window lifecycle (`close` → `on_closed`), window layer and actions.
   - `app/sessions.rs`: code-agent panels as **viewers of the ACP host's sessions** (below): mirrors the ACP host's list (every session has a panel or box; closing one by the user ends the session), turns ACP host events into `acp:update` / `acp:turn-ended` / confirmation cards / diff cards, default assistant.
   - `app/core_link.rs`: the app's one connection to the ACP host (`~/.eurus/acp.sock`): `call(op, args)`, events to the main thread, reconnect if it goes away (Eurus starts the ACP host).
   - `app/confirm.rs`: the confirmation window's queue (code-agent permissions answered with the ACP host's `respond`, Eurus' own confirmations).
-  - `app/content.rs`: content windows (text, markdown, diff, media, 3D, gallery and the «Diseño» canvas): opened by Eurus (`content.*`), by the code agents through the Eurus MCP (`eurus_show_*`) and by the chat. `app/canvas.rs`: the design files behind the canvas windows.
+  - `app/content.rs`: content/PDF windows. `app/graph.rs`: config graph + static analysis.
 - The ACP host that owns the code agents is **not in this crate**: it is Eurus' (`../agent/eurus/code_agents/host/`, `python -m eurus.code_agents.host`), headless, one process for every client (the app, Eurus in each call, the iPhone through Eurus). Agent process, ACP, turns (voice tag, Eurus' instructions), permissions and file writes (first answer from any client wins), worktrees (`~/.eurus/worktrees`), subagent events, end-of-turn notices for Eurus, and restore with `session/load` when it restarts (`~/.eurus/code-agents.json`). Eurus starts it; the app (`app/core_link.rs`) only connects and retries until it answers. Quitting the app does not stop the agents. Contract: `../agent/docs/acp.md`.
 - `acp.rs`: config-option helpers for the panels (`state_from`) and the `eurus` MCP entry the app announces to the ACP host (`hello.eurusMcp`).
 - `mcp.rs`: the Eurus MCP tools. Agents spawn **this same executable** with `--eurus-mcp`; each tool calls the local HTTP bridge (`bridge.rs`, `EURUS_BRIDGE_PORT`). Also the MCP probe in Settings.
-- `bridge.rs`: the HTTP bridge and the LiveKit access token. `host.rs`: native windows, channels, dialogs, pasteboard, displays. `store.rs` (settings), `git.rs`, `content.rs` (MIME, base64, attachments). `launcher.rs`: LiveKit server and voice agent (below).
+- `bridge.rs`: the HTTP bridge and the LiveKit access token. `host.rs`: native windows, channels, dialogs, pasteboard, displays. `store.rs` (settings), `git.rs`, `specs.rs`, `transcript.rs` (agent transcripts on disk), `content.rs` (MIME, PDF and PDF comments).
 
 Code-agent sessions are shown in the `agents` window (default) as boxes, or as `panel-<sessionId>` windows (`sessionsView`). A box talks to the backend over its own API (`createApi("panel-<id>")`, `asLabel`), so `panel_of(label)` and all routing stay the same; `State.hosted` lists the boxes and `panel_open`/`panel_host` (`app/mod.rs`) tell where a session lives. In a tab, the lines between boxes resize columns and rows (double click: equal sizes), dragging a box by its title bar onto another swaps them, and a box minimizes to the tab's dock, still mounted; sizes (per tab and box count), order and minimized boxes live in `localStorage` (`AgentsWindow.tsx`, math in `lib/agentsLayout.ts`).
 
-Window labels: `input`, `halo-N`, `confirmation`, `settings`, `flows`, `agents`, `panel-<sessionId>`, `content-…` (the content id; canvas windows too).
+Terminal windows (`app/terminal.rs`, `windows::create_terminal`, `src/windows/TerminalWindow.tsx`): viewers of Eurus's terminals, whose shells live in the agent's terminal host (`../agent/eurus/terminals`). The orb is in the room, so it is the client (`src/lib/terminalClient.ts`): when a window attaches, Rust emits `terminal:attach` and the orb opens the byte stream `terminal/<id>` from the agent and feeds it back (`terminal:feed`); keyboard, size and close go out as `terminal:op` and the orb calls the agent in order. **Exception to the `ipc_*` family:** the Tauri command `terminal_attach` (`lib.rs`) gives each window its own binary `Channel`, because the output is raw bytes and must not go through JSON. Closing the last window of a terminal ends its shell (`terminalDetach`; except Eurus's own `eurus`, which stays); closing a code-agent session closes its `session:<panelId>` shell. The manifest offers `terminal.show` (`showTerminal`) so Eurus can put a terminal on this screen. Contract: `../agent/docs/terminal.md`. Shortcut: `Cmd+Alt+T` (`Cmd+Shift+T` is the orb's text mode).
 
-Native window controls (`openspec/changes/native-window-controls`): every window with the common header (`EuHeader`: panels, content, settings, flows, agents) sets `WindowSpec.native_titlebar`, which `host::create` turns into a transparent unified titlebar (empty `NSToolbar`, lights centred in a 52 px band, green = zoom, never fullscreen). The orb, halo, confirmation and command menu never do. The header has no close button of its own (red = `CloseRequested`); `.eu-lights` leaves room for the lights (`--eu-lights`, `--eu-titlebar` in `index.css`). The maximized state is NSWindow's (`is_maximized()`): the RPC `maximize` calls `maximize()`/`unmaximize()` and `windows::layer_sync_maximized` refreshes `listWindows` after the green button, `Resized`, resize and move.
+Window labels: `terminal-eurus`, `terminal-eurus-<name>`, `terminal-<sessionId>`, `input`, `halo-N`, `confirmation`, `settings`, `config-graph`, `specs`, `agents`, `panel-<sessionId>`, `content-…` (the content id).
+
+Screen sharing: WKWebView has no `getDisplayMedia`, so `host::capture_screen` (`screencapture` + `sips`, ~1 fps) feeds a canvas that `useLiveKit.ts` publishes as the screen-share track.
+
+Native window controls (`openspec/changes/native-window-controls`): every window with the common header (`EuHeader`: panels, content, settings, graph, specs, flows, agents, context, terminal) sets `WindowSpec.native_titlebar`, which `host::create` turns into a transparent unified titlebar (empty `NSToolbar`, lights centred in a 52 px band, green = zoom, never fullscreen). The orb, halo, confirmation and command menu never do. The header has no close button of its own (red = `CloseRequested`); `.eu-lights` leaves room for the lights (`--eu-lights`, `--eu-titlebar` in `index.css`). The maximized state is NSWindow's (`is_maximized()`): the RPC `maximize` calls `maximize()`/`unmaximize()` and `windows::layer_sync_maximized` refreshes `listWindows` after the green button, `Resized`, resize and move.
 
 Native instead of emulated: window drag (`startDragging`), the orb doesn't activate the app (`_setPreventsActivation:`, don't swap the class for NSPanel: tao crashes on close), NSWindow levels, fullscreen-auxiliary pinning.
 
@@ -67,3 +70,4 @@ Settings live in `~/Library/Application Support/eurus/acp-settings.json`.
 ## Known gaps
 
 - Clipboard suggestions are macOS-only.
+- The config graph reads sources from the repo (dev); a packaged build shows only config and table-derived nodes.

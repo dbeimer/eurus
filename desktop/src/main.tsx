@@ -19,14 +19,18 @@ document.addEventListener('click', (e) => {
 const params = new URLSearchParams(window.location.search)
 const windowType = params.get('window') || 'input'
 
-// Each window loads only its own code: the orb doesn't pay for Monaco or Excalidraw.
+// Each window loads only its own code: the orb doesn't pay for Monaco, pdf.js or the graph.
 const InputWindow = lazy(() => import('./windows/InputWindow'))
 const PanelWindow = lazy(() => import('./windows/PanelWindow'))
 const ContentWindow = lazy(() => import('./windows/ContentWindow'))
 const SettingsWindow = lazy(() => import('./windows/SettingsWindow'))
 const ConfirmationWindow = lazy(() => import('./windows/ConfirmationWindow'))
+const ConfigGraphWindow = lazy(() => import('./windows/ConfigGraphWindow'))
+const SpecsWindow = lazy(() => import('./windows/SpecsWindow'))
 const FlowsWindow = lazy(() => import('./windows/FlowsWindow'))
+const ContextWindow = lazy(() => import('./windows/ContextWindow'))
 const AgentsWindow = lazy(() => import('./windows/AgentsWindow'))
+const TerminalWindow = lazy(() => import('./windows/TerminalWindow'))
 const HaloWindow = lazy(() => import('./windows/HaloWindow'))
 
 function Root() {
@@ -41,10 +45,18 @@ function Root() {
       return <SettingsWindow />
     case 'confirmation':
       return <ConfirmationWindow />
+    case 'config-graph':
+      return <ConfigGraphWindow />
+    case 'specs':
+      return <SpecsWindow initialRoot={params.get('root')} />
     case 'flows':
       return <FlowsWindow initialFlow={params.get('flow')} initialRun={params.get('run')} />
+    case 'context':
+      return <ContextWindow />
     case 'agents':
       return <AgentsWindow />
+    case 'terminal':
+      return <TerminalWindow id={params.get('id') || 'eurus'} />
     case 'halo':
       return <HaloWindow />
     default:

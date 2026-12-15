@@ -121,3 +121,12 @@ en un hilo, fuera del camino del turno.
 ## Prueba manual
 
 Pendiente (tarea 5.3).
+
+## ¿Habla el dueño? (huella de voz)
+
+Con `pipeline.speaker.enabled`, la huella es independiente del STT: la sesión bifurca el mismo audio de entrada, una copia va al reconocedor (cualquiera: Whisper, macOS, ElevenLabs…) y otra a `SpeakerMeter` (`eurus/adapters/audio/speaker.py`, CAM++ de 3D-Speaker con sherpa-onnx en CPU, 20 a 70 ms por ventana). Mientras el VAD de la sesión dice que hablas, puntúa ventanas de 1,5 s en un hilo aparte (más el resto de la frase si llega a 0,5 s, con 0,5 s de audio previo) y lleva una media del turno ponderada por duración. Al cerrarse el turno el agente solo lee esa media, sin latencia añadida. Interrumpir a Eurus o una falsa interrupción la reinicia; una media sin ventanas en los últimos 5 s se ignora (turno que nunca se cerró). El log muestra `Hablante | turno | parecido=0.xx dueño|otro` y, en DEBUG, cada ventana.
+
+- `filter: false` (por defecto) solo registra el parecido: sirve para calibrar `threshold` con tu voz real.
+- `filter: true` descarta los turnos de otras voces: ni el modelo, ni el puente al agente de código, ni el dictado los reciben. Un turno sin audio medido (texto, frase muy corta) pasa.
+- Solo en el worker de LiveKit; la consola local no compara voces.
+- Enrolar: `uv run python -m eurus.adapters.audio.speaker enroll 40` graba 40 s de tu voz y guarda la huella en `storage/models/speaker/voiceprint.npy` (descarga el modelo si falta). Sin modelo o sin huella no se compara nada.

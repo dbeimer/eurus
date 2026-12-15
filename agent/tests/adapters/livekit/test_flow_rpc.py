@@ -343,6 +343,28 @@ async def test_build_llm_ollama_loads_the_model_when_chosen(monkeypatch):
     ]
 
 
+async def test_build_llm_unsloth_loads_without_thinking_or_server_tools(monkeypatch):
+    monkeypatch.delenv("EURUS_UNSLOTH_URL", raising=False)
+    monkeypatch.setenv("EURUS_UNSLOTH_API_KEY", "sk-unsloth-test")
+    loads = []
+    monkeypatch.setattr(factory, "_preload", lambda *args: loads.append(args))
+    assert factory.provider_available("unsloth")
+    llm = await factory.build_llm("unsloth", "LiquidAI/LFM3-1.7B-MLX-4bit")
+    assert str(llm._client.base_url).startswith("http://127.0.0.1:8888/v1")
+    assert llm._opts.extra_body == {"enable_thinking": False, "enable_tools": False}
+    await asyncio.sleep(0.05)
+    url, body, headers, model, loaded = loads[0]
+    assert url == "http://127.0.0.1:8888/api/inference/load"
+    assert body == {"model_path": "LiquidAI/LFM3-1.7B-MLX-4bit"}
+    assert headers == {"Authorization": "Bearer sk-unsloth-test"}
+    assert loaded == "http://127.0.0.1:8888/api/inference/loaded-models"
+    assert factory._conn_options("unsloth").llm_conn_options.max_retry == 0
+    thinking = await factory.build_llm("unsloth", "m", {"thinking": True})
+    assert thinking._opts.extra_body["enable_thinking"] is True
+    monkeypatch.delenv("EURUS_UNSLOTH_API_KEY")
+    assert not factory.provider_available("unsloth")
+
+
 def test_ollama_waits_for_the_prompt_and_does_not_retry():
     llm = factory._conn_options("ollama").llm_conn_options
     assert llm.timeout >= 300 and llm.max_retry == 0
@@ -367,6 +389,24 @@ def test_preload_posts_json_and_survives_a_missing_server(monkeypatch):
     assert sent == [("http://x/api/generate", {"model": "m"}, "Bearer k")]
     monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: (_ for _ in ()).throw(OSError()))
     factory._preload("http://x/api/generate", {}, {}, "m")  # sin servidor: solo un aviso
+
+
+def test_preload_skips_a_model_already_in_memory(monkeypatch):
+    import io
+
+    posts = []
+
+    def urlopen(request, *, timeout):  # keyword only: a positional 2nd arg is the body
+        if request.data is None:  # the listing
+            return io.BytesIO(json.dumps({"data": [{"id": "m"}]}).encode())
+        posts.append(request.full_url)
+        return io.BytesIO(b"{}")
+
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    factory._preload("http://x/load", {"model_path": "m"}, {}, "m", loaded="http://x/loaded")
+    assert posts == []
+    factory._preload("http://x/load", {"model_path": "n"}, {}, "n", loaded="http://x/loaded")
+    assert posts == ["http://x/load"]
 
 
 async def test_build_llm_unknown_provider():
@@ -1516,7 +1556,7 @@ async def test_json_rpc_gzips_replies_past_the_livekit_cap():
 
 async def test_flow_list_returns_every_bundled_flow_whole():
     result = json.loads(await engine_for(Script())._tool_list())
-    assert "software-factory" in [f["name"] for f in result["flows"]]
+    assert "short-factory" in [f["name"] for f in result["flows"]]
 
 
 async def test_flow_source_rules_end_over_pause_check_and_format():

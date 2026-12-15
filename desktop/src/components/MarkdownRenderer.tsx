@@ -37,7 +37,7 @@ const TEXT_EXTS = [
   'ini', 'cfg', 'conf', 'tf', 'hcl',
   'vue', 'svelte', 'astro',
 ]
-const SUPPORTED_EXTS = new Set([...IMAGE_EXTS, ...MODEL_EXTS, ...MD_EXTS, ...AUDIO_EXTS, ...VIDEO_EXTS, ...TEXT_EXTS])
+const SUPPORTED_EXTS = new Set([...IMAGE_EXTS, ...MODEL_EXTS, ...MD_EXTS, ...AUDIO_EXTS, ...VIDEO_EXTS, 'pdf', ...TEXT_EXTS])
 
 function getFileExt(p: string): string {
   const dot = p.lastIndexOf('.')
@@ -70,6 +70,7 @@ function contentTypeForPath(p: string): string {
   if (MD_EXTS.includes(ext)) return 'markdown'
   if (AUDIO_EXTS.includes(ext)) return 'audio'
   if (VIDEO_EXTS.includes(ext)) return 'video'
+  if (ext === 'pdf') return 'pdf'
   return 'text'
 }
 

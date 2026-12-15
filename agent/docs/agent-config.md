@@ -57,7 +57,7 @@ van completos en todas.
   "schema": [
     {"path": "pipeline.tts_provider", "type": "choice", "section": "Motores",
      "description": "Síntesis de voz.", "apply": "session", "readonly": false,
-     "choices": ["openai", "elevenlabs", "phonon", "macos_tts"]}
+     "choices": ["openai", "elevenlabs", "kokoro", "pocket_tts", "phonon"]}
   ],
   "values": {"pipeline.tts_provider": "phonon"},
   "origin": {"pipeline.tts_provider": "file"},
@@ -72,7 +72,7 @@ van completos en todas.
 - `apply`: `live` surte efecto en la sesión en curso; `session`, en la próxima sesión de sala
   (el worker carga la configuración al empezar cada sesión, no al arrancar el proceso).
 - `when` (opcional): `{ruta: valor}` que deben cumplirse para que el ajuste se use, por ejemplo
-  `{"voice.mode": "pipeline", "pipeline.stt_provider": "macos_stt"}`. El cliente agrupa así el
+  `{"voice.mode": "pipeline", "pipeline.stt_provider": "nemotron"}`. El cliente agrupa así el
   pipeline: el selector del que dependen otros ajustes (modo, motor, activación) va en la cabecera
   de su sección, solo se ven los ajustes del motor elegido y un `pendingRestart` de un motor sin
   uso no pide reinicio.
@@ -98,8 +98,8 @@ Respuestas:
 
 ```json
 {"ok": true, "applied": ["code_agents.auto_reply_limit"], "pendingRestart": []}
-{"ok": false, "error": "invalid", "setting": "pipeline.tts_provider", "message": "pipeline.tts_provider: usa openai, elevenlabs, phonon, macos_tts"}
-{"ok": false, "error": "read_only", "setting": "pipeline.macos_stt.binary_path"}
+{"ok": false, "error": "invalid", "setting": "pipeline.tts_provider", "message": "pipeline.tts_provider: usa openai, elevenlabs, kokoro, pocket_tts, phonon"}
+{"ok": false, "error": "read_only", "setting": "pipeline.pocket_tts.binary_path"}
 {"ok": false, "error": "unknown_setting", "setting": "EURUS_OPENROUTER_API_KEY"}
 ```
 
@@ -129,8 +129,8 @@ Se publican para verlos, pero Eurus rechaza cambiarlos con `read_only`:
 
 - las secciones `mcp` (servidores, sin `headers_from_env`, `env` ni `headers`), `logging`,
   `context_windows`, `tool_contexts` y `tool_scripts` (el modo código ejecuta programas);
-- las rutas de binarios, modelos, cachés, voces y transcript: `pipeline.macos_stt.binary_path`,
-  `pipeline.phonon.model_path`, `voice_path`, `*.download_root`,
+- las rutas de binarios, modelos, cachés, voces y transcript: `pipeline.pocket_tts.binary_path`,
+  `cache_dir`, `pipeline.phonon.model_path`, `voice_path`, `*.download_root`,
   `reading.voice_path`, `conversation.transcript`.
 
 Las voces de Phonon (`pipeline.phonon.voice`, `reading.voice`) se publican como `choice` con los

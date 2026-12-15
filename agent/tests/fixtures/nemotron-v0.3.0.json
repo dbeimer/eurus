@@ -1,0 +1,269 @@
+{
+  "source": "NeMo-Speech.cpp v0.3.0, synthetic Phonon Spanish, Metal, endpointing disabled, first partial 1.275s before audio end 7.378s",
+  "handshake": [
+    {
+      "event_id": "event_47",
+      "session": {
+        "input_audio_format": "pcm16",
+        "model": ".nemotron-3.5-asr-streaming-0.6b.q8_0.gguf",
+        "sample_rate": 16000
+      },
+      "type": "session.created"
+    },
+    {
+      "event_id": "event_48",
+      "session": {
+        "endpointing_ms": 450,
+        "language": "es-ES",
+        "sample_rate": 16000
+      },
+      "type": "session.updated"
+    }
+  ],
+  "transcription": [
+    {
+      "audio_processed": 1.2100000381469727,
+      "delta": "Hola",
+      "event_id": "event_6",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 1.3700000047683716,
+      "delta": ",",
+      "event_id": "event_7",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 1.5299999713897705,
+      "delta": " quiero",
+      "event_id": "event_8",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 1.690000057220459,
+      "delta": " comp",
+      "event_id": "event_9",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 1.850000023841858,
+      "delta": "",
+      "event_id": "event_10",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 2.009999990463257,
+      "delta": "robar",
+      "event_id": "event_11",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 2.1700000762939453,
+      "delta": "",
+      "event_id": "event_12",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 2.3299999237060547,
+      "delta": " la tran",
+      "event_id": "event_13",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 2.490000009536743,
+      "delta": "scri",
+      "event_id": "event_14",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 2.6500000953674316,
+      "delta": "pción",
+      "event_id": "event_15",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 2.809999942779541,
+      "delta": " de",
+      "event_id": "event_16",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 2.9700000286102295,
+      "delta": " vo",
+      "event_id": "event_17",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 3.130000114440918,
+      "delta": "z en",
+      "event_id": "event_18",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 3.2899999618530273,
+      "delta": " es",
+      "event_id": "event_19",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 3.450000047683716,
+      "delta": "paño",
+      "event_id": "event_20",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 3.609999895095825,
+      "delta": "l",
+      "event_id": "event_21",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 3.7699999809265137,
+      "delta": "",
+      "event_id": "event_22",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 3.930000066757202,
+      "delta": "",
+      "event_id": "event_23",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 4.090000152587891,
+      "delta": ".",
+      "event_id": "event_24",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 4.25,
+      "delta": " Por favor",
+      "event_id": "event_25",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 4.409999847412109,
+      "delta": "",
+      "event_id": "event_26",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 4.570000171661377,
+      "delta": "",
+      "event_id": "event_27",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 4.730000019073486,
+      "delta": ",",
+      "event_id": "event_28",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 4.889999866485596,
+      "delta": "",
+      "event_id": "event_29",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 5.050000190734863,
+      "delta": " prepar",
+      "event_id": "event_30",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 5.210000038146973,
+      "delta": "a",
+      "event_id": "event_31",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 5.369999885559082,
+      "delta": " una",
+      "event_id": "event_32",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 5.53000020980835,
+      "delta": " reuni",
+      "event_id": "event_33",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 5.690000057220459,
+      "delta": "ón para",
+      "event_id": "event_34",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 5.849999904632568,
+      "delta": "",
+      "event_id": "event_35",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 6.010000228881836,
+      "delta": " maña",
+      "event_id": "event_36",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 6.170000076293945,
+      "delta": "na",
+      "event_id": "event_37",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 6.329999923706055,
+      "delta": " por",
+      "event_id": "event_38",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 6.489999771118164,
+      "delta": "",
+      "event_id": "event_39",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 6.650000095367432,
+      "delta": " la tar",
+      "event_id": "event_40",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 6.809999942779541,
+      "delta": "de",
+      "event_id": "event_41",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 6.96999979019165,
+      "delta": "",
+      "event_id": "event_42",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 7.130000114440918,
+      "delta": "",
+      "event_id": "event_43",
+      "type": "conversation.item.input_audio_transcription.delta"
+    },
+    {
+      "audio_processed": 7.199999809265137,
+      "event_id": "event_44",
+      "transcript": "Hola, quiero comprobar la transcripción de voz en español. Por favor, prepara una reunión para mañana por la tarde.",
+      "type": "conversation.item.input_audio_transcription.completed"
+    },
+    {
+      "event_id": "event_45",
+      "type": "input_audio_buffer.committed"
+    }
+  ],
+  "cancel": [
+    {
+      "event_id": "event_49",
+      "type": "input_audio_buffer.cleared"
+    }
+  ]
+}

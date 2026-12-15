@@ -567,3 +567,26 @@ pub fn watch_pasteboard(on_change: impl Fn(String, Option<Vec<u8>>) + Send + 'st
     #[cfg(not(target_os = "macos"))]
     let _ = on_change; // ponytail: clipboard suggestions are macOS-only for now
 }
+
+/// The main display as a base64 JPEG at most 1280 px wide, for the screen share the orb
+/// publishes (WKWebView has no `getDisplayMedia`). `permission_denied`: macOS refuses the
+/// capture until Screen Recording is granted.
+// ponytail: `screencapture` + `sips` per frame (~1 fps); ScreenCaptureKit if it needs more.
+#[cfg(target_os = "macos")]
+pub fn capture_screen() -> Result<String, String> {
+    use std::process::Command;
+    let path = std::env::temp_dir().join(format!("eurus-screen-{}.jpg", std::process::id()));
+    let shot = Command::new("screencapture").args(["-x", "-m", "-t", "jpg"]).arg(&path).status();
+    if !shot.map_or(false, |s| s.success()) {
+        return Err("permission_denied".into());
+    }
+    let _ = Command::new("sips").args(["-Z", "1280"]).arg(&path).output();
+    let data = std::fs::read(&path).map_err(|_| "unavailable".to_string())?;
+    let _ = std::fs::remove_file(&path);
+    Ok(crate::content::b64(&data))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn capture_screen() -> Result<String, String> {
+    Err("unavailable".into())
+}

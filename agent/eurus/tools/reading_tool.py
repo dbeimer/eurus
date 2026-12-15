@@ -14,7 +14,11 @@ from loguru import logger
 
 from eurus.tools.files_tool import FileError, resolve_allowed
 
-LOCAL_TTS = ("phonon", "macos_tts")  # providers whose loaded engine the reader can drive
+LOCAL_TTS = (
+    "phonon",
+    "pocket_tts",
+    "macos_tts",
+)  # providers whose loaded engine the reader can drive
 SAMPLE_RATE = 24000  # PCM16 mono default; an engine may declare its own `sample_rate`
 LOOKAHEAD = 1000  # chars buffered past the position, so a paged source loads ahead
 ABBREVIATIONS = frozenset(

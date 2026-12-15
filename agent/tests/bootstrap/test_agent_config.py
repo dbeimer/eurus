@@ -44,7 +44,7 @@ def test_live_sections_update_in_place_and_session_ones_wait(monkeypatch):
     assert config.set({"conversation.resume_limit": 10})["ok"]
     assert transcript.LIMIT == 10
     # A change of engine swaps the voice in the background; nothing waits for a restart.
-    reply = config.set({"pipeline.tts_provider": "macos_tts"})
+    reply = config.set({"pipeline.tts_provider": "pocket_tts"})
     assert reply["applied"] == ["pipeline.tts_provider"] and reply["pendingRestart"] == []
     runtime._spawn.assert_called_once()
     # The LLM engine still waits for the next session.
@@ -63,10 +63,10 @@ def test_engine_change_swaps_the_voice_with_the_full_config(monkeypatch):
     runtime._spawn = asyncio.run
     base = {"pipeline": {"tts_provider": "openai"}, "reading": {"voice": "ana"}}
     config = worker._agent_config(runtime, voice, screen, base)
-    config.set({"pipeline.stt_provider": "macos_stt"})
+    config.set({"pipeline.stt_provider": "nemotron"})
     ((session, cfg),) = swapped
     assert session is runtime.session and cfg["reading"] == {"voice": "ana"}
-    assert cfg["pipeline"]["stt_provider"] == "macos_stt"
+    assert cfg["pipeline"]["stt_provider"] == "nemotron"
 
 
 def test_without_reader_the_reading_section_waits_for_the_next_session():

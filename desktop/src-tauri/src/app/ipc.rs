@@ -2,7 +2,7 @@
 //! `on_send` is fire-and-forget, `on_invoke` answers now or with a future.
 
 use super::*;
-use crate::{content as files, git};
+use crate::{content as files, git, specs};
 use futures::future::BoxFuture;
 use futures::FutureExt;
 
@@ -27,6 +27,18 @@ fn s(v: &Value) -> Option<String> {
     v.as_str().filter(|x| !x.is_empty()).map(String::from)
 }
 
+fn ok_unit(r: Result<Value, String>) -> Reply {
+    Reply::Now(r)
+}
+
+/// `{ id }` (`eurus` | `eurus:<name>` | `session:<panelId>`), `{ name }` or `{ session }` as a terminal id.
+fn terminal_id(v: &Value) -> String {
+    s(&v["id"])
+        .or_else(|| s(&v["name"]).map(|n| format!("eurus:{n}")))
+        .or_else(|| s(&v["session"]).map(|p| format!("session:{p}")))
+        .unwrap_or_else(|| "eurus".into())
+}
+
 fn panel_of(label: &str) -> Option<String> {
     label.strip_prefix("panel-").map(String::from)
 }
@@ -35,6 +47,10 @@ fn broadcast_routing(app: &AppHandle, st: &State) {
     if win(app, "input").is_some() {
         emit(app, "input", "routing:changed", vec![json!({ "voiceAvailable": st.voice_agent_active })]);
     }
+}
+
+fn active_specs_root() -> Option<String> {
+    store::read()["specsTabs"]["active"].as_str().map(String::from)
 }
 
 // ── Send ────────────────────────────────────────────────────────────────────
@@ -206,22 +222,44 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
         }
         "content:editor-context" => {
             if let Some(id) = s(&a(0)) {
-                content::editor_context(st, &id, a(1));
+                content::editor_context(app, st, &id, a(1));
             }
         }
-        "content:command-result" => {
-            if let Some(tx) = a(0).as_u64().and_then(|id| st.window_requests.remove(&id)) {
+        "content:pdf-result" => {
+            if let Some(tx) = a(0).as_u64().and_then(|id| st.pdf_requests.remove(&id)) {
                 let _ = tx.send(a(1));
             }
         }
         "settings:open-window" => windows::create_settings(app, st),
+        "config-graph:open-window" => windows::create_config_graph(app, st),
+        "specs:open-window" => windows::create_specs(app, st, s(&a(0))),
+        // From the orb, which receives Eurus's terminals over LiveKit (src/lib/terminalClient.ts).
+        "terminal:feed" => terminal::feed(st, &s(&a(0)).unwrap_or_default(), a(1).as_str().unwrap_or("")),
+        "terminal:closed" => terminal::closed(app, st, &s(&a(0)).unwrap_or_default()),
         "flows:open-window" => windows::create_flows(app, st, s(&a(0)), s(&a(1))),
+        "context:open-window" => windows::create_context(app, st),
+        // `contextEvent` RPC from Eurus, already joined: the «Contexto en vivo» window applies it.
+        "context:event" => emit(app, "context", "context:event", vec![a(0)]),
         // Eurus' `eurus.flows` attribute ({rev, runs}): the «Flujos» window re-reads on a new rev.
         "flows:state" => emit(app, "flows", "flows:state", vec![a(0)]),
         // Eurus' `eurus.settings` attribute: a switch changed (voice or RPC); «Agente» re-reads.
         "settings:state" => emit(app, "settings", "settings:state", vec![a(0)]),
         "notice:show" => notice::show(app, st, a(0)),
+        "specs:focus" => emit(app, "input", "specs:focus", vec![a(0)]),
         "viewer:focus" => emit(app, "input", "viewer:focus", vec![a(0)]),
+        "specs:watch" => {
+            let paths: Vec<String> = a(0).as_array().into_iter().flatten().filter_map(|p| p.as_str().map(String::from)).collect();
+            if st.specs_watcher.is_none() {
+                let app2 = app.clone();
+                st.specs_watcher = Some(specs::SpecsWatcher::new(move |tree| {
+                    if win(&app2, "specs").is_some() {
+                        emit(&app2, "specs", "specs:changed", vec![json!({ "path": tree })]);
+                    }
+                }));
+            }
+            st.specs_watcher.as_mut().unwrap().set_paths(paths);
+        }
+        "specs:talk" => windows::show_input(app, st),
         "confirmation:respond" => {
             let id = a(0)["requestId"].as_str().unwrap_or("").to_string();
             confirm::respond(app, st, &id, s(&a(0)["optionId"]));
@@ -338,11 +376,28 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
             later(async move { sessions::reset_session(&id).await })
         }
         "panels:list" => ok(Value::Array(sessions::sessions_list(app, st, a(0) == true))),
-        "app-windows:list" => ok(Value::Array(windows::APP_WINDOWS.iter().filter(|(id, _)| win(app, id).is_some())
+        "terminal:show" => {
+            let id = terminal_id(&a(0));
+            ok_unit(windows::create_terminal(app, st, &id).map(|_| json!({ "id": id })))
+        }
+        "terminal:input" => {
+            let p = a(0);
+            terminal::op(app, "terminalInput", json!({ "id": terminal_id(&p), "data": p["data"] }));
+            ok(Value::Null)
+        }
+        "terminal:resize" => {
+            let (c, r) = (a(0)["cols"].as_u64().unwrap_or(0), a(0)["rows"].as_u64().unwrap_or(0));
+            if c == 0 || r == 0 || c > 1000 || r > 1000 {
+                return Reply::Now(Err("Invalid size".into()));
+            }
+            terminal::op(app, "terminalResize", json!({ "id": terminal_id(&a(0)), "cols": c, "rows": r }));
+            ok(Value::Null)
+        }
+        "app-windows:list" => ok(Value::Array(windows::APP_WINDOWS.iter().filter(|(id, _)| win(app, windows::app_window_label(id)).is_some())
             .map(|(id, title)| json!({ "id": id, "title": title, "focused": focused(app, id) })).collect())),
         "app-windows:close" => {
             let id = a(0).as_str().unwrap_or("").to_string();
-            let label = id.clone();
+            let label = windows::app_window_label(&id).to_string();
             if !windows::APP_WINDOWS.iter().any(|(w, _)| *w == id) || win(app, &label).is_none() {
                 return ok(json!({ "ok": false, "code": "not_open" }));
             }
@@ -459,6 +514,37 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
             let config = a(0);
             later(async move { Ok(crate::mcp::probe(&config).await) })
         }
+        "config:get-graph" => ok(graph::build(st)),
+        "config:update-node" => Reply::Now(graph::update_node(app, st, &a(0))),
+        "config:create-node" => Reply::Now(graph::create_node(app, &a(0))),
+        "config:delete-node" => Reply::Now(graph::delete_node(app, &a(0))),
+        "specs:list" => {
+            let root = s(&a(0)).or_else(active_specs_root);
+            later(async move { Ok(specs::list_specs(root.as_deref()).await) })
+        }
+        "specs:list-text" => {
+            let p = a(0);
+            let root = s(&p["root"]).or_else(active_specs_root);
+            let archived = p["archived"] == true;
+            later(async move { Ok(json!(specs::render_list(&specs::list_specs(root.as_deref()).await, archived))) })
+        }
+        "specs:view" => {
+            let p = a(0);
+            let root = s(&p["root"]).or_else(active_specs_root);
+            later(async move { Ok(specs::view_spec(root.as_deref(), &p).await) })
+        }
+        "specs:get-tabs" => {
+            let tabs = store::read()["specsTabs"].clone();
+            ok(if tabs.is_object() { tabs } else { json!({ "roots": [], "active": null }) })
+        }
+        "specs:set-tabs" => {
+            let t = a(0);
+            let roots = if t["roots"].is_array() { t["roots"].clone() } else { json!([]) };
+            store_changed(app, store::save_settings(&json!({ "specsTabs": { "roots": roots, "active": t["active"] } })));
+            super::watch_specs(app, st);
+            ok(Value::Null)
+        }
+        "specs:realpath" => ok(resolve_path(a(0).as_str()).and_then(|p| realpath(&p)).map(Value::String).unwrap_or(Value::Null)),
         "transcript:get" => ok(Value::Array(st.messages.clone())),
         "windows:get" => ok(st.last_snapshot.clone().unwrap_or_else(|| windows::layer_snapshot(st))),
         "window:action" => ok(windows::window_action(app, st, a(0).as_str().unwrap_or(""), a(1).as_str().unwrap_or(""), &a(2))),
@@ -482,7 +568,7 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
             later(async move {
                 match content::show(&app2, data).await {
                     Ok(id) => Ok(id.map(Value::String).unwrap_or(Value::Null)),
-                    Err(code) => Err(code),
+                    Err(code) => Err(code), // not_pdf | not_found | too_large
                 }
             })
         }
@@ -528,8 +614,22 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
                 }
             })
         }
+        "content:pdf-command" => {
+            let (id, cmd) = (a(0).as_str().unwrap_or("").to_string(), a(1));
+            later(async move { Ok(content::pdf_command(&app2, &id, cmd).await) })
+        }
+        "content:pdf-comments" => {
+            let id = a(0).as_str().unwrap_or("").to_string();
+            let path = st.contents.get(&id).filter(|c| c.data["type"] == "pdf").and_then(|c| c.data["path"].as_str().map(String::from));
+            let Some(path) = path else { return ok(json!({ "ok": false, "code": "not_a_pdf_window" })) };
+            let (action, args) = (a(1).as_str().unwrap_or("").to_string(), a(2));
+            later(async move { Ok(tauri::async_runtime::spawn_blocking(move || files::comments_action(&path, &action, &args)).await.unwrap_or(Value::Null)) })
+        }
         "editor:get-active-context" => ok(sessions::editor_get_context(app, st)),
         "content:close-by-source" => ok(content::close_by_source(app, st, a(0).as_str().unwrap_or(""))),
+        "screen:capture" => later(async {
+            tauri::async_runtime::spawn_blocking(host::capture_screen).await.map_err(|e| e.to_string())?.map(Value::String)
+        }),
         "shared:get-state" => ok(if st.shared_tools.is_null() { json!({ "tools": null, "enabled": [] }) } else { st.shared_tools.clone() }),
         "livekit:get-status" => ok(if st.livekit_status.is_null() { json!({ "status": "disconnected", "error": null }) } else { st.livekit_status.clone() }),
         "livekit:get-connection-details" => {

@@ -26,7 +26,7 @@ export const EuHeader: React.FC<{
   mark?: React.ReactNode
   title: React.ReactNode
   subtitle?: React.ReactNode
-  /** Tab strip after the title (agents, flows). */
+  /** Tab strip after the title (Specs). */
   tabs?: React.ReactNode
   /** Ghost buttons on the right, before pin/close. */
   children?: React.ReactNode

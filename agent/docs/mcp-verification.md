@@ -19,9 +19,11 @@ No se usaron credenciales reales, modelos remotos ni dispositivos de audio.
 
 Los fallos previos son:
 
-1. `tests/agent/test_project.py::test_runtime_config_uses_openai_realtime`:
-   asume un bloque `llm` activo; la configuración existente usa pipeline.
-2. `tests/agent/test_project.py::test_environment_template_contains_required_keys`:
+1. `tests/adapters/auth/test_oauth_llm.py::test_interactive_configuration_preserves_other_settings`:
+   asume un bloque `pipeline.kokoro` activo, ausente en la configuración existente.
+2. `tests/agent/test_project.py::test_runtime_config_uses_openai_realtime`:
+   asume un bloque `llm` activo; la configuración existente usa pipeline/OAuth.
+3. `tests/agent/test_project.py::test_environment_template_contains_required_keys`:
    la expectativa no contempla `EURUS_ELEVENLABS_API_KEY` del archivo existente.
 
 No se cambiaron esas preferencias ni sus pruebas dentro del cambio MCP.
@@ -55,7 +57,8 @@ servidor en stderr y en errores remotos no aparece en salida ni diagnósticos.
 Este recorrido stdio también se ejecutó por separado: se comprobó que el PID
 terminó después de cada comando.
 
-`test_models.py` usa los adaptadores reales de OpenAI Chat Completions y Realtime con respuestas de modelo simuladas. Verifica registro,
+`test_models.py` usa los adaptadores reales de OpenAI Chat Completions, OAuth
+Responses y Realtime con respuestas de modelo simuladas. Verifica registro,
 llamada y entrega del resultado al modelo y al asistente; herramientas integradas,
 texto sin TTS, cambios de modalidad y nuevo uso después de limpiar.
 

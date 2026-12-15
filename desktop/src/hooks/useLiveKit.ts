@@ -1,10 +1,12 @@
 import { useRef, useState, useCallback, useEffect } from "react";
-import { ConnectionState, Room, RoomEvent, RpcInvocationData, RemoteParticipant } from "livekit-client";
+import { ConnectionState, Room, RoomEvent, RpcInvocationData, RemoteParticipant, Track } from "livekit-client";
 import pkg from "../../package.json";
 import { mcpAdd, mcpDisable, mcpEnable, mcpList, mcpRemove, mcpTest } from "../lib/mcpManage";
 import { CONTENT_TYPES as ADVERTISED_CONTENT_TYPES, desktopClient, desktopContexts, desktopTools, desktopWindowTypes } from "../client-capabilities";
 import type { ContentWindowType } from "../types/content";
 import type { SharedTool, SharedToolsState } from "../types/capabilities";
+import { longResponse, redeemChunk } from "../lib/rpcChunks";
+import { registerTerminalClient } from "../lib/terminalClient";
 
 const APP_VERSION: string = (pkg as { version: string }).version;
 // Single source of truth: the same list the capabilities manifest advertises.
@@ -62,6 +64,57 @@ export function useLiveKit() {
   const [status, setStatus] = useState<LiveKitStatus>("disconnected");
   const [error, setError] = useState<string | null>(null);
   const [voiceActive, setVoiceActive] = useState<boolean>(false);
+  // Primary screen published as video so the agent can look at its last frame
+  // on request (`look_at_screen`). Low fps: the agent never streams it.
+  const [screenSharing, setScreenSharing] = useState<boolean>(false);
+  // WKWebView has no getDisplayMedia: the backend captures the main display (~1 fps) and a
+  // canvas turns the frames into the screen-share track the agent subscribes to.
+  const screenRef = useRef<{ track: MediaStreamTrack; timer: number } | null>(null);
+  const stopScreen = useCallback(async () => {
+    const screen = screenRef.current;
+    screenRef.current = null;
+    setScreenSharing(false);
+    if (!screen) return;
+    window.clearInterval(screen.timer);
+    screen.track.stop();
+    if (room.state === "connected") await room.localParticipant.unpublishTrack(screen.track).catch(() => {});
+  }, [room]);
+  const setScreenShare = useCallback(async (active: boolean): Promise<{ ok: boolean; code: string }> => {
+    if (!active) {
+      await stopScreen();
+      return { ok: true, code: "stopped" };
+    }
+    if (room.state !== "connected") return { ok: false, code: "unavailable" };
+    if (screenRef.current) return { ok: true, code: "sharing" };
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d")!;
+    const draw = async () => {
+      const img = new Image();
+      img.src = `data:image/jpeg;base64,${await window.eurus!.screenCapture()}`;
+      await img.decode();
+      canvas.width = img.width;
+      canvas.height = img.height;
+      ctx.drawImage(img, 0, 0);
+    };
+    try {
+      await draw();
+      const track = canvas.captureStream(1).getVideoTracks()[0];
+      await room.localParticipant.publishTrack(track, { source: Track.Source.ScreenShare, name: "screen", simulcast: false });
+      let busy = false;
+      const timer = window.setInterval(async () => {
+        if (busy) return;
+        busy = true;
+        await draw().catch(() => {}).finally(() => { busy = false; });
+      }, 1000);
+      screenRef.current = { track, timer };
+      setScreenSharing(true);
+      return { ok: true, code: "sharing" };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "";
+      console.warn("[LiveKit] setScreenShare failed:", err);
+      return { ok: false, code: message === "permission_denied" ? "permission_denied" : "unavailable" };
+    }
+  }, [room, stopScreen]);
   // Brain permission requests are forwarded directly to main, which enqueues
   // them in the global ConfirmationWindow. The RPC handler awaits main's
   // response and replies to the voice agent.
@@ -73,6 +126,9 @@ export function useLiveKit() {
     return remotes[0] ?? null;
   }, [room]);
 
+  const rpcChunks = useRef(new Map<string, string[]>()); // pending long replies to the agent
+  // Terminal windows watch Eurus's terminals through the orb (eurus-agent/docs/terminal.md).
+  useEffect(() => registerTerminalClient(room), [room]);
   useEffect(() => {
     // Capability handshake: the agent invokes `getCapabilities` shortly
     // after this participant connects to learn which RPC-backed tools the
@@ -103,6 +159,45 @@ export function useLiveKit() {
       },
     );
 
+    // Specs for Eurus: the same listing the Specs window shows, read in main through
+    // the openspec CLI. A long artifact goes out as a chunk ticket (src/lib/rpcChunks.ts).
+    room.localParticipant.registerRpcMethod(
+      "listSpecs",
+      async (data: RpcInvocationData) => {
+        const { root, include_archived } = JSON.parse(data.payload || "{}");
+        const text = await window.eurus?.specsListText({
+          root: typeof root === "string" ? root : null,
+          archived: !!include_archived,
+        });
+        return longResponse(text ?? "error unavailable: no desktop main process", rpcChunks.current);
+      },
+    );
+    room.localParticipant.registerRpcMethod(
+      "viewSpecs",
+      async (data: RpcInvocationData) => {
+        const payload = JSON.parse(data.payload || "{}");
+        const view = await window.eurus?.specsView(payload);
+        return longResponse(JSON.stringify(view ?? { ok: false, code: "unavailable" }), rpcChunks.current);
+      },
+    );
+    room.localParticipant.registerRpcMethod(
+      "rpcChunk",
+      async (data: RpcInvocationData) => {
+        const { id, index } = JSON.parse(data.payload || "{}");
+        return redeemChunk(rpcChunks.current, id, index);
+      },
+    );
+
+    // Show one of Eurus's terminals in a window (the shells live in the agent).
+    room.localParticipant.registerRpcMethod("showTerminal", async (data: RpcInvocationData) => {
+      const { id } = JSON.parse(data.payload || "{}");
+      try {
+        return JSON.stringify(await window.eurus!.terminalShow(String(id || "eurus")));
+      } catch (e) {
+        return JSON.stringify({ error: String((e as Error)?.message ?? e) });
+      }
+    });
+
     room.localParticipant.registerRpcMethod(
       "showWindow",
       async (data: RpcInvocationData) => {
@@ -111,6 +206,41 @@ export function useLiveKit() {
         return JSON.stringify(r ?? { ok: false, code: "unavailable" });
       },
     );
+
+    room.localParticipant.registerRpcMethod(
+      "showSpecs",
+      async (data: RpcInvocationData) => {
+        const { root } = JSON.parse(data.payload || "{}");
+        window.eurus?.openSpecsWindow(typeof root === "string" && root ? root : null);
+        return JSON.stringify({ ok: true, code: "opened" });
+      },
+    );
+
+    room.localParticipant.registerRpcMethod("showContext", async () => {
+      window.eurus?.openContextWindow();
+      return JSON.stringify({ ok: true, code: "opened" });
+    });
+
+    // «Contexto en vivo»: Eurus pushes each change; one over 12 KB arrives in parts
+    // {id, index, count, part} that are joined here. The window gets the whole JSON.
+    // Eurus keeps the state, and replays it when the window asks (`contextSnapshot`).
+    const contextParts = new Map<string, string[]>();
+    room.localParticipant.registerRpcMethod("contextEvent", async (data: RpcInvocationData) => {
+      const raw = data.payload || "{}";
+      const msg = JSON.parse(raw);
+      if (typeof msg.part !== "string") {
+        window.eurus?.contextEvent(raw);
+        return "ok";
+      }
+      const parts = contextParts.get(msg.id) ?? [];
+      parts[msg.index] = msg.part;
+      contextParts.set(msg.id, parts);
+      if (parts.filter((p) => p !== undefined).length === msg.count) {
+        contextParts.delete(msg.id);
+        window.eurus?.contextEvent(parts.join(""));
+      }
+      return "ok";
+    });
 
     room.localParticipant.registerRpcMethod(
       "showFlows",
@@ -170,6 +300,14 @@ export function useLiveKit() {
     );
 
     room.localParticipant.registerRpcMethod(
+      "setScreenShare",
+      async (data: RpcInvocationData) => {
+        const { active } = JSON.parse(data.payload || "{}");
+        return JSON.stringify(await setScreenShare(active !== false));
+      },
+    );
+
+    room.localParticipant.registerRpcMethod(
       "restartApp",
       async () => {
         // Reply first, then relaunch on the next tick so the RPC completes.
@@ -201,6 +339,7 @@ export function useLiveKit() {
         const oldText = (parsed.oldText || parsed.old_text) as string | undefined;
         const newText = (parsed.newText || parsed.new_text) as string | undefined;
         const mimeType = (parsed.mimeType || parsed.mime_type) as string | undefined;
+        const page = Number(parsed.page) || undefined;
         const paths = Array.isArray(parsed.paths) ? (parsed.paths as unknown[]).map(String) : undefined;
 
         if (!type) {
@@ -216,10 +355,12 @@ export function useLiveKit() {
             oldText,
             newText,
             mimeType,
+            page,
             paths,
             source: { sourceType: 'livekit', sourceId: 'voice-agent' },
           });
         } catch (err) {
+          // PDF rejections: not_pdf | not_found | too_large (IPC wraps the message).
           const code = String((err as Error)?.message || err).split(': ').pop();
           return JSON.stringify({ success: false, windowId: null, error: code });
         }
@@ -227,6 +368,9 @@ export function useLiveKit() {
           return JSON.stringify({ success: false, windowId: null, error: path ? `File not found: ${path}` : 'Failed to create content window' });
         }
         const d = await window.eurus?.contentGetData(windowId);
+        if (type === 'pdf') {
+          return JSON.stringify({ success: true, windowId, page: d?.page, resumed: !!d?.resumed });
+        }
         // The file the window follows (inline text lands in a temp file): edit it to update the window.
         return JSON.stringify({ success: true, windowId, ...(d?.path ? { path: d.path } : {}) });
       },
@@ -240,7 +384,7 @@ export function useLiveKit() {
         if (!windowId) {
           return JSON.stringify({ success: false, error: "Missing windowId" });
         }
-        // App windows (agents, flows, settings) close by their fixed id.
+        // App windows (specs, settings, config-graph) close by their fixed id.
         const app = (await window.eurus?.listAppWindows())?.find((w) => w.id === windowId);
         if (app) {
           const r = await window.eurus?.closeAppWindow(windowId);
@@ -254,13 +398,21 @@ export function useLiveKit() {
     room.localParticipant.registerRpcMethod(
       "updateContent",
       async (data: RpcInvocationData) => {
-        // Title only: what a window shows changes by editing its file.
-        const { windowId, title } = JSON.parse(data.payload);
+        // Title and PDF navigation only: what a window shows changes by editing its file.
+        const { windowId, title, page, find, highlight } = JSON.parse(data.payload);
         // A window the user closed: say so, so the caller can open a new one.
         if (windowId && !(await window.eurus?.listContentWindows())?.windows.some((w) => w.id === windowId)) {
           return JSON.stringify({ success: false, error: "not_found" });
         }
         if (title) window.eurus?.contentUpdate(windowId, { title });
+        if (page || find || highlight) {
+          const r = await window.eurus?.contentPdfCommand(windowId, {
+            ...(page ? { page: Number(page) } : {}),
+            ...(find ? { find: String(find) } : {}),
+            ...(highlight ? { highlight: String(highlight) } : {}),
+          });
+          return JSON.stringify({ ...r, success: !!r?.ok });
+        }
         return JSON.stringify({ success: true });
       },
     );
@@ -272,6 +424,23 @@ export function useLiveKit() {
         if (!windowId || !path) return JSON.stringify({ success: false, error: "windowId and path required" });
         const r = await window.eurus?.contentSaveAs(windowId, String(path));
         return JSON.stringify(r?.success ? { success: true, path: r.filePath } : { success: false, error: r?.error ?? "unavailable" });
+      },
+    );
+
+    // Internal to the agent's reading tool: page text of an open PDF. Deliberately absent
+    // from the capability manifest, so the LLM cannot call it and pull the text into context.
+    room.localParticipant.registerRpcMethod(
+      "readContentText",
+      async (data: RpcInvocationData) => {
+        const { path, page } = JSON.parse(data.payload || "{}");
+        const list = await window.eurus?.listContentWindows();
+        const win = (list?.windows ?? []).find((w) => w.type === "pdf" && w.path === path);
+        if (!win) return JSON.stringify({ ok: false, code: "not_open" });
+        const r = await window.eurus?.contentPdfCommand(win.id, {
+          text: true,
+          ...(page ? { page: Number(page) } : {}),
+        });
+        return JSON.stringify({ ...(r ?? { ok: false, code: "not_ready" }), windowId: win.id });
       },
     );
 
@@ -484,6 +653,7 @@ export function useLiveKit() {
 
   useEffect(() => {
     const onDisconnected = () => {
+      stopScreen();
       setStatus("disconnected");
       setError(null);
     };
@@ -505,7 +675,7 @@ export function useLiveKit() {
       room.off(RoomEvent.Reconnected, onReconnected);
       room.off(RoomEvent.MediaDevicesError, onMediaError);
     };
-  }, [room]);
+  }, [room, stopScreen]);
 
   // Voice mode = LiveKit room is connected. Previously this gated on
   // remote-participant presence, but that meant `voiceAgentActive` flipped
@@ -571,9 +741,33 @@ export function useLiveKit() {
     return parsed;
   }, [room]);
 
+  // Shared focus: what the specs window shows, as a participant attribute
+  // Eurus reads whenever it needs it. Empty string clears it. Attributes only
+  // reach the server while connected, so the last value is kept and published
+  // again on every (re)connect.
+  const specsFocusRef = useRef<string>("");
+  useEffect(() => {
+    const publish = () => {
+      if (room.state !== "connected") return;
+      room.localParticipant
+        .setAttributes({ "eurus.state.specs": specsFocusRef.current })
+        .catch((err) => console.warn("[LiveKit] specs focus attribute failed:", err));
+    };
+    const off = window.eurus?.onSpecsFocus((payload) => {
+      specsFocusRef.current = payload ? JSON.stringify(payload) : "";
+      publish();
+    });
+    room.on(RoomEvent.Connected, publish);
+    room.on(RoomEvent.Reconnected, publish);
+    return () => {
+      off?.();
+      room.off(RoomEvent.Connected, publish);
+      room.off(RoomEvent.Reconnected, publish);
+    };
+  }, [room]);
+
   // viewer-focus (add-architecture-canvas D7): what the user points at, selects and changed in the
-  // active design window, as `eurus.state.viewer`. Attributes only reach the server while
-  // connected, so the last value is kept and published again on every (re)connect.
+  // active design window, as `eurus.state.viewer`. Same keep-and-republish as the specs focus.
   const viewerRef = useRef<string>("");
   useEffect(() => {
     const publish = () => {
@@ -831,6 +1025,8 @@ export function useLiveKit() {
     setOutputMode,
     setDictation,
     setAwake,
+    screenSharing,
+    setScreenShare,
     voiceActive,
     getVoiceAgent,
     brainEvents,

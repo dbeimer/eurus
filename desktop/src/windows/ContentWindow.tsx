@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, lazy, Suspense } from 'react'
 import type { ReactNode } from 'react'
-import { Loader2, Copy, Check } from 'lucide-react'
+import { Loader2, Copy, Check, MessageSquare } from 'lucide-react'
 import { useNativeDrag } from '../hooks/useNativeDrag'
 import { EuCard, EuHeader } from '../components/EuWindow'
 import TextContent from '../components/content/TextContent'
@@ -9,6 +9,7 @@ import ImageContent from '../components/content/ImageContent'
 import GalleryContent from '../components/content/GalleryContent'
 import Model3DContent from '../components/content/Model3DContent'
 import MediaContent from '../components/content/MediaContent'
+import PdfContent from '../components/content/PdfContent'
 import type { ContentWindowData, EditorContextState } from '../types/content'
 import PinButton from '../components/PinButton'
 
@@ -23,6 +24,7 @@ export default function ContentWindow({ contentId }: ContentWindowProps) {
   const [data, setData] = useState<ContentWindowData | null>(null)
   const [editedContent, setEditedContent] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const [commentsOpen, setCommentsOpen] = useState(false)
   const [footerSlot, setFooterSlot] = useState<HTMLDivElement | null>(null)
   const drag = useNativeDrag()
 
@@ -30,7 +32,7 @@ export default function ContentWindow({ contentId }: ContentWindowProps) {
   const isMarkdown = data?.type === 'markdown'
   const dirty = editedContent != null && editedContent !== data?.content
 
-  const lang = data?.path ? (data.path.split('.').pop() || 'plaintext') : 'plaintext'
+  const lang = data?.type === 'pdf' ? 'pdf' : data?.path ? (data.path.split('.').pop() || 'plaintext') : 'plaintext'
 
   const handleEditorStateChange = useCallback((state: EditorContextState | null) => {
     if (!data) return
@@ -113,15 +115,38 @@ export default function ContentWindow({ contentId }: ContentWindowProps) {
 
   const sourceLabel = data.source?.sourceType === 'livekit' ? 'assistant' : undefined
 
-  // Images, audio and video share the chromeless window: content fills it, title and path
+  // Images, audio, video and PDF share the chromeless window: content fills it, title and path
   // fade in on hover.
-  if (data.type === 'image' || data.type === 'gallery' || data.type === 'audio' || data.type === 'video') {
+  if (data.type === 'image' || data.type === 'gallery' || data.type === 'audio' || data.type === 'video' || data.type === 'pdf') {
     return (
       <ImageWindow
         data={data}
         sourceLabel={sourceLabel}
         drag={drag}
+        actions={data.type === 'pdf' && (
+          <button
+            title="Comentarios"
+            onClick={() => setCommentsOpen((v) => !v)}
+            style={{
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              background: commentsOpen ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.12)', border: 'none',
+              color: '#fff', cursor: 'pointer', padding: '3px', borderRadius: '4px', backdropFilter: 'blur(8px)',
+            }}
+          >
+            <MessageSquare size={14} strokeWidth={1.5} />
+          </button>
+        )}
       >
+        {data.type === 'pdf' && data.content != null && (
+          <PdfContent
+            content={data.content}
+            contentId={contentId}
+            initialPage={data.page}
+            panelOpen={commentsOpen}
+            onPanelOpenChange={setCommentsOpen}
+            onEditorStateChange={handleEditorStateChange}
+          />
+        )}
         {data.type === 'gallery' && <GalleryContent images={data.images ?? []} />}
         {(data.type === 'audio' || data.type === 'video') && data.content != null && (
           <MediaContent
@@ -181,9 +206,11 @@ interface ImageWindowProps {
   drag: ReturnType<typeof useNativeDrag>
   /** Audio/video player; images render from `data`. */
   children?: ReactNode
+  /** Extra header buttons, before close. */
+  actions?: ReactNode
 }
 
-function ImageWindow({ data, sourceLabel, drag, children }: ImageWindowProps) {
+function ImageWindow({ data, sourceLabel, drag, children, actions }: ImageWindowProps) {
   const [hover, setHover] = useState(false)
   const src = /^(data:|https?:)/.test(data.content || '')
     ? data.content!
@@ -251,6 +278,7 @@ function ImageWindow({ data, sourceLabel, drag, children }: ImageWindowProps) {
           </span>
         )}
 
+        {actions}
         <PinButton size={14} style={{ padding: '3px', borderRadius: '4px', background: 'rgba(255,255,255,0.12)', backdropFilter: 'blur(8px)' }} />
       </div>
 

@@ -585,7 +585,7 @@ async def test_rpc_agent_config_publishes_pages_and_applies_live_changes():
     assert agents_cfg["auto_reply_limit"] == 2
     reply = json.loads(
         await registered["setAgentConfig"](
-            SimpleNamespace(payload='{"changes": {"pipeline.tts_provider": "macos_tts"}}')
+            SimpleNamespace(payload='{"changes": {"pipeline.tts_provider": "pocket_tts"}}')
         )
     )
     assert reply == {"ok": True, "applied": [], "pendingRestart": ["pipeline.tts_provider"]}

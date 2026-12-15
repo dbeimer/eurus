@@ -22,47 +22,120 @@ def sse(events):
 
 
 @pytest.mark.asyncio
-async def test_pipeline_delivers_mcp_results_and_preserves_tools(local_server, monkeypatch, caplog):
+@pytest.mark.parametrize("provider", ["openai", "openai_oauth"])
+async def test_pipeline_and_oauth_deliver_mcp_results_and_preserve_tools(
+    local_server, monkeypatch, provider, caplog
+):
     config, _, calls = local_server
     requests = []
 
     def respond(request):
         data = json.loads(request.content)
         requests.append(data)
-        outputs = [m for m in data["messages"] if m.get("role") == "tool"]
-        if outputs:
-            assert json.loads(outputs[-1]["content"])["structuredContent"] == {"echo": "hola"}
-            delta = {"content": "confirmed hola"}
-            finish = "stop"
+        if provider == "openai":
+            outputs = [m for m in data["messages"] if m.get("role") == "tool"]
+            if outputs:
+                assert json.loads(outputs[-1]["content"])["structuredContent"] == {"echo": "hola"}
+                delta = {"content": "confirmed hola"}
+                finish = "stop"
+            else:
+                assert any(t["function"]["name"] == "mcp_local_echo" for t in data["tools"])
+                delta = {
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "id": "call1",
+                            "type": "function",
+                            "function": {"name": "mcp_local_echo", "arguments": '{"text":"hola"}'},
+                        }
+                    ]
+                }
+                finish = "tool_calls"
+            events = [
+                {
+                    "id": "chat1",
+                    "object": "chat.completion.chunk",
+                    "created": 1,
+                    "model": "test",
+                    "choices": [{"index": 0, "delta": delta, "finish_reason": None}],
+                },
+                {
+                    "id": "chat1",
+                    "object": "chat.completion.chunk",
+                    "created": 1,
+                    "model": "test",
+                    "choices": [{"index": 0, "delta": {}, "finish_reason": finish}],
+                },
+            ]
         else:
-            assert any(t["function"]["name"] == "mcp_local_echo" for t in data["tools"])
-            delta = {
-                "tool_calls": [
-                    {
-                        "index": 0,
-                        "id": "call1",
-                        "type": "function",
-                        "function": {"name": "mcp_local_echo", "arguments": '{"text":"hola"}'},
-                    }
-                ]
+            outputs = [m for m in data["input"] if m.get("type") == "function_call_output"]
+            if outputs:
+                assert json.loads(outputs[-1]["output"])["structuredContent"] == {"echo": "hola"}
+                item = {
+                    "id": "msg1",
+                    "type": "message",
+                    "role": "assistant",
+                    "status": "completed",
+                    "content": [
+                        {"type": "output_text", "text": "confirmed hola", "annotations": []}
+                    ],
+                }
+            else:
+                assert any(t["name"] == "mcp_local_echo" for t in data["tools"])
+                item = {
+                    "type": "function_call",
+                    "id": "fc1",
+                    "call_id": "call1",
+                    "name": "mcp_local_echo",
+                    "arguments": '{"text":"hola"}',
+                    "status": "completed",
+                }
+            response = {
+                "id": "resp1",
+                "object": "response",
+                "created_at": 1,
+                "model": "test",
+                "status": "completed",
+                "output": [item],
+                "parallel_tool_calls": True,
+                "tool_choice": "auto",
+                "tools": [],
+                "usage": None,
+                "error": None,
+                "incomplete_details": None,
+                "instructions": None,
+                "metadata": {},
+                "temperature": 1,
+                "top_p": 1,
             }
-            finish = "tool_calls"
-        events = [
-            {
-                "id": "chat1",
-                "object": "chat.completion.chunk",
-                "created": 1,
-                "model": "test",
-                "choices": [{"index": 0, "delta": delta, "finish_reason": None}],
-            },
-            {
-                "id": "chat1",
-                "object": "chat.completion.chunk",
-                "created": 1,
-                "model": "test",
-                "choices": [{"index": 0, "delta": {}, "finish_reason": finish}],
-            },
-        ]
+            events = [
+                {
+                    "type": "response.created",
+                    "sequence_number": 0,
+                    "response": dict(response, output=[], status="in_progress"),
+                },
+                {
+                    "type": "response.output_item.done",
+                    "sequence_number": 1,
+                    "output_index": 0,
+                    "item": item,
+                },
+            ]
+            if outputs:
+                events.append(
+                    {
+                        "type": "response.output_text.delta",
+                        "sequence_number": 2,
+                        "item_id": "msg1",
+                        "output_index": 0,
+                        "content_index": 0,
+                        "delta": "confirmed hola",
+                        "logprobs": [],
+                    }
+                )
+            events.append(
+                {"type": "response.completed", "sequence_number": 3, "response": response}
+            )
         return httpx2.Response(
             200, headers={"content-type": "text/event-stream"}, content=sse(events)
         )
@@ -70,7 +143,14 @@ async def test_pipeline_delivers_mcp_results_and_preserves_tools(local_server, m
     client = AsyncOpenAI(
         api_key="unused", http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(respond))
     )
-    model = openai.LLM(model="test", client=client)
+    if provider == "openai_oauth":
+        from eurus.adapters.auth import openai_oauth
+
+        monkeypatch.setattr(openai_oauth.OAuthTokens, "token", AsyncMock(return_value="unused"))
+        monkeypatch.setattr(openai_oauth, "AsyncOpenAI", lambda **kwargs: client)
+        model = await openai_oauth.create_oauth_llm("test")
+    else:
+        model = openai.LLM(model="test", client=client)
     tts = openai.TTS(api_key="unused")
     monkeypatch.setattr(tts, "stream", Mock(side_effect=AssertionError("TTS in text mode")))
     session = AgentSession(llm=model, tts=tts)

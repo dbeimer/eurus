@@ -14,6 +14,7 @@ mod content;
 mod git;
 mod host;
 mod mcp;
+mod specs;
 mod store;
 mod launcher;
 
@@ -50,6 +51,16 @@ async fn ipc_invoke(window: WebviewWindow, channel: String, args: Vec<Value>, as
         Err(e) => json!({ "ok": false, "error": e }),
     };
     Ok(Response::new(body.to_string()))
+}
+
+/// The one command outside the `ipc_*` family (add-native-terminal D4): terminal output is raw
+/// bytes, so each window gets its own binary `Channel` instead of the JSON message channel.
+/// The orb then opens the stream from the agent and feeds it in (app/terminal.rs).
+#[tauri::command]
+async fn terminal_attach(window: WebviewWindow, id: String, on_data: Channel<tauri::ipc::InvokeResponseBody>) -> Result<(), String> {
+    let key = window.label().to_string();
+    let app = window.app_handle().clone();
+    app::main(&app, move |app, st| app::terminal::attach(app, st, &id, key, on_data)).await
 }
 
 /// The page mounted its listeners: deliver what waited (the window counts as loaded).
@@ -115,7 +126,7 @@ pub fn run() {
         .manage(app::Core(Mutex::new(app::State::default())))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![ipc_send, ipc_invoke, ipc_connect])
+        .invoke_handler(tauri::generate_handler![ipc_send, ipc_invoke, ipc_connect, terminal_attach])
         .setup(|a| {
             app::setup(a.handle());
             Ok(())

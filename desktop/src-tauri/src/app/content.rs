@@ -1,4 +1,4 @@
-//! Content windows: text, markdown, diff, media, 3D and design (canvas) viewers. Shared by IPC, the voice agent and the MCP bridge.
+//! Content windows: text, markdown, diff, media, 3D and PDF viewers. Shared by IPC, the voice agent and the MCP bridge.
 
 use super::*;
 use crate::content as files;
@@ -29,7 +29,8 @@ fn create_window(app: &AppHandle, st: &mut State, id: &str) -> bool {
     windows::open(app, spec).is_some()
 }
 
-/// Reads what the window shows. `Ok(None)` for a missing/oversized file.
+/// Reads what the window shows. `Err` carries not_pdf | not_found | too_large for PDFs, and
+/// `Ok(None)` a missing/oversized file for the rest.
 async fn load(mut data: Value) -> Result<Option<Value>, String> {
     if let Some(p) = data["path"].as_str() {
         data["path"] = json!(resolve_path(Some(p)));
@@ -39,6 +40,15 @@ async fn load(mut data: Value) -> Result<Option<Value>, String> {
         data["type"] = json!("canvas");
     }
     let kind = data["type"].as_str().unwrap_or("").to_string();
+    if kind == "pdf" {
+        let path = data["path"].as_str().unwrap_or("").to_string();
+        data["content"] = json!(files::read_pdf(&path)?);
+        data["mimeType"] = json!("application/pdf");
+        let (page, resumed) = files::start_page(&data["page"], store::pdf_last_page(&path));
+        data["page"] = json!(page);
+        data["resumed"] = json!(resumed);
+        store::save_pdf_last_page(&path, page);
+    }
     if kind == "image" {
         if let Some(c) = data["content"].as_str().filter(|c| !c.starts_with("data:") && (c.starts_with('/') || c.starts_with('~'))) {
             if data["path"].is_null() {
@@ -224,27 +234,33 @@ pub async fn save_as(app: &AppHandle, id: &str, dest: &str, text: Option<String>
     Ok(dest)
 }
 
-/// Text, markdown and designs follow their file (a code agent may rewrite it).
+/// Text and markdown follow their file; a PDF and its comments too (a code agent may rewrite them).
 fn watch_file(app: &AppHandle, st: &mut State, id: &str, stored: &Value) {
     use notify::Watcher;
     let Some(path) = stored["path"].as_str().map(String::from) else { return };
     let kind = stored["type"].as_str().unwrap_or("").to_string();
-    if !matches!(kind.as_str(), "text" | "markdown" | "canvas") {
+    if !matches!(kind.as_str(), "text" | "markdown" | "pdf" | "canvas") {
         return;
     }
     let mut watchers = Vec::new();
-    {
-        let (app, id, target) = (app.clone(), id.to_string(), path.clone());
+    let mut add = |file: String, comments: bool| {
+        let (app, id, path, kind) = (app.clone(), id.to_string(), path.clone(), kind.clone());
+        let target = file.clone();
         let w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             let Ok(ev) = res else { return };
             if !(ev.kind.is_modify() || ev.kind.is_create()) || !ev.paths.iter().any(|p| p.to_string_lossy() == target) {
                 return;
             }
-            let (app, id, path) = (app.clone(), id.clone(), target.clone());
+            let (app, id, path, kind) = (app.clone(), id.clone(), path.clone(), kind.clone());
+            if comments {
+                emit(&app, &id, "content:pdf-comments-changed", vec![]);
+                return;
+            }
             spawn(async move {
                 // Wait for the writer to finish before reading.
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                let Ok(content) = tokio::fs::read_to_string(&path).await else { return };
+                tokio::time::sleep(Duration::from_millis(if kind == "pdf" { 300 } else { 100 })).await;
+                let content = if kind == "pdf" { files::read_pdf(&path).ok() } else { tokio::fs::read_to_string(&path).await.ok() };
+                let Some(content) = content else { return };
                 on_main(&app, move |app, st| {
                     if let Some(c) = st.contents.get_mut(&id) {
                         if c.data["content"] == content.as_str() {
@@ -258,11 +274,15 @@ fn watch_file(app: &AppHandle, st: &mut State, id: &str, stored: &Value) {
         });
         if let Ok(mut w) = w {
             // Watch the folder: editors replace files by rename, which drops a file watch.
-            let dir = std::path::Path::new(&path).parent().map(|p| p.to_path_buf()).unwrap_or_default();
+            let dir = std::path::Path::new(&file).parent().map(|p| p.to_path_buf()).unwrap_or_default();
             if w.watch(&dir, notify::RecursiveMode::NonRecursive).is_ok() {
                 watchers.push(w);
             }
         }
+    };
+    add(path.clone(), false);
+    if kind == "pdf" {
+        add(files::comments_path(&path), true);
     }
     if let Some(c) = st.contents.get_mut(id) {
         c.watchers = watchers;
@@ -325,7 +345,9 @@ pub fn close_by_source(app: &AppHandle, st: &mut State, source_id: &str) -> Valu
 pub fn on_closed(app: &AppHandle, st: &mut State, id: &str) {
     st.contents.remove(id); // drops its file watchers
     st.content_order.retain(|x| x != id);
-    st.editor_contexts.remove(id);
+    if let Some(ctx) = st.editor_contexts.remove(id) {
+        remember_pdf_page(st, &ctx);
+    }
     if st.active_content.as_deref() == Some(id) {
         st.active_content = None;
     }
@@ -351,13 +373,44 @@ pub fn set_state(app: &AppHandle, st: &mut State, id: &str, state: &str) {
     }
 }
 
-/// `content:editor-context`: what the window's editor shows.
-pub fn editor_context(st: &mut State, id: &str, ctx: Value) {
-    st.editor_contexts.insert(id.to_string(), ctx);
+/// A closing PDF window saves its page now (and cancels a pending debounced save).
+pub fn remember_pdf_page(st: &mut State, ctx: &Value) {
+    let (Some(path), Some(page)) = (ctx["path"].as_str(), ctx["editor"]["page"].as_i64()) else { return };
+    if ctx["language"].as_str().map(str::to_lowercase).as_deref() != Some("pdf") || page < 1 {
+        return;
+    }
+    *st.pdf_page_stamp.entry(path.to_string()).or_insert(0) += 1;
+    store::save_pdf_last_page(path, page);
 }
 
-/// Forwards a command to a content window of type `kind` (`content:<kind>-command`) and waits
-/// (≤20 s) for its answer on `content:command-result`, which only routes by request id.
+/// `content:editor-context`: what the window's editor shows. A PDF's page is saved once it
+/// settles for a second.
+pub fn editor_context(app: &AppHandle, st: &mut State, id: &str, ctx: Value) {
+    st.editor_contexts.insert(id.to_string(), ctx.clone());
+    let (Some(path), Some(page)) = (ctx["path"].as_str().map(String::from), ctx["editor"]["page"].as_i64()) else { return };
+    if ctx["language"].as_str().map(str::to_lowercase).as_deref() != Some("pdf") || page < 1 {
+        return;
+    }
+    let stamp = st.pdf_page_stamp.get(&path).copied().unwrap_or(0) + 1;
+    st.pdf_page_stamp.insert(path.clone(), stamp);
+    let app = app.clone();
+    spawn(async move {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        on_main(&app, move |_, st| {
+            if st.pdf_page_stamp.get(&path) == Some(&stamp) {
+                store::save_pdf_last_page(&path, page);
+            }
+        });
+    });
+}
+
+/// Forwards `{page?, find?, highlight?, text?}` to a PDF window and waits (≤20 s) for its answer.
+pub async fn pdf_command(app: &AppHandle, id: &str, cmd: Value) -> Value {
+    window_command(app, id, "pdf", cmd).await
+}
+
+/// Same round trip for any content window type `kind` (`content:<kind>-command`, answered on
+/// `content:pdf-result`, which only routes by request id).
 pub async fn window_command(app: &AppHandle, id: &str, kind: &'static str, cmd: Value) -> Value {
     let (tx, rx) = oneshot::channel();
     let id2 = id.to_string();
@@ -366,9 +419,9 @@ pub async fn window_command(app: &AppHandle, id: &str, kind: &'static str, cmd: 
         if !is_kind || win(app, &id2).is_none() {
             return false;
         }
-        st.window_seq += 1;
-        let req = st.window_seq;
-        st.window_requests.insert(req, tx);
+        st.pdf_seq += 1;
+        let req = st.pdf_seq;
+        st.pdf_requests.insert(req, tx);
         emit(app, &id2, &format!("content:{kind}-command"), vec![json!(req), cmd]);
         true
     }).await;

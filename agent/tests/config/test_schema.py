@@ -19,7 +19,8 @@ def test_every_config_key_is_described_or_read_only():
     assert missing == []
     # Paths that launch programs or point at files are read-only.
     for path in (
-        "pipeline.macos_stt.binary_path",
+        "pipeline.pocket_tts.binary_path",
+        "pipeline.pocket_tts.cache_dir",
         "pipeline.phonon.voice_path",
         "pipeline.phonon.model_path",
         "pipeline.mlx_whisper.download_root",
@@ -95,9 +96,9 @@ def test_set_config_valid_change_is_saved_and_applied():
     [
         ({"pipeline.tts_provider": "inexistente"}, "invalid", "pipeline.tts_provider"),
         (
-            {"pipeline.macos_stt.binary_path": "/bin/sh"},
+            {"pipeline.pocket_tts.binary_path": "/bin/sh"},
             "read_only",
-            "pipeline.macos_stt.binary_path",
+            "pipeline.pocket_tts.binary_path",
         ),
         ({"mcp.servers.filesystem.command": "sh"}, "read_only", "mcp.servers.filesystem.command"),
         ({"EURUS_OPENROUTER_API_KEY": "x"}, "unknown_setting", "EURUS_OPENROUTER_API_KEY"),
@@ -118,7 +119,7 @@ def test_set_config_is_all_or_nothing_and_null_resets():
     )
     assert reply["ok"] is False and reply["setting"] == "pipeline.tts_provider"
     assert not overrides.OVERRIDES_PATH.exists()
-    reply = config.set({"pipeline.tts_provider": "macos_tts"})
+    reply = config.set({"pipeline.tts_provider": "pocket_tts"})
     assert reply == {"ok": True, "applied": [], "pendingRestart": ["pipeline.tts_provider"]}
     assert config.get()["pendingRestart"] == ["pipeline.tts_provider"]
     reply = config.set({"pipeline.tts_provider": None})

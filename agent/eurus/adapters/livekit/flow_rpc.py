@@ -1500,7 +1500,7 @@ class FlowEngine:
                 logger.debug("getAcpOptions failed | {}", exc)
         from eurus.adapters.livekit.factory import _CREDENTIALS
 
-        providers = [p for p in _CREDENTIALS if self._available(p)]
+        providers = [p for p in (*_CREDENTIALS, "openai_oauth") if self._available(p)]
         tools = sorted(self._known_tools()) if self._known_tools else []
         return {
             "runners": list(F.RUNNERS),

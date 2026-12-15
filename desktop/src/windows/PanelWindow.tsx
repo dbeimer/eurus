@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react'
-import { X, Square, History, Paperclip, GitBranch, Eraser, MoreHorizontal, LayoutGrid, MessageSquare, SendHorizontal, Minus } from 'lucide-react'
+import { X, Square, History, Paperclip, GitBranch, Eraser, SquareTerminal, MoreHorizontal, LayoutGrid, MessageSquare, SendHorizontal, Minus } from 'lucide-react'
 import CodeReviewPanel from '../components/CodeReviewPanel'
 import AgentEditCard from '../components/AgentEditCard'
 import { useAgentEditQueue } from '../hooks/useAgentEditQueue'
@@ -244,6 +244,12 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
                 style={menuItemStyle(reviewOpen, !acp.cwd)}
               >
                 <GitBranch size={13} strokeWidth={1.5} /> {reviewOpen ? 'Cerrar Code Review' : 'Code Review'}
+              </button>
+              <button
+                onClick={() => { window.eurus?.terminalShow(`session:${panelId}`); closeMenu() }}
+                style={menuItemStyle(false)}
+              >
+                <SquareTerminal size={13} strokeWidth={1.5} /> Terminal de la sesión
               </button>
               <button
                 onClick={async () => {

@@ -88,7 +88,7 @@ línea `Turn latency` del log (`stt_ms`).
 - "no se pudo descargar o cargar el modelo": comprobar red, espacio en disco y
   `download_root`. Los mensajes no incluyen URLs, tokens ni rutas.
 - Modelo distinto: cambiar `model`; se descarga el nuevo repositorio al preparar voz.
-- Alternativas: `stt_provider: macos_stt` o `elevenlabs`. faster-whisper (CPU) se quitó: tardaba
+- Alternativas: `stt_provider: nemotron` o `macos_stt`. faster-whisper (CPU) se quitó: tardaba
   2-8 s por frase y encolaba turnos. Los pesos MLX
   pueden borrarse eliminando `storage/models/whisper-mlx/`.
 

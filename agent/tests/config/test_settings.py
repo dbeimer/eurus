@@ -9,6 +9,7 @@ from eurus.config.paths import (
     MEMORY_DIR,
     PACKAGE_DIR,
     PROJECT_DIR,
+    TOKEN_PATH,
     project_path,
 )
 from eurus.config.settings import ConfigurationError, load_settings, settings_from_dict
@@ -65,7 +66,7 @@ def test_phonon_languages_defaults_and_credentials(monkeypatch, language):
     monkeypatch.delenv("EURUS_ELEVENLABS_API_KEY", raising=False)
     data = {
         "voice": {"mode": "pipeline"},
-        "pipeline": {"tts_provider": "phonon", "llm_provider": "ollama", "llm_model": "test"},
+        "pipeline": {"tts_provider": "phonon", "llm_provider": "openai_oauth", "llm_model": "test"},
     }
     settings_from_dict(data).validate_credentials()
     data["pipeline"]["llm_provider"] = "openai"
@@ -105,6 +106,7 @@ def test_defaults_and_legacy_locations(monkeypatch, tmp_path):
     assert settings_from_dict({}).engine == "realtime"
     assert CONFIG_PATH == PACKAGE_DIR / "config/config.yaml"
     assert MEMORY_DIR == PACKAGE_DIR / "memory"
+    assert TOKEN_PATH == PROJECT_DIR / "storage/auth/openai-oauth.json"
     assert project_path("storage/models") == PROJECT_DIR / "storage/models"
     assert settings_from_dict({}).log_path == PACKAGE_DIR / "storage/logs/eurus.log"
 
@@ -156,6 +158,68 @@ with patch.object(Path, 'read_text', side_effect=AssertionError('read settings')
      patch.object(logging, 'setup_logger', side_effect=AssertionError('logging')):
     import eurus.bootstrap.worker
 """,
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"language": "SECRET"},
+        {"model": "english"},
+        {"voice": "alba"},
+        {"cpu_threads": True},
+        {"cpu_threads": 3},
+        {"quantize": "SECRET"},
+        {"segment_chars": 0},
+        {"segment_chars": 121},
+        {"binary_path": None},
+        {"cache_dir": []},
+        {"segment_timeout_ms": float("nan")},
+        {"segment_timeout_ms": True},
+        {"segment_timeout_ms": -1},
+        {"SECRET": 1},
+    ],
+)
+def test_pocket_options_reject_invalid_values_without_disclosing_them(options):
+    with pytest.raises(ConfigurationError) as error:
+        settings_from_dict({"pipeline": {"pocket_tts": options}})
+    assert "SECRET" not in str(error.value)
+
+
+def test_pocket_credentials_and_english_profile(monkeypatch):
+    from eurus.config.settings import pocket_tts_options
+
+    monkeypatch.delenv("EURUS_OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("EURUS_ELEVENLABS_API_KEY", raising=False)
+    config = {
+        "voice": {"mode": "pipeline"},
+        "pipeline": {
+            "tts_provider": "pocket_tts",
+            "llm_provider": "openai_oauth",
+            "llm_model": "test",
+        },
+    }
+    settings_from_dict(config).validate_credentials()
+    config["pipeline"]["llm_provider"] = "openai"
+    with pytest.raises(ConfigurationError, match="EURUS_OPENAI_API_KEY"):
+        settings_from_dict(config).validate_credentials()
+    assert pocket_tts_options({})["model"] == "spanish"
+    english = pocket_tts_options({"language": "en"})
+    assert english["model"] == "english" and english["voice"] == "alba"
+
+
+def test_pocket_adapter_import_does_not_require_python_inference_engines():
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.modules.update(torch=None, mlx=None, pocket_tts=None); "
+            "from eurus.adapters.audio.pocket_tts import PocketTTS; "
+            "assert PocketTTS().capabilities.streaming",
         ],
         capture_output=True,
         text=True,

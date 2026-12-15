@@ -21,7 +21,7 @@ from eurus.config.settings import macos_stt_options
 DOCS = "docs/macos-speech.md"
 ERROR = f"macOS STT: el helper dejó de responder; revisa permisos y locale, ver {DOCS}"
 FINAL_WAIT = 3.0  # seconds to wait for the final after a turn closes before using the last partial
-BOUND_SECONDS = 5  # pending audio cap
+BOUND_SECONDS = 5  # pending audio cap, as in Nemotron
 
 
 class MacosSTT(stt.STT):
@@ -196,7 +196,7 @@ class MacosStream(stt.RecognizeStream):
         )
 
     async def _run(self):
-        # Like a fresh connection per stream (ElevenLabs): a helper that died is
+        # Like a fresh connection per stream (Nemotron, ElevenLabs): a helper that died is
         # started again, and results left over from the previous stream are dropped.
         await self._stt.load()
         process, results = self._stt._process, self._stt._results

@@ -135,6 +135,7 @@ class EurusVoiceAgent(Agent):
     _noted: tuple[str | None, ...] = ()  # user message ids already through the turn hook
     preflight_lead: float | None = None  # seconds the last adopted-looking preflight ran early
     wake = None  # WakeState, set by enable_wake when the asleep state applies
+    speaker = None  # SpeakerMeter: the turn's voiceprint mean, whatever the STT
     resume_offer = None  # ResumeOffer while the startup offer to resume is open
     projects_dir = None  # project cards folder (None = the default); set by __init__
     active_project: str | None = None
@@ -417,6 +418,9 @@ class EurusVoiceAgent(Agent):
 
     async def on_user_turn_completed(self, turn_ctx, new_message) -> None:
         """Voice bridge: a turn for the code agent skips the model; one for Eurus loses the name."""
+        if self.speaker is not None and not self.speaker.owner_turn():
+            self._turn_heard(False)
+            raise StopResponse()  # another voice: neither the model, the bridge nor dictation
         if self.dictation:
             self._turn_heard(False)
             raise StopResponse()  # the transcript already reached the client's input

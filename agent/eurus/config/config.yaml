@@ -201,7 +201,7 @@ web_search:
 #     code: ["client_acp_close_panel_content"]
 
 # Reading tool: reads a text file or a PDF open in the viewer aloud with the local TTS engine
-# (phonon or macos_tts). Nothing it reads reaches the model or the transcript.
+# (phonon or pocket_tts only). Nothing it reads reaches the model or the transcript.
 # See docs/reading.md.
 reading:
   max_file_mb: 5

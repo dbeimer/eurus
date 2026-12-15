@@ -5,7 +5,7 @@ sintetiza el audio con el motor de voz local ya cargado y lo reproduce directame
 lo que lee forma parte de la conversación: no entra al historial del modelo, ni a
 `storage/conversation.json`, ni a la transcripción que reciben los clientes.
 
-Solo existe con sintetizador local (`pipeline.tts_provider: phonon` o `macos_tts`) en modo
+Solo existe con sintetizador local (`pipeline.tts_provider: phonon` o `pocket_tts`) en modo
 pipeline. En modo realtime o con un sintetizador en la nube la herramienta `reading` no se
 registra y la guía no aparece en el prompt.
 
@@ -34,7 +34,7 @@ diga con sus palabras (`generate_reply`); es la única frase de Eurus que provoc
   abreviaturas ("Sr.") ni decimales ("3.5"). Una oración más larga que el `segment_chars` del
   sintetizador se parte en la última coma o espacio. El modelo no genera ni reescribe nada.
 - **Un solo flujo de audio.** El lector sintetiza frase a frase con `read_audio()` del
-  adaptador (`PhononTTS`, `MacosTTS`), que comparte motor y `_generation_lock` con la voz de
+  adaptador (`PhononTTS`, `PocketTTS`), que comparte motor y `_generation_lock` con la voz de
   Eurus, y lo entrega con `session.say("", audio=frames, add_to_chat_ctx=False)`. Texto vacío:
   sin transcripción. `add_to_chat_ctx=False`: sin historial. La síntesis va por delante de la
   reproducción a través de una cola: la frase siguiente se sintetiza mientras suena la actual,
@@ -80,7 +80,7 @@ reading:
 ```
 
 Las raíces permitidas son las de `files.roots`. La voz de lectura se registra al cargar el
-motor Phonon (`add_voice`); sin `voice`, o con `macos_tts`, la lectura
+motor Phonon (`add_voice`); sin `voice`, o con Pocket (una sola voz por proceso), la lectura
 usa la voz ya configurada. Un valor inválido detiene el arranque nombrando el campo.
 
 ## Modo texto
@@ -110,7 +110,7 @@ que ahí la lectura se rechaza (o queda en pausa si cambias de modo a mitad).
   frase siguiente. Va por delante de la voz como mucho `lead_seconds`.
 - Una pausa por falsa interrupción de LiveKit no detiene el reloj del lector: si justo después
   hay una interrupción real, se puede repetir menos de una frase completa.
-- Fuera por ahora: EPUB, OCR, voz de lectura propia en `macos_tts`, leer solo la selección,
+- Fuera por ahora: EPUB, OCR, voz de lectura propia en Pocket, leer solo la selección,
   marcadores entre sesiones, velocidad de lectura.
 
 ## Prueba manual

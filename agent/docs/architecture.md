@@ -9,12 +9,14 @@ eurus/
   agent/             agente LiveKit, prompts y guidance
   adapters/
     livekit/         sesión, fábrica, contexto remoto, modalidad y voz diferida
-    audio/           dispositivos locales, STT y TTS locales, palabra de activación
+    audio/           dispositivos locales, Whisper y Kokoro
+    auth/            credenciales OAuth y servicios de configuración
     observability/   logging
   bootstrap/         construcción común y entrada del worker
   config/            carga explícita, validación, rutas y YAML
   presentation/
     console/         vistas, partículas, teclado, terminal, logs, feedback y demo
+    oauth_setup.py   asistente interactivo
   tools/             herramientas con contexto de eventos inyectado
   cli.py             selección de entrada, conservando comandos existentes
 ```
@@ -194,8 +196,8 @@ el modo ya estaba activo; `interaction.task` observa cambios y reinicios.
 administrar borradores. El reset elimina contexto transitorio y conserva
 identidad, memoria persistente, herramientas y preferencias de interacción.
 
-Los comandos `eurus console_v2`, `eurus console`, `eurus dev` y `eurus connect`
-conservan sus nombres. Los imports internos anteriores se
+Los comandos `eurus console_v2`, `eurus console`, `eurus dev`, `eurus connect` y
+`eurus oauth_setup` conservan sus nombres. Los imports internos anteriores se
 han sustituido; no hay reexportaciones frontend en la raíz.
 
 ## Contextos de herramientas

@@ -42,14 +42,16 @@ dev = [
     "pytest-asyncio>=0.26",
     "ruff>=0.11",
 ]
-# Local STT/TTS (Whisper, Phonon, MLX). A default group: `uv sync` installs them and never
+# Local STT/TTS (Whisper, Kokoro, Phonon, MLX). A default group: `uv sync` installs them and never
 # removes them (they used to live in requirements-*.txt and every sync uninstalled them).
 voice = [
+    "kokoro-onnx>=0.4,<0.7",
     "huggingface-hub>=0.30",
     "livekit-agents[elevenlabs]~=1.8",
     "mlx-whisper>=0.4.3,<0.5; sys_platform == 'darwin'",
     "ptts==0.6.0",
     "pyobjc-framework-AVFoundation>=11; sys_platform == 'darwin'",
+    "sherpa-onnx>=2,<3",
 ]
 
 [tool.uv]

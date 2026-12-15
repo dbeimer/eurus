@@ -9,9 +9,11 @@ pub mod confirm;
 pub mod content;
 pub mod core_link;
 pub mod desktop_state;
+pub mod graph;
 pub mod ipc;
 pub mod notice;
 pub mod sessions;
+pub mod terminal;
 pub mod windows;
 
 use crate::host::{self, Rect};
@@ -107,6 +109,10 @@ pub struct State {
     pub voice_bounds: Option<crate::host::Rect>,
     pub halos: Vec<String>,
 
+    /// Terminal windows by terminal id (`eurus`, `eurus:<name>`, `session:<panelId>`) and the
+    /// binary channel of each: see terminal.rs. The shells live in the agent's terminal host.
+    pub terminal_views: HashMap<String, Vec<(String, tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>)>>,
+
     pub panels: HashMap<String, Panel>,
     pub panel_order: Vec<String>,
     pub active_chat_panel: Option<String>,
@@ -123,9 +129,9 @@ pub struct State {
     pub content_counter: u64,
     pub active_content: Option<String>,
     pub editor_contexts: HashMap<String, Value>,
-    /// Commands sent to a content window (`content::window_command`), waiting for its answer.
-    pub window_requests: HashMap<u64, oneshot::Sender<Value>>,
-    pub window_seq: u64,
+    pub pdf_requests: HashMap<u64, oneshot::Sender<Value>>,
+    pub pdf_seq: u64,
+    pub pdf_page_stamp: HashMap<String, u64>,
 
     pub confirmation_queue: Vec<Value>,
     pub confirmation_lookup: HashMap<String, Resolver>,
@@ -140,12 +146,15 @@ pub struct State {
     pub git_subs: HashMap<String, String>,
     pub layer: Layer,
     pub last_snapshot: Option<Value>,
+    pub specs_watcher: Option<crate::specs::SpecsWatcher>,
     /// Panels shown as boxes in the `agents` window instead of their own native window.
     pub hosted: HashSet<String>,
     /// Panels whose native window is closing only to move them to `agents` (the agent stays alive).
     pub moving: HashSet<String>,
     /// The session Eurus is bridged to, as Eurus last published it.
     pub bridge_session: Option<String>,
+    pub specs_notifier: Option<crate::specs::SpecsNotifier>,
+    pub static_cache: Option<Value>,
     pub chat_counter: u64,
 }
 
@@ -239,6 +248,10 @@ fn normalize(p: &std::path::Path) -> String {
         }
     }
     out.to_string_lossy().to_string()
+}
+
+pub fn realpath(p: &str) -> Option<String> {
+    std::fs::canonicalize(p).ok().map(|p| p.to_string_lossy().to_string())
 }
 
 pub fn basename(p: &str) -> String {
@@ -371,6 +384,7 @@ pub fn setup(app: &AppHandle) {
     host::watch_pasteboard(move |text, png| on_clipboard(&app2, text, png));
     watch_store(app.clone());
     watch_displays(app.clone());
+    graph::watch_sources(app.clone());
     register_shortcuts(app);
     airpods::observe(app);
     let app2 = app.clone();
@@ -399,6 +413,7 @@ async fn start(app: AppHandle, resume: bool) {
         if resume {
             windows::send_mic(app, st, "on");
         }
+        watch_specs(app, st);
     }).await;
     // The core's sessions come back as panels; the default assistant starts if the core has none.
     let app2 = app.clone();
@@ -408,6 +423,20 @@ async fn start(app: AppHandle, resume: bool) {
     let launch = app.clone();
     tauri::async_runtime::spawn_blocking(move || crate::launcher::sync(launch));
     desktop_state::restore(app, saved).await;
+}
+
+/// Finished OpenSpec changes in the specs tabs' projects are told to Eurus through `notify`.
+// ponytail: a notice is lost if Eurus is not in the room then; retry if that matters.
+pub fn watch_specs(app: &AppHandle, st: &mut State) {
+    let roots: Vec<String> = store::read()["specsTabs"]["roots"].as_array().into_iter().flatten()
+        .filter_map(|r| r.as_str().map(String::from)).collect();
+    let app = app.clone();
+    st.specs_notifier.get_or_insert_with(|| crate::specs::SpecsNotifier::new(move |payload| {
+        let app = app.clone();
+        spawn(async move {
+            confirm::ask_input(&app, "agent:rpc", vec![json!("notify"), payload], 10).await;
+        });
+    })).set_roots(&roots);
 }
 
 /// Display added/removed/changed: the halo windows are rebuilt.
@@ -475,6 +504,10 @@ fn register_shortcuts(app: &AppHandle) {
             windows::show_input(app, st);
         }
         windows::send_mic(app, st, "text");
+    });
+    // Cmd+Shift+T is the orb's text mode, so the Eurus terminal takes Cmd+Alt+T.
+    bind("CommandOrControl+Alt+T", |app, st| {
+        let _ = windows::create_terminal(app, st, "eurus");
     });
     bind("CommandOrControl+Shift+R", |app, st| relaunch(app, st));
 }

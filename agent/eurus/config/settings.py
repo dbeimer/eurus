@@ -5,8 +5,10 @@ import os
 import re
 from copy import deepcopy
 from dataclasses import dataclass
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -16,6 +18,30 @@ from eurus.config.paths import CONFIG_PATH, PROJECT_DIR, package_path, project_p
 
 class ConfigurationError(ValueError):
     """An actionable configuration error containing keys, never secret values."""
+
+
+def nemotron_options(value: Any) -> dict:
+    return _local_stt_options(value, "nemotron", "http://127.0.0.1:8080", "es-ES")
+
+
+def whisperlivekit_options(value: Any) -> dict:
+    """WhisperLiveKit server in loopback. `model` and `backend` are fixed when the server starts:
+    Eurus only checks that the running server matches them (docs/whisperlivekit-stt.md)."""
+    supplied = dict(_mapping(value, "pipeline.whisperlivekit"))
+    model = supplied.pop("model", "small")
+    backend = supplied.pop("backend", "mlx-whisper")
+    prompt = supplied.pop("prompt", "")  # like mlx_whisper.prompt; VOCABULARY.md terms are added
+    for key in ("right_context", "hotword_boost"):  # Nemotron-only keys of the shared validator
+        if key in supplied:
+            raise ConfigurationError("pipeline.whisperlivekit: clave desconocida")
+    options = _local_stt_options(supplied, "whisperlivekit", "http://127.0.0.1:8000", "es")
+    del options["right_context"], options["hotword_boost"]
+    for key, text in (("model", model), ("backend", backend)):
+        if not isinstance(text, str) or not re.fullmatch(r"[\w.-]+", text):
+            raise ConfigurationError(f"pipeline.whisperlivekit.{key}: usa un nombre como small")
+    if not isinstance(prompt, str):
+        raise ConfigurationError("pipeline.whisperlivekit.prompt: se requiere un texto")
+    return options | {"model": model, "backend": backend, "prompt": prompt}
 
 
 MLX_WHISPER_MODELS = (
@@ -29,15 +55,19 @@ MLX_WHISPER_MODELS = (
 )
 # Choices shared by validation and the published schema (eurus/config/schema.py).
 VOICE_MODES = ("realtime", "pipeline")
-STT_PROVIDERS = ("mlx_whisper", "elevenlabs", "macos_stt")
-TTS_PROVIDERS = ("openai", "elevenlabs", "phonon", "macos_tts")
-LLM_PROVIDERS = ("openai", "openrouter", "anthropic", "ollama", "acp")
+STT_PROVIDERS = ("mlx_whisper", "nemotron", "elevenlabs", "macos_stt", "whisperlivekit")
+TTS_PROVIDERS = ("openai", "elevenlabs", "kokoro", "pocket_tts", "phonon", "macos_tts")
+LLM_PROVIDERS = ("openai", "openai_oauth", "openrouter", "anthropic", "ollama", "unsloth", "acp")
 # `acp` (a code agent of the ACP host) is only the voice brain: no judge nor `llm` stage.
 JUDGE_PROVIDERS = tuple(p for p in LLM_PROVIDERS if p != "acp")
 TURN_DETECTION_MODES = ("model", "smart_turn", "vad")
 ENDPOINTING_MODES = ("fixed", "dynamic")
+RIGHT_CONTEXTS = (-1, 0, 1, 3, 6, 13)
 PHONON_LANGUAGES = ("en", "fr", "de", "es", "pt")
 PHONON_MODELS = ("multilingual", "spanish")
+POCKET_LANGUAGES = ("es", "en")
+POCKET_MODELS = ("spanish", "spanish_24l", "english")
+POCKET_CPU_THREADS = (1, 2, 4)
 MACOS_STT_MODELS = ("dictation", "transcriber")
 
 
@@ -65,6 +95,61 @@ def mlx_whisper_options(value: Any) -> dict:
     if not isinstance(options["prompt"], str) or len(options["prompt"]) > 500:
         raise ConfigurationError(
             "pipeline.mlx_whisper.prompt: usa un texto de hasta 500 caracteres"
+        )
+    return options
+
+
+def _local_stt_options(value: Any, provider: str, base_url: str, language: str) -> dict:
+    # right_context: RNNT lookahead in 80 ms frames; model card trains 0/1/3/6/13, -1 = max.
+    options = {
+        "base_url": base_url,
+        "language": language,
+        "timeout_seconds": 30,
+        "right_context": 1,
+        "hotword_boost": 10,  # VOCABULARY.md terms sent as speech_contexts; 0 sends none
+    }
+    supplied = _mapping(value, f"pipeline.{provider}")
+    if supplied.keys() - options.keys():
+        raise ConfigurationError(f"pipeline.{provider}: clave desconocida")
+    options.update(supplied)
+    try:
+        raw = options["base_url"]
+        if not isinstance(raw, str) or any(c.isspace() for c in raw):
+            raise ValueError
+        url = urlsplit(raw)
+        host = "127.0.0.1" if url.hostname == "localhost" else url.hostname
+        if (
+            url.scheme != "http"
+            or not ip_address(host).is_loopback
+            or url.username is not None
+            or url.password is not None
+            or url.path not in ("", "/")
+            or url.query
+            or url.fragment
+            or (url.port is not None and not 1 <= url.port <= 65535)
+        ):
+            raise ValueError
+        host = f"[{host}]" if ":" in host else host
+        options["base_url"] = f"http://{host}:{url.port or 80}"
+    except (ValueError, TypeError):
+        raise ConfigurationError(
+            f"pipeline.{provider}.base_url: usa HTTP en loopback sin ruta"
+        ) from None
+    language = options["language"]
+    if not isinstance(language, str) or not re.fullmatch(r"auto|[a-z]{2}(?:-[A-Z]{2})?", language):
+        raise ConfigurationError(f"pipeline.{provider}.language: usa un código como es-ES o auto")
+    timeout = options["timeout_seconds"]
+    if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
+        raise ConfigurationError(
+            f"pipeline.{provider}.timeout_seconds: usa un número positivo finito"
+        )
+    right = options["right_context"]
+    if type(right) is not int or right not in RIGHT_CONTEXTS:
+        raise ConfigurationError(f"pipeline.{provider}.right_context: usa -1, 0, 1, 3, 6 o 13")
+    boost = options["hotword_boost"]
+    if type(boost) not in (int, float) or not math.isfinite(boost) or boost < 0:
+        raise ConfigurationError(
+            f"pipeline.{provider}.hotword_boost: usa un número mayor o igual a 0"
         )
     return options
 
@@ -139,6 +224,40 @@ def phonon_options(value: Any) -> dict:
             raise ConfigurationError(f"pipeline.phonon.{key}: se requiere texto no vacío")
     if "voice_path" in options and not options.get("voice"):
         raise ConfigurationError("pipeline.phonon.voice_path: requiere voice con un nombre")
+    return options
+
+
+def pocket_tts_options(value: Any) -> dict:
+    """Validate the supported Rust profiles without acquiring voice resources."""
+    options = dict(_mapping(value, "pipeline.pocket_tts"))
+    defaults = {
+        "binary_path": "storage/bin/pocket-tts",
+        "cache_dir": "storage/models/pocket-tts",
+        "language": "es",
+        "cpu_threads": 4,
+        "quantize": True,
+    }
+    if options.keys() - (defaults.keys() | SEGMENT_DEFAULTS.keys() | {"model", "voice"}):
+        raise ConfigurationError("pipeline.pocket_tts: clave desconocida")
+    options = _segment_options(defaults | options, "pocket_tts")
+    language = _choice(options["language"], "pipeline.pocket_tts.language", POCKET_LANGUAGES)
+    options.setdefault("model", "spanish" if language == "es" else "english")
+    options.setdefault("voice", "lola" if language == "es" else "alba")
+    _choice(
+        options["model"],
+        "pipeline.pocket_tts.model",
+        ("spanish", "spanish_24l") if language == "es" else ("english",),
+    )
+    _choice(
+        options["voice"], "pipeline.pocket_tts.voice", ("lola",) if language == "es" else ("alba",)
+    )
+    for key in ("binary_path", "cache_dir"):
+        if not isinstance(options[key], str) or not options[key].strip():
+            raise ConfigurationError(f"pipeline.pocket_tts.{key}: se requiere una ruta")
+    if type(options["cpu_threads"]) is not int or options["cpu_threads"] not in POCKET_CPU_THREADS:
+        raise ConfigurationError("pipeline.pocket_tts.cpu_threads: usa 1, 2 o 4")
+    if type(options["quantize"]) is not bool:
+        raise ConfigurationError("pipeline.pocket_tts.quantize: se requiere un booleano")
     return options
 
 
@@ -518,6 +637,31 @@ def wake_word_options(value: Any) -> dict:
     return options
 
 
+def speaker_options(value: Any) -> dict:
+    """Validate the owner's voiceprint check (docs/wake-word.md); every key has a default."""
+    options = {
+        "enabled": False,
+        "model_path": "storage/models/speaker/campplus.onnx",
+        "voiceprint_path": "storage/models/speaker/voiceprint.npy",
+        "threshold": 0.5,
+        "filter": False,
+    }
+    supplied = _mapping(value, "pipeline.speaker")
+    if supplied.keys() - options.keys():
+        raise ConfigurationError("pipeline.speaker: clave desconocida")
+    options.update(supplied)
+    for key in ("enabled", "filter"):
+        if type(options[key]) is not bool:
+            raise ConfigurationError(f"pipeline.speaker.{key}: usa true o false")
+    for key in ("model_path", "voiceprint_path"):
+        if not isinstance(options[key], str) or not options[key].strip():
+            raise ConfigurationError(f"pipeline.speaker.{key}: se requiere una ruta")
+    threshold = options["threshold"]
+    if type(threshold) not in (int, float) or not -1 <= threshold <= 1:
+        raise ConfigurationError("pipeline.speaker.threshold: usa un número entre -1 y 1")
+    return options
+
+
 class _UniqueLoader(yaml.SafeLoader):
     def construct_mapping(self, node, deep=False):
         mapping = {}
@@ -577,6 +721,10 @@ class Settings:
         return wake_word_options(self.data.get("pipeline", {}).get("wake_word", {}))
 
     @property
+    def speaker(self) -> dict:
+        return speaker_options(self.data.get("pipeline", {}).get("speaker", {}))
+
+    @property
     def context_window(self) -> int | None:
         """Window of the model in use; `llm.model` names the realtime one (optional)."""
         model = (
@@ -613,6 +761,10 @@ class Settings:
             raise ConfigurationError(
                 "EURUS_OPENROUTER_API_KEY: configura la credencial del proveedor"
             )
+        if pipeline.get("llm_provider") == "unsloth" and not os.getenv("EURUS_UNSLOTH_API_KEY"):
+            raise ConfigurationError(
+                "EURUS_UNSLOTH_API_KEY: la imprime `unsloth run` al arrancar (o créala en Studio)"
+            )
         if pipeline.get("llm_provider") == "anthropic" and not os.getenv("EURUS_ANTHROPIC_API_KEY"):
             raise ConfigurationError(
                 "EURUS_ANTHROPIC_API_KEY: configura la credencial del proveedor"
@@ -635,6 +787,10 @@ def settings_from_dict(
     _choice(pipeline.get("stt_provider", "mlx_whisper"), "pipeline.stt_provider", STT_PROVIDERS)
     if "mlx_whisper" in pipeline:
         mlx_whisper_options(pipeline["mlx_whisper"])
+    if "nemotron" in pipeline:
+        nemotron_options(pipeline["nemotron"])
+    if "whisperlivekit" in pipeline:
+        whisperlivekit_options(pipeline["whisperlivekit"])
     if selected == "pipeline":
         _choice(pipeline.get("tts_provider", "openai"), "pipeline.tts_provider", TTS_PROVIDERS)
         _choice(pipeline.get("llm_provider", "openai"), "pipeline.llm_provider", LLM_PROVIDERS)
@@ -642,10 +798,12 @@ def settings_from_dict(
             not isinstance(pipeline["llm_model"], str) or not pipeline["llm_model"].strip()
         ):
             raise ConfigurationError("pipeline.llm_model: se requiere un nombre de modelo")
+        if pipeline.get("llm_provider") == "openai_oauth" and not pipeline.get("llm_model"):
+            raise ConfigurationError("pipeline.llm_model: se requiere un nombre de modelo")
     logging = data.get("logging", {})
     if "file" in logging and not isinstance(logging["file"], str):
         raise ConfigurationError("logging.file: se requiere una ruta")
-    for key in ("elevenlabs", "vad", "interruption"):
+    for key in ("kokoro", "elevenlabs", "vad", "interruption", "pocket_tts"):
         if key in pipeline:
             _mapping(pipeline[key], f"pipeline.{key}")
     if "endpointing" in pipeline:
@@ -655,6 +813,8 @@ def settings_from_dict(
     _choice(
         pipeline.get("turn_detection", "model"), "pipeline.turn_detection", TURN_DETECTION_MODES
     )
+    if "pocket_tts" in pipeline:
+        pocket_tts_options(pipeline["pocket_tts"])
     if "macos_stt" in pipeline:
         macos_stt_options(pipeline["macos_stt"])
     if "macos_tts" in pipeline:
@@ -663,6 +823,8 @@ def settings_from_dict(
         phonon_options(pipeline["phonon"])
     if "wake_word" in pipeline:
         wake_word_options(pipeline["wake_word"])
+    if "speaker" in pipeline:
+        speaker_options(pipeline["speaker"])
     if "bridge" in data:
         bridge_options(data["bridge"])
     if "code_agents" in data:

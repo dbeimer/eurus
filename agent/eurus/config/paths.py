@@ -19,6 +19,7 @@ TOOL_SCRIPTS_DIR = PACKAGE_DIR / "storage/tool_scripts"
 SETTINGS_OVERLAY_PATH = PROJECT_DIR / "storage/settings.json"
 TRACES_DIR = PACKAGE_DIR / "storage/traces"
 FLOW_RUNS_DIR = PACKAGE_DIR / "storage/flow_runs"
+TOKEN_PATH = PROJECT_DIR / "storage/auth/openai-oauth.json"
 CONSOLE_LOG_PATH = PACKAGE_DIR / "storage/logs/console_v2.log"
 
 

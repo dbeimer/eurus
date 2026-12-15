@@ -24,10 +24,16 @@ def test_bundled_skills_are_available() -> None:
     skill_names = {skill["_folder"] for skill in _iter_skills()}
 
     assert skill_names == {
+        "aerospace-control",
         "deploy-nginx",
         "git-commit-conventional",
         "python-uv-setup",
+        "open-warp-terminal",
+        "copiar_mover_archivos_mac",
+        "extraer_audio_personaje",
+        "read-pdf-macos",
         "diagnostico_espacio",
+        "limpieza_regenerables_mac",
         "exponer-puerto-ngrok",
     }
 
@@ -44,6 +50,7 @@ def test_environment_template_contains_required_keys() -> None:
         "EURUS_OPENROUTER_API_KEY",
         "EURUS_ANTHROPIC_API_KEY",
         "EURUS_ELEVENLABS_API_KEY",
+        "EURUS_UNSLOTH_API_KEY",
         "EURUS_OTEL_ENDPOINT",
         "HF_TOKEN",
         "LIVEKIT_URL",

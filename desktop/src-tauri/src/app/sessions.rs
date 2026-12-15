@@ -187,6 +187,7 @@ pub fn on_panel_closed(app: &AppHandle, st: &mut State, id: &str) {
             windows::close(app, st, "agents");
         }
     }
+    terminal::close_session(app, st, id); // its shell goes with it
     let Some(closed) = st.panels.remove(id) else { return };
     st.panel_order.retain(|p| p != id);
     // Content windows opened by this panel go with it.

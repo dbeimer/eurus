@@ -33,6 +33,9 @@ const NON_TOOL_HANDLERS = new Set<string>([
   'proactiveNotice', // Eurus → app: desktop notification (docs/notifications.md)
   'requestPermissionFromBrain',
   'acpBrainEvent',
+  'readContentText', // agent's reading tool; the LLM must not get page text
+  'rpcChunk', // parts of a long reply to the agent (src/lib/rpcChunks.ts)
+  'contextEvent', // Eurus → window: pushed context changes (eurus-agent/docs/context-view.md)
   // Handlers of tools retired by add-window-layer (content.close, acp.close_panel); kept so
   // an older Eurus still works. The model uses window.close.
   'closeContent',
