@@ -1,0 +1,43 @@
+# Al publicar un tag vX.Y.Z: compila la app de escritorio, la firma (Developer ID), la notariza y
+# publica el .dmg en el release de GitHub. Mismos secretos que fingerward:
+#   DEVELOPER_ID_P12 (base64 del .p12 con el certificado Developer ID Application),
+#   DEVELOPER_ID_P12_PASSWORD, APPLE_ID, APPLE_PASSWORD (contraseña de app), APPLE_TEAM_ID.
+# La versión sale de desktop/src-tauri/tauri.conf.json: súbela antes de crear el tag.
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  macos:
+    runs-on: macos-latest # Apple Silicon
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 11 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm, cache-dependency-path: desktop/pnpm-lock.yaml }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with: { workspaces: desktop/src-tauri }
+      - run: pnpm install --frozen-lockfile
+        working-directory: desktop
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_CERTIFICATE: ${{ secrets.DEVELOPER_ID_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: Developer ID Application
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        with:
+          projectPath: desktop
+          tagName: ${{ github.ref_name }}
+          releaseName: Eurus ${{ github.ref_name }}
+          releaseBody: |
+            Eurus Desktop for macOS (Apple Silicon), signed and notarized.
+            Download the `.dmg`, drag Eurus to Applications, then set up the agent: see the README.
+          releaseDraft: false
+          prerelease: false

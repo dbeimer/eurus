@@ -71,7 +71,10 @@ macOS desktop app made with Tauri.
 
 ## Download
 
-Eurus is installed from source for now (no signed `.dmg` yet).
+- **Desktop app:** download the signed and notarized `Eurus_<version>_aarch64.dmg` from the
+  [latest release](https://github.com/dbeimer/eurus/releases/latest), open it and drag
+  **Eurus** to **Applications**.
+- **Agent:** it runs from source (step 2 below), so clone the repo:
 
 ```bash
 git clone https://github.com/dbeimer/eurus.git
@@ -121,6 +124,8 @@ Whisper, Smart Turn and Phonon models download automatically on first run.
 
 ### 3. Run the desktop app
 
+Open **Eurus** from Applications (the `.dmg` from the release). To run it from source instead:
+
 ```bash
 cd ../desktop
 pnpm install
@@ -135,8 +140,9 @@ The orb appears on your screen. Open **Settings → LiveKit** and:
 
 macOS will ask for **microphone** permission the first time.
 
-To build a standalone app: `pnpm tauri build` (unsigned `.app` / `.dmg` in
-`desktop/src-tauri/target/release/bundle`).
+To build the app yourself: `pnpm tauri build` (unsigned `.app` / `.dmg` in
+`desktop/src-tauri/target/release/bundle`). Releases are built, signed and notarized by
+[`.github/workflows/release.yml`](.github/workflows/release.yml) when a `v*` tag is pushed.
 
 ### Configuration
 
