@@ -154,6 +154,8 @@ async def _call(core, method: str, p: dict) -> dict:
         if not session:
             return {"success": False, "error": "Missing sessionId"}
         return await core.call("cancel", id=session)
+    if method == "restartAcpHost":
+        return {"success": True, **await core.call("restart", force=bool(p.get("force")))}
     raise RuntimeError(f"unknown operation {method}")
 
 

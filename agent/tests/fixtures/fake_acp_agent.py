@@ -46,9 +46,11 @@ for line in sys.stdin:
     elif method == "session/new":
         result = {"sessionId": "s-new"}
     elif method == "session/load":
+        names = [m["name"] for m in params.get("mcpServers", [])]
+        said = " ".join(["viejo", *names])
         update(
             params["sessionId"],
-            {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "viejo"}},
+            {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": said}},
         )
         result = {}
     elif method == "session/list":

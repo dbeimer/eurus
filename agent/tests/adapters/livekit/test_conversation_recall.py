@@ -121,47 +121,97 @@ async def test_bus_events_become_lines_and_speech_writes_nothing():
     await runtime.bus.aclose()
 
 
-# -- 3.2 / 3.3 / 3.4 summary on reset -------------------------------------------------------------
+# -- a conversation stays whole; `/compact` summarizes it --------------------------------------
+
+
+def talk(runtime, *lines):
+    """User and assistant in turns, as the session saves them."""
+    for i, text in enumerate(lines):
+        role = "assistant" if i % 2 else "user"
+        runtime.agent.chat_ctx.add_message(role=role, content=text)
+        runtime.state.message(role, text)
+        cf.message(role, text)
+
+
+def live_ctx(runtime):
+    async def update(ctx):
+        runtime.agent.chat_ctx = ctx
+
+    runtime.agent.update_chat_ctx = update
 
 
 @pytest.mark.asyncio
-async def test_reset_writes_the_summary_and_the_next_conversation_gets_another_id():
-    runtime = make_runtime(FakeLLM("Se revisó el informe; falta enviarlo."))
-    cc.attach(runtime)
-    first = cf.start()
-    runtime.state.message("user", "revisa el informe")
-    runtime.agent.chat_ctx.add_message(role="user", content="revisa el informe")
-    cf.note("ventana abierta: «Informe.pdf» (pdf, content-1)")
-    runtime.interaction.launch("reset")
-    assert (await runtime.interaction.task).code == "reset_complete"
-    assert cf.summary(first) == "Se revisó el informe; falta enviarlo."
-    assert cf.current() != first
-    prompt = text_of(runtime.session.llm.seen[0])[-1]
-    assert "Informe.pdf" in prompt  # the event lines reach the model
-    await runtime.bus.aclose()
-
-
-@pytest.mark.asyncio
-async def test_failed_summary_never_blocks_the_reset_and_keeps_events():
-    runtime = make_runtime(FakeLLM(error=RuntimeError("down")))
-    cc.attach(runtime)
-    first = cf.start()
-    runtime.state.message("user", "hola")
-    cf.note("evento")
-    runtime.interaction.launch("reset")
-    assert (await runtime.interaction.task).code == "reset_complete"
-    assert cf.summary(first) == "" and len(cf.events(first)) == 1
-    await runtime.bus.aclose()
-
-
-@pytest.mark.asyncio
-async def test_no_user_message_means_no_summary_call():
+async def test_reset_asks_the_model_nothing_and_the_conversation_stays_whole():
     runtime = make_runtime()
     cc.attach(runtime)
+    first = cf.start()
+    talk(runtime, "revisa el informe", "hecho")
     runtime.interaction.launch("reset")
-    await runtime.interaction.task
-    assert runtime.session.llm.seen == []
+    assert (await runtime.interaction.task).code == "reset_complete"
+    assert runtime.session.llm.seen == [] and cf.current() != first
+    assert [m["text"] for m in cf.messages(first)] == ["revisa el informe", "hecho"]
     await runtime.bus.aclose()
+
+
+@pytest.mark.asyncio
+async def test_compact_replaces_the_history_and_a_resume_starts_from_there():
+    runtime = make_runtime(FakeLLM("Se revisó el informe."))
+    live_ctx(runtime)
+    runtime.agent.chat_ctx.add_message(role="system", content="identidad")
+    cid = cf.start()
+    talk(runtime, "revisa el informe", "hecho")
+    assert await cc.compact(runtime) == "compacted"
+    assert text_of(runtime.agent.chat_ctx) == ["identidad", cc.COMPACTED + "Se revisó el informe."]
+    talk(runtime, "envíalo", "enviado")
+    assert await cc.compact(runtime) == "compacted"  # the old summary goes into the new one
+    assert len(text_of(runtime.agent.chat_ctx)) == 2
+    talk(runtime, "gracias")
+    assert [m["role"] for m in cf.messages(cid)] == [
+        "user", "assistant", "summary", "user", "assistant", "summary", "user",
+    ]  # fmt: skip
+    back = make_runtime()
+    live_ctx(back)
+    assert await cc.load_history(back, cid) == 7
+    assert text_of(back.agent.chat_ctx) == [cc.COMPACTED + "Se revisó el informe.", "gracias"]
+
+
+@pytest.mark.asyncio
+async def test_compact_keeps_what_was_said_meanwhile_and_fails_without_changes():
+    runtime = make_runtime(FakeLLM(error=RuntimeError("down")))
+    live_ctx(runtime)
+    cf.start()
+    assert await cc.compact(runtime) == "empty"
+    talk(runtime, "uno", "dos")
+    assert await cc.compact(runtime) == "failed"
+    assert text_of(runtime.agent.chat_ctx) == ["uno", "dos"]
+    runtime.state.state = "speaking"
+    assert await cc.compact(runtime) == "busy"
+    runtime.state.state = "listening"
+
+    class Slow(FakeLLM):
+        def chat(self, *, chat_ctx):
+            runtime.agent.chat_ctx.add_message(role="user", content="espera")
+            return super().chat(chat_ctx=chat_ctx)
+
+    runtime.session.llm = Slow("resumen")
+    assert await cc.compact(runtime) == "compacted"
+    assert text_of(runtime.agent.chat_ctx) == [cc.COMPACTED + "resumen", "espera"]
+
+
+@pytest.mark.asyncio
+async def test_accepting_the_offer_brings_the_whole_conversation_back():
+    runtime = make_runtime()
+    live_ctx(runtime)
+    cf.start("prev")
+    talk(runtime, "migra la config", "voy")
+    runtime.agent.chat_ctx = ChatContext.empty()
+    from eurus.bootstrap.worker import _opening
+
+    cf.start()
+    await _opening(runtime, None)
+    result = await runtime.agent.resume_offer.tool(SimpleNamespace())
+    assert "in your history again" in result and runtime.session.llm.seen == []
+    assert text_of(runtime.agent.chat_ctx) == ["migra la config", "voy"]
 
 
 @pytest.mark.asyncio

@@ -138,14 +138,14 @@ const components: Components = {
         style={{
           margin: '8px 0',
           padding: '12px 14px',
-          background: '#0d1117',
+          background: '#101010',
           border: '1px solid var(--color-edge-soft)',
           borderRadius: '8px',
           overflow: 'auto',
           scrollbarWidth: 'thin',
           fontSize: '12px',
           lineHeight: 1.5,
-          color: '#e6edf3',
+          color: 'var(--color-fg)',
         }}
       >
         {children}
@@ -186,7 +186,7 @@ const components: Components = {
           background: 'rgba(255,255,255,0.08)',
           padding: '2px 6px',
           borderRadius: '4px',
-          color: '#e2e8f0',
+          color: 'var(--color-fg)',
         }}
       >
         {children}

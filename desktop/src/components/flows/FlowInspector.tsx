@@ -9,28 +9,17 @@ export interface FlowOptions {
   tools: string[]
 }
 
-export const fieldStyle: React.CSSProperties = {
-  width: '100%',
-  boxSizing: 'border-box',
-  background: 'rgba(255,255,255,0.05)',
-  border: '1px solid rgba(255,255,255,0.12)',
-  borderRadius: 6,
-  color: 'inherit',
-  font: 'inherit',
-  fontSize: 12,
-  padding: '5px 7px',
-}
-const errStyle: React.CSSProperties = { ...fieldStyle, borderColor: 'rgba(248,81,73,0.9)' }
+const field = (error?: string) => ({ className: 'eu-field', 'aria-invalid': !!error })
 
 const lines = (v: unknown) => (Array.isArray(v) ? v.join('\n') : typeof v === 'string' ? v : '')
 const toLines = (s: string) => s.split('\n').map((l) => l.trim()).filter(Boolean)
 
 function Field({ label, error, children }: { label: string; error?: string; children: React.ReactNode }) {
   return (
-    <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, color: 'var(--color-fg-muted)' }}>
+    <label className="eu-field-label">
       {label}
       {children}
-      {error && <span style={{ color: '#f85149' }}>{error}</span>}
+      {error && <span style={{ color: 'var(--color-danger)' }}>{error}</span>}
     </label>
   )
 }
@@ -41,7 +30,7 @@ type Choice = string | { value: string; label: string }
 function Pick({ value, options, onChange, error, id }: { value: unknown; options: Choice[]; onChange: (v: string) => void; error?: string; id: string }) {
   return (
     <>
-      <input list={id} style={error ? errStyle : fieldStyle} value={String(value ?? '')} onChange={(e) => onChange(e.target.value)} />
+      <input list={id} {...field(error)} value={String(value ?? '')} onChange={(e) => onChange(e.target.value)} />
       <datalist id={id}>
         {options.map((o) => (typeof o === 'string' ? <option key={o} value={o} /> : <option key={o.value} value={o.value}>{o.label}</option>))}
       </datalist>
@@ -63,25 +52,25 @@ export function StageInspector({ stage, errors, options, models, onChange, onRen
 }) {
   const e = (k: string) => errors[`stages.${stage.id}.${k}`]
   const text = (k: string, rows = 1) => {
-    const props = { style: e(k) ? errStyle : fieldStyle, value: String(stage[k] ?? ''), onChange: (ev: { target: { value: string } }) => onChange(k, ev.target.value) }
+    const props = { ...field(e(k)), value: String(stage[k] ?? ''), onChange: (ev: { target: { value: string } }) => onChange(k, ev.target.value) }
     return rows > 1 ? <textarea rows={rows} {...props} /> : <input {...props} />
   }
   const list = (k: string) => (
-    <textarea rows={3} style={e(k) ? errStyle : fieldStyle} value={lines(stage[k])} onChange={(ev) => onChange(k, toLines(ev.target.value))} />
+    <textarea rows={3} {...field(e(k))} value={lines(stage[k])} onChange={(ev) => onChange(k, toLines(ev.target.value))} />
   )
   const num = (k: string) => (
-    <input type="number" min={1} style={e(k) ? errStyle : fieldStyle} value={typeof stage[k] === 'number' ? (stage[k] as number) : ''}
+    <input type="number" min={1} {...field(e(k))} value={typeof stage[k] === 'number' ? (stage[k] as number) : ''}
       onChange={(ev) => onChange(k, ev.target.value ? Number(ev.target.value) : undefined)} />
   )
   const tools = Array.isArray(stage.tools) ? (stage.tools as string[]) : []
   return (
     <>
       <Field label="Id" error={e('id')}>
-        <input style={fieldStyle} defaultValue={stage.id} key={stage.id}
+        <input className="eu-field" defaultValue={stage.id} key={stage.id}
           onBlur={(ev) => { const v = ev.target.value.trim(); if (v && v !== stage.id) onRename(v) }} />
       </Field>
       <Field label="Ejecutor" error={e('run')}>
-        <select style={fieldStyle} value={stage.run} onChange={(ev) => onChange('run', ev.target.value)}>
+        <select className="eu-field" value={stage.run} onChange={(ev) => onChange('run', ev.target.value)}>
           {options.runners.map((r) => <option key={r} value={r}>{r}</option>)}
         </select>
       </Field>
@@ -115,7 +104,7 @@ export function StageInspector({ stage, errors, options, models, onChange, onRen
             )}
           </Field>
           <Field label="Sesión" error={e('session')}>
-            <select style={fieldStyle} value={String(stage.session ?? 'shared')} onChange={(ev) => onChange('session', ev.target.value)}>
+            <select className="eu-field" value={String(stage.session ?? 'shared')} onChange={(ev) => onChange('session', ev.target.value)}>
               {options.sessions.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           </Field>
@@ -128,7 +117,7 @@ export function StageInspector({ stage, errors, options, models, onChange, onRen
           </Field>
           <Field label="Modelo" error={e('model')}>{text('model')}</Field>
           <Field label={`Tools (${tools.length})`} error={e('tools')}>
-            <div style={{ ...fieldStyle, maxHeight: 120, overflow: 'auto' }}>
+            <div className="eu-field" style={{ maxHeight: 140, overflow: 'auto' }}>
               {options.tools.map((t) => (
                 <label key={t} style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
                   <input type="checkbox" checked={tools.includes(t)}
@@ -144,7 +133,7 @@ export function StageInspector({ stage, errors, options, models, onChange, onRen
       {stage.run !== 'shell' && stage.run !== 'eurus' && <Field label={stage.run === 'judge' ? 'Criterios que evalúa el juez (uno por línea)' : 'Lista que el agente cumple antes de «Estado: listo» (uno por línea)'} error={e('criteria')}>{list('criteria')}</Field>}
       <Field label="Comprobaciones: comandos que deben salir con 0 (uno por línea)" error={e('checks')}>{list('checks')}</Field>
       {stage.run === 'judge' && (
-        <span style={{ fontSize: 10, color: 'var(--color-fg-muted)' }}>
+        <span style={{ fontSize: 11, lineHeight: 1.5, color: 'var(--color-fg-secondary)' }}>
           Evalúa la salida de la etapa que juzga contra sus instrucciones de salida y sus criterios.
           Cumplido todo: sigue por ✓. Falta algo: vuelve por ✗ con cada pendiente y su motivo. Si el
           agente necesita al usuario, pausa.
@@ -185,29 +174,29 @@ export function StartInspector({ data, guide, errors, options, onChange, onGuide
   const inputErr = Object.entries(errors).find(([k]) => k.startsWith('inputs'))?.[1]
   return (
     <>
-      <Field label="Nombre"><input style={fieldStyle} value={data.name} readOnly /></Field>
-      {errors.start && <span style={{ color: '#f85149', fontSize: 11 }}>Inicio: {errors.start}</span>}
+      <Field label="Nombre"><input className="eu-field" value={data.name} readOnly /></Field>
+      {errors.start && <span style={{ color: 'var(--color-danger)', fontSize: 11 }}>Inicio: {errors.start}</span>}
       <Field label="Descripción" error={errors.description}>
-        <input style={errors.description ? errStyle : fieldStyle} value={String(data.description ?? '')} onChange={(e) => onChange('description', e.target.value)} />
+        <input {...field(errors.description)} value={String(data.description ?? '')} onChange={(e) => onChange('description', e.target.value)} />
       </Field>
       <Field label="Entradas (una por línea; * obligatoria, [] lista)" error={inputErr}>
-        <textarea rows={3} style={fieldStyle} defaultValue={inputsText(data.inputs)} key={data.name}
+        <textarea rows={3} className="eu-field" defaultValue={inputsText(data.inputs)} key={data.name}
           onBlur={(e) => onChange('inputs', parseInputs(e.target.value))} />
       </Field>
       <Field label="Carpeta de trabajo (vacío = la del panel de código activo)" error={errors.cwd}>
-        <input style={errors.cwd ? errStyle : fieldStyle} placeholder="~/Documents/projects/mi-repo" value={String(data.cwd ?? '')}
+        <input {...field(errors.cwd)} placeholder="~/Documents/projects/mi-repo" value={String(data.cwd ?? '')}
           onChange={(e) => onChange('cwd', e.target.value || undefined)} />
       </Field>
       <Field label="Turnos máximos del flujo" error={errors.max_turns}>
-        <input type="number" min={1} style={fieldStyle} value={typeof data.max_turns === 'number' ? data.max_turns : ''}
+        <input type="number" min={1} className="eu-field" value={typeof data.max_turns === 'number' ? data.max_turns : ''}
           onChange={(e) => onChange('max_turns', e.target.value ? Number(e.target.value) : undefined)} />
       </Field>
       <Field label="Juez: proveedor (vacío = el modelo de voz)" error={errors.judge}>
         <Pick id="fi-judge" value={judge.provider} options={options.providers} onChange={(v) => setJudge('provider', v)} />
       </Field>
-      <Field label="Juez: modelo"><input style={fieldStyle} value={judge.model ?? ''} onChange={(e) => setJudge('model', e.target.value)} /></Field>
+      <Field label="Juez: modelo"><input className="eu-field" value={judge.model ?? ''} onChange={(e) => setJudge('model', e.target.value)} /></Field>
       <Field label="Guía para planear (cuerpo del archivo)">
-        <textarea rows={8} style={fieldStyle} value={guide} onChange={(e) => onGuide(e.target.value)} />
+        <textarea rows={8} className="eu-field" value={guide} onChange={(e) => onGuide(e.target.value)} />
       </Field>
     </>
   )

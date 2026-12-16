@@ -258,7 +258,7 @@ export default function CanvasWindow({ data }: { data: ContentWindowData }) {
             {overlay.map((e) => {
               const r = rect(e)
               return <rect key={e.id} x={r.x} y={r.y} width={r.w} height={r.h} rx={6} fill="none"
-                stroke="#ff6b6b" strokeDasharray="2 3" strokeWidth={1.5}>
+                stroke="var(--color-danger)" strokeDasharray="2 3" strokeWidth={1.5}>
                 <title>Referencia rota</title>
               </rect>
             })}
@@ -270,7 +270,7 @@ export default function CanvasWindow({ data }: { data: ContentWindowData }) {
               value={panel} onChange={(e) => setPanel(e.target.value)} spellCheck={false}
               style={{ flex: 1, resize: 'none', background: 'transparent', color: '#fff', border: 'none', outline: 'none', font: '12px ui-monospace, monospace' }}
             />
-            {panelError && <span style={{ color: '#ff6b6b', fontSize: 12 }}>{panelError}</span>}
+            {panelError && <span style={{ color: 'var(--color-danger)', fontSize: 12 }}>{panelError}</span>}
             <button className="eu-primary" onClick={applyPanel}>Aplicar</button>
           </div>
         )}

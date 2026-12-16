@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { hintStyle, Section, Tab, Toggle } from './SettingsSection'
 
-// Pestaña «Agente» (add-tool-scripts D10b): los interruptores que Eurus también cambia por voz.
+// Arriba de Ajustes → Eurus (add-tool-scripts D10b): los interruptores que Eurus también cambia por voz.
 // Lee `settingsList`, cambia con `settingsSet` (efecto inmediato y guardado en Eurus) y relee
 // cuando Eurus publica `eurus.settings`. ponytail: formulario generado del registro.
 

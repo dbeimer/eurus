@@ -125,6 +125,12 @@ async def handle(cid: int, op: str, m: dict):
         return S.options(text(m.get("id")))
     if op == "set_option":
         return await S.set_option(text(m.get("id")), _required(m, "configId"), m.get("value"))
+    if op == "mcp":
+        return S.mcp_state(_required(m, "id"))
+    if op == "set_mcp":
+        return await S.set_mcp(_required(m, "id"), _required(m, "name"), m.get("on") is True)
+    if op == "restart":
+        return S.restart(bool(m.get("force")))
     if op == "agent_sessions":
         found = await S.agent_sessions(text(m.get("id")) or "", text(m.get("cwd")))
         return {"sessions": found}

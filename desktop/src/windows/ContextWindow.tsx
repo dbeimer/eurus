@@ -4,7 +4,7 @@ import { EuCard, EuHeader, EuSplit } from '../components/EuWindow'
 import { Toggle } from '../components/SettingsSection'
 
 // The «Contexto en vivo» window (add-context-live-view): what the current conversation has
-// loaded (tools, skills, prompt, log). Saved conversations are ConversationsWindow. Eurus pushes each change of
+// loaded (tools, skills, prompt, log). Saved conversations are in the main window's sidebar. Eurus pushes each change of
 // the conversation context (`contextEvent` RPC, joined by the orb) and the window applies it; on
 // open it asks `contextSnapshot` and Eurus replays the state as `replay` events (no log line).
 // Contract: eurus-agent/docs/context-view.md.

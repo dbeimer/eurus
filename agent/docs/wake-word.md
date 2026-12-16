@@ -58,8 +58,8 @@ prueba con reloj falso en `tests/application/test_wake.py`.
 - RPC `setAwake` con `{"awake": bool}`; responde `{"ok": bool, "awake": bool}`, `ok: false`
   si el estado es `off`. Despertar a mano equivale a oír el nombre sin orden, pero Eurus no
   habla.
-- El orbe del escritorio atenúa el cubo y muestra «Dormido»; un clic en el centro del cubo
-  despierta o duerme. Silenciar el micrófono corta también la detección.
+- El orbe del escritorio atenúa el cubo y muestra «Dormido»; el botón de
+  sol o luna del menú `•••` despierta o duerme. Silenciar el micrófono corta también la detección.
 - Eurus no saluda al abrir la app (empieza dormido); con `enabled: false` saluda como siempre.
 
 ## Instalación

@@ -586,6 +586,8 @@ export function useLiveKit() {
       destinationIdentity: agent.identity,
       method,
       payload: JSON.stringify(payload),
+      // Summarising or loading a whole conversation waits on the model (Rust waits 60 s too).
+      ...(method === "conversationCompact" || method === "conversationResume" ? { responseTimeout: 60000 } : {}),
     });
     const parsed = response ? JSON.parse(response) : null;
     // A reply past LiveKit's 15 KiB cap comes gzipped (eurus-agent flow_rpc `_json_rpc`).

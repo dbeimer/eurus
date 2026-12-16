@@ -14,6 +14,10 @@ interface MessageBubbleProps {
   message: Message
   agentName: string
   panelId?: string
+  /** The main window's conversation: tools as one quiet line, no raw-data buttons unless `raw`. */
+  quiet?: boolean
+  /** Each part's `{ }` button with the events behind it. */
+  raw?: boolean
 }
 
 function ToolStatusIcon({ status }: { status: string }) {
@@ -65,7 +69,7 @@ function MediaStrip({ parts, panelId }: { parts: ToolCallPart[]; panelId?: strin
   )
 }
 
-export default function MessageBubble({ message, agentName, panelId }: MessageBubbleProps) {
+export default function MessageBubble({ message, agentName, panelId, quiet, raw = !quiet }: MessageBubbleProps) {
   const eurus = usePanelApi()
   const isUser = message.role === 'user'
   const isAgent = message.role === 'agent'
@@ -122,7 +126,8 @@ export default function MessageBubble({ message, agentName, panelId }: MessageBu
             return c.content?.text ?? c.text ?? ''
           }).filter(Boolean)
           : typeof blocks === 'string' ? [blocks] : []
-      const output = [...texts(part.content), ...(part.content?.length ? [] : texts(part.rawOutput))].join('\n')
+      const output = [...texts(part.content), ...(part.content?.length ? [] : texts(part.rawOutput))]
+        .map((t) => t.replace(/^```\w*\n|\n```\s*$/g, '')).join('\n') // Claude Code fences it
       const statusColor =
         part.status === 'running' ? 'var(--color-status-running)'
           : part.status === 'completed' ? 'var(--color-status-done)'
@@ -131,7 +136,9 @@ export default function MessageBubble({ message, agentName, panelId }: MessageBu
       content = (
         <details style={{ margin: 0, fontSize: '11px', borderLeft: `2px solid ${statusColor}`, paddingLeft: '10px' }}>
           <summary style={{ cursor: 'pointer', listStyle: 'none', display: 'flex', alignItems: 'center', gap: '6px', userSelect: 'none' }}>
-            <ToolStatusIcon status={part.status} />
+            {quiet && part.status === 'completed'
+              ? <span style={{ fontSize: '8px' }} className="thought-arrow">{'\u25B6'}</span> // like a group: it opens
+              : <ToolStatusIcon status={part.status} />}
             <code style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '11px', color: 'var(--color-fg-faint)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%' }}>
               {input.command}
             </code>
@@ -149,6 +156,14 @@ export default function MessageBubble({ message, agentName, panelId }: MessageBu
             </Collapsible>
           )}
         </details>
+      )
+    } else if (part.type === 'tool_call' && quiet) {
+      const verb = part.status === 'running' ? 'Usando' : part.status === 'error' ? 'Falló' : 'Usó'
+      content = (
+        <div className="eu-tool-line">
+          <ToolStatusIcon status={part.status} />
+          {verb} {part.title.replace(/_/g, ' ')}
+        </div>
       )
     } else if (part.type === 'tool_call') {
       const statusColor =
@@ -228,17 +243,18 @@ export default function MessageBubble({ message, agentName, panelId }: MessageBu
     const strip = part.type === 'tool_call' && !inGroup && part.meta?.toolName !== 'Agent'
       ? <MediaStrip parts={[part]} panelId={panelId} /> : null
     return (
-      <div key={i} style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+      <div key={i} className={`eu-part-${part.type}`} style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
         <div style={{ flex: 1, minWidth: 0 }}>{content}{strip}</div>
-        {part._raw !== undefined && <RawDebug data={part._raw} chunks={part._chunks} />}
+        {raw && part._raw !== undefined && <RawDebug data={part._raw} chunks={part._chunks} />}
       </div>
     )
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', maxWidth: '100%', contentVisibility: 'auto', containIntrinsicSize: 'auto 120px' }}>
+    <div className={`eu-msg eu-msg-${message.role}`} style={{ display: 'flex', flexDirection: 'column', gap: '4px', maxWidth: '100%', contentVisibility: 'auto', containIntrinsicSize: 'auto 120px' }}>
       {(isUser || isAgent) && (
         <div
+          className="eu-msg-who"
           style={{
             fontSize: '10px',
             fontWeight: 700,

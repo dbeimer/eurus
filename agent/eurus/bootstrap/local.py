@@ -99,7 +99,7 @@ async def open_runtime(settings, *, state=None, audio_factory=None, stopped=None
             runtime.interaction.before_reset.append(reset_contexts(runtime))
             from eurus.adapters.livekit import conversation_context
 
-            conversation_context.attach(runtime)  # summary first, then the contexts reset
+            conversation_context.attach(runtime)  # closes the conversation first
             yield runtime
         finally:
             if runtime is not None:

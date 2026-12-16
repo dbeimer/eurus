@@ -4,6 +4,7 @@ worktrees and restore."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
@@ -15,7 +16,7 @@ from pathlib import Path
 
 from eurus.code_agents.host import acp, store
 from eurus.code_agents.host.acp import AcpError, Conn, dig
-from eurus.code_agents.host.core import CORE, HostError, Pending, Session, now_ms
+from eurus.code_agents.host.core import CORE, HostError, Pending, Session, now_ms, socket_path
 
 
 def log(text: str) -> None:
@@ -144,6 +145,7 @@ class OpenOpts:
     title: str | None = None
     llm: bool = False
     mcp: list | None = None  # ACP `mcpServers` of an `llm` session
+    mcp_off: list | None = None  # restored: shared MCP servers switched off in this session
 
     @classmethod
     def from_msg(cls, m: dict) -> OpenOpts:
@@ -207,7 +209,7 @@ async def open_session(o: OpenOpts) -> dict:
     gen = c.gen
     c.sessions[sid] = Session(
         id=sid, profile=profile, cwd=base, default=o.default, hidden=o.hidden, gen=gen,
-        starting=True, title=o.title, llm=o.llm, llm_mcp=o.mcp or [],
+        starting=True, title=o.title, llm=o.llm, llm_mcp=o.mcp or [], mcp_off=o.mcp_off or [],
     )  # fmt: skip
     c.order.append(sid)
     c.changed()
@@ -369,7 +371,81 @@ def session_mcp(sid: str) -> tuple[bool, list]:
     s = CORE.sessions.get(sid)
     if s and s.llm:
         return True, s.llm_mcp
-    return False, mcp_servers()
+    off = s.mcp_off if s else []
+    return False, [m for m in mcp_servers() if m["name"] not in off]
+
+
+def mcp_state(sid: str) -> dict:
+    """The MCP servers of a session and whether each one is on: `{servers: [{name, on}]}`."""
+    s = CORE.sessions.get(sid)
+    if s is None or s.llm:
+        raise HostError("Session not found")
+    return {"servers": [{"name": m["name"], "on": m["name"] not in s.mcp_off}
+                        for m in mcp_servers()]}  # fmt: skip
+
+
+async def set_mcp(sid: str, name: str, on: bool) -> dict:
+    """Switches one MCP server for this session only. ACP has no op for it: the same agent
+    session is loaded again with the new list (a session with nothing in it starts afresh)."""
+    s = CORE.sessions.get(sid)
+    if s is None or s.llm:
+        raise HostError("Session not found")
+    if name not in {m["name"] for m in mcp_servers()}:
+        raise HostError("MCP server not found")
+    if s.busy or s.starting or not s.connected():
+        raise HostError("busy")
+    if s.replay.items and s.capabilities.get("loadSession") is not True:
+        raise HostError("This agent cannot reload a session: its MCP servers stay as they are")
+    before, model, mode = s.mcp_off, s.model(), dig(s.options, "mode", "current")
+    s.mcp_off = [n for n in before if n != name] + ([] if on else [name])
+    s.starting = True  # no prompt may land while the session is loaded again (`prompt`)
+    try:
+        try:
+            if s.replay.items:
+                await load_into(sid, s.session_id)
+            else:
+                await reset(sid)
+        except Exception as exc:
+            s.mcp_off = before
+            with contextlib.suppress(Exception):
+                await load_into(sid, s.session_id)  # the viewers were wiped: back as it was
+            raise HostError(str(exc)) from None
+        # The agent loads it with its defaults: what was chosen here goes back on.
+        for option, value in (("model", model), ("mode", mode)):
+            if isinstance(value, str):
+                try:
+                    await (
+                        set_model(sid, value)
+                        if option == "model"
+                        else set_config(sid, option, value)
+                    )
+                except Exception as exc:
+                    log(f"{sid}: {option} {value} after an MCP switch: {exc}")
+    finally:
+        s.starting = False
+    CORE.persist()
+    return mcp_state(sid)
+
+
+def restart(force: bool) -> dict:
+    """Stops this host for a fresh one: sessions saved, agents stopped. The next client to
+    reconnect (Eurus, the app) starts the new host, which loads every session again."""
+    busy = [sid for sid, s in CORE.sessions.items() if s.busy]
+    if busy and not force:
+        raise HostError("busy: " + ", ".join(busy))
+
+    def stop() -> None:  # one callback: no agent-exit handler runs between these lines
+        CORE.persist()
+        for s in CORE.sessions.values():
+            if s.conn is not None:
+                s.conn.kill()
+        log("restart asked by a client")
+        with contextlib.suppress(OSError):
+            socket_path().unlink()  # the next client starts the new host at once
+        os._exit(0)
+
+    asyncio.get_running_loop().call_later(0.2, stop)  # after this reply goes out
+    return {"ok": True, "sessions": len(CORE.sessions)}
 
 
 # Built-in tools an `llm` session keeps: reading the announced server's resources (skills).
@@ -592,7 +668,7 @@ async def prompt(
     if sid is None:
         raise HostError("Session not found")
     s = c.sessions[sid]
-    if s.busy:
+    if s.busy or (s.starting and s.connected()):  # starting while connected: an MCP switch
         return {"session": sid, "error": "busy"}
     if not s.connected():
         return {"session": sid, "error": "Not connected"}
@@ -1156,6 +1232,7 @@ def restore_opts(p: dict) -> OpenOpts:
         default=p.get("default") is True, hidden=p.get("hidden") is True,
         resume=text(p.get("sessionId")), title=text(p.get("title")), llm=p.get("llm") is True,
         mcp=p["mcpServers"] if isinstance(p.get("mcpServers"), list) else None,
+        mcp_off=[n for n in p.get("mcpOff") or [] if isinstance(n, str)],
     )  # fmt: skip
 
 

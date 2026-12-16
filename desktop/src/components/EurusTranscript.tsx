@@ -65,46 +65,20 @@ export default function EurusTranscript({ userMessages, brainEvents, agentName =
   return (
     <div
       ref={scrollRef}
-      style={{
-        flex: 1,
-        minHeight: 0,
-        overflowY: 'auto',
-        padding: '14px 16px 16px',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '14px',
-        borderTop: '1px solid var(--color-edge-soft)',
-        scrollbarWidth: 'thin',
-      }}
+      className="eu-thread"
     >
       {hasMore && <button onClick={showMore} style={{ alignSelf: 'center', background: 'transparent', border: '1px solid var(--color-edge-secondary)', color: 'var(--color-fg-muted)', fontSize: '11px', padding: '2px 10px', borderRadius: '4px', cursor: 'pointer' }}>
           Mostrar anteriores
         </button>}
       {visibleSlice(messages, shown).map((msg) => (
-        <MessageBubble key={msg.id} message={msg} agentName={agentName} />
+        <MessageBubble key={msg.id} message={msg} agentName={agentName} quiet />
       ))}
       {showAgentStatus && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-          <div
-            style={{
-              fontSize: '10px',
-              fontWeight: 700,
-              letterSpacing: '0.06em',
-              textTransform: 'uppercase',
-              color: 'var(--color-green)',
-            }}
-          >
-            {agentName}
-          </div>
-          <span style={{ display: 'inline-flex', gap: '4px', alignItems: 'center', padding: '4px 0' }}>
-            <span className="thinking-dot" />
-            <span className="thinking-dot" />
-            <span className="thinking-dot" />
-          </span>
-          <span style={{ fontSize: 10, color: 'var(--color-fg-faint)', letterSpacing: '0.02em' }}>
-            {agentState === 'thinking' ? 'Pensando…' : 'Hablando…'}
-          </span>
-        </div>
+        <span className="eu-thinking" role="status" aria-label={agentState === 'thinking' ? 'Pensando' : 'Hablando'}>
+          <span className="thinking-dot" />
+          <span className="thinking-dot" />
+          <span className="thinking-dot" />
+        </span>
       )}
     </div>
   )

@@ -148,7 +148,7 @@ export default function ContentWindow({ contentId }: ContentWindowProps) {
         )}
       </EuHeader>
 
-      <div className="eu-well eu-fill">
+      <div className="eu-well eu-bare eu-fill">
         <div style={{ overflow: 'auto' }}>
           {renderContent(data, handleEditorChange, handleEditorStateChange, footerSlot)}
         </div>

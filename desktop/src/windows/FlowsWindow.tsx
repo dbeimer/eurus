@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -13,10 +13,10 @@ import {
   type NodeChange,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { Copy, Pause, Play, Plus, Save, Trash2, Workflow, X } from 'lucide-react'
-import { EuCard, EuHeader } from '../components/EuWindow'
-import { RUNNER_META, RUN_COLORS, nodeTypes, type NodeData } from '../components/flows/FlowNodes'
-import { StageInspector, StartInspector, fieldStyle, type FlowOptions, type ProfileModels } from '../components/flows/FlowInspector'
+import { ChevronRight, Copy, Pause, Play, Plus, Trash2, Workflow, X } from 'lucide-react'
+import { EuCard, EuHeader, EuSplit } from '../components/EuWindow'
+import { RUNNER_META, nodeTypes, type NodeData } from '../components/flows/FlowNodes'
+import { StageInspector, StartInspector, type FlowOptions, type ProfileModels } from '../components/flows/FlowInspector'
 import {
   START, connect, freshId, fromGraph, rename, toGraph, walked,
   type FlowData, type GraphEdge, type GraphNode, type Runner, type StageData,
@@ -46,7 +46,7 @@ const STATUS_ES: Record<string, string> = {
 }
 
 /** Title and body of a history line; `state` lines never reach the window. */
-function historyEntry(h: HistoryItem): { title: string; body: string; color?: string } {
+function historyEntry(h: HistoryItem): { title: string; body: string; failed?: boolean } {
   const s = (k: string) => (typeof h[k] === 'string' ? (h[k] as string) : '')
   switch (h.type) {
     case 'launched': return { title: 'Lanzada', body: JSON.stringify(h.inputs, null, 2) }
@@ -54,12 +54,12 @@ function historyEntry(h: HistoryItem): { title: string; body: string; color?: st
       return s('action') === 'ignore' ? { title: '', body: '' }
         : { title: `→ ${h.stage}: ${s('action')}`, body: s('message') }
     case 'output': return { title: `← ${h.stage}: salida${h.command ? ` (código ${h.code})` : ''}`, body: s('text') }
-    case 'check': return { title: `${h.code === 0 ? '✓' : '✗'} ${s('command')}`, body: s('output'), color: h.code === 0 ? '#7ee787' : '#f85149' }
+    case 'check': return { title: `${h.code === 0 ? '✓' : '✗'} ${s('command')}`, body: s('output'), failed: h.code !== 0 }
     case 'judge':
       return {
         title: `Juez: ${h.failed ? 'respuesta ilegible' : s('verdict')}`,
         body: `${s('reason')}\n\n${s('raw')}`.trim(),
-        color: h.failed ? '#f85149' : s('verdict') === 'done' ? '#7ee787' : undefined,
+        failed: !!h.failed,
       }
     default: return { title: h.type, body: JSON.stringify(h, null, 2) }
   }
@@ -75,19 +75,35 @@ const NEW_STAGE: Record<Runner, (o: FlowOptions) => Partial<StageData>> = {
 
 const asNodes = (g: GraphNode[]) => g as unknown as Node[]
 const asGraph = (n: Node[]) => n as unknown as GraphNode[]
-const edgeStyle = (e: GraphEdge, hot = false): Edge => ({
-  ...e,
-  type: 'smoothstep',
-  animated: hot,
-  // A doubt edge carries the question and its answer: one line, labelled both ways.
-  ...(e.sourceHandle === 'ask' ? { label: 'duda ⇄ respuesta', labelStyle: { fill: '#ff8cc8', fontSize: 9 }, labelBgStyle: { fill: 'transparent' } } : {}),
-  style: {
-    stroke: e.sourceHandle === 'fail' ? '#f85149' : e.sourceHandle === 'ok' ? '#7ee787' : e.sourceHandle === 'ask' ? '#ff8cc8' : '#fff',
-    strokeDasharray: e.sourceHandle === 'fail' || e.sourceHandle === 'ask' ? '5 4' : undefined,
-    strokeWidth: hot ? 2.5 : 1.4,
-    opacity: hot === false ? 0.85 : 1,
-  },
-})
+// Solid = goes on; dashed = back with what is missing (fail) or a doubt and its answer (ask).
+const edgeStyle = (e: GraphEdge, hot = false): Edge => {
+  const dashed = e.sourceHandle === 'fail' || e.sourceHandle === 'ask'
+  return {
+    ...e,
+    type: 'smoothstep',
+    animated: hot,
+    ...(e.sourceHandle === 'ask' ? { label: 'duda ⇄ respuesta', labelStyle: { fontSize: 10 }, labelBgStyle: { fill: '#0a0a0a' } } : {}),
+    style: {
+      stroke: `rgba(255,255,255,${hot ? 1 : dashed ? 0.35 : 0.6})`,
+      strokeDasharray: dashed ? '5 4' : undefined,
+      strokeWidth: hot ? 2 : 1.2,
+    },
+  }
+}
+
+/** A line of the run that opens to show its text. */
+const Fold = ({ title, body, failed }: { title: React.ReactNode; body: string; failed?: boolean }) => (
+  <details className="eu-ctx-block">
+    <summary style={failed ? { color: 'var(--color-danger)' } : undefined}><ChevronRight size={13} strokeWidth={1.5} /><span className="eu-flow-line">{title}</span></summary>
+    <pre>{body || '—'}</pre>
+  </details>
+)
+const Check = ({ met, text, reason }: { met: boolean; text: string; reason?: string }) => (
+  <div style={{ display: 'flex', gap: 8, marginBottom: 6, lineHeight: 1.45 }}>
+    <span style={{ color: met ? '#fff' : 'var(--color-fg-tertiary)' }}>{met ? '✓' : '○'}</span>
+    <span>{text}{reason && <span style={{ color: 'var(--color-fg-secondary)' }}> — {reason}</span>}</span>
+  </div>
+)
 
 /** Models of each profile from the open code-agent panels (same source as the panel's selector). */
 async function profileModels(): Promise<ProfileModels> {
@@ -115,7 +131,7 @@ const useRpc = (setConnected: (v: boolean) => void): Rpc =>
 
 // ─── Editor ──────────────────────────────────────────────────────────────────
 
-function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted, rev }: {
+function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted, onCopy, rev }: {
   name: string
   isNew: boolean
   initial: FlowFile | null
@@ -124,6 +140,7 @@ function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted
   rpc: Rpc
   onSaved: (name: string) => void
   onDeleted: () => void
+  onCopy: () => void
   rev: number
 }) {
   const flow = useReactFlow()
@@ -240,45 +257,45 @@ function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted
   const shown = nodes.map((n) => ({ ...n, selected: n.id === selected, data: { ...n.data, error: errorNodes.has(n.id) } }))
   const current = nodes.find((n) => n.id === selected)
 
+  const stages = nodes.filter((n) => n.type === 'stage').length
+
   return (
-    <div style={{ display: 'flex', flex: 1, minWidth: 0, minHeight: 0 }}>
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
-          {(Object.keys(RUNNER_META) as Runner[]).map((run) => {
-            const M = RUNNER_META[run]
-            return (
-              <button key={run} className="eu-tab" draggable title={`Arrastra o pulsa para añadir una etapa ${M.label}`}
-                onDragStart={(e) => e.dataTransfer.setData('application/eurus-flow-runner', run)} onClick={() => addStage(run)}>
-                <M.icon size={12} style={{ color: `rgba(${M.rgb},0.9)` }} /> {M.label}
-              </button>
-            )
-          })}
-          <div style={{ flex: 1 }} />
-          <span style={{ fontSize: 11, color: 'var(--color-fg-muted)' }}>{message || (dirty ? 'Cambios sin guardar' : '')}</span>
-          <button className="eu-tab" data-active={view === 'canvas'} onClick={() => setView('canvas')}>Lienzo</button>
-          <button className="eu-tab" data-active={view === 'file'} onClick={() => setView('file')} disabled={!file}>Archivo</button>
-          <button className="eu-ghost" onClick={remove} title={confirmDelete ? 'Pulsa otra vez para borrar' : 'Borrar flujo'} disabled={isNew}
-            style={confirmDelete ? { color: '#f85149' } : undefined}>
-            <Trash2 size={15} strokeWidth={1.5} />
-          </button>
-          <button className="eu-primary" onClick={save} disabled={!dirty}><Save size={14} /> Guardar</button>
+    <>
+      <EuHeader
+        lights={false}
+        title={name}
+        subtitle={message || (dirty ? 'Cambios sin guardar' : `${stages} ${stages === 1 ? 'etapa' : 'etapas'}`)}
+        tabs={
+          <>
+            <button className="eu-tab" data-active={view === 'canvas'} onClick={() => setView('canvas')}>Lienzo</button>
+            <button className="eu-tab" data-active={view === 'file'} onClick={() => setView('file')} disabled={!file}>Archivo</button>
+          </>
+        }
+      >
+        <button className="eu-ghost" onClick={onCopy} title="Duplicar flujo" disabled={!file?.data}><Copy size={15} strokeWidth={1.5} /></button>
+        <button className="eu-ghost" onClick={remove} title={confirmDelete ? 'Pulsa otra vez para borrar' : 'Borrar flujo'} disabled={isNew}
+          style={confirmDelete ? { color: 'var(--color-danger)' } : undefined}>
+          <Trash2 size={15} strokeWidth={1.5} />
+        </button>
+        <button className="eu-primary" style={{ height: 28, fontSize: 12, padding: '0 14px', marginLeft: 6 }} onClick={save} disabled={!dirty}>Guardar</button>
+      </EuHeader>
+      {stale && (
+        <div className="eu-flow-note">
+          Eurus cambió este flujo mientras lo editabas.
+          <button className="eu-tab" onClick={() => stale.data && load(stale, stale.data)}>Cargar su versión</button>
+          <button className="eu-tab" onClick={() => setStale(null)}>Mantener la mía</button>
         </div>
-        {stale && (
-          <div style={{ padding: '6px 10px', fontSize: 12, background: 'rgba(227,179,65,0.12)', display: 'flex', gap: 8, alignItems: 'center' }}>
-            Eurus cambió este flujo mientras lo editabas.
-            <button className="eu-tab" onClick={() => stale.data && load(stale, stale.data)}>Cargar su versión</button>
-            <button className="eu-tab" onClick={() => setStale(null)}>Mantener la mía</button>
-          </div>
-        )}
-        {Object.keys(errors).length > 0 && (
-          <div style={{ padding: '6px 10px', fontSize: 11, color: '#f85149', maxHeight: 70, overflow: 'auto' }}>
-            {Object.entries(errors).map(([k, v]) => <div key={k}>{k}: {v}</div>)}
-          </div>
-        )}
+      )}
+      {Object.keys(errors).length > 0 && (
+        <div className="eu-flow-note" style={{ display: 'block', color: 'var(--color-danger)', maxHeight: 70, overflow: 'auto' }}>
+          {Object.entries(errors).map(([k, v]) => <div key={k}>{k}: {v}</div>)}
+        </div>
+      )}
+      <div className="eu-flow">
         {view === 'file' ? (
-          <pre style={{ flex: 1, margin: 0, padding: 12, overflow: 'auto', fontSize: 11, whiteSpace: 'pre-wrap' }}>{file?.content}</pre>
+          <pre style={{ flex: 1, minWidth: 0, margin: 0, padding: '4px 16px 20px', overflow: 'auto', fontSize: 12, lineHeight: 1.55, whiteSpace: 'pre-wrap', userSelect: 'text' }}>{file?.content}</pre>
         ) : (
-          <div style={{ flex: 1 }} onDrop={onDrop} onDragOver={(e) => e.preventDefault()}>
+          <div className="eu-flow-canvas" onDrop={onDrop} onDragOver={(e) => e.preventDefault()}>
             <ReactFlow
               nodes={shown}
               edges={edges.map((e) => edgeStyle(e))}
@@ -296,10 +313,21 @@ function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted
               <Background gap={20} size={1} />
               <Controls showInteractive={false} />
             </ReactFlow>
+            <div className="eu-flow-add" role="toolbar" aria-label="Añadir etapa">
+              <span>Añadir</span>
+              {(Object.keys(RUNNER_META) as Runner[]).map((run) => {
+                const M = RUNNER_META[run]
+                return (
+                  <button key={run} className="eu-tab" draggable title={`Arrastra o pulsa para añadir una etapa ${M.label}`}
+                    onDragStart={(e) => e.dataTransfer.setData('application/eurus-flow-runner', run)} onClick={() => addStage(run)}>
+                    <M.icon size={13} strokeWidth={1.5} /> {M.label}
+                  </button>
+                )
+              })}
+            </div>
           </div>
         )}
-      </div>
-      <div style={{ width: 300, borderLeft: '1px solid rgba(255,255,255,0.08)', padding: 12, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div className="eu-flow-side">
         {current?.type === 'stage' && (current.data as NodeData).stage ? (
           <StageInspector
             stage={{ ...(current.data as NodeData).stage!, id: current.id }}
@@ -319,8 +347,9 @@ function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted
             onGuide={(g) => { setGuide(g); change() }}
           />
         )}
+        </div>
       </div>
-    </div>
+    </>
   )
 }
 
@@ -330,8 +359,6 @@ function RunView({ runId, rpc, rev }: { runId: string; rpc: Rpc; rev: number }) 
   const [detail, setDetail] = useState<RunDetail | null>(null)
   const [graph, setGraph] = useState<{ nodes: GraphNode[]; edges: GraphEdge[] } | null>(null)
   const [criterion, setCriterion] = useState('')
-  const flow = useReactFlow()
-  const fitted = useRef('')
 
   useEffect(() => {
     void rpc<RunDetail>('flowRun', { run: runId }).then(async (d) => {
@@ -339,12 +366,8 @@ function RunView({ runId, rpc, rev }: { runId: string; rpc: Rpc; rev: number }) 
       setDetail(d)
       const f = await rpc<FlowFile>('flowGet', { name: d.flow })
       setGraph(f?.data ? toGraph(f.data) : null)
-      if (fitted.current !== runId) {
-        fitted.current = runId
-        requestAnimationFrame(() => flow.fitView({ padding: 0.2 }))
-      }
     })
-  }, [runId, rev, rpc, flow])
+  }, [runId, rev, rpc])
 
   const act = async (action: string, extra: object = {}) => {
     await rpc('flowAction', { run: runId, action, ...extra })
@@ -352,7 +375,7 @@ function RunView({ runId, rpc, rev }: { runId: string; rpc: Rpc; rev: number }) 
     if (d) setDetail(d)
   }
 
-  if (!detail) return <div style={{ margin: 'auto', fontSize: 13, color: 'var(--color-fg-muted)' }}>Ejecución no disponible</div>
+  if (!detail) return <><EuHeader lights={false} title="Ejecución" /><p className="eu-pane-empty">Ejecución no disponible</p></>
   const hot = graph ? walked(graph.edges, detail.trail) : new Set<string>()
   const nodes = (graph?.nodes ?? []).map((n) => ({
     ...n,
@@ -372,12 +395,22 @@ function RunView({ runId, rpc, rev }: { runId: string; rpc: Rpc; rev: number }) 
   const live = detail.status === 'running' || detail.status === 'paused'
 
   return (
-    <div style={{ display: 'flex', flex: 1, minWidth: 0 }}>
-      <div style={{ flex: 1 }}>
+    <>
+      <EuHeader lights={false} title={detail.flow}
+        subtitle={`${STATUS_ES[detail.status] ?? detail.status} · etapa ${detail.stage} · turno ${detail.turn} de ${detail.max_turns}`}>
+        {detail.status === 'running' && <button className="eu-tab" onClick={() => act('pause')}><Pause size={13} strokeWidth={1.5} /> Pausar</button>}
+        {live && <button className="eu-tab" onClick={() => act('cancel')}><X size={13} strokeWidth={1.5} /> Cancelar</button>}
+        {detail.status === 'paused' && <button className="eu-primary" style={{ height: 28, fontSize: 12, padding: '0 14px 0 11px', marginLeft: 6 }} onClick={() => act('resume')}><Play size={13} strokeWidth={1.5} /> Reanudar</button>}
+      </EuHeader>
+      <div className="eu-flow">
+      <div className="eu-flow-canvas">
+        {graph && ( // once there is something to fit
         <ReactFlow
           nodes={asNodes(nodes)}
           edges={(graph?.edges ?? []).map((e) => edgeStyle(e, hot.has(e.id)))}
           nodeTypes={nodeTypes}
+          fitView
+          fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
           nodesDraggable={false}
           nodesConnectable={false}
           edgesReconnectable={false}
@@ -387,87 +420,50 @@ function RunView({ runId, rpc, rev }: { runId: string; rpc: Rpc; rev: number }) 
         >
           <Background gap={20} size={1} />
         </ReactFlow>
+        )}
       </div>
-      <div style={{ width: 320, borderLeft: '1px solid rgba(255,255,255,0.08)', padding: 12, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 10, fontSize: 12 }}>
-        <div>
-          <b>{detail.flow}</b> · {detail.run}{' '}
-          <span style={{ color: RUN_COLORS[detail.status] }}>{STATUS_ES[detail.status] ?? detail.status}</span>
-        </div>
-        <div style={{ color: 'var(--color-fg-muted)' }}>
-          Etapa {detail.stage} · turnos {stage?.turns ?? 0} en la etapa, {detail.turn}/{detail.max_turns} en total
-        </div>
-        {detail.reason && <div style={{ color: RUN_COLORS.paused }}>Motivo: {detail.reason}</div>}
-        <div style={{ display: 'flex', gap: 6 }}>
-          {detail.status === 'running' && <button className="eu-tab" onClick={() => act('pause')}><Pause size={12} /> Pausar</button>}
-          {detail.status === 'paused' && <button className="eu-tab" onClick={() => act('resume')}><Play size={12} /> Reanudar</button>}
-          {live && <button className="eu-tab" onClick={() => act('cancel')}><X size={12} /> Cancelar</button>}
-        </div>
-        <div>
-          <div style={{ fontWeight: 600, marginBottom: 4 }}>Criterios ({detail.met}/{detail.total})</div>
-          {criteria.map((c, i) => (
-            <div key={i} style={{ display: 'flex', gap: 6, marginBottom: 4 }}>
-              <span style={{ color: c.met ? '#7ee787' : 'var(--color-fg-muted)' }}>{c.met ? '☑' : '☐'}</span>
-              <span>{c.text}{c.reason && <span style={{ color: 'var(--color-fg-muted)' }}> — {c.reason}</span>}</span>
-            </div>
-          ))}
-          {outputCheck && (
-            <div style={{ display: 'flex', gap: 6, marginBottom: 4 }}>
-              <span style={{ color: outputCheck.met ? '#7ee787' : 'var(--color-fg-muted)' }}>{outputCheck.met ? '☑' : '☐'}</span>
-              <span>Salida según sus instrucciones{outputCheck.reason && <span style={{ color: 'var(--color-fg-muted)' }}> — {outputCheck.reason}</span>}</span>
-            </div>
-          )}
+      <div className="eu-flow-side">
+        {detail.reason && <section><h4 className="eu-pane-label">Motivo</h4>{detail.reason}</section>}
+        <section>
+          <h4 className="eu-pane-label">Criterios<span>{detail.met} de {detail.total}</span></h4>
+          {criteria.map((c, i) => <Check key={i} {...c} />)}
+          {outputCheck && <Check met={outputCheck.met} text="Salida según sus instrucciones" reason={outputCheck.reason} />}
           {live && (
-            <form style={{ display: 'flex', gap: 6, marginTop: 4 }} onSubmit={(e) => { e.preventDefault(); if (criterion.trim()) { void act('add', { criterion }); setCriterion('') } }}>
-              <input style={fieldStyle} placeholder="Añadir criterio" value={criterion} onChange={(e) => setCriterion(e.target.value)} />
-              <button className="eu-ghost" type="submit"><Plus size={14} /></button>
+            <form style={{ display: 'flex', gap: 4, marginTop: 8 }} onSubmit={(e) => { e.preventDefault(); if (criterion.trim()) { void act('add', { criterion }); setCriterion('') } }}>
+              <input className="eu-field" placeholder="Añadir criterio" value={criterion} onChange={(e) => setCriterion(e.target.value)} />
+              <button className="eu-ghost" type="submit" title="Añadir criterio" style={{ flexShrink: 0 }}><Plus size={15} strokeWidth={1.5} /></button>
             </form>
           )}
-        </div>
+        </section>
         {detail.feedback && (
-          <div><div style={{ fontWeight: 600 }}>Último motivo</div><div style={{ whiteSpace: 'pre-wrap', color: 'var(--color-fg-muted)' }}>{detail.feedback}</div></div>
+          <section><h4 className="eu-pane-label">Último motivo</h4><div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.5, color: 'var(--color-fg-secondary)' }}>{detail.feedback}</div></section>
         )}
         {detail.checks.length > 0 && (
-          <div>
-            <div style={{ fontWeight: 600 }}>Comprobaciones</div>
-            {detail.checks.map((c, i) => (
-              <details key={i}>
-                <summary style={{ color: c.code === 0 ? '#7ee787' : '#f85149' }}>{c.code === 0 ? '✓' : '✗'} {c.command} (código {c.code})</summary>
-                <pre style={{ fontSize: 10, whiteSpace: 'pre-wrap' }}>{c.output}</pre>
-              </details>
-            ))}
-          </div>
+          <section>
+            <h4 className="eu-pane-label">Comprobaciones</h4>
+            {detail.checks.map((c, i) => <Fold key={i} failed={c.code !== 0} title={`${c.code === 0 ? '✓' : '✗'} ${c.command} (código ${c.code})`} body={c.output} />)}
+          </section>
         )}
-        <div>
-          <div style={{ fontWeight: 600 }}>Turnos por etapa</div>
-          {Object.entries(detail.stages).map(([id, s]) => (
-            <details key={id}>
-              <summary>{id}: {s.turns} turno(s)</summary>
-              <pre style={{ fontSize: 10, whiteSpace: 'pre-wrap' }}>{s.output || '—'}</pre>
-            </details>
-          ))}
-        </div>
+        <section>
+          <h4 className="eu-pane-label">Turnos por etapa</h4>
+          {Object.entries(detail.stages).map(([id, s]) => <Fold key={id} title={`${id} · ${s.turns} ${s.turns === 1 ? 'turno' : 'turnos'}`} body={s.output} />)}
+        </section>
         {(detail.history?.length ?? 0) > 0 && (
-          <div>
-            <div style={{ fontWeight: 600 }}>Historial</div>
+          <section>
+            <h4 className="eu-pane-label">Historial</h4>
             {!!detail.history_omitted && (
-              <div style={{ color: 'var(--color-fg-muted)' }}>{detail.history_omitted} línea(s) más antiguas omitidas; el historial completo está en storage/flow_runs/{detail.run}.jsonl</div>
+              <p className="eu-pane-hint" style={{ margin: '0 0 6px' }}>{detail.history_omitted} línea(s) más antiguas omitidas; el historial completo está en storage/flow_runs/{detail.run}.jsonl</p>
             )}
             {detail.history!.map((h, i) => {
               const e = historyEntry(h)
-              if (!e.title) return null
-              return (
-                <details key={i}>
-                  <summary style={{ color: e.color }}>
-                    <span style={{ color: 'var(--color-fg-muted)' }}>{new Date(h.t * 1000).toLocaleTimeString()}</span> {e.title}
-                  </summary>
-                  <pre style={{ fontSize: 10, whiteSpace: 'pre-wrap' }}>{e.body || '—'}</pre>
-                </details>
-              )
+              return e.title ? <Fold key={i} failed={e.failed} body={e.body}
+                title={<><span style={{ color: 'var(--color-fg-tertiary)' }}>{new Date(h.t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span> {e.title}</>} /> : null
             })}
-          </div>
+          </section>
         )}
       </div>
-    </div>
+      </div>
+    </>
   )
 }
 
@@ -526,98 +522,67 @@ const FlowsWindow: React.FC<{ initialFlow?: string | null; initialRun?: string |
     setNewName(null)
   }
 
-  const item = (active: boolean): React.CSSProperties => ({
-    padding: '7px 10px', borderRadius: 6, cursor: 'pointer', background: active ? 'rgba(255,255,255,0.08)' : undefined,
-  })
+  const side = (
+    <div className="eu-side-lists">
+      {!connected && <p>Eurus no está conectado: los flujos y ejecuciones se cargan cuando vuelva.</p>}
+      <h4>Flujos<button className="eu-ghost" title="Nuevo flujo" onClick={() => setNewName('')}><Plus size={14} strokeWidth={1.5} /></button></h4>
+      {newName !== null && (
+        <form style={{ margin: '0 4px 6px' }} onSubmit={(e) => { e.preventDefault(); create(newName) }}>
+          <input autoFocus className="eu-field" placeholder="nombre-del-flujo" value={newName}
+            onChange={(e) => setNewName(e.target.value)} onBlur={() => !newName && setNewName(null)} />
+        </form>
+      )}
+      {flows.map((f) => {
+        const invalid = Object.keys(f.errors).length > 0
+        return (
+          <button key={f.name} className="eu-side-row" aria-current={(tab === 'flows' && open?.name === f.name) || undefined}
+            onClick={() => { setTab('flows'); void openFlow(f.name) }} title={`${f.description}\n${invalid ? 'Tiene errores' : `${f.stages} etapa(s)`}`}>
+            <Workflow size={15} strokeWidth={1.5} /><span>{f.name}</span>
+            {invalid && <i className="eu-side-state" style={{ background: 'var(--color-danger)' }} role="img" aria-label="Tiene errores" />}
+          </button>
+        )
+      })}
+      <h4>Ejecuciones</h4>
+      {runs.length === 0 && <p>Ninguna todavía.</p>}
+      {[...runs].reverse().map((r) => (
+        <button key={r.run} className="eu-side-row" aria-current={(tab === 'runs' && runId === r.run) || undefined}
+          onClick={() => { setTab('runs'); setRunId(r.run) }} title={`${r.run}\n${STATUS_ES[r.status] ?? r.status} · etapa ${r.stage} · ${r.met}/${r.total} criterios`}>
+          <span>{r.flow} <span style={{ color: 'rgba(255,255,255,0.4)' }}>{r.met}/{r.total}</span></span>
+          <i className="eu-side-state" data-state={r.status === 'running' ? 'working' : r.status === 'paused' ? 'needs_permission' : undefined} role="img" aria-label={STATUS_ES[r.status] ?? r.status} />
+        </button>
+      ))}
+    </div>
+  )
 
   return (
-    <EuCard>
-      <EuHeader
-        mark={<Workflow size={16} strokeWidth={1.5} />}
-        title="Flujos"
-        tabs={
-          <>
-            <button className="eu-tab" data-active={tab === 'flows'} onClick={() => setTab('flows')}>Flujos</button>
-            <button className="eu-tab" data-active={tab === 'runs'} onClick={() => setTab('runs')}>Ejecuciones ({runs.length})</button>
-          </>
-        }
-      />
-      {/* The card sets no text colour: everything here inherits the dark theme's light text, and
-          native fields (inputs, selects, checkboxes) render dark. */}
-      <div className="eu-well eu-bare eu-fill" style={{ display: 'flex', flexDirection: 'column', color: 'var(--color-fg)', colorScheme: 'dark' }}>
-        {!connected && (
-          // flex none: `.eu-fill > *` would stretch the notice like the main area.
-          <div style={{ flex: 'none', display: 'flex', alignItems: 'center', gap: 8, padding: '5px 12px', fontSize: 11.5, color: 'var(--color-fg-muted)', background: 'rgba(248,81,73,0.08)', borderBottom: '1px solid rgba(248,81,73,0.25)' }}>
-            <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#f85149', flex: 'none' }} />
-            Eurus no está conectado: los flujos y ejecuciones se cargan cuando vuelva.
-          </div>
-        )}
-        <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
-          <div style={{ width: 200, borderRight: '1px solid rgba(255,255,255,0.08)', padding: 6, overflow: 'auto', fontSize: 12 }}>
-            {tab === 'flows' ? (
-              <>
-                <div style={{ display: 'flex', gap: 4, marginBottom: 6 }}>
-                  <button className="eu-ghost" title="Nuevo flujo" onClick={() => setNewName('')}><Plus size={15} strokeWidth={1.5} /></button>
-                  <button className="eu-ghost" title="Duplicar" disabled={!open?.file?.data}
-                    onClick={() => open?.file && create(`${open.name}-copia`, open.file.data, open.file.guide)}>
-                    <Copy size={14} strokeWidth={1.5} />
-                  </button>
-                </div>
-                {newName !== null && (
-                  <form onSubmit={(e) => { e.preventDefault(); create(newName) }}>
-                    <input autoFocus style={fieldStyle} placeholder="nombre-del-flujo" value={newName}
-                      onChange={(e) => setNewName(e.target.value)} onBlur={() => !newName && setNewName(null)} />
-                  </form>
-                )}
-                {flows.map((f) => (
-                  <div key={f.name} style={item(open?.name === f.name)} onClick={() => openFlow(f.name)} title={f.description}>
-                    <div style={{ fontWeight: 600 }}>{f.name}</div>
-                    <div style={{ fontSize: 10, color: Object.keys(f.errors).length ? '#f85149' : 'var(--color-fg-muted)' }}>
-                      {Object.keys(f.errors).length ? 'inválido' : `${f.stages} etapa(s)`}
-                    </div>
-                  </div>
-                ))}
-              </>
-            ) : (
-              <>
-                {runs.length === 0 && <div style={{ padding: 8, color: 'var(--color-fg-muted)' }}>Sin ejecuciones</div>}
-                {[...runs].reverse().map((r) => (
-                  <div key={r.run} style={item(runId === r.run)} onClick={() => setRunId(r.run)}>
-                    <div style={{ fontWeight: 600 }}>{r.flow} · {r.run}</div>
-                    <div style={{ fontSize: 10, color: RUN_COLORS[r.status] }}>
-                      {STATUS_ES[r.status] ?? r.status} · {r.stage} · {r.met}/{r.total}
-                    </div>
-                  </div>
-                ))}
-              </>
-            )}
-          </div>
-          <ReactFlowProvider>
-            {tab === 'flows' ? (
-              open ? (
-                <Editor
-                  key={`${open.name}:${open.isNew}`}
-                  name={open.name}
-                  isNew={open.isNew}
-                  initial={open.file}
-                  options={options}
-                  models={models}
-                  rpc={rpc}
-                  rev={rev}
-                  onSaved={(name) => { void refresh(); if (open.isNew) void openFlow(name) }}
-                  onDeleted={() => { setOpen(null); void refresh() }}
-                />
-              ) : (
-                <div style={{ margin: 'auto', fontSize: 13, color: 'var(--color-fg-muted)' }}>Elige un flujo o crea uno</div>
-              )
-            ) : runId ? (
-              <RunView key={runId} runId={runId} rpc={rpc} rev={rev} />
-            ) : (
-              <div style={{ margin: 'auto', fontSize: 13, color: 'var(--color-fg-muted)' }}>Elige una ejecución</div>
-            )}
-          </ReactFlowProvider>
-        </div>
-      </div>
+    <EuCard className="eu-pane">
+      {/* The editor and the run bring their own header: it shows their state. */}
+      <EuSplit side={side} sideLabel="Flujos y ejecuciones" header={null}>
+        <ReactFlowProvider>
+          {tab === 'flows' && open ? (
+            <Editor
+              key={`${open.name}:${open.isNew}`}
+              name={open.name}
+              isNew={open.isNew}
+              initial={open.file}
+              options={options}
+              models={models}
+              rpc={rpc}
+              rev={rev}
+              onSaved={(name) => { void refresh(); if (open.isNew) void openFlow(name) }}
+              onDeleted={() => { setOpen(null); void refresh() }}
+              onCopy={() => open.file && create(`${open.name}-copia`, open.file.data, open.file.guide)}
+            />
+          ) : tab === 'runs' && runId ? (
+            <RunView key={runId} runId={runId} rpc={rpc} rev={rev} />
+          ) : (
+            <>
+              <EuHeader lights={false} title="Flujos" />
+              <p className="eu-pane-empty">Elige un flujo de la lista o crea uno nuevo.</p>
+            </>
+          )}
+        </ReactFlowProvider>
+      </EuSplit>
     </EuCard>
   )
 }

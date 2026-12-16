@@ -25,16 +25,16 @@ interface Props {
 // Map porcelain v2 (x, y, kind) to a one-letter badge + color for the list.
 // y (worktree) takes precedence for unstaged display, fallback to x.
 function statusBadge(f: GitFileStatus): { label: string; color: string } {
-  if (f.kind === 'untracked') return { label: 'U', color: '#388bfd' }
-  if (f.kind === 'unmerged') return { label: '!', color: '#f0883e' }
+  if (f.kind === 'untracked') return { label: 'U', color: 'var(--color-fg-secondary)' }
+  if (f.kind === 'unmerged') return { label: '!', color: 'var(--color-danger)' }
   const code = f.y !== ' ' && f.y !== '.' ? f.y : f.x
   switch (code) {
-    case 'M': return { label: 'M', color: '#d29922' }
+    case 'M': return { label: 'M', color: 'var(--color-fg-secondary)' }
     case 'A': return { label: 'A', color: '#7ee787' }
     case 'D': return { label: 'D', color: '#ff7b72' }
-    case 'R': return { label: 'R', color: '#a371f7' }
-    case 'C': return { label: 'C', color: '#a371f7' }
-    case 'T': return { label: 'T', color: '#79c0ff' }
+    case 'R': return { label: 'R', color: 'var(--color-fg-secondary)' }
+    case 'C': return { label: 'C', color: 'var(--color-fg-secondary)' }
+    case 'T': return { label: 'T', color: 'var(--color-fg-secondary)' }
     default: return { label: '·', color: 'var(--color-fg-faint)' }
   }
 }

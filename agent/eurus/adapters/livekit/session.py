@@ -15,8 +15,8 @@ from eurus.adapters.livekit.backend import LiveKitBackend
 from eurus.adapters.livekit.resources import close_components
 from eurus.adapters.livekit.response_audio import set_response_audio
 from eurus.agent.contexts import ContextRegistry
+from eurus.application import context_files, transcript
 from eurus.application import event_types as ET
-from eurus.application import transcript
 from eurus.application.conversation import AudioControl, InteractionController
 from eurus.application.events import EventBus, EventContext, RuntimeEvent
 from eurus.application.state import ConversationState
@@ -276,8 +276,10 @@ class SessionRuntime:
                 state.message(role, event.item.text_content or "")
                 transcript.save(state.messages)
                 if role == "user":
+                    context_files.set_title(event.item.text_content or "")
                     state.partial = ""
                     self._chained = False
+                context_files.message(role, event.item.text_content or "")
                 # LiveKit adds a step's text before it reports the step's tools.
                 self._spoke_in_step = role == "assistant" and bool(event.item.text_content)
                 if role == "assistant" and event.item.text_content:

@@ -70,6 +70,22 @@ SPECS: tuple[tuple[str, str, str, dict, list[str]], ...] = (
         ["session"],
     ),
     (
+        "acp_restart_host",
+        "restartAcpHost",
+        "Restart your ACP host, the process that runs the code agents: their agent processes "
+        "start again and every open session is loaded back with its history, so they pick up "
+        "new code, MCP servers, skills and settings. When the user asks to restart or refresh "
+        "the code agents or their host. While a session is mid-turn it fails with busy and "
+        "the ids; force stops those turns. Takes a few seconds. Returns {success, sessions}.",
+        {
+            "force": {
+                "type": "boolean",
+                "description": "Restart even if a session is mid-turn (its turn is lost).",
+            }
+        },
+        [],
+    ),
+    (
         "acp_list_sessions",
         "listAcpSessions",
         "List the open code agent (ACP) sessions. Each entry has session, title, cwd, "

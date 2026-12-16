@@ -175,15 +175,19 @@ async def _opening(runtime, metadata: str | None) -> str:
     """
     from loguru import logger
 
-    from eurus.adapters.livekit.conversation_context import ResumeOffer
+    from eurus.adapters.livekit.conversation_context import ResumeOffer, load_history
     from eurus.application import context_files, transcript
 
     last = context_files.last()
     saved = transcript.load() if transcript.wants_resume(metadata) else []
     if saved:
-        count = await transcript.restore(runtime, saved)
-        logger.info("Conversation resumed | messages={}", count)
         context_files.start(last[0] if last else None)
+        count = await load_history(runtime, last[0]) if last else 0
+        if not count:  # saved by an older Eurus: from now on its messages are kept too
+            count = await transcript.restore(runtime, saved)
+            for role, text in saved:
+                context_files.message(role, text)
+        logger.info("Conversation resumed | messages={}", count)
         return RESUME_GREETING
     tail = transcript.load()
     transcript.clear()

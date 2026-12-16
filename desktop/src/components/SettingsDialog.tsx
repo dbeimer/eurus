@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { X, Plus, Trash2, Pencil, FolderOpen, Workflow } from 'lucide-react'
+import { X, Plus, Trash2, Pencil, FolderOpen } from 'lucide-react'
 import { profileColor } from '../lib/agentColor'
 import AgentConfigEditor, { fetchConfig } from './AgentConfigEditor'
 import AgentSwitches from './AgentSwitches'
@@ -439,10 +439,10 @@ function McpServerItem({
                 ...inputStyle,
                 fontFamily: 'monospace', fontSize: '11px', resize: 'vertical', minHeight: '80px',
                 lineHeight: '1.5', tabSize: 2,
-                borderColor: parseError ? '#ef4444' : undefined,
+                borderColor: parseError ? 'var(--color-danger)' : undefined,
               }}
             />
-            {parseError && <span style={{ fontSize: '10px', color: '#ef4444' }}>{parseError}</span>}
+            {parseError && <span style={{ fontSize: '10px', color: 'var(--color-danger)' }}>{parseError}</span>}
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -456,7 +456,7 @@ function McpServerItem({
             >
               {probing ? 'Conectando...' : 'Ver tools'}
             </button>
-            {probeError && <span style={{ fontSize: '10px', color: '#ef4444' }}>{probeError}</span>}
+            {probeError && <span style={{ fontSize: '10px', color: 'var(--color-danger)' }}>{probeError}</span>}
           </div>
 
           {tools && (
@@ -675,7 +675,7 @@ function AppearanceEditor({
   const inputStyle: React.CSSProperties = {
     background: 'rgba(255,255,255,0.04)',
     border: '0.5px solid rgba(255,255,255,0.14)',
-    borderRadius: '6px',
+    borderRadius: '8px',
     padding: '8px 12px',
     fontSize: '12px',
     color: 'var(--color-fg-2)',
@@ -731,7 +731,7 @@ function AppearanceEditor({
   )
 }
 
-const SECTIONS = [['agents', 'Agentes'], ['voice', 'LiveKit'], ['mcp', 'MCP'], ['eurus', 'Eurus'], ['agent', 'Agente'], ['appearance', 'Apariencia']] as const
+const SECTIONS = [['eurus', 'Eurus'], ['agents', 'Agentes de código'], ['mcp', 'MCP'], ['voice', 'Conexión'], ['appearance', 'Apariencia']] as const
 
 export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly, onProfileActivated }: SettingsDialogProps) {
   const [settings, _setSettings] = useState<AppSettings | null>(null)
@@ -742,7 +742,7 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
   }, [])
   const [editingId, setEditingId] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const [activeTab, setActiveTab] = useState<'agents' | 'voice' | 'mcp' | 'eurus' | 'agent' | 'appearance'>('agents')
+  const [activeTab, setActiveTab] = useState<'agents' | 'voice' | 'mcp' | 'eurus' | 'appearance'>('eurus')
   const [brainConfig, setBrainConfig] = useState<BrainConfig>(EMPTY_BRAIN)
   const brainConfigRef = useRef(brainConfig)
   brainConfigRef.current = brainConfig
@@ -874,7 +874,7 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
   const inputStyle: React.CSSProperties = {
     background: 'rgba(255,255,255,0.04)',
     border: '0.5px solid rgba(255,255,255,0.14)',
-    borderRadius: '6px',
+    borderRadius: '8px',
     padding: '8px 12px',
     fontSize: '12px',
     color: 'var(--color-fg-2)',
@@ -895,26 +895,16 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
               title={dirty[key] ? 'Cambios sin guardar' : undefined}
             >
               <span style={{ flex: 1, textAlign: 'left' }}>{label}</span>
-              {dirty[key] && <span style={{ width: 5, height: 5, borderRadius: '50%', background: 'var(--color-warning, #f59e0b)' }} />}
+              {dirty[key] && <span style={{ width: 5, height: 5, borderRadius: '50%', background: '#fff' }} />}
             </button>
           ))}
-          <div className="eu-split-rule" />
-          <button
-            onClick={() => window.eurus?.openFlowsWindow()}
-            className="eu-tab"
-            style={{ justifyContent: 'flex-start', fontWeight: 500 }}
-            title="Abrir la ventana de flujos"
-          >
-            <Workflow size={11} strokeWidth={1.6} />
-            Flujos
-          </button>
     </>
   )
   const body = (
     <div style={{ flex: 1, overflowY: 'auto', padding: inline ? '12px 16px' : '20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
         {/* One place for everything saved that Eurus reads only when it opens a session. */}
         {!profilesOnly && pendingAll.length > 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', borderRadius: 8, border: '0.5px solid rgba(245,158,11,0.4)', background: 'rgba(245,158,11,0.08)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', borderRadius: 8, border: '0.5px solid rgba(255,255,255,0.2)', background: 'rgba(255,255,255,0.06)' }}>
             <span className="eu-dot" data-state="connecting" />
             <span style={{ flex: 1, fontSize: 11, color: 'var(--color-fg-2)' }}>
               Guardado, falta una nueva sesión de Eurus: {pendingAll.join(' · ')}
@@ -1047,6 +1037,8 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
         {/* ── Tab: Eurus: stays mounted, so its draft survives switching tabs ── */}
         {!profilesOnly && (
           <div style={{ display: activeTab === 'eurus' ? 'contents' : 'none' }}>
+            {/* What Eurus also changes by voice, then the whole config (applied on the next session). */}
+            <AgentSwitches inputStyle={inputStyle} />
             <AgentConfigEditor
               inputStyle={inputStyle}
               onDirty={setEurusDirty}
@@ -1055,9 +1047,6 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
             />
           </div>
         )}
-
-        {/* ── Tab: Agente: the voice switches (add-tool-scripts D10b) ── */}
-        {activeTab === 'agent' && !profilesOnly && <AgentSwitches inputStyle={inputStyle} />}
 
         {/* ── Tab: Apariencia ── */}
         {activeTab === 'appearance' && !profilesOnly && (

@@ -1,4 +1,4 @@
-export type AssistantState = 'idle' | 'listening' | 'working' | 'showing' | 'hearing'
+export type AssistantState = 'idle' | 'listening' | 'working' | 'showing'
 
 export type ClipboardContentType = 'text' | 'url' | 'path' | 'code' | 'color' | 'image'
 
@@ -183,6 +183,8 @@ export interface PanelInfo {
   state: PanelState
   plan: { done: number; total: number } | null
   stopReason: string | null
+  repo?: string | null
+  branch?: string | null
 }
 
 export type PanelState = 'starting' | 'needs_permission' | 'working' | 'error' | 'idle'
@@ -346,10 +348,9 @@ export interface EurusAPI {
   getPinned: () => Promise<boolean>
   platform: string
   /** keepSize: from the long voice view, already the text size; the view fits itself. */
-  inputExpand: (keepSize?: boolean) => void
+  // The main window: its normal size (taking the keyboard unless `focus` is false) / the compact view
+  inputExpand: (focus?: boolean) => void
   inputCollapse: () => void
-  inputHearing: (long?: boolean) => void
-  inputResize: (width: number, height: number) => void
   onInputSendToVoice: (callback: (text: string) => void) => () => void
   // Whether Eurus can take the orb's typed text (the orb sends it nowhere else).
   routingGet: () => Promise<{ voiceAvailable: boolean }>
@@ -392,6 +393,9 @@ export interface EurusAPI {
   acpResetSession: () => Promise<{ sessionId: string; models: { availableModels: { modelId: string; name: string; description?: string }[]; currentModelId: string } | null; effort?: EffortState | null; agent?: EffortState | null }>
   acpGetSessionOptions: (session?: string) => Promise<AcpSessionOptions>
   acpSetSessionOption: (session: string, configId: string, value: string) => Promise<{ session?: string; options?: AcpOptionState | null; error?: string }>
+  /** The MCP servers a session gets; switching one loads the same agent session again without it. */
+  acpGetSessionMcp: (session: string) => Promise<{ servers: { name: string; on: boolean }[] }>
+  acpSetSessionMcp: (session: string, name: string, on: boolean) => Promise<{ servers: { name: string; on: boolean }[] }>
   onAcpUpdate: (callback: (update: unknown) => void) => () => void
   onAcpPermission: (callback: (data: PermissionRequest) => void) => () => void
   onAcpError: (callback: (msg: string) => void) => () => void
@@ -455,6 +459,8 @@ export interface EurusAPI {
   getBrainConfig: () => Promise<BrainConfig>
   setBrainConfig: (value: BrainConfig) => Promise<{ success: boolean }>
   onSettingsChanged: (cb: (settings: AppSettings) => void) => () => void
+  /** The main window stops showing a code agent's session. */
+  agentViewEnd: () => void
   panelShow: (panelId: string) => void
   mcpProbe: (config: McpServerEntry) => Promise<{ tools?: { name: string; description: string }[]; error?: string }>
 
@@ -541,7 +547,8 @@ export interface EurusAPI {
   contextEvent: (value: string) => void
   onContextEvent: (cb: (value: string) => void) => () => void
   // «Conversaciones» window: Eurus's saved conversations; its data comes over agentRpc
-  openConversationsWindow: () => void
+  /** Eurus asked to show the history (`client_window_show conversations`): the sidebar opens. */
+  onSidebarOpen: (cb: () => void) => () => void
   onFlowsSelect: (cb: (sel: { flow: string | null; run: string | null }) => void) => () => void
   /** A proactive notice Eurus just finished saying; Rust shows a notification if `input` is unfocused. */
   proactiveNotice: (payload: NoticePayload) => void

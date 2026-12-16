@@ -1,8 +1,8 @@
 """The per-conversation context file, fed from the session (docs/conversation-resume.md).
 
-Bus events become event lines without the model; before every reset the model writes the
-summary with a side call. Event types are evidence sources for the summary, not a fixed list of
-what matters.
+Bus events become event lines without the model. A conversation comes back whole
+(`load_history`); the model only summarizes it when the user asks (`compact`). Event types are
+evidence sources for the summary, not a fixed list of what matters.
 """
 
 from __future__ import annotations
@@ -11,14 +11,15 @@ import asyncio
 from datetime import datetime
 
 from livekit.agents import RunContext, function_tool
-from livekit.agents.llm import ChatContext
+from livekit.agents.llm import ChatContext, RealtimeModel
 from loguru import logger
 
 from eurus.adapters.livekit.llm_text import complete
-from eurus.application import context_files
+from eurus.application import context_files, transcript
 from eurus.application import event_types as ET
 
 SUMMARY_TIMEOUT = 8.0
+COMPACT_TIMEOUT = 45.0  # the whole conversation; the user asked and waits
 DETAIL_CAP = 160
 
 SUMMARY_INSTRUCTIONS = """\
@@ -74,18 +75,86 @@ def event_line(kind: str, payload: dict) -> str | None:
     return None
 
 
-async def summarize(llm, ctx: ChatContext, events: list[str]) -> str:
-    """The summary of `ctx` (cut to the last `context_files.WINDOW` items) plus the events."""
-    ctx = ctx.copy().truncate(max_items=context_files.WINDOW)
+async def summarize(
+    llm, ctx: ChatContext, events: list[str], whole: bool = False, timeout: float = SUMMARY_TIMEOUT
+) -> str:
+    """The summary of `ctx` (its last `context_files.WINDOW` items, or `whole`) plus the events."""
+    ctx = ctx.copy() if whole else ctx.copy().truncate(max_items=context_files.WINDOW)
     ctx.add_message(
         role="system",
         content=[SUMMARY_INSTRUCTIONS.format(events="\n".join(events) or "(none)")],
     )
-    return await asyncio.wait_for(complete(llm, ctx), SUMMARY_TIMEOUT)
+    return await asyncio.wait_for(complete(llm, ctx), timeout)
+
+
+COMPACTED = "Summary of this conversation so far (the user had it compacted):\n"
+
+
+def _is_compacted(item) -> bool:
+    return item.type == "message" and (item.text_content or "").startswith(COMPACTED)
+
+
+async def load_history(runtime, conversation_id: str, upto: int | None = None) -> int:
+    """A saved conversation back into the model's history and the visible state, as it was: from
+    its last summary if it was compacted. 0: it has no messages (saved by an older Eurus).
+    `upto`: only its first messages (those written later are already in the live history)."""
+    saved = context_files.messages(conversation_id)[:upto]
+    cut = max((i for i, m in enumerate(saved) if m["role"] == "summary"), default=-1)
+    if cut >= 0:
+        ctx = runtime.agent.chat_ctx.copy()
+        ctx.add_message(role="system", content=[COMPACTED + saved[cut]["text"]])
+        await runtime.agent.update_chat_ctx(ctx)
+    pairs = [(m["role"], m["text"]) for m in saved[cut + 1 :] if m["role"] != "summary"]
+    if pairs:
+        await transcript.restore(runtime, pairs)
+        transcript.save(runtime.state.messages)
+    return len(saved)
+
+
+async def compact(runtime) -> str:
+    """`/compact`: the model's history becomes its summary; the saved conversation stays whole.
+    Returns `compacted`, `empty`, `busy`, `unsupported` or `failed`."""
+    agent, state = runtime.agent, runtime.state
+    if isinstance(runtime.session.llm, RealtimeModel):
+        return "unsupported"  # ponytail: no text stream to summarize with; a text LLM if needed
+    if state.transitioning or state.running_tools or state.state in ("thinking", "speaking"):
+        return "busy"
+    conversation, old = context_files.current(), agent.chat_ctx.copy()
+    if not any(i.type == "message" and i.role == "user" for i in old.items):
+        return "empty"
+    try:
+        text = await summarize(
+            runtime.session.llm, old, context_files.events(), whole=True, timeout=COMPACT_TIMEOUT
+        )
+    except Exception as exc:
+        logger.warning("Conversation not compacted | {!r}", exc)
+        return "failed"
+    if not text:
+        return "failed"
+    if context_files.current() != conversation:
+        return "busy"  # another conversation was opened meanwhile
+    seen = {i.id for i in old.items}
+    newer = [i for i in agent.chat_ctx.items if i.id not in seen]  # said while it summarized
+    calls = {i.call_id for i in newer if i.type == "function_call"}
+    ctx = ChatContext(
+        [
+            i
+            for i in old.items
+            if i.type == "message" and i.role in ("system", "developer") and not _is_compacted(i)
+        ]
+    )
+    ctx.add_message(role="system", content=[COMPACTED + text])
+    ctx.items.extend(i for i in newer if i.type != "function_call_output" or i.call_id in calls)
+    await agent.update_chat_ctx(ctx)
+    state.context_tokens = 0  # unknown until the next reply measures it
+    context_files.set_summary(text)
+    context_files.message("summary", text)
+    logger.info("Conversation compacted | items={}->{}", len(old.items), len(ctx.items))
+    return "compacted"
 
 
 def attach(runtime) -> None:
-    """Event lines from the bus, and the summary before each reset (key, RPC or voice tool)."""
+    """Event lines from the bus; each reset (key, RPC or voice tool) closes the conversation."""
 
     async def on_event(event) -> None:
         line = event_line(event.type, event.payload)
@@ -93,18 +162,8 @@ def attach(runtime) -> None:
             context_files.note(line)
 
     async def before_reset() -> None:
-        try:
-            if context_files.KEEP > 0 and any(r == "user" for r, _ in runtime.state.messages):
-                text = await summarize(
-                    runtime.session.llm, runtime.agent.chat_ctx, context_files.events()
-                )
-                if text:
-                    context_files.set_summary(text)
-        except Exception as exc:  # never blocks the reset; events and any old summary stay
-            logger.warning("Conversation summary not written | {!r}", exc)
-        finally:
-            runtime.agent.resume_offer = None  # an open offer ends with this conversation
-            context_files.release()  # the new conversation gets its own id
+        runtime.agent.resume_offer = None  # an open offer ends with this conversation
+        context_files.release()  # the new conversation gets its own id
 
     runtime.bus.subscribe(on_event)
     runtime.interaction.before_reset.insert(0, before_reset)
@@ -174,7 +233,15 @@ class ResumeOffer:
         agent = self.runtime.agent
         if agent.resume_offer is not self:
             return "no offer open: the previous conversation was not resumed"
+        # Closing writes the offer and its answer to the file; they are live already.
+        before = len(context_files.messages(self.id))
         await self.close(self.id)
+        if before and await load_history(self.runtime, self.id, upto=before):
+            logger.info("Conversation resumed | id={}", self.id)
+            return (
+                "resumed: the whole conversation is in your history again. Say in one sentence "
+                "where you left it, then continue. Sessions and windows it names may be closed."
+            )
         summary = context_files.summary(self.id)
         if not summary:
             self.runtime.session.say(READING_PHRASE)
@@ -190,6 +257,7 @@ class ResumeOffer:
         text = context_files.read(self.id).partition("\n")[2].strip()
         ctx.add_message(role="system", content=[PREVIOUS_CONTEXT.format(text=text)])
         await agent.update_chat_ctx(ctx)
+        context_files.message("summary", text)  # what it goes on from, the next time too
         logger.info("Conversation resumed from its context file | id={}", self.id)
         return (
             "resumed: present this to the user in two or three sentences, then continue. "
