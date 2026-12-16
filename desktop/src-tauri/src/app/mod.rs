@@ -103,8 +103,8 @@ pub struct State {
     /// Windows pinned to every Space.
     pub pinned: HashSet<String>,
     pub last_input_position: Option<(f64, f64)>,
-    /// The orb's voice bounds when it left for the text view; voice comes back to them.
-    pub voice_bounds: Option<crate::host::Rect>,
+    /// The compact view's bounds when it opened as the normal window; it comes back to them.
+    pub compact_bounds: Option<crate::host::Rect>,
     pub halos: Vec<String>,
 
     pub panels: HashMap<String, Panel>,
@@ -142,6 +142,8 @@ pub struct State {
     pub last_snapshot: Option<Value>,
     /// Panels shown as boxes in the `agents` window instead of their own native window.
     pub hosted: HashSet<String>,
+    /// The session shown in the main window's conversation: one more viewer (`view-<id>`) of it.
+    pub viewing: Option<String>,
     /// Panels whose native window is closing only to move them to `agents` (the agent stays alive).
     pub moving: HashSet<String>,
     /// The session Eurus is bridged to, as Eurus last published it.
@@ -256,6 +258,11 @@ pub fn panel_label(id: &str) -> String {
     format!("panel-{id}")
 }
 
+/// The session as seen in the main window, next to whatever panel it has.
+pub fn view_label(id: &str) -> String {
+    format!("view-{id}")
+}
+
 pub fn win(app: &AppHandle, label: &str) -> Option<tauri::WebviewWindow> {
     app.get_webview_window(label)
 }
@@ -265,10 +272,12 @@ pub fn panel_open(app: &AppHandle, st: &State, id: &str) -> bool {
     st.hosted.contains(id) || win(app, &panel_label(id)).is_some()
 }
 
-/// The label a call counts as coming from: a box in `agents` speaks as its own panel.
+/// The label a call counts as coming from: a box in `agents` speaks as its own panel, and the
+/// session shown in the main window as its view.
 pub fn caller_label(st: &State, window: &str, as_label: Option<&str>) -> String {
     match as_label {
         Some(l) if window == "agents" && l.strip_prefix("panel-").map_or(false, |id| st.hosted.contains(id)) => l.to_string(),
+        Some(l) if window == "input" && l.starts_with("view-") => l.to_string(),
         _ => window.to_string(),
     }
 }
@@ -457,11 +466,11 @@ fn register_shortcuts(app: &AppHandle) {
     bind("CommandOrControl+Shift+Space", |app, st| {
         if !visible(app, "input") {
             windows::show_input(app, st);
-            windows::expand_input(app, st, false);
-        } else if st.assistant_state == "idle" {
-            windows::expand_input(app, st, false);
-        } else if st.assistant_state == "listening" || st.assistant_state == "hearing" {
+            windows::expand_input(app, st);
+        } else if windows::input_is_normal(st) {
             windows::collapse_input(app, st);
+        } else {
+            windows::expand_input(app, st);
         }
     });
     bind("CommandOrControl+Shift+I", |app, st| {
@@ -534,6 +543,8 @@ pub fn on_window_event(app: &AppHandle, label: &str, ev: host::WinEvent) {
     let label = label.to_string();
     on_main(app, move |app, st| match ev {
         host::WinEvent::Focus(f) => windows::on_focus(app, st, &label, f),
+        // The main window's red light leaves the compact view: a call never goes on unseen.
+        host::WinEvent::CloseRequested if label == "input" && windows::input_is_normal(st) => windows::collapse_input(app, st),
         host::WinEvent::CloseRequested => windows::close(app, st, &label),
         host::WinEvent::Destroyed => windows::on_closed(app, st, &label),
         host::WinEvent::Moved => desktop_state::mark_dirty(app, st),
@@ -568,6 +579,8 @@ mod tests {
         assert_eq!(caller_label(&st, "agents", Some("panel-p2")), "agents"); // not hosted
         assert_eq!(caller_label(&st, "settings", Some("panel-p1")), "settings"); // not the agents window
         assert_eq!(caller_label(&st, "agents", None), "agents");
+        assert_eq!(caller_label(&st, "input", Some("view-p2")), "view-p2"); // the main window's view
+        assert_eq!(caller_label(&st, "agents", Some("view-p1")), "agents");
     }
 
     #[test]

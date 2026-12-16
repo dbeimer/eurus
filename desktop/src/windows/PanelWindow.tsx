@@ -7,6 +7,7 @@ import type { AcpCommand, PanelData } from '../types/api'
 import type { Attachment, PlanEntry } from '../types/acp'
 import { fileToAttachment } from '../utils/files'
 import { useFileDrop } from '../hooks/useFileDrop'
+import { useSlashMenu } from '../components/SlashMenu'
 import AttachmentTray from '../components/AttachmentTray'
 import { useNativeDrag } from '../hooks/useNativeDrag'
 import { useAcp } from '../hooks/useAcp'
@@ -126,7 +127,7 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
     return (
       <EuCard>
         <EuHeader title={panel.title ?? ''} />
-        <div className="eu-well eu-fill">
+        <div className="eu-well eu-bare eu-fill">
           <div ref={messagesScrollRef} style={{ padding: '8px 12px', color: 'var(--color-fg-2)', fontSize: '14px', lineHeight: 1.6, whiteSpace: 'pre-wrap', overflow: 'auto' }}>
             {panel.content}
           </div>
@@ -369,16 +370,7 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
         {/* Messages area */}
         <div
           ref={messagesScrollRef}
-          style={{
-            height: '100%',
-            overflowY: 'auto',
-            padding: '16px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '16px',
-            scrollbarWidth: 'thin',
-            userSelect: 'text',
-          }}
+          className="eu-thread eu-thread-panel"
         >
         {acp.plan && acp.plan.length > 0 && <PlanBlock entries={acp.plan} />}
 
@@ -409,26 +401,21 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
         )}
 
         {hasMore && (
-          <button onClick={showMore} style={{ alignSelf: 'center', background: 'transparent', border: '1px solid var(--color-edge-secondary)', color: 'var(--color-fg-muted)', fontSize: '11px', padding: '2px 10px', borderRadius: '4px', cursor: 'pointer' }}>
+          <button className="eu-side-resume" style={{ alignSelf: 'center', margin: 0, flexShrink: 0 }} onClick={showMore}>
             Mostrar anteriores
           </button>
         )}
 
         {visibleSlice(acp.messages, shown).map((msg) => (
-          <MessageBubble key={msg.id} message={msg} agentName={acp.agentName} panelId={panelId} />
+          <MessageBubble key={msg.id} message={msg} agentName={acp.agentName} panelId={panelId} quiet raw />
         ))}
 
         {acp.isAgentTyping && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-            <div style={{ fontSize: '10px', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--color-green)' }}>
-              {acp.agentName}
-            </div>
-            <span style={{ display: 'inline-flex', gap: '4px', alignItems: 'center', padding: '4px 0' }}>
-              <span className="thinking-dot" />
-              <span className="thinking-dot" />
-              <span className="thinking-dot" />
-            </span>
-          </div>
+          <span className="eu-thinking" role="status" aria-label="Trabajando" style={{ alignItems: 'center', flexShrink: 0 }}>
+            <span className="thinking-dot" />
+            <span className="thinking-dot" />
+            <span className="thinking-dot" />
+          </span>
         )}
 
         <div ref={bottomRef} />
@@ -465,6 +452,7 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
         <PanelComposer
           value={draft}
           onChange={setDraft}
+          onStop={acp.sending ? acp.cancel : undefined}
           commands={acp.availableCommands}
           disabled={!acp.connected || acp.sending}
           onClose={() => setComposerOpen(false)}
@@ -479,38 +467,14 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
       <AttachmentTray items={acp.attachments} onRemove={acp.removeAttachment} onClear={acp.clearAttachments} />
 
       {/* Bottom bar, one row: composer toggle and attach on the left; context used
-          and, while the agent works, Detener on the right. */}
-      <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', minHeight: 40, overflowX: 'auto', scrollbarWidth: 'thin' }}>
-        <button
-          onClick={() => setComposerOpen((o) => !o)}
-          title={composerOpen ? 'Ocultar la caja de texto' : 'Escribir directamente al agente'}
-          aria-expanded={composerOpen}
-          style={{
-            background: 'transparent',
-            border: 'none',
-            color: composerOpen ? 'var(--color-accent)' : 'var(--color-fg-muted)',
-            cursor: 'pointer',
-            padding: '4px',
-            display: 'flex',
-            flexShrink: 0,
-          }}
-        >
+          and, while the agent works with the text box closed, stop on the right. */}
+      <div className="eu-panel-bar">
+        <button className="eu-ghost" data-active={composerOpen} onClick={() => setComposerOpen((o) => !o)}
+          title={composerOpen ? 'Ocultar la caja de texto' : 'Escribir directamente al agente'} aria-expanded={composerOpen}>
           <MessageSquare size={16} strokeWidth={1.5} />
         </button>
         {!acp.sending && (
-          <button
-            onClick={() => attachPaths()}
-            title="Adjuntar archivos (o arrástralos aquí)"
-            style={{
-              background: 'transparent',
-              border: 'none',
-              color: acp.attachments.length ? 'var(--color-accent)' : 'var(--color-fg-muted)',
-              cursor: 'pointer',
-              padding: '4px',
-              display: 'flex',
-              flexShrink: 0,
-            }}
-          >
+          <button className="eu-ghost" data-active={acp.attachments.length > 0} onClick={() => attachPaths()} title="Adjuntar archivos (o arrástralos aquí)">
             <Paperclip size={16} strokeWidth={1.5} />
           </button>
         )}
@@ -525,25 +489,10 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
             {Math.round((acp.usage.used / acp.usage.size) * 100)} %
           </span>
         )}
-        {acp.sending && (
-          <button
-            onClick={acp.cancel}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '6px 16px',
-              background: 'var(--color-danger-bg)',
-              border: '1px solid var(--color-danger-border)',
-              borderRadius: '6px',
-              color: 'var(--color-danger-text)',
-              fontSize: '11px',
-              fontWeight: 600,
-              cursor: 'pointer',
-            }}
-          >
-            <Square size={10} strokeWidth={0} fill="currentColor" />
-            Detener
+        {/* With the text box open, its round button stops the turn. */}
+        {acp.sending && !composerOpen && (
+          <button className="eu-ghost" onClick={acp.cancel} title="Detener el turno del agente">
+            <Square size={11} strokeWidth={0} fill="currentColor" />
           </button>
         )}
       </div>
@@ -576,9 +525,8 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
 
 // Collapsible box under the chat: Enter sends, Shift+Enter breaks the line, Esc hides it.
 // The text stays while the agent works; sending waits for its turn to end.
-// A "/" at the start lists the agent's commands above the box: arrows move, Tab/Enter/click
-// complete, Esc hides the list (a second Esc hides the box).
-const PanelComposer: React.FC<{
+// A "/" at the start lists the agent's commands above the box (a first Esc only hides them).
+export const PanelComposer: React.FC<{
   value: string
   onChange: (value: string) => void
   disabled: boolean
@@ -586,29 +534,23 @@ const PanelComposer: React.FC<{
   onSend: (text: string) => void
   onPasteFiles: (files: FileList) => void
   onClose: () => void
-}> = ({ value, onChange: setValue, disabled, commands, onSend, onPasteFiles, onClose }) => {
+  placeholder?: string
+  rows?: number
+  /** Buttons before the send one. */
+  children?: React.ReactNode
+  /** While the agent works: the send button stops its turn instead. */
+  onStop?: () => void
+}> = ({ value, onChange: setValue, disabled, commands, onSend, onPasteFiles, onClose, placeholder = 'Escribe al agente…', rows = 2, children, onStop }) => {
   const ref = useRef<HTMLTextAreaElement>(null)
-  const listRef = useRef<HTMLDivElement>(null)
-  const [sel, setSel] = useState(0)
-  const [dismissed, setDismissed] = useState<string | null>(null)
   useEffect(() => {
     const el = ref.current
     el?.focus()
     el?.setSelectionRange(el.value.length, el.value.length)
   }, [])
-  const query = /^\/(\S*)$/.exec(value)?.[1].toLowerCase()
-  const matches = query === undefined || value === dismissed ? [] : commands
-    .filter((c) => c.name.toLowerCase().includes(query))
-    .sort((a, b) => Number(b.name.toLowerCase().startsWith(query)) - Number(a.name.toLowerCase().startsWith(query)))
-  const active = Math.min(sel, matches.length - 1)
-  useEffect(() => { setSel(0) }, [query])
-  useEffect(() => {
-    (listRef.current?.children[active] as HTMLElement | undefined)?.scrollIntoView({ block: 'nearest' })
-  }, [active])
-  const complete = (cmd: AcpCommand) => {
-    setValue(`/${cmd.name} `)
+  const slash = useSlashMenu(value, commands, (c) => {
+    setValue(`/${c.name} `)
     ref.current?.focus()
-  }
+  })
   const send = () => {
     if (disabled || !value.trim()) return
     onSend(value.trim())
@@ -616,83 +558,17 @@ const PanelComposer: React.FC<{
   }
   return (
     <div style={{ flexShrink: 0, position: 'relative', display: 'flex', alignItems: 'flex-end', gap: 6, padding: '6px 12px 0' }}>
-      {matches.length > 0 && (
-        <div
-          ref={listRef}
-          role="listbox"
-          aria-label="Comandos del agente"
-          style={{
-            position: 'absolute',
-            bottom: '100%',
-            left: 12,
-            right: 12,
-            zIndex: 20,
-            maxHeight: 220,
-            overflowY: 'auto',
-            scrollbarWidth: 'thin',
-            padding: 4,
-            borderRadius: 8,
-            background: 'var(--eu-glass), var(--color-surface)',
-            border: '1px solid var(--color-edge-faint)',
-            boxShadow: '0 -4px 12px rgba(0,0,0,0.15)',
-          }}
-        >
-          {matches.map((cmd, i) => (
-            <div
-              key={cmd.name}
-              role="option"
-              aria-selected={i === active}
-              onMouseEnter={() => setSel(i)}
-              onMouseDown={(e) => { e.preventDefault(); complete(cmd) }}
-              style={{
-                padding: '5px 8px',
-                borderRadius: 6,
-                cursor: 'pointer',
-                background: i === active ? 'var(--color-surface-hover)' : 'transparent',
-              }}
-            >
-              <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--color-accent)', fontFamily: 'monospace' }}>
-                /{cmd.name}
-              </span>
-              {cmd.hint && (
-                <span style={{ marginLeft: 6, fontSize: 11, color: 'var(--color-fg-muted)', fontFamily: 'monospace' }}>{cmd.hint}</span>
-              )}
-              {cmd.description && (
-                <div style={{ fontSize: 11, color: 'var(--color-fg-secondary)', lineHeight: 1.35, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {cmd.description}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
+      {slash.menu}
       <textarea
         ref={ref}
         value={value}
-        rows={2}
-        placeholder={commands.length ? 'Escribe al agente… (/ para comandos)' : 'Escribe al agente…'}
+        rows={rows}
+        placeholder={commands.length ? `${placeholder} (/ para comandos)` : placeholder}
         aria-label="Mensaje directo al agente"
         onChange={(e) => setValue(e.target.value)}
         onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); onPasteFiles(e.clipboardData.files) } }}
         onKeyDown={(e) => {
-          if (matches.length > 0 && !e.nativeEvent.isComposing) {
-            const n = matches.length
-            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-              e.preventDefault()
-              setSel((active + (e.key === 'ArrowDown' ? 1 : n - 1)) % n)
-              return
-            }
-            if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
-              e.preventDefault()
-              complete(matches[active])
-              return
-            }
-            if (e.key === 'Escape') {
-              e.preventDefault()
-              setDismissed(value)
-              return
-            }
-          }
+          if (slash.onKeyDown(e)) return
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault()
             send()
@@ -706,16 +582,22 @@ const PanelComposer: React.FC<{
           resize: 'none',
           maxHeight: 160,
           fontSize: 13,
-          lineHeight: 1.4,
-          padding: '6px 8px',
-          borderRadius: 6,
-          border: '1px solid var(--color-edge-soft)',
-          background: 'transparent',
+          lineHeight: 1.45,
+          padding: '7px 10px',
+          borderRadius: 8,
+          border: '0.5px solid rgba(255,255,255,0.14)',
+          background: 'rgba(255,255,255,0.04)',
           color: 'var(--color-fg)',
           outline: 'none',
           fontFamily: 'inherit',
         }}
       />
+      {children}
+      {onStop ? (
+        <button className="eu-send" onClick={onStop} title="Detener el turno del agente">
+          <Square size={11} strokeWidth={0} fill="currentColor" />
+        </button>
+      ) : (
       <button
         onClick={send}
         disabled={disabled || !value.trim()}
@@ -732,6 +614,7 @@ const PanelComposer: React.FC<{
       >
         <SendHorizontal size={16} strokeWidth={1.5} />
       </button>
+      )}
     </div>
   )
 }
@@ -739,7 +622,7 @@ const PanelComposer: React.FC<{
 // Floats the AgentEditCard at the bottom of the chat area and binds
 // Enter/Esc shortcuts while a card is visible. Keyboard scope lives in a
 // dedicated component so the listener mounts/unmounts with the card.
-const AgentEditOverlay: React.FC<{
+export const AgentEditOverlay: React.FC<{
   current: import('../types/api').AgentEditRequest
   pending: number
   onAccept: () => void
@@ -780,7 +663,7 @@ const AgentEditOverlay: React.FC<{
 export default PanelWindow
 
 // Latest agent plan, pinned (sticky) at the top of the transcript. Collapsed by default.
-function PlanBlock({ entries }: { entries: PlanEntry[] }) {
+export function PlanBlock({ entries }: { entries: PlanEntry[] }) {
   const done = entries.filter((e) => e.status === 'completed').length
   const current = entries.find((e) => e.status === 'in_progress')
   const icon = { completed: '✓', in_progress: '●', pending: '○' } as const

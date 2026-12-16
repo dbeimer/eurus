@@ -266,7 +266,7 @@ const AgentsWindow: React.FC = () => {
         tabs={tabs.length > 0 && tabs.map((project) => (
           <button key={project} className="eu-tab" data-active={project === active} onClick={() => select(project)} title={project}>
             <span>{baseName(project)}</span>
-            {dots.has(project) && <span style={{ width: 6, height: 6, borderRadius: 3, background: 'var(--color-status-done)' }} />}
+            {dots.has(project) && <span style={{ width: 6, height: 6, borderRadius: 3, background: '#fff' }} />}
           </button>
         ))}
       />
@@ -338,7 +338,7 @@ const AgentsWindow: React.FC = () => {
                         style={{
                           ...(colorOf(b.profileName) && b.state !== 'error' ? { background: colorOf(b.profileName)! } : {}),
                           // Needs you / finished: a ring in that state's color around the agent's own.
-                          ...(b.state === 'needs_permission' ? { boxShadow: '0 0 0 2px var(--color-warning, #f59e0b)' } : done.has(b.session) ? { boxShadow: '0 0 0 2px var(--color-status-done)' } : {}),
+                          ...(b.state === 'needs_permission' ? { boxShadow: '0 0 0 2px #fff' } : done.has(b.session) ? { boxShadow: '0 0 0 2px rgba(255,255,255,0.4)' } : {}),
                         }} />
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
                         {titles[b.session] || b.profileName || 'agente'}{b.branch ? ` · ${b.branch}` : ''}

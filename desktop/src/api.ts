@@ -67,10 +67,8 @@ export function createApi(asLabel?: string) {
     platform,
 
     // Input window expand/collapse/resize
-    inputExpand: (keepSize = false) => send('input:expand', { keepSize }),
+    inputExpand: (focus = true) => send('input:expand', { focus }),
     inputCollapse: () => send('input:collapse'),
-    inputHearing: (long = false) => send('input:hearing', { long }),
-    inputResize: (width, height) => send('input:resize', { width, height }),
     onInputSendToVoice: (cb) => on('input:send-to-voice', cb),
 
     // Routing override (input chip → which target receives the typed message)
@@ -108,6 +106,8 @@ export function createApi(asLabel?: string) {
     acpResetSession: () => invoke('acp:resetSession'),
     acpGetSessionOptions: (session) => invoke('acp:getSessionOptions', session),
     acpSetSessionOption: (session, configId, value) => invoke('acp:setSessionOption', session, configId, value),
+    acpGetSessionMcp: (session) => invoke('acp:getSessionMcp', session),
+    acpSetSessionMcp: (session, name, on) => invoke('acp:setSessionMcp', session, name, on),
     acpReadFile: (filePath) => invoke('acp:readFile', filePath),
     filesAttach: (paths) => invoke('files:attach', paths ?? null),
     acpListDir: (dirPath) => invoke('acp:listDir', dirPath),
@@ -210,6 +210,7 @@ export function createApi(asLabel?: string) {
     // Brain config (voice agent's default ACP + selected MCPs)
     getBrainConfig: () => invoke('settings:get-brain-config'),
     setBrainConfig: (value) => invoke('settings:set-brain-config', value),
+    agentViewEnd: () => send('agent-view:end'),
     panelShow: (panelId) => send('panel:show', panelId),
 
     // LiveKit
@@ -248,7 +249,7 @@ export function createApi(asLabel?: string) {
     settingsState: (value) => send('settings:state', value),
     onSettingsState: (cb) => on('settings:state', cb),
     openContextWindow: () => send('context:open-window'),
-    openConversationsWindow: () => send('conversations:open-window'),
+    onSidebarOpen: (cb) => on('sidebar:open', cb),
     contextEvent: (value) => send('context:event', value),
     onContextEvent: (cb) => on('context:event', cb),
     onFlowsSelect: (cb) => on('flows:select', cb),

@@ -12,6 +12,7 @@ def folder(tmp_path, monkeypatch):
     monkeypatch.setattr(cf, "KEEP", 30)
     monkeypatch.setattr(cf, "_current", None)
     monkeypatch.setattr(cf, "_held", None)
+    monkeypatch.setattr(cf, "_early", [])
     return tmp_path
 
 
@@ -32,6 +33,32 @@ def test_summary_replaces_the_previous_one_and_keeps_events(folder):
     cf.set_summary("segundo")
     assert cf.summary("20261118-090000") == "segundo"
     assert len(cf.events()) == 1
+
+
+def test_title_is_the_first_phrase_and_survives(folder):
+    cid = cf.start()
+    cf.set_title("busca la  sesión de ayer")
+    assert list(folder.iterdir()) == []  # a title alone leaves no file
+    cf.note("ventana abierta: «Informe»")
+    cf.set_title("otra cosa")
+    cf.set_summary("Se buscó la sesión.")
+    assert cf.listing()[0]["title"] == "busca la sesión de ayer"
+    assert cf.summary(cid) == "Se buscó la sesión." and len(cf.events(cid)) == 1
+    cf.start()
+    cf.note("ventana cerrada: «Informe»")  # no words yet: no title
+    assert {c["title"] for c in cf.listing()} == {"busca la sesión de ayer", ""}
+    cf.start(cid)
+    cf.note("b")
+    assert "## Título\nbusca la sesión de ayer\n" in cf.read(cid)
+
+
+def test_title_ignores_the_answer_to_a_resume_offer(folder):
+    cf.start()
+    cf.hold()
+    cf.set_title("sí, dale")
+    cf.release()
+    cf.note("a")
+    assert "## Título" not in cf.read(cf.current())
 
 
 def test_empty_conversation_leaves_no_file(folder):
@@ -124,3 +151,54 @@ def test_listing_is_newest_first_and_marks_the_current(folder):
         ("20260101-100000", False, 1),
     ]
     assert len(cf.listing()[1]["summary"]) == 200
+
+
+def said(cid):
+    return [(m["role"], m["text"]) for m in cf.messages(cid)]
+
+
+def test_messages_are_kept_whole_from_the_first_user_words(folder):
+    cid = cf.start()
+    cf.message("assistant", "Hola, ¿qué hacemos?")
+    assert list(folder.iterdir()) == []  # a greeting nobody answered
+    cf.set_title("revisa el informe")
+    cf.message("user", "revisa el informe")
+    cf.message("assistant", "línea 1\nlínea 2 " + "x" * 20000)
+    assert [r for r, _ in said(cid)] == ["assistant", "user", "assistant"]
+    assert said(cid)[2][1].startswith("línea 1\nlínea 2") and len(said(cid)[2][1]) > 20000
+    assert cf.listing()[0]["title"] == "revisa el informe" and cf.last()[0] == cid
+    with (folder / f"{cid}.jsonl").open("a") as f:
+        f.write('{"role": "us')  # cut by a crash
+    assert len(said(cid)) == 3
+
+
+def test_messages_wait_for_the_resume_offer(folder):
+    cf.start("prev")
+    cf.message("user", "uno")
+    cf.start()
+    cf.hold()
+    cf.message("assistant", "¿seguimos?")
+    cf.message("user", "sí")
+    assert said("prev") == [("user", "uno")]
+    cf.release("prev")
+    assert [t for _, t in said("prev")] == ["uno", "¿seguimos?", "sí"]
+
+
+def test_pruning_removes_the_messages_too(folder, monkeypatch):
+    monkeypatch.setattr(cf, "KEEP", 1)
+    cf.start("a")
+    cf.message("user", "uno")
+    os.utime(folder / "a.md", (1, 1))
+    cf.start("b")
+    cf.message("user", "dos")
+    assert {p.name for p in folder.glob("*.*")} == {"b.md", "b.jsonl"}
+
+
+def test_declined_offer_takes_its_title_from_the_answer(folder):
+    cf.start()
+    cf.hold()
+    cf.message("assistant", "¿seguimos con lo de ayer?")
+    cf.set_title("no, ayúdame con el correo")
+    cf.message("user", "no, ayúdame con el correo")
+    cf.release()
+    assert "## Título\nno, ayúdame con el correo\n" in cf.read(cf.current())

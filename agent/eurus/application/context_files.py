@@ -1,14 +1,18 @@
-"""One small text file per conversation: a short summary and one line per important event.
+"""Every conversation on disk, so it can be listed, read in full and continued.
 
-`storage/conversations/<id>.md` with `# Conversación <id>`, `## Resumen` and `## Eventos`;
-`last` holds the id of the last conversation written. The file is born with its first line or
-summary, so an empty conversation leaves nothing. Never the transcript. See
-docs/conversation-resume.md.
+`storage/conversations/<id>.md`: `# Conversación <id>`, `## Título` (the user's first words),
+`## Resumen` (only if it was compacted) and `## Eventos`, one line per important event.
+`storage/conversations/<id>.jsonl`: its messages in full, one `{role, text, at}` per line; role
+`summary` marks where it was compacted. `last` holds the id of the last conversation written.
+Both are born with the user's first words, an event or a summary: an empty conversation leaves
+nothing. See docs/conversation-resume.md.
 """
 
 from __future__ import annotations
 
+import json
 import os
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -20,9 +24,12 @@ DIR = project_path("storage/conversations")
 MAX_BYTES = 8192
 KEEP = 30
 WINDOW = 20
+TITLE_MAX = 80
 
 _current: str | None = None
+_title = ""  # of `_current`; waits in memory until its file is born
 _held: list[str] | None = None  # lines kept in memory while a resume offer is open
+_early: list[dict] = []  # messages waiting for the user's first one, or for that offer
 
 
 def configure(path: str | Path, max_bytes: int, keep: int, window: int) -> None:
@@ -42,8 +49,10 @@ def new_id() -> str:
 
 def start(conversation_id: str | None = None) -> str:
     """Write from now on to `conversation_id` (a resumed one) or to a fresh id."""
-    global _current
+    global _current, _title, _early
     _current = conversation_id or new_id()
+    _early = []
+    _title = _stored_title(read(_current))
     if conversation_id and (DIR / f"{conversation_id}.md").exists():
         _point(conversation_id)
     return _current
@@ -61,11 +70,17 @@ def hold() -> None:
 
 def release(conversation_id: str | None = None) -> None:
     """The offer closed: write to `conversation_id` (accepted) or a new one, held lines first."""
-    global _held
+    global _held, _early
     lines, _held = _held or [], None
+    early = _early
     start(conversation_id)
     for line in lines:
         _append(line)
+    _early = early
+    # Declined: the words that answered the offer are still the user's first ones.
+    first = next((m["text"] for m in early if m["role"] == "user"), "")
+    set_title(first)
+    _flush()
 
 
 def note(text: str) -> None:
@@ -75,6 +90,41 @@ def note(text: str) -> None:
         _held.append(line)
     else:
         _append(line)
+
+
+def message(role: str, text: str) -> None:
+    """One message of the conversation, whole. Call it after `set_title`."""
+    if KEEP > 0 and text.strip():
+        _early.append({"role": role, "text": text, "at": round(time.time(), 3)})
+        _flush()
+
+
+def messages(conversation_id: str) -> list[dict]:
+    """The whole conversation, oldest first; a line cut by a crash is skipped."""
+    out = []
+    try:
+        lines = _log(conversation_id).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        try:
+            m = json.loads(line)
+            out.append({"role": m["role"], "text": m["text"], "at": m["at"]})
+        except (ValueError, KeyError, TypeError):
+            continue
+    return out
+
+
+def set_title(text: str) -> None:
+    """The user's first words name the conversation. Ignored once it has a title, and while a
+    resume offer is open (the words answer the offer)."""
+    global _title
+    cid, text = current(), " ".join(text.split())
+    if _title or _held is not None or not text:
+        return
+    _title = text if len(text) <= TITLE_MAX else text[: TITLE_MAX - 1].rstrip() + "…"
+    if (DIR / f"{cid}.md").exists():
+        _write(cid, *_parse(read(cid)))
 
 
 def set_summary(text: str) -> None:
@@ -97,7 +147,7 @@ def events(conversation_id: str | None = None) -> list[str]:
 
 
 def listing() -> list[dict]:
-    """Every saved conversation, newest first: `{id, at, summary, events, current}`. The
+    """Every saved conversation, newest first: `{id, at, title, summary, events, current}`. The
     summary is cut so the whole list fits one RPC reply."""
     out = []
     for path in DIR.glob("*.md"):
@@ -105,11 +155,13 @@ def listing() -> list[dict]:
             at = path.stat().st_mtime
         except OSError:
             continue
-        text, lines = _parse(read(path.stem))
+        raw = read(path.stem)
+        text, lines = _parse(raw)
         out.append(
             {
                 "id": path.stem,
                 "at": at,
+                "title": _stored_title(raw),
                 "summary": text[:200],
                 "events": len(lines),
                 "current": path.stem == _current,
@@ -133,6 +185,33 @@ def prune() -> None:
     files = sorted(DIR.glob("*.md"), key=lambda p: p.stat().st_mtime)
     for path in files[: max(len(files) - KEEP, 0)]:
         path.unlink(missing_ok=True)
+        _log(path.stem).unlink(missing_ok=True)
+
+
+def _log(conversation_id: str) -> Path:
+    return DIR / f"{conversation_id}.jsonl"
+
+
+def _flush() -> None:
+    """Writes the waiting messages, once the conversation is one: the user said something (a
+    greeting nobody answered leaves no file) and no resume offer is open."""
+    global _early
+    cid = current()
+    log = _log(cid)
+    if _held is not None or not _early:
+        return
+    if not log.exists() and all(m["role"] == "assistant" for m in _early):
+        return
+    waiting, _early = _early, []
+    path = DIR / f"{cid}.md"
+    try:
+        if not path.exists():
+            _write(cid, "", [])
+        with log.open("a", encoding="utf-8") as f:
+            f.writelines(json.dumps(m, ensure_ascii=False) + "\n" for m in waiting)
+        path.touch()  # its time is the last message's
+    except OSError as exc:
+        logger.warning("Conversation message not saved | {}", exc)
 
 
 def _append(line: str) -> None:
@@ -146,8 +225,15 @@ def _parse(text: str) -> tuple[str, list[str]]:
     return summary, [line for line in tail.splitlines() if line.strip()]
 
 
+def _stored_title(text: str) -> str:
+    head = text.partition("\n## Eventos\n")[0].partition("\n## Resumen\n")[0]
+    return head.partition("\n## Título\n")[2].strip()
+
+
 def _render(conversation_id: str, summary: str, events: list[str]) -> str:
     text = f"# Conversación {conversation_id}\n"
+    if _title:
+        text += f"\n## Título\n{_title}\n"
     if summary:
         text += f"\n## Resumen\n{summary}\n"
     return text + "\n## Eventos\n" + "".join(f"{line}\n" for line in events)

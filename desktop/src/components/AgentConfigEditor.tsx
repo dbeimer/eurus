@@ -317,7 +317,7 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
   // Only what is worth a look: waiting for a restart, applied at once among restart ones,
   // changed from here (with its reset). Where the value comes from is in the tooltip.
   const tags = (f: Field, mixed = false) => <>
-    {pendingInUse.includes(f.path) && <span style={{ ...tagStyle, color: 'var(--color-warning, #f59e0b)' }}>reinicio pendiente</span>}
+    {pendingInUse.includes(f.path) && <span style={{ ...tagStyle, color: '#fff' }}>reinicio pendiente</span>}
     {mixed && f.apply === 'live' && <span style={tagStyle}>al instante</span>}
     {config.origin[f.path] === 'client' && !f.readonly && <span style={tagStyle} title="Cambiado desde aquí; config.yaml tiene otro valor">cambiado</span>}
     {reset(f)}

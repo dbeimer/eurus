@@ -292,6 +292,26 @@ fn unified_titlebar(win: &WebviewWindow) {
     let _ = win;
 }
 
+/// Shows or hides the native traffic lights of a `native_titlebar` window.
+pub fn set_lights(win: &WebviewWindow, visible: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        use objc::{msg_send, runtime::{Object, NO, YES}, sel, sel_impl};
+        if let Ok(ns) = win.ns_window() {
+            unsafe {
+                for kind in 0u64..3 {
+                    let button: *mut Object = msg_send![ns as *mut Object, standardWindowButton: kind];
+                    if !button.is_null() {
+                        let _: () = msg_send![button, setHidden: if visible { NO } else { YES }];
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (win, visible);
+}
+
 fn round_corners(win: &WebviewWindow) {
     #[cfg(target_os = "macos")]
     {
@@ -340,17 +360,50 @@ fn set_fullscreen_auxiliary(win: &WebviewWindow, on: bool) {
     {
         use objc::{msg_send, runtime::Object, sel, sel_impl};
         const FULL_SCREEN_AUXILIARY: u64 = 1 << 8;
+        const FULL_SCREEN_NONE: u64 = 1 << 9;
         if let Ok(ns) = win.ns_window() {
             unsafe {
                 let ns = ns as *mut Object;
                 let current: u64 = msg_send![ns, collectionBehavior];
-                let next = if on { current | FULL_SCREEN_AUXILIARY } else { current & !FULL_SCREEN_AUXILIARY };
+                // AppKit takes only one of the full-screen behaviours at a time.
+                let next = if on {
+                    (current | FULL_SCREEN_AUXILIARY) & !FULL_SCREEN_NONE
+                } else {
+                    (current & !FULL_SCREEN_AUXILIARY) | FULL_SCREEN_NONE
+                };
                 let _: () = msg_send![ns, setCollectionBehavior: next];
             }
         }
     }
     #[cfg(not(target_os = "macos"))]
     let _ = (win, on);
+}
+
+/// The main window never activates the app (`make_panel`), and macOS ignores cursor changes
+/// from an app that is not active: no resize arrows, I-beam or hand while you work elsewhere.
+/// `SetsCursorInBackground` (private CGS property, the one Chromium sets) lets the webview's
+/// cursor show anyway. Once per process.
+pub fn cursor_in_background() {
+    #[cfg(target_os = "macos")]
+    {
+        use objc::runtime::{Object, YES};
+        use objc::{class, msg_send, sel, sel_impl};
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn _CGSDefaultConnection() -> i32;
+            fn CGSSetConnectionProperty(cid: i32, target: i32, key: *mut Object, value: *mut Object) -> i32;
+        }
+        unsafe {
+            // NSString and NSNumber are toll-free bridged to CFString and CFBoolean.
+            let key: *mut Object = msg_send![class!(NSString), stringWithUTF8String: c"SetsCursorInBackground".as_ptr()];
+            let yes: *mut Object = msg_send![class!(NSNumber), numberWithBool: YES];
+            let cid = _CGSDefaultConnection();
+            let err = CGSSetConnectionProperty(cid, cid, key, yes);
+            if err != 0 {
+                eprintln!("[host] SetsCursorInBackground: error {err}");
+            }
+        }
+    }
 }
 
 /// Panel behaviour: clicking the window must not bring Eurus (and its Space) to the

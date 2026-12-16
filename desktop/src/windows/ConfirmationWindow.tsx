@@ -21,7 +21,7 @@ function DetailsBlock({ details }: { details: ConfirmationRequestDetails }) {
       style={{
         background: 'var(--color-edge-faint)',
         border: '1px solid var(--color-edge-soft)',
-        borderRadius: '6px',
+        borderRadius: '8px',
         padding: '8px 10px',
         display: 'flex',
         flexDirection: 'column',
@@ -43,12 +43,12 @@ function DetailsBlock({ details }: { details: ConfirmationRequestDetails }) {
       ) : null}
       {details.kind ? (
         <div style={{ color: 'var(--color-fg-tertiary)' }}>
-          <span style={{ opacity: 0.7 }}>kind:</span> {details.kind}
+          <span style={{ opacity: 0.7 }}>Tipo:</span> {details.kind}
         </div>
       ) : null}
       {details.locations && details.locations.length > 0 ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-          <span style={{ color: 'var(--color-fg-tertiary)', opacity: 0.7 }}>locations:</span>
+          <span style={{ color: 'var(--color-fg-tertiary)', opacity: 0.7 }}>Archivos:</span>
           {details.locations.map((loc, i) => (
             <div
               key={i}
@@ -175,14 +175,14 @@ function ConfirmationCard({ active, onRespond }: { active: ActiveConfirmation; o
   const voiceMode = voice && request.source === 'acp-tool'
 
   return (
-    <EuCard>
+    <EuCard className="eu-confirm">
       <EuHeader
         mark={<ShieldAlert size={16} strokeWidth={1.5} style={{ color: 'var(--color-orange)' }} />}
         title="Solicitud de permiso"
         lights={false}
         subtitle={total > 1 ? `${index} de ${total}` : undefined}
       />
-      <div className="eu-well" style={{ flex: 1, minHeight: 0, justifyContent: 'flex-start', gap: 12, padding: 12, overflowY: 'auto' }}>
+      <div className="eu-well eu-bare" style={{ flex: 1, minHeight: 0, justifyContent: 'flex-start', gap: 12, padding: '4px 8px 8px', overflowY: 'auto' }}>
         {request.question && request.question !== request.details?.title ? (
           <div style={{ fontSize: '13px', color: 'var(--color-fg)' }}>{request.question}</div>
         ) : null}

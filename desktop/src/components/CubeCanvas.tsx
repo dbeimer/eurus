@@ -208,10 +208,6 @@ function CubeSystem({ assistantState, dark }: {
         // Slow breath with slight Y stretch
         const pulse = 1 + Math.sin(T * 0.025) * 0.05
         g.scale.setScalar(pulse)
-      } else if (state === 'hearing') {
-        const vStretch  = 1.06 + Math.sin(T * 0.012) * 0.04
-        const hSqueeze  = 0.95 - Math.sin(T * 0.012) * 0.02
-        g.scale.set(hSqueeze, vStretch, hSqueeze)
       } else if (state === 'working') {
         g.scale.setScalar(1 + Math.sin(T * 0.08) * 0.01)
       } else {
@@ -361,7 +357,7 @@ export default function CubeCanvas({ assistantState, zoom = 1 }: { assistantStat
       key={zoom} // camera props apply only when the canvas is created
       orthographic
       dpr={[1, 2]}
-      // Layout size, not the transformed box: the shared cube is scaled by CSS (text mode, morph).
+      // Layout size, not the transformed box: the header mark's cube is scaled by CSS.
       resize={{ offsetSize: true }}
       gl={{ alpha: true, antialias: true, premultipliedAlpha: false }}
       camera={{ position: [0, 0, 100], zoom, near: 0.1, far: 1000 }}

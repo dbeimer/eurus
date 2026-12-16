@@ -92,6 +92,7 @@ class Session:
     # instructions, own tools off, permissions decided here, out of the working sessions.
     llm: bool = False
     llm_mcp: list = field(default_factory=list)
+    mcp_off: list = field(default_factory=list)  # names of shared MCP servers it goes without
 
     def connected(self) -> bool:
         return self.conn is not None and self.session_id is not None
@@ -197,7 +198,7 @@ def saved(s: Session) -> dict:
         "id": s.id, "profileId": s.profile.get("id"), "cwd": s.cwd, "worktree": s.worktree,
         "sessionId": s.session_id, "model": s.model(), "default": s.default, "hidden": s.hidden,
         "title": s.title, "busy": s.busy, "llm": s.llm,
-        "mcpServers": s.llm_mcp if s.llm else None,
+        "mcpServers": s.llm_mcp if s.llm else None, "mcpOff": s.mcp_off,
     }  # fmt: skip
 
 

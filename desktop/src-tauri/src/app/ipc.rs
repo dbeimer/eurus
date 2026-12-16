@@ -28,7 +28,7 @@ fn s(v: &Value) -> Option<String> {
 }
 
 fn panel_of(label: &str) -> Option<String> {
-    label.strip_prefix("panel-").map(String::from)
+    label.strip_prefix("panel-").or_else(|| label.strip_prefix("view-")).map(String::from)
 }
 
 fn broadcast_routing(app: &AppHandle, st: &State) {
@@ -68,24 +68,17 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
         }
         "window:drag-end" => windows::drag_end(app, st, label),
         "input:expand" => {
-            // Asked by the orb itself = the user is about to type. The orb never activates the
+            // Asked by the window itself = the user is about to type. It never activates the
             // app on click (`_setPreventsActivation:`), so take the keyboard here: otherwise,
-            // back from another app, the keys keep going there.
-            windows::expand_input(app, st, a(0)["keepSize"].as_bool().unwrap_or(false));
-            if let Some(w) = win(app, "input") {
+            // back from another app, the keys keep going there. Not on startup (`focus` false).
+            windows::expand_input(app, st);
+            if let Some(w) = win(app, "input").filter(|_| a(0)["focus"] != false) {
                 let _ = w.set_focus();
             }
         }
         "input:collapse" => windows::collapse_input(app, st),
         "input:muted" => super::airpods::set_muted(a(0).as_bool().unwrap_or(false)),
         "input:capture" => super::airpods::set_capture(a(0).as_bool().unwrap_or(false)),
-        "input:hearing" => windows::hearing_input(app, st, a(0)["long"].as_bool().unwrap_or(false)),
-        "input:resize" => {
-            let (w, h) = (a(0)["width"].as_f64().unwrap_or(0.0).round(), a(0)["height"].as_f64().unwrap_or(0.0).round());
-            if win(app, "input").is_some() && w > 0.0 && h > 0.0 {
-                windows::resize_input_anchored(app, w, h);
-            }
-        }
         "window:close" => match panel_of(label).filter(|id| st.hosted.contains(id)) {
             Some(id) => sessions::close_panel(app, st, &id), // a box has no window of its own
             None => windows::close(app, st, label),
@@ -169,6 +162,8 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
             st.bridge_session = s(&a(0));
             emit(app, "agents", "agents:bridge", vec![a(0)]);
         }
+        // The main window goes back to Eurus' conversation.
+        "agent-view:end" => sessions::end_view(app, st),
         "panel:show" => {
             if let Some(id) = s(&a(0)) {
                 sessions::show_panel(app, st, &id, false);
@@ -217,11 +212,18 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
         "settings:open-window" => windows::create_settings(app, st),
         "flows:open-window" => windows::create_flows(app, st, s(&a(0)), s(&a(1))),
         "context:open-window" => windows::create_context(app, st),
-        "conversations:open-window" => windows::create_conversations(app, st),
-        // `contextEvent` RPC from Eurus, already joined: the «Contexto en vivo» window applies it.
-        "context:event" => emit(app, "context", "context:event", vec![a(0)]),
-        // Eurus' `eurus.flows` attribute ({rev, runs}): the «Flujos» window re-reads on a new rev.
-        "flows:state" => emit(app, "flows", "flows:state", vec![a(0)]),
+        // `contextEvent` RPC from Eurus, already joined: the «Contexto en vivo» window and the
+        // main window's right bar apply it.
+        "context:event" => {
+            emit(app, "context", "context:event", vec![a(0)]);
+            emit(app, "input", "context:event", vec![a(0)]);
+        }
+        // Eurus' `eurus.flows` attribute ({rev, runs}): the «Flujos» window re-reads on a new rev;
+        // the right bar lists the runs.
+        "flows:state" => {
+            emit(app, "flows", "flows:state", vec![a(0)]);
+            emit(app, "input", "flows:state", vec![a(0)]);
+        }
         // Eurus' `eurus.settings` attribute: a switch changed (voice or RPC); «Agente» re-reads.
         "settings:state" => emit(app, "settings", "settings:state", vec![a(0)]),
         "notice:show" => notice::show(app, st, a(0)),
@@ -270,11 +272,17 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
         // Any window → Eurus RPC through the orb (eurus-agent/docs/agent-config.md).
         "agent:rpc" => {
             let (method, payload) = (a(0), a(1));
-            later(async move { Ok(confirm::ask_input(&app2, "agent:rpc", vec![method, payload], 10).await) })
+            // Compacting waits for the model; opening a conversation, for the running tools.
+            let secs = if matches!(method.as_str(), Some("conversationCompact" | "conversationResume")) { 60 } else { 10 };
+            later(async move { Ok(confirm::ask_input(&app2, "agent:rpc", vec![method, payload], secs).await) })
         }
         "acp:cancel-session" => ok(sessions::sessions_cancel(app, st, a(0).as_str().unwrap_or(""))),
         "acp:initialize" => {
             let Some(id) = panel else { return Reply::Now(Err("No panel".into())) };
+            if label.starts_with("view-") {
+                sessions::start_view(app, st, &id);
+                return later(async move { sessions::attach_view(&app2, &id).await });
+            }
             let cwd = s(&a(0));
             later(async move {
                 let result = sessions::initialize_panel(&app2, &id, cwd).await?;
@@ -288,7 +296,8 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
             })
         }
         "acp:sendMessage" => {
-            let Some(id) = panel.filter(|id| st.panels.get(id).map_or(false, |p| p.acp.is_some())) else {
+            let view = label.starts_with("view-");
+            let Some(id) = panel.filter(|id| view || st.panels.get(id).map_or(false, |p| p.acp.is_some())) else {
                 return Reply::Now(Err("No ACP instance for this panel".into()));
             };
             // A reloaded panel re-reads panelData: the initial prompt goes out once.
@@ -298,7 +307,8 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
                 }
             }
             let (content, turn) = (a(0), s(&a(1)["turnId"]));
-            later(async move { sessions::send_message(&app2, &id, content, turn).await })
+            let sub = if view { sessions::VIEW.to_string() } else { id.clone() };
+            later(async move { sessions::send_message(&app2, &id, &sub, content, turn).await })
         }
         "acp:setModel" => {
             let Some(id) = panel else { return Reply::Now(Err("No ACP instance for this panel".into())) };
@@ -382,6 +392,15 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
         "acp:setSessionOption" => {
             let (id, config, value) = (s(&a(0)), a(1).as_str().unwrap_or("").to_string(), a(2));
             later(async move { core_link::call("set_option", json!({ "id": id, "configId": config, "value": value })).await })
+        }
+        // The MCP servers of one session, and switching one for it (the agent loads it again).
+        "acp:getSessionMcp" => {
+            let id = s(&a(0));
+            later(async move { core_link::call("mcp", json!({ "id": id })).await })
+        }
+        "acp:setSessionMcp" => {
+            let (id, name, on) = (s(&a(0)), a(1), a(2));
+            later(async move { core_link::call("set_mcp", json!({ "id": id, "name": name, "on": on })).await })
         }
         "acp:getSessionOptions" => {
             let id = s(&a(0));

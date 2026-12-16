@@ -4,10 +4,10 @@
 use super::*;
 use crate::host::{self, Rect, WindowSpec};
 
-pub const INPUT_WIDTH: f64 = 640.0;
-pub const INPUT_HEIGHT: f64 = 168.0;
-pub const INPUT_EXPANDED_HEIGHT: f64 = 138.0;
-pub const ORB_ONLY_WIDTH: f64 = 168.0;
+// The main window (`input`): its normal size (default and minimum) and the compact view's.
+const INPUT_NORMAL: (f64, f64) = (760.0, 600.0);
+const INPUT_MIN: (f64, f64) = (600.0, 420.0);
+const INPUT_COMPACT: (f64, f64) = (560.0, 72.0);
 const TITLE_MAX: usize = 80;
 const POSITIONS: [&str; 9] = ["center", "left", "right", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right"];
 
@@ -61,7 +61,7 @@ fn saved_or_centered(app: &AppHandle, key: &str, w: f64, h: f64, keep_size: bool
     }
 }
 
-// ── Input (the orb) ─────────────────────────────────────────────────────────
+// ── Input (the main window: normal and compact) ─────────────────────────────────────────────────────────
 
 pub fn create_input(app: &AppHandle, st: &mut State) {
     if let Some(w) = win(app, "input") {
@@ -70,67 +70,93 @@ pub fn create_input(app: &AppHandle, st: &mut State) {
     }
     let b = host::primary_display(app).bounds;
     let saved = st.last_input_position.or_else(|| store::window_position("input").and_then(|p| Some((p["x"].as_f64()?, p["y"].as_f64()?))));
-    let (x, y) = saved.unwrap_or((b.x + 24.0, b.y + b.height - INPUT_HEIGHT - 100.0));
-    let mut spec = WindowSpec::new("input", "window=input", Rect { x, y, width: ORB_ONLY_WIDTH, height: INPUT_HEIGHT });
+    let (x, y) = saved.unwrap_or((b.x + 24.0, b.y + b.height - INPUT_COMPACT.1 - 100.0));
+    let mut spec = WindowSpec::new("input", "window=input", Rect { x, y, width: INPUT_COMPACT.0, height: INPUT_COMPACT.1 });
     spec.title = "Eurus".into();
     spec.panel = IS_MAC;
     spec.skip_taskbar = false;
     spec.resizable = false;
     spec.vibrancy = current_vibrancy();
+    spec.native_titlebar = true; // the normal window's lights; the compact view hides them
     let Some(w) = open(app, spec) else { return };
+    host::set_lights(&w, false);
+    let _ = w.set_minimizable(false); // the compact view is how it minimizes
     if IS_MAC && store::read()["pinnedWindows"]["input"] == true {
         host::set_pinned(&w, true, true);
         host::set_always_on_top(&w, true, "floating");
         st.pinned.insert("input".into());
     }
+    // It opens in the normal window: grow it before its renderer loads (it is shown then), so
+    // the compact view never flashes first.
+    expand_input(app, st);
 }
 
-/// Resize keeping the bottom edge put: growing goes upward; without room above it slides down
-/// just enough to keep the header on screen.
-pub fn resize_input_anchored(app: &AppHandle, width: f64, height: f64) {
+/// Resize keeping the bottom edge put: growing goes upward; without room above or on the right
+/// it slides just enough to stay on screen.
+fn resize_input_anchored(app: &AppHandle, width: f64, height: f64) {
     let Some(w) = win(app, "input") else { return };
     let Some(b) = host::bounds(&w) else { return };
     let area = host::display_matching(app, &b).work_area;
+    let (x, y) = anchored(&b, &area, width, height);
+    host::set_bounds(&w, &Rect { x, y, width, height });
+}
+
+fn anchored(b: &Rect, area: &Rect, width: f64, height: f64) -> (f64, f64) {
+    let x = b.x.min(area.x + area.width - width).max(area.x);
     let y = (b.y - (height - b.height)).max(area.y);
-    host::set_bounds(&w, &Rect { x: b.x, y, width, height });
+    (x, y)
 }
 
-/// `keep_size`: the long voice view is already the text view's size; resizing to the base
-/// height first would make a window with a conversation shrink and grow back.
-pub fn expand_input(app: &AppHandle, st: &mut State, keep_size: bool) {
-    if let Some(w) = win(app, "input") {
-        if st.assistant_state == "hearing" {
-            st.voice_bounds = host::bounds(&w);
-        }
-        if !keep_size {
-            resize_input_anchored(app, INPUT_WIDTH, INPUT_EXPANDED_HEIGHT);
-        }
-        set_assistant_state(app, st, "listening");
+/// The normal window: the conversation with the text box or the voice bar, and its sidebar.
+/// Native lights, resizable; it comes back with the size the user left it at.
+pub fn expand_input(app: &AppHandle, st: &mut State) {
+    let Some(w) = win(app, "input") else { return };
+    if !input_is_normal(st) {
+        st.compact_bounds = host::bounds(&w);
+        let (width, height) = input_size();
+        resize_input_anchored(app, width, height);
+        let _ = w.set_min_size(Some(tauri::LogicalSize::new(INPUT_MIN.0, INPUT_MIN.1)));
+        let _ = w.set_resizable(true);
+        host::set_lights(&w, true);
     }
+    set_assistant_state(app, st, "listening");
 }
 
+/// The compact view, also what closing the normal window leaves: the call goes on in it.
 pub fn collapse_input(app: &AppHandle, st: &mut State) {
-    if win(app, "input").is_some() {
-        st.voice_bounds = None;
-        resize_input_anchored(app, ORB_ONLY_WIDTH, INPUT_HEIGHT);
-        set_assistant_state(app, st, "idle");
+    let Some(w) = win(app, "input") else { return };
+    if input_is_normal(st) {
+        save_input(app, st);
+        host::set_lights(&w, false);
+        let _ = w.set_resizable(false);
+        let _ = w.set_min_size(None::<tauri::LogicalSize<f64>>);
+        match st.compact_bounds.take() {
+            Some(r) => host::set_bounds(&w, &host::on_screen(app, r)), // the place it had
+            None => resize_input_anchored(app, INPUT_COMPACT.0, INPUT_COMPACT.1),
+        }
     }
+    set_assistant_state(app, st, "idle");
 }
 
-/// Voice mode; `long` goes straight to the long voice bar (no orb-size frame in between).
-pub fn hearing_input(app: &AppHandle, st: &mut State, long: bool) {
-    if win(app, "input").is_some() {
-        // Back from the text view: the size and place the voice view had (the text view grows
-        // with the conversation and may have been moved). The orb returns to that same view.
-        if let (Some(r), Some(w)) = (st.voice_bounds.take(), win(app, "input")) {
-            host::set_bounds(&w, &host::on_screen(app, r));
-        } else if long {
-            resize_input_anchored(app, INPUT_WIDTH, INPUT_EXPANDED_HEIGHT);
-        } else {
-            resize_input_anchored(app, ORB_ONLY_WIDTH, INPUT_HEIGHT);
-        }
-        set_assistant_state(app, st, "hearing");
-    }
+pub fn input_is_normal(st: &State) -> bool {
+    st.assistant_state == "listening"
+}
+
+/// The normal window's size, as the user left it.
+fn input_size() -> (f64, f64) {
+    let s = store::window_position("input").unwrap_or_default();
+    let side = |key: &str, default: f64, min: f64| s[key].as_f64().unwrap_or(default).max(min);
+    (side("width", INPUT_NORMAL.0, INPUT_MIN.0), side("height", INPUT_NORMAL.1, INPUT_MIN.1))
+}
+
+/// Saves where the window is (as the compact view's place: both share the bottom-left corner,
+/// and it is the one created on start) and the normal window's size.
+fn save_input(app: &AppHandle, st: &mut State) {
+    let Some(b) = win(app, "input").and_then(|w| host::bounds(&w)) else { return };
+    let (width, height) = if input_is_normal(st) { (b.width, b.height) } else { input_size() };
+    let y = b.y + b.height - INPUT_COMPACT.1;
+    st.last_input_position = Some((b.x, y));
+    store::save_window_position("input", json!({ "x": b.x, "y": y, "width": width, "height": height }));
 }
 
 pub fn show_input(app: &AppHandle, st: &mut State) {
@@ -268,12 +294,6 @@ pub fn create_flows(app: &AppHandle, st: &mut State, flow: Option<String>, run: 
     }
 }
 
-/// The «Conversaciones» window: Eurus's saved conversations and resuming one. Its data comes
-/// from Eurus over `agentRpc` (`conversationList`, `conversationRead`, `conversationResume`).
-pub fn create_conversations(app: &AppHandle, st: &mut State) {
-    open_app_window(app, st, "conversations", "window=conversations", "conversations", (860.0, 600.0), (560.0, 400.0), true);
-}
-
 /// The «Contexto en vivo» window: the current conversation's tools, skills, prompt and log,
 /// fed by `context:event`.
 pub fn create_context(app: &AppHandle, st: &mut State) {
@@ -288,14 +308,19 @@ fn urlencode(s: &str) -> String {
 }
 
 /// The singletons the agent's window tools can list, show and close.
-pub const APP_WINDOWS: [(&str, &str); 5] = [("agents", "Agentes"), ("flows", "Flujos"), ("context", "Contexto en vivo"), ("conversations", "Conversaciones"), ("settings", "Ajustes")];
+pub const APP_WINDOWS: [(&str, &str); 4] = [("agents", "Agentes"), ("flows", "Flujos"), ("context", "Contexto en vivo"), ("settings", "Ajustes")];
 
 pub fn open_app_window_by_id(app: &AppHandle, st: &mut State, id: &str) -> bool {
     match id {
         "agents" => show_agents(app, st, true),
         "flows" => create_flows(app, st, None, None),
         "context" => create_context(app, st),
-        "conversations" => create_conversations(app, st),
+        // Not a window: the main one, with its sidebar (the history) open.
+        "conversations" => {
+            show_input(app, st);
+            expand_input(app, st);
+            emit(app, "input", "sidebar:open", vec![]);
+        }
         "settings" => create_settings(app, st),
         _ => return false,
     }
@@ -349,7 +374,7 @@ pub fn on_loaded(app: &AppHandle, st: &mut State, label: &str, first: bool) {
     } else if label == "agents" {
         show_here(app, st, label, false); // a new session must not take the focus
         input_show_inactive(app);
-    } else if matches!(label, "settings" | "flows" | "context" | "conversations") {
+    } else if matches!(label, "settings" | "flows" | "context") {
         show_here(app, st, label, true);
         input_show_inactive(app);
     } else if let Some(id) = label.strip_prefix("panel-") {
@@ -410,10 +435,7 @@ pub fn close(app: &AppHandle, st: &mut State, label: &str) {
     let Some(w) = win(app, label) else { return };
     match label {
         "input" => {
-            if let Some(b) = host::bounds(&w) {
-                st.last_input_position = Some((b.x, b.y));
-                store::save_window_position("input", json!({ "x": b.x, "y": b.y }));
-            }
+            save_input(app, st);
             if !st.quitting {
                 let _ = w.hide();
                 return;
@@ -422,7 +444,6 @@ pub fn close(app: &AppHandle, st: &mut State, label: &str) {
         "settings" => save_bounds(app, label, "settings", true),
         "flows" => save_bounds(app, label, "flows", true),
         "context" => save_bounds(app, label, "context", true),
-        "conversations" => save_bounds(app, label, "conversations", true),
         "agents" => {
             save_bounds(app, label, "agents", true);
             if keep_agents(st.hosted.is_empty(), st.quitting) {
@@ -468,12 +489,7 @@ pub fn on_closed(app: &AppHandle, st: &mut State, label: &str) {
 
 pub fn drag_end(app: &AppHandle, st: &mut State, label: &str) {
     match label {
-        "input" => {
-            if let Some(b) = win(app, label).and_then(|w| host::bounds(&w)) {
-                st.last_input_position = Some((b.x, b.y));
-                store::save_window_position("input", json!({ "x": b.x, "y": b.y }));
-            }
-        }
+        "input" => save_input(app, st),
         "settings" => save_bounds(app, label, "settings", true),
         l if l.starts_with("panel-") && st.panels.contains_key(&l[6..]) => save_bounds(app, label, "panel", true),
         _ => {}
@@ -501,7 +517,7 @@ pub fn layer_id(label: &str) -> Option<String> {
     if let Some(id) = label.strip_prefix("panel-") {
         return Some(id.to_string());
     }
-    if label.starts_with("content-") || matches!(label, "settings" | "flows" | "context" | "conversations") {
+    if label.starts_with("content-") || matches!(label, "settings" | "flows" | "context") {
         return Some(label.to_string());
     }
     None
@@ -512,7 +528,6 @@ fn layer_kind_title(st: &State, label: &str) -> Option<(String, String)> {
         "settings" => Some(("settings".into(), "Ajustes".into())),
         "flows" => Some(("flows".into(), "Flujos".into())),
         "context" => Some(("context".into(), "Contexto en vivo".into())),
-        "conversations" => Some(("conversations".into(), "Conversaciones".into())),
         l if l.starts_with("panel-") => {
             let d = &st.panels.get(&l[6..])?.data;
             let title = d["title"].as_str().filter(|t| !t.is_empty()).map(String::from)
@@ -609,7 +624,6 @@ fn min_size(label: &str) -> (f64, f64) {
     match label {
         "settings" => (360.0, 400.0),
         "flows" | "context" => (720.0, 480.0),
-        "conversations" => (560.0, 400.0),
         _ => (280.0, 180.0),
     }
 }
@@ -708,7 +722,15 @@ pub fn window_action(app: &AppHandle, st: &mut State, id: &str, action: &str, ar
 
 #[cfg(test)]
 mod tests {
-    use super::keep_agents;
+    use super::{anchored, keep_agents, Rect};
+
+    #[test]
+    fn input_grows_upward_and_stays_on_screen() {
+        let area = Rect { x: 0.0, y: 25.0, width: 1440.0, height: 875.0 };
+        let compact = |x, y| Rect { x, y, width: 640.0, height: 170.0 };
+        assert_eq!(anchored(&compact(100.0, 700.0), &area, 760.0, 600.0), (100.0, 270.0)); // same bottom
+        assert_eq!(anchored(&compact(780.0, 100.0), &area, 760.0, 600.0), (680.0, 25.0)); // slides in
+    }
 
     #[test]
     fn empty_agents_window_is_destroyed() {

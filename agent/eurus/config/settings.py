@@ -207,7 +207,7 @@ def conversation_options(value: Any) -> dict:
     context files (docs/conversation-resume.md)."""
     options = {
         "transcript": "storage/conversation.json",
-        "resume_limit": 40,
+        "resume_limit": 400,
         "context_dir": "storage/conversations",
         "context_max_bytes": 8192,
         "context_keep": 30,
