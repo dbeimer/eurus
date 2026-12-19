@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, OnceLock};
 use std::time::Duration;
 
-pub const MAX_MESSAGES: usize = 50;
+pub const MAX_MESSAGES: usize = 400;
 pub const MAX_INLINE_BYTES: usize = 256 * 1024;
 const DELAY: Duration = Duration::from_secs(1);
 
@@ -260,12 +260,13 @@ mod tests {
     }
 
     #[test]
-    fn messages_keep_the_last_fifty() {
+    fn messages_keep_only_the_last_ones() {
         let mut st = State::default();
-        let all: Vec<Value> = (0..60).map(|i| json!({ "role": "user", "text": i.to_string(), "at": i })).collect();
+        let extra = 10;
+        let all: Vec<Value> = (0..MAX_MESSAGES + extra).map(|i| json!({ "role": "user", "text": i.to_string(), "at": i })).collect();
         set_messages(&mut st, &Value::Array(all));
         assert_eq!(st.messages.len(), MAX_MESSAGES);
-        assert_eq!(st.messages[0]["text"], "10");
+        assert_eq!(st.messages[0]["text"], extra.to_string());
     }
 
     #[test]

@@ -137,8 +137,8 @@ tool_scripts:
 # (after restarting itself). See docs/conversation-resume.md.
 conversation:
   transcript: storage/conversation.json
-  resume_limit: 40 # Messages put back into the model history on resume.
-  # Un archivo pequeño por conversación (resumen + eventos) para ofrecer retomarla al arrancar.
+  resume_limit: 400 # Mensajes (los últimos) que vuelven al modelo al retomar una conversación.
+  # Cada conversación: sus mensajes completos (.jsonl) y su ficha (.md: título, resumen, eventos).
   context_dir: storage/conversations
   context_max_bytes: 8192 # Al pasarse se borran los eventos más antiguos; el resumen queda.
   context_keep: 30 # Conversaciones conservadas; 0 desactiva los archivos.

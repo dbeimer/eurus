@@ -37,6 +37,9 @@ Una línea JSON por mensaje. Petición `{"req": n, "op": "...", ...}` → respue
 | `respond` | `request`, permiso: `option` (optionId o nada = cancelar); escritura: `accepted`, `content?` | `{ok}` (`false` si ya estaba resuelta) |
 | `options` | `id?` | `{session, profileName, cwd, options, profiles}` |
 | `set_option` | `id?`, `configId` (`model`, `effort`, `agent`, `mode`…), `value` | `{session, options}` o `{session, error}` |
+| `mcp` | `id` | `{servers: [{name, on}]}`: los servidores MCP que recibe la sesión (los del perfil y el `eurus`) |
+| `set_mcp` | `id`, `name`, `on` | `{servers}`: apaga o enciende uno para esa sesión (`mcpOff` en `code-agents.json`). La sesión se vuelve a cargar con `session/load` y el mismo historial (o `reset` si está vacía); conserva modelo y modo. Mientras se recarga, la sesión está en `starting` y `prompt` responde `busy`. Errores: `busy`, agente sin `loadSession` con historial, `MCP server not found`, `Session not found` |
+| `restart` | `force?` | `{ok, sessions}`: el host guarda las sesiones, para sus agentes y sale; el siguiente cliente que se reconecta (Eurus, la app) arranca uno nuevo, que las carga otra vez con `session/load`. Para aplicar código nuevo del host o cambios de MCP, skills o ajustes. Error `busy: <ids>` si alguna está a mitad de turno, salvo `force` (esos turnos se pierden). Eurus lo usa con `acp_restart_host` |
 | `agent_sessions` | `id`, `cwd?` | `{sessions}` (`session/list` del agente de esa sesión) |
 | `history` | `id?`, `cwd?` | `{success, sessions}` (con los worktrees del repo) o `{success: false, error: no_agent\|unsupported}` |
 | `last_turns` | `sessionId?`, `cwd?`, `count?` (1–5), `profile?` | igual que `acp.read_last_turns` |
@@ -90,7 +93,7 @@ Llevan `id` y `sub`. `update` (`update`: el JSON de `session/update` sin tipar, 
 
 ## Clientes
 
-- **Escritorio:** un cliente del socket desde Rust. Cada panel o caja es un visor (`sub` = id del panel). Muestra todas las sesiones del host ACP; cerrar un panel es `hide`: la sesión sigue trabajando y Eurus puede volver a mostrarla (`acp.show`); solo `acp_end_session` de Eurus (o `acpEnd` del iPhone) hace `end`. Las tarjetas de permiso y de diff responden con `respond`.
+- **Escritorio:** un cliente del socket desde Rust. Cada panel o caja es un visor (`sub` = id del panel); la sesión abierta en la ventana principal es otro (`sub` = `view`). Muestra todas las sesiones del host ACP; cerrar un panel es `hide`: la sesión sigue trabajando y Eurus puede volver a mostrarla (`acp.show`); solo `acp_end_session` de Eurus (o `acpEnd` del iPhone) hace `end`. Las tarjetas de permiso y de diff responden con `respond`.
 - **Eurus** (`agent/eurus/code_agents`): conexión `voice`. Sus tools `acp_*` llaman al host ACP, el puente de voz escribe con `prompt`, los permisos por voz responden con `respond` y los avisos llegan por `notice`. Funciona igual desde cualquier llamada y en la consola.
 - **iPhone:** a través del relé de su llamada (abajo).
 

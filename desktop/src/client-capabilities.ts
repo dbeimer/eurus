@@ -33,7 +33,6 @@ export const desktopWindowTypes: WindowTypeDecl[] = [
   { type: 'acp', label: 'panel de agente de código' },
   { type: 'flows', label: 'Flujos' },
   { type: 'context', label: 'contexto en vivo' },
-  { type: 'conversations', label: 'conversaciones guardadas' },
   { type: 'canvas', label: 'diseño', context: 'canvas' },
   { type: 'settings', label: 'Ajustes' },
 ]
@@ -161,7 +160,7 @@ export const desktopCapabilities: ClientCapability[] = [
   {
     namespace: 'window',
     name: 'show',
-    description: 'Open (or bring to front) an app window by id: flows, context, conversations (the saved conversations, to look at one or resume it) or settings. Returns {ok, code}.',
+    description: 'Open (or bring to front) an app window by id: flows, context, conversations (the history: the main window with its sidebar open, to look at a saved conversation or go back to it) or settings. Returns {ok, code}.',
     rpc_method: 'showWindow',
     input_schema: {
       type: 'object',

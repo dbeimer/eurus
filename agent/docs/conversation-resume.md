@@ -24,14 +24,19 @@ conversación activa en disco y la retoma solo cuando el cliente lo pide.
 
 ## Contexto por conversación
 
-Aparte de la transcripción, cada conversación deja un archivo de texto pequeño con lo mínimo
-para retomarla: `storage/conversations/<id>.md`. El id es la hora de inicio
+Aparte de la transcripción, cada conversación deja dos archivos: `storage/conversations/<id>.md`,
+pequeño, con lo mínimo para retomarla, y `<id>.jsonl`, con todos sus mensajes (`{role, text, at}`;
+`role: summary` marca una compactación). Con el `.jsonl` el historial vuelve a una conversación
+completa ([conversations.md](conversations.md)). El id es la hora de inicio
 (`YYYYMMDD-HHMMSS`, con `-2`, `-3`… si coincide el segundo), y `storage/conversations/last`
 guarda el de la última conversación escrita. Código: `eurus/application/context_files.py`
 (archivos) y `eurus/adapters/livekit/conversation_context.py` (eventos, resumen y oferta).
 
 ```text
 # Conversación 20261118-093012
+
+## Título
+revisa el informe anual y dime si la tabla 3 está bien
 
 ## Resumen
 Se revisó el informe anual y se pidió a Claude que corrigiera la tabla 3 en `informes`;
@@ -43,8 +48,10 @@ quedó confirmada la corrección, falta enviarlo. El panel de `informes · claud
 09:41 informes · claude terminó: Tabla 3 corregida.
 ```
 
-- **Nace con su primer evento o resumen**: una conversación sin nada no deja archivo. Al
+- **Nace con su primer evento, mensaje del usuario o resumen**: una conversación sin nada no deja archivo. Al
   crear uno se actualiza `last` y se borran los más antiguos por encima de `context_keep`.
+- **Título**: la primera frase del usuario, recortada; es lo único literal que se guarda. No crea
+  el archivo por sí sola, y la respuesta a una oferta de retomar no cuenta.
 - **Eventos sin modelo**: un suscriptor del bus escribe una línea `HH:MM tipo: detalle` por
   evento. Sirven de evidencia para el resumen, no son una lista cerrada de lo que importa:
   - `WINDOWS`: cada ventana abierta o cerrada, con título, tipo e id;
@@ -55,13 +62,14 @@ quedó confirmada la corrección, falta enviarlo. El panel de `informes · claud
 
   Un cierre añade su línea y no borra la de apertura: la referencia y el propósito siguen
   como historia.
-- **Resumen al reiniciar**: antes de vaciar la conversación (tecla, RPC o `new_conversation`),
-  una llamada aparte al modelo escribe el resumen con los últimos `context_window` mensajes y
+- **Resumen al compactar**: `/compact` (`conversationCompact`) pide a una llamada aparte al
+  modelo el resumen, que sustituye a los mensajes en su contexto. Un reinicio ya no resume: la
+  conversación queda entera en el `.jsonl`. El resumen se escribe con los últimos `context_window` mensajes y
   las líneas de eventos. El criterio es el contexto mínimo cuya pérdida obligaría a repetir
   explicaciones, decisiones o búsquedas, sin categorías fijas, separando lo confirmado de lo
   pendiente. Las sesiones y ventanas se describen como estaban, nunca como abiertas ahora.
-  Un resumen nuevo sustituye al anterior. Tiempo límite de 8 s; un fallo se registra y el
-  reinicio sigue. Sin mensajes del usuario no hay llamada. Reiniciar la app no resume.
+  Un resumen nuevo sustituye al anterior. Tiempo límite de 45 s; un fallo deja la
+  conversación como estaba. Sin mensajes del usuario no hay llamada.
 - **Tamaño**: al pasar de `context_max_bytes` se borran las líneas de eventos más antiguas;
   el resumen se conserva y, si solo él se pasa, se recorta por el final.
 
@@ -74,12 +82,9 @@ Sin la marca `resume`, el worker (`_opening`) mira `last`:
   diciendo cuándo fue (hoy por la mañana, ayer o la fecha), aunque sea de hace un rato. No
   dice de qué iba, no lo resume y no carga nada. Mientras la oferta está abierta existe la
   herramienta `resume_last_conversation`, y las líneas de eventos esperan en memoria.
-- **El usuario acepta**: el modelo llama a la herramienta. Si el archivo no tiene resumen
-  (Eurus se apagó sin reiniciar la conversación), dice «Un momento, estoy leyendo de qué se
-  trataba.», lo genera con la cola de la transcripción y los eventos, y lo guarda. Después
-  entra al contexto del modelo solo el archivo (sin mensajes de la transcripción), Eurus
-  presenta el resumen y sigue escribiendo en ese mismo archivo con el mismo id. No reabre
-  ventanas ni sesiones.
+- **El usuario acepta**: el modelo llama a la herramienta, que carga la conversación completa
+  (sus mensajes desde la última compactación) y sigue escribiendo en ese mismo archivo con el
+  mismo id. Las antiguas sin `.jsonl` entran como su resumen. No reabre ventanas ni sesiones.
 - **Rechaza o cambia de tema**: si su respuesta no lleva a la herramienta, la oferta se cierra
   en el turno siguiente; la conversación nueva escribe en otro archivo y no se vuelve a
   ofrecer. Un reinicio también cierra la oferta.
@@ -94,7 +99,7 @@ tras una conversación nueva; una marca sin transcripción se trata como arranqu
 ```yaml
 conversation:
   transcript: storage/conversation.json
-  resume_limit: 40
+  resume_limit: 400 # mensajes que entran al volver a una conversación
   context_dir: storage/conversations
   context_max_bytes: 8192 # mínimo 512
   context_keep: 30 # 0 desactiva los archivos y la oferta

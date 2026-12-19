@@ -1,6 +1,7 @@
 """Eurus against the real ACP host (`python -m eurus.code_agents.host`) and a fake ACP agent."""
 
 import asyncio
+import contextlib
 import json
 import os
 import shutil
@@ -147,6 +148,42 @@ async def test_attach_replay_history_options_hide_and_errors(core_home):
 
 
 @pytest.mark.asyncio
+async def test_an_mcp_server_is_switched_off_for_one_session_and_stays_off(core_home):
+    home, procs = core_home
+    settings = next(home.rglob("acp-settings.json"))
+    stored = json.loads(settings.read_text())
+    servers = {"docs": {"command": "x"}, "web": {"type": "http", "url": "http://x"}}
+    settings.write_text(json.dumps({**stored, "mcpServers": servers}))
+    client, _ = await connect(home)
+    sid = (await client.call("open", cwd=str(home / "work"), isolate=False))["session"]
+    other = (await client.call("open", cwd=str(home / "work"), isolate=False))["session"]
+    both = [{"name": "docs", "on": True}, {"name": "web", "on": True}]
+    assert (await client.call("mcp", id=sid))["servers"] == both
+    await client.call("prompt", id=sid, content="uno", wait=5)
+    off = await client.call("set_mcp", id=sid, name="web", on=False)
+    assert off["servers"] == [both[0], {"name": "web", "on": False}]
+    assert (await client.call("mcp", id=other))["servers"] == both
+    replay = (await client.call("attach", id=sid, sub="p"))["replay"]
+    assert replay[0]["content"]["text"] == "viejo docs"  # loaded again without it
+    with pytest.raises(RuntimeError, match="MCP server not found"):
+        await client.call("set_mcp", id=sid, name="nope", on=False)
+    client.close()
+
+    stop(procs[0])
+    procs[0] = start_host(home)
+    await asyncio.sleep(0.5)
+    client, _ = await connect(home)
+    for _ in range(100):
+        with contextlib.suppress(RuntimeError):
+            if (await client.call("mcp", id=sid))["servers"] == off["servers"]:
+                break
+        await asyncio.sleep(0.1)
+    else:
+        raise AssertionError("the switch was lost with the restart")
+    client.close()
+
+
+@pytest.mark.asyncio
 async def test_isolated_session_gets_a_worktree_released_on_end(core_home):
     home, _ = core_home
     repo = home / "repo"
@@ -248,3 +285,27 @@ async def test_eurus_starts_the_python_host_itself(monkeypatch):
         if pid:
             os.kill(pid, 9)
         shutil.rmtree(home, ignore_errors=True)
+
+
+@pytest.mark.asyncio
+async def test_a_client_restarts_the_host_and_its_sessions_come_back(core_home):
+    home, procs = core_home
+    client, events = await connect(home)
+    sid = (await client.call("open", cwd=str(home / "work"), isolate=False))["session"]
+    await client.call("prompt", id=sid, content="pide permiso")  # mid-turn
+    await wait_event(events, "request")
+    with pytest.raises(RuntimeError, match=f"busy: {sid}"):
+        await client.call("restart")
+    assert (await client.call("restart", force=True))["ok"]
+    assert procs[0].wait(timeout=5) == 0  # it stopped by itself
+    client.close()
+
+    procs.append(start_host(home))
+    client, _ = await connect(home)
+    for _ in range(50):
+        listed = (await client.call("list"))["sessions"]
+        if listed and listed[0]["connected"]:
+            break
+        await asyncio.sleep(0.1)
+    assert listed[0]["session"] == sid
+    client.close()

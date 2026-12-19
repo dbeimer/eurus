@@ -25,8 +25,8 @@ from eurus.adapters.livekit.acp_outbox import OUTBOX_LIMIT, AcpOutbox, compose  
 from eurus.adapters.livekit.client_tools import CALL_TIMEOUT
 from eurus.adapters.livekit.llm_text import complete
 from eurus.adapters.livekit.proactive import NOTICE_INSTRUCTIONS, notice_notes, queue_for
+from eurus.application import context_files, transcript
 from eurus.application import event_types as ET
-from eurus.application import transcript
 from eurus.application.bridge import addressed_to_assistant, strip_for_speech
 from eurus.application.mailbox import Drop, Keep, Merge
 from eurus.application.proactive import TAG, Entry, Source
@@ -1032,9 +1032,11 @@ class AcpVoice(Source):
         bridge = self.runtime.state.bridge
         self.runtime.state.message("user", text)  # StopResponse keeps it out of the model history
         transcript.save(self.runtime.state.messages)
+        context_files.set_title(text)
         code = await self.send(bridge, text, attachments=attachments)
         if code == "error":
-            return text  # let the model see and report the failure
+            return text  # let the model see and report the failure (it is logged as its turn)
+        context_files.message("user", text)  # the model never sees it: log it here
         if code == "queued":
             self._say(self.cfg["phrases"]["queued"])
         return None

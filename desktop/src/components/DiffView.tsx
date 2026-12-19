@@ -31,7 +31,7 @@ export default function DiffView({ path, oldText, newText, initialExpanded = fal
           fontFamily: 'inherit',
           fontSize: '10px',
           padding: '2px 8px',
-          borderRadius: '4px',
+          borderRadius: '6px',
           cursor: 'pointer',
           textAlign: 'left',
           width: 'fit-content',
@@ -51,7 +51,7 @@ export default function DiffView({ path, oldText, newText, initialExpanded = fal
       {expanded && (
         <div
           style={{
-            borderRadius: '6px',
+            borderRadius: '8px',
             overflow: 'hidden',
             border: '1px solid var(--color-edge-soft)',
             maxHeight,
@@ -61,7 +61,7 @@ export default function DiffView({ path, oldText, newText, initialExpanded = fal
         >
           {!lines && (
             <span style={{ display: 'block', padding: '6px 10px', fontSize: '11px', color: 'var(--color-fg-tertiary)' }}>
-              No changes
+              Sin cambios
             </span>
           )}
           {lines?.map((line, i) => {
@@ -75,8 +75,8 @@ export default function DiffView({ path, oldText, newText, initialExpanded = fal
               bg = 'rgba(239,68,68,0.12)'
               color = '#ff7b72'
             } else if (line.startsWith('@@')) {
-              bg = 'rgba(59,130,246,0.06)'
-              color = '#388bfd'
+              bg = 'rgba(255,255,255,0.04)'
+              color = 'var(--color-fg-tertiary)'
               fontStyle = 'italic'
             }
             return (

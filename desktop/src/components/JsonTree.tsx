@@ -21,6 +21,8 @@ const themeFromPreset: Record<string, string> = {
   '--w-rjv-curlybraces-color': 'var(--color-fg-faint)',
   '--w-rjv-brackets-color': 'var(--color-fg-faint)',
   '--w-rjv-ellipsis-color': 'var(--color-fg-muted)',
+  '--w-rjv-quotes-color': 'var(--color-fg-faint)',
+  '--w-rjv-quotes-string-color': 'var(--color-fg-faint)',
   '--w-rjv-colon-color': 'var(--color-fg-ghost)',
   '--w-rjv-line-color': 'var(--color-edge-faint)',
 }

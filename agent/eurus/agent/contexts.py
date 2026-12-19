@@ -273,7 +273,7 @@ CODE_TOOLS = (
 )
 # `client_acp_close_panel_content` stays general: `code` excludes it while active.
 # `acp_list_history` and `acp_read_last_turns` are general too: they find the
-# session to load, so they cannot wait for one to be open.
+# session to load, so they cannot wait for one to be open. So is `acp_restart_host`.
 PDF_TOOLS = ("pdf_comments", "reading")
 # `client_window_close` is never excluded: closing by id is an asked action and the window
 # guard stops mistakes (add-window-layer D11).

@@ -35,11 +35,11 @@ function OrbNode({ data }: { data: OrbNodeData }) {
   const isRunning = status === 'in_progress'
 
   // Stellar palette: bright core + amber halo. Error swaps to red.
-  const coreColor = isError ? '#ffd1d1' : '#fff5e0'
-  const auraInner = isError ? 'rgba(255,140,140,0.55)' : 'rgba(255,200,120,0.55)'
-  const auraOuter = isError ? 'rgba(255,80,80,0)' : 'rgba(255,150,50,0)'
-  const haloInner = isError ? 'rgba(255,180,180,0.95)' : 'rgba(255,220,160,0.95)'
-  const haloOuter = isError ? 'rgba(255,80,80,0)' : 'rgba(255,160,60,0)'
+  const coreColor = isError ? '#ffd1d1' : '#ffffff'
+  const auraInner = isError ? 'rgba(255,140,140,0.55)' : 'rgba(255,255,255,0.55)'
+  const auraOuter = isError ? 'rgba(255,80,80,0)' : 'rgba(255,255,255,0)'
+  const haloInner = isError ? 'rgba(255,180,180,0.95)' : 'rgba(255,255,255,0.95)'
+  const haloOuter = isError ? 'rgba(255,80,80,0)' : 'rgba(255,255,255,0)'
 
   const summaryRaw = node.userInput?.text?.trim() || (node.assistantResponse?.text?.trim() ?? '')
   const summary = summaryRaw.length > 26 ? summaryRaw.slice(0, 26) + '…' : summaryRaw || 'Saludo'
@@ -144,9 +144,9 @@ function OrbNode({ data }: { data: OrbNodeData }) {
             height: 16,
             borderRadius: 8,
             padding: '0 4px',
-            background: 'var(--eu-glass), rgba(15,10,5,0.85)',
-            border: '1px solid rgba(255,195,110,0.5)',
-            color: '#ffd49a',
+            background: 'var(--eu-glass), rgba(16,16,16,0.92)',
+            border: '1px solid rgba(255,255,255,0.5)',
+            color: 'rgba(255,255,255,0.85)',
             fontSize: 9,
             fontWeight: 700,
             display: 'flex',
@@ -169,12 +169,12 @@ function OrbNode({ data }: { data: OrbNodeData }) {
           style={{
             position: 'absolute',
             top: AURA_DIAMETER / 2 + HALO_DIAMETER / 2 - 4,
-            background: 'var(--eu-glass), rgba(15,10,5,0.85)',
-            border: '1px solid rgba(255,195,110,0.5)',
+            background: 'var(--eu-glass), rgba(16,16,16,0.92)',
+            border: '1px solid rgba(255,255,255,0.5)',
             borderRadius: 8,
             padding: '1px 6px',
             fontSize: 8,
-            color: '#ffd49a',
+            color: 'rgba(255,255,255,0.85)',
             whiteSpace: 'nowrap',
             fontWeight: 600,
             letterSpacing: '0.04em',
@@ -214,7 +214,7 @@ function OrbNode({ data }: { data: OrbNodeData }) {
             whiteSpace: 'nowrap',
           }}
         >
-          <span style={{ color: 'rgba(255,195,110,0.6)', marginRight: 4, fontWeight: 700 }}>{index + 1}.</span>
+          <span style={{ color: 'rgba(255,255,255,0.6)', marginRight: 4, fontWeight: 700 }}>{index + 1}.</span>
           {summary}
         </span>
         <span style={{ fontSize: 9, color: 'rgba(255,255,255,0.4)', letterSpacing: '0.04em' }}>
@@ -253,9 +253,9 @@ function ConversationMapInner({ graph, onClose, onDrillDown }: ConversationMapPr
         target: sortedNodes[i].id,
         type: 'smoothstep',
         style: {
-          stroke: 'rgba(255,180,100,0.55)',
+          stroke: 'rgba(255,255,255,0.55)',
           strokeWidth: 1.25,
-          filter: 'drop-shadow(0 0 6px rgba(255,180,100,0.45))',
+          filter: 'drop-shadow(0 0 6px rgba(255,255,255,0.45))',
         },
         animated: sortedNodes[i].status === 'in_progress',
       })
@@ -305,19 +305,19 @@ function ConversationMapInner({ graph, onClose, onDrillDown }: ConversationMapPr
         .cm-flow .react-flow__background { opacity: 0.35; }
         .cm-flow .react-flow__controls {
           box-shadow: none;
-          border: 1px solid rgba(255,195,110,0.18);
+          border: 1px solid rgba(255,255,255,0.18);
           border-radius: 6px;
           overflow: hidden;
           backdrop-filter: blur(10px);
           -webkit-backdrop-filter: blur(10px);
         }
         .cm-flow .react-flow__controls button {
-          background: rgba(20,15,10,0.45);
-          border-bottom: 1px solid rgba(255,195,110,0.12);
-          color: rgba(255,195,110,0.8);
+          background: rgba(16,16,16,0.6);
+          border-bottom: 1px solid rgba(255,255,255,0.12);
+          color: rgba(255,255,255,0.8);
         }
         .cm-flow .react-flow__controls button:hover {
-          background: rgba(40,30,15,0.6);
+          background: rgba(48,48,48,0.6);
         }
       `}</style>
 
@@ -382,7 +382,7 @@ function ConversationMapInner({ graph, onClose, onDrillDown }: ConversationMapPr
         nodesConnectable={false}
         elementsSelectable
       >
-        <Background color="rgba(255,195,110,0.08)" gap={28} />
+        <Background color="rgba(255,255,255,0.08)" gap={28} />
         <Controls showInteractive={false} />
       </ReactFlow>
 
@@ -450,12 +450,12 @@ function NodeDetailPanel({
         right: 16,
         bottom: 16,
         width: 320,
-        background: 'var(--eu-glass), rgba(15,12,8,0.55)',
+        background: 'var(--eu-glass), rgba(16,16,16,0.7)',
         backdropFilter: 'blur(22px) saturate(140%)',
         WebkitBackdropFilter: 'blur(22px) saturate(140%)',
-        border: '1px solid rgba(255,195,110,0.18)',
+        border: '1px solid rgba(255,255,255,0.18)',
         borderRadius: 12,
-        boxShadow: '0 12px 32px rgba(0,0,0,0.55), 0 0 60px rgba(255,195,110,0.06)',
+        boxShadow: '0 12px 32px rgba(0,0,0,0.55), 0 0 60px rgba(255,255,255,0.06)',
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
@@ -474,7 +474,7 @@ function NodeDetailPanel({
       <div
         style={{
           padding: '12px 14px',
-          borderBottom: '1px solid rgba(255,195,110,0.12)',
+          borderBottom: '1px solid rgba(255,255,255,0.12)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -482,7 +482,7 @@ function NodeDetailPanel({
         }}
       >
         <div style={{ minWidth: 0, flex: 1 }}>
-          <div style={{ fontSize: 9, color: 'rgba(255,195,110,0.7)', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase' }}>
+          <div style={{ fontSize: 9, color: 'rgba(255,255,255,0.7)', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase' }}>
             Nodo {index + 1}
           </div>
           <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.95)', fontWeight: 600, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -513,13 +513,13 @@ function NodeDetailPanel({
             style={{
               padding: '8px 10px',
               borderRadius: 8,
-              border: '1px solid rgba(255,195,110,0.3)',
-              background: 'rgba(255,195,110,0.06)',
+              border: '1px solid rgba(255,255,255,0.3)',
+              background: 'rgba(255,255,255,0.06)',
               cursor: onDrillDown ? 'pointer' : 'default',
             }}
             onClick={() => onDrillDown?.(node.linkedAcpSession!.sessionId)}
           >
-            <div style={{ fontSize: 10, color: 'rgba(255,195,110,0.85)', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+            <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.85)', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
               ↳ Submapa ACP
             </div>
             <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.9)', marginTop: 4, fontWeight: 600 }}>
@@ -575,7 +575,7 @@ function NodeDetailPanel({
             {node.permissions.map((p) => (
               <div key={p.id} style={{ fontSize: 11, color: 'rgba(255,255,255,0.8)', padding: '4px 0' }}>
                 <span style={{ marginRight: 6 }}>{p.question}</span>
-                <span style={{ color: p.decision === 'allow' ? '#7ee787' : p.decision === 'deny' ? '#ff7b7b' : '#ffc46e' }}>
+                <span style={{ color: p.decision === 'allow' ? '#fff' : p.decision === 'deny' ? 'var(--color-danger)' : 'rgba(255,255,255,0.6)' }}>
                   {p.decision}
                 </span>
               </div>
@@ -619,7 +619,7 @@ function CodeBlock({ children, label }: { children: string; label?: string }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
       {label && (
-        <div style={{ fontSize: 9, color: 'rgba(255,195,110,0.6)', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+        <div style={{ fontSize: 9, color: 'rgba(255,255,255,0.6)', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
           {label}
         </div>
       )}
@@ -694,9 +694,9 @@ function ToolCallCard({ tc }: { tc: import('../types/conversation').ToolCall }) 
             <span style={{
               fontSize: 9,
               fontFamily: 'ui-monospace, monospace',
-              color: 'rgba(255,195,110,0.8)',
-              background: 'rgba(255,195,110,0.08)',
-              border: '1px solid rgba(255,195,110,0.18)',
+              color: 'rgba(255,255,255,0.8)',
+              background: 'rgba(255,255,255,0.08)',
+              border: '1px solid rgba(255,255,255,0.18)',
               padding: '0 4px',
               borderRadius: 3,
               flexShrink: 0,
@@ -742,7 +742,7 @@ function ToolCallCard({ tc }: { tc: import('../types/conversation').ToolCall }) 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 4, borderTop: '1px solid rgba(255,255,255,0.06)' }}>
           {tc.paths && tc.paths.length > 1 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-              <div style={{ fontSize: 9, color: 'rgba(255,195,110,0.6)', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+              <div style={{ fontSize: 9, color: 'rgba(255,255,255,0.6)', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
                 Rutas ({tc.paths.length})
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -768,7 +768,7 @@ function ToolCallCard({ tc }: { tc: import('../types/conversation').ToolCall }) 
           {tc.text && <CodeBlock label="Detalle">{tc.text}</CodeBlock>}
           {tc.bytes != null && (
             <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.55)' }}>
-              <span style={{ color: 'rgba(255,195,110,0.6)', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', marginRight: 6 }}>Bytes</span>
+              <span style={{ color: 'rgba(255,255,255,0.6)', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', marginRight: 6 }}>Bytes</span>
               {tc.bytes}
             </div>
           )}
@@ -784,7 +784,7 @@ function ToolCallCard({ tc }: { tc: import('../types/conversation').ToolCall }) 
 function Section({ label, icon, children }: { label: string; icon?: React.ReactNode; children: React.ReactNode }) {
   return (
     <div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 9, color: 'rgba(255,195,110,0.65)', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: 6 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 9, color: 'rgba(255,255,255,0.65)', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: 6 }}>
         {icon}
         {label}
       </div>
@@ -795,12 +795,12 @@ function Section({ label, icon, children }: { label: string; icon?: React.ReactN
 
 function StatusPill({ status }: { status: string }) {
   const map: Record<string, { bg: string; fg: string; label: string }> = {
-    completed: { bg: 'rgba(126,231,135,0.12)', fg: '#7ee787', label: 'ok' },
-    failed: { bg: 'rgba(255,123,123,0.12)', fg: '#ff7b7b', label: 'error' },
-    error: { bg: 'rgba(255,123,123,0.12)', fg: '#ff7b7b', label: 'error' },
+    completed: { bg: 'rgba(255,255,255,0.12)', fg: '#fff', label: 'ok' },
+    failed: { bg: 'rgba(255,123,123,0.12)', fg: 'var(--color-danger)', label: 'error' },
+    error: { bg: 'rgba(255,123,123,0.12)', fg: 'var(--color-danger)', label: 'error' },
     cancelled: { bg: 'rgba(255,255,255,0.06)', fg: 'rgba(255,255,255,0.5)', label: 'cancelado' },
-    in_progress: { bg: 'rgba(255,195,110,0.14)', fg: '#ffc46e', label: 'en curso' },
-    pending: { bg: 'rgba(255,195,110,0.14)', fg: '#ffc46e', label: 'pendiente' },
+    in_progress: { bg: 'rgba(255,255,255,0.14)', fg: 'rgba(255,255,255,0.6)', label: 'en curso' },
+    pending: { bg: 'rgba(255,255,255,0.14)', fg: 'rgba(255,255,255,0.6)', label: 'pendiente' },
   }
   const s = map[status] ?? map.completed
   return (

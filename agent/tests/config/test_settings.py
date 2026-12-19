@@ -363,7 +363,7 @@ def test_conversation_options_defaults():
 
     assert conversation_options({}) == {
         "transcript": "storage/conversation.json",
-        "resume_limit": 40,
+        "resume_limit": 400,
         "context_dir": "storage/conversations",
         "context_max_bytes": 8192,
         "context_keep": 30,

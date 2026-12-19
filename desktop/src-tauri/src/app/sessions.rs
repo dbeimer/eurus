@@ -196,7 +196,9 @@ pub fn on_panel_closed(app: &AppHandle, st: &mut State, id: &str) {
     for cid in owned {
         windows::close(app, st, &cid);
     }
-    st.pending_edits.retain(|_, p| p != id);
+    if st.viewing.as_deref() != Some(id) {
+        st.pending_edits.retain(|_, p| p != id); // the main window's view still answers them
+    }
     // Closing the panel only hides the session: it keeps working and stays in the list, so
     // Eurus can bring it back (`acp.show`). Ending it is Eurus's `acp_end_session`.
     if closed.data["isChat"] == true && !closed.ended && !st.quitting {
@@ -231,13 +233,18 @@ pub fn message_send(app: &AppHandle, st: &mut State, message: Value, _opts: Valu
     }
 }
 
-/// The open sessions as the panels and Eurus' MCP see them: the ACP host's list, limited to the
-/// panels this app shows, with the panel the user is in as `isActive`.
-/// The ACP host's sessions as it last listed them (its real state). `all`: also those whose panel
-/// is closed (the drawer stops any of them); otherwise only those with an open panel.
+/// Worth listing: every session, shown or not (closing its panel only hides it), except the
+/// default assistant while nobody has used it.
+fn listed(s: &Value) -> bool {
+    s["default"] != true || s["hidden"] != true || s["busy"] == true || !s["title"].is_null() || !s["stopReason"].is_null()
+}
+
+/// The ACP host's sessions as it last listed them (its real state), with the one the user is in
+/// as `isActive`. `all`: also those whose panel is closed (the sidebar and the drawer reach any of
+/// them); otherwise only those with an open panel.
 pub fn sessions_list(app: &AppHandle, st: &State, all: bool) -> Vec<Value> {
     st.core_sessions.iter().filter(|s| {
-        if all { s["hidden"] != true } else { s["session"].as_str().map_or(false, |id| panel_open(app, st, id)) }
+        if all { listed(s) } else { s["session"].as_str().map_or(false, |id| panel_open(app, st, id)) }
     }).map(|s| {
         let mut s = s.clone();
         s["isActive"] = json!(st.active_chat_panel.as_deref() == s["session"].as_str());
@@ -285,6 +292,9 @@ pub async fn on_core_connected(app: &AppHandle) {
             eprintln!("[acp-host] re-attach {id}: {e}");
         }
     }
+    if let Some(id) = main(app, |_, st| st.viewing.clone()).await {
+        let _ = core_link::call("attach", json!({ "id": id, "sub": VIEW })).await;
+    }
     if let Ok(r) = core_link::call("requests", json!({})).await {
         let list = r["requests"].as_array().cloned().unwrap_or_default();
         main(app, move |app, st| {
@@ -308,7 +318,7 @@ pub fn on_core_lost(app: &AppHandle, st: &mut State) {
         confirm::drop_request(app, st, &id);
     }
     for (rid, panel) in std::mem::take(&mut st.pending_edits) {
-        emit(app, &panel_label(&panel), "acp:edit-resolved", vec![json!({ "requestId": rid })]);
+        emit_session(app, st, &panel, "acp:edit-resolved", json!({ "requestId": rid }));
     }
 }
 
@@ -388,7 +398,7 @@ pub fn on_core_event(app: &AppHandle, st: &mut State, msg: Value) {
             let Some(rid) = msg["request"].as_str() else { return };
             confirm::drop_request(app, st, rid);
             if let Some(panel) = st.pending_edits.remove(rid) {
-                emit(app, &panel_label(&panel), "acp:edit-resolved", vec![json!({ "requestId": rid })]);
+                emit_session(app, st, &panel, "acp:edit-resolved", json!({ "requestId": rid }));
             }
         }
         _ => {} // notice, tool_call: Eurus' business
@@ -405,9 +415,7 @@ fn on_request(app: &AppHandle, st: &mut State, request: Value) {
             return; // without a panel, another client or a later attach shows it
         }
         st.pending_edits.insert(rid.clone(), session.clone());
-        emit(app, &panel_label(&session), "acp:edit-pending", vec![json!({
-            "requestId": rid, "path": request["path"], "oldText": request["oldText"], "newText": request["newText"], "isNew": request["isNew"],
-        })]);
+        emit_session(app, st, &session, "acp:edit-pending", edit_card(&request));
         return;
     }
     if st.confirmation_lookup.contains_key(&rid) {
@@ -420,8 +428,41 @@ fn on_request(app: &AppHandle, st: &mut State, request: Value) {
     }));
 }
 
+fn edit_card(request: &Value) -> Value {
+    json!({
+        "requestId": request["id"], "path": request["path"], "oldText": request["oldText"], "newText": request["newText"], "isNew": request["isNew"],
+    })
+}
+
+/// To the session's panel and, if the main window shows it, to its view.
+fn emit_session(app: &AppHandle, st: &State, id: &str, channel: &str, arg: Value) {
+    if st.viewing.as_deref() == Some(id) {
+        emit(app, &view_label(id), channel, vec![arg.clone()]);
+    }
+    emit(app, &panel_label(id), channel, vec![arg]);
+}
+
 fn on_session_event(app: &AppHandle, st: &mut State, id: &str, ev: &str, msg: Value) {
-    let label = panel_label(id);
+    // The ACP host sends each viewer its own copy.
+    let label = if msg["sub"] == VIEW {
+        if st.viewing.as_deref() != Some(id) {
+            // The view is gone, but a turn it sent still waits for its end (with no panel open,
+            // no other copy comes).
+            if ev == "turn_ended" {
+                if let Some(tx) = msg["turnId"].as_str().and_then(|t| st.turn_waiters.remove(t)) {
+                    if let Some(a) = st.panels.get_mut(id).and_then(|p| p.acp.as_mut()) {
+                        a.busy = false;
+                    }
+                    notify_panels_changed(app);
+                    let _ = tx.send(json!({ "stopReason": msg["stopReason"], "error": msg["error"] }));
+                }
+            }
+            return;
+        }
+        view_label(id)
+    } else {
+        panel_label(id)
+    };
     match ev {
         "update" => {
             let update = msg["update"].clone();
@@ -528,13 +569,69 @@ pub async fn initialize_panel(app: &AppHandle, panel: &str, cwd: Option<String>)
     Ok(result)
 }
 
+// ── The main window's view ──────────────────────────────────────────────────
+
+/// `sub` of the main window's viewer in the ACP host.
+pub const VIEW: &str = "view";
+
+/// The main window shows session `id`: it is now the one the user is in.
+pub fn start_view(app: &AppHandle, st: &mut State, id: &str) {
+    if st.viewing.as_deref() != Some(id) {
+        end_view(app, st);
+    }
+    st.viewing = Some(id.to_string());
+    st.active_chat_panel = Some(id.to_string());
+    broadcast_active_panel(app, st);
+    core_link::send("active", json!({ "id": id }));
+}
+
+pub fn end_view(app: &AppHandle, st: &mut State) {
+    let Some(id) = st.viewing.take() else { return };
+    if !panel_open(app, st, &id) {
+        st.pending_edits.retain(|_, p| *p != id); // nobody left to answer them here
+    }
+    app.state::<host::Channels>().forget(&view_label(&id));
+    core_link::send("detach", json!({ "id": id, "sub": VIEW }));
+}
+
+/// The running session as the main window paints it: what `acp:initialize` answers a reloaded
+/// panel, without opening or showing anything.
+pub async fn attach_view(app: &AppHandle, id: &str) -> Result<Value, String> {
+    let att = core_link::call("attach", json!({ "id": id, "sub": VIEW })).await?;
+    let mut result = att["init"].clone();
+    if !result.is_object() {
+        return Err("La sesión aún no está lista".into());
+    }
+    for key in ["busy", "replay", "replayTrimmed"] {
+        result[key] = att[key].clone();
+    }
+    result["reattached"] = json!(true);
+    let id = id.to_string();
+    main(app, move |app, st| {
+        if st.viewing.as_deref() != Some(id.as_str()) {
+            core_link::send("detach", json!({ "id": id, "sub": VIEW })); // left before it answered
+            return;
+        }
+        let label = view_label(&id);
+        let commands: Vec<Value> = att["commands"].clone().as_array().cloned().unwrap_or_default();
+        emit(app, &label, "acp:update", vec![json!({ "sessionUpdate": "available_commands_update", "availableCommands": commands })]);
+        for request in att["requests"].as_array().into_iter().flatten().filter(|r| r["kind"] == "write") {
+            if let Some(rid) = request["id"].as_str() {
+                st.pending_edits.insert(rid.to_string(), id.clone());
+                emit(app, &label, "acp:edit-pending", vec![edit_card(request)]);
+            }
+        }
+    }).await;
+    Ok(result)
+}
+
 pub fn new_direct_turn_id() -> String {
     format!("direct-{}-{}", now_ms(), rand36(6))
 }
 
 /// One user turn from the panel (no turnId: typed in the panel, direct mode). Resolves at the
-/// end of the turn with `{stopReason}`.
-pub async fn send_message(app: &AppHandle, panel: &str, content: Value, turn_id: Option<String>) -> Result<Value, String> {
+/// end of the turn with `{stopReason}`. `sub`: the viewer that sends it (it drew its own bubble).
+pub async fn send_message(app: &AppHandle, panel: &str, sub: &str, content: Value, turn_id: Option<String>) -> Result<Value, String> {
     let turn = turn_id.unwrap_or_else(new_direct_turn_id);
     let (tx, rx) = oneshot::channel();
     let (p, t) = (panel.to_string(), turn.clone());
@@ -546,7 +643,7 @@ pub async fn send_message(app: &AppHandle, panel: &str, content: Value, turn_id:
         }
         notify_panels_changed(app);
     }).await;
-    let sent = core_link::call("prompt", json!({ "id": panel, "content": content, "turnId": turn, "sub": panel })).await;
+    let sent = core_link::call("prompt", json!({ "id": panel, "content": content, "turnId": turn, "sub": sub })).await;
     let refused = match &sent {
         Err(e) => Some(e.clone()),
         Ok(r) => r["error"].as_str().map(String::from),
@@ -645,4 +742,17 @@ pub fn teardown_default_assistant(app: &AppHandle, st: &mut State) {
         close_panel(app, st, &id);
     }
     broadcast_active_panel(app, st);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closed_and_used_sessions_stay_listed() {
+        assert!(listed(&json!({ "default": false, "hidden": true }))); // its panel was closed
+        assert!(listed(&json!({ "default": true, "hidden": true, "title": "Imagen" })));
+        assert!(listed(&json!({ "default": true, "hidden": true, "busy": true })));
+        assert!(!listed(&json!({ "default": true, "hidden": true, "busy": false }))); // only warmed up
+    }
 }

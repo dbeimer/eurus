@@ -69,25 +69,68 @@ export const EuHeader: React.FC<{
 
 // Window with a sidebar: the sidebar runs the full height and the native traffic lights sit over
 // it; the pane on the right has the window's header (`<EuHeader lights={false} />`) and its
-// content. The band under the lights drags the window.
+// content. The band under the lights drags the window. Without `side` (hidden), the header goes
+// under the lights (`<EuHeader lights />`).
+const ASIDE_W = 260
+/** The width of a bar dragged by its edge (like NSSplitView's divider), kept in localStorage. */
+// ponytail: one divider (the right bar); take a key and default when a second one comes.
+function useGrip() {
+  const key = 'eu.asideWidth'
+  const [width, setWidth] = React.useState(() => Number(localStorage.getItem(key)) || ASIDE_W)
+  React.useEffect(() => localStorage.setItem(key, String(width)), [width])
+  const handlers = {
+    onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault()
+      e.stopPropagation()
+      const el = e.currentTarget
+      el.setPointerCapture(e.pointerId)
+      const x0 = e.clientX, w0 = width
+      // The bar is on the right: dragging left makes it wider. Never past half the window.
+      const move = (m: PointerEvent) => setWidth(Math.round(Math.min(Math.max(200, w0 + x0 - m.clientX), window.innerWidth / 2)))
+      const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up) }
+      el.addEventListener('pointermove', move)
+      el.addEventListener('pointerup', up)
+    },
+    onDoubleClick: () => setWidth(ASIDE_W),
+  }
+  return { width, handlers }
+}
+
 export const EuSplit: React.FC<{
-  side: React.ReactNode
+  side: React.ReactNode | null
+  /** Buttons next to the native lights, over the sidebar. */
+  sideBar?: React.ReactNode
   sideLabel: string
   width?: number
   header: React.ReactNode
   children: React.ReactNode
-}> = ({ side, sideLabel, width = 232, header, children }) => {
+  /** A bar on the right, drawn like the sidebar (full height, same tint and line); `asideBar`
+   *  goes in its top band, level with the header. */
+  aside?: React.ReactNode
+  asideBar?: React.ReactNode
+}> = ({ side, sideBar, sideLabel, width = 232, header, children, aside, asideBar }) => {
   const drag = useNativeDrag()
+  const asideW = useGrip()
   return (
     <div className="eu-split">
-      <nav className="eu-split-side" style={{ width }} aria-label={sideLabel}>
-        <div {...drag} className="eu-split-lights" />
-        <div className="eu-split-scroll">{side}</div>
-      </nav>
+      {side && (
+        <nav className="eu-split-side" style={{ width }} aria-label={sideLabel}>
+          <div {...drag} className="eu-split-lights">{sideBar}</div>
+          <div className="eu-split-scroll">{side}</div>
+        </nav>
+      )}
       <div className="eu-split-main">
         {header}
         {children}
       </div>
+      {aside && (
+        <div className="eu-split-side eu-split-aside" style={{ width: asideW.width }}>
+          <div className="eu-split-grip" role="separator" aria-orientation="vertical" aria-label="Cambiar el ancho"
+            title="Arrastra para cambiar el ancho · doble clic: ancho normal" {...asideW.handlers} />
+          <div {...drag} className="eu-split-lights">{asideBar}</div>
+          {aside}
+        </div>
+      )}
     </div>
   )
 }

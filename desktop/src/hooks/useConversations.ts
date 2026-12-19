@@ -1,0 +1,68 @@
+import { useCallback, useEffect, useState } from 'react'
+
+// Eurus's saved conversations, for the main window's sidebar. Data over agentRpc; contract:
+// eurus-agent/docs/conversations.md.
+
+/** A row of `conversationList`; `at` in epoch seconds, `title` the user's first words. */
+export type Item = { id: string; at: number; title: string; summary: string; events: number; current: boolean }
+/** One saved message; `summary` marks where the conversation was compacted. */
+export type Saved = { role: 'user' | 'assistant' | 'summary'; text: string; at: number }
+
+export const hour = (at: number) => new Date(at * 1000).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })
+/** «Hoy», «Ayer» or the date: the heading the conversations are grouped under. */
+export function dayOf(at: number): string {
+  const then = new Date(at * 1000)
+  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const days = Math.round((midnight(new Date()) - midnight(then)) / 86400000)
+  if (days === 0) return 'Hoy'
+  if (days === 1) return 'Ayer'
+  return then.toLocaleDateString('es', { weekday: 'long', day: 'numeric', month: 'short' })
+}
+/** A summary is Markdown written for the model; here it reads as plain text. */
+const plain = (text: string) => text.replace(/[*_`#>]+/g, '').replace(/[ \t]+/g, ' ').trim()
+/** One line that names a conversation: the user's first words, else the first sentence of its
+ *  summary (older conversations). */
+export function nameOf(c: Item): string {
+  if (c.title) return c.title
+  const line = c.summary.split('\n').find((l) => l.trim() && !/^\s*(#|\*\*[^*]+\*\*\s*$)/.test(l))
+  return plain(line ?? '').split(/(?<=[.!?])\s/)[0] || `Sin título · ${hour(c.at)}`
+}
+
+const rpc = (method: string, payload: object = {}) => window.eurus?.agentRpc(method, payload).catch(() => null) as Promise<any>
+
+/** A whole conversation: `conversationRead` sends it in parts (an RPC reply stops at 15 KiB). */
+export async function readConversation(id: string): Promise<Saved[] | null> {
+  let doc = ''
+  let offset: number | null = 0
+  while (offset !== null) {
+    const r = await rpc('conversationRead', { id, offset })
+    if (!r?.ok) return null
+    doc += r.part
+    offset = r.next ?? null
+  }
+  try { return JSON.parse(doc).messages ?? [] } catch { return null }
+}
+
+export function useConversations() {
+  const [items, setItems] = useState<Item[] | null>(null) // null: Eurus has not answered yet
+
+  // A conversation where the user said nothing (only a greeting or events) is left out.
+  const load = useCallback(() => rpc('conversationList').then((r) => {
+    if (r?.conversations) setItems(r.conversations.filter((c: Item) => c.title || c.summary || c.current))
+  }), [])
+
+  // No events for this list: read it on open, when the window gets the focus, and (while Eurus
+  // has not answered: it may not be in the call yet) every few seconds.
+  useEffect(() => {
+    load()
+    window.addEventListener('focus', load)
+    return () => window.removeEventListener('focus', load)
+  }, [load])
+  useEffect(() => {
+    if (items) return
+    const timer = setInterval(load, 3000)
+    return () => clearInterval(timer)
+  }, [items, load])
+
+  return { items, load }
+}

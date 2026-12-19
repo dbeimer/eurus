@@ -1,11 +1,12 @@
-import React, { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react'
-import { CornerDownLeft, Settings, MessageSquare, Mic, Plus, LayoutPanelLeft, Network, Eraser, Scan, Paperclip, AudioLines, ArrowRight, Ellipsis, Check, MicOff, Square, Phone, Power } from 'lucide-react'
-import type { AssistantState, LauncherStatus } from '../types/api'
-import { RoomContext, type AgentState, useLocalParticipant, useMultibandTrackVolume, useTrackTranscription, useTrackVolume, useVoiceAssistant } from '@livekit/components-react'
-import { Track, type LocalAudioTrack } from 'livekit-client'
+import React, { Suspense, lazy, useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from 'react'
+import { Mic, Plus, AudioLines, ArrowUp, Check, MicOff, Square, Power, Keyboard, Moon, Sun, PanelLeft, PanelRight, ArrowLeft, ArrowUpRight, X, Maximize2, Minimize2 } from 'lucide-react'
+import type { LauncherStatus } from '../types/api'
+import { RoomContext, type AgentState, useLocalParticipant, useTrackTranscription, useTrackVolume, useVoiceAssistant } from '@livekit/components-react'
+import { createAudioAnalyser, type RemoteAudioTrack, Track, type LocalAudioTrack } from 'livekit-client'
 import { fileToAttachment } from '../utils/files'
 import type { Attachment } from '../types/acp'
 import { useFileDrop } from '../hooks/useFileDrop'
+import { useSlashMenu, type SlashCommand } from '../components/SlashMenu'
 import AttachmentTray from '../components/AttachmentTray'
 import { useNativeDrag } from '../hooks/useNativeDrag'
 import { useSharedState } from '../hooks/useSharedState'
@@ -13,19 +14,24 @@ import { useMessageComposer } from '../hooks/useMessageComposer'
 import { asFlowCommand } from '../components/flows/flowGraph'
 import { useTheme } from '../hooks/useTheme'
 import { useLiveKit } from '../hooks/useLiveKit'
-import { useMorph } from '../lib/morph'
 import ContextBadges from '../components/ContextBadges'
 import ClipboardSuggestions from '../components/ClipboardSuggestions'
-import CubeCanvas, { keyImpulseRef, voiceDataRef } from '../components/CubeCanvas'
+import { keyImpulseRef, voiceDataRef } from '../components/CubeCanvas'
 import { contextFill } from '../lib/contextFill'
 import VoiceCube from '../components/VoiceCube'
+import VoiceWave from '../components/VoiceWave'
 import { type UserSentMessage } from '../components/ConversationTranscript'
 import EurusTranscript, { type SpokenHistory } from '../components/EurusTranscript'
 import { useEurusMessages, type SegmentLike } from '../hooks/useEurusMessages'
 import type { SavedMessage } from '../types/api'
 import EurusConversationMap from '../components/EurusConversationMap'
-import OpenItemsPanel from '../components/OpenItemsPanel'
-import PinButton from '../components/PinButton'
+import { STATE_LABEL, useAgents } from '../hooks/useAgents'
+import { readConversation, useConversations, type Saved } from '../hooks/useConversations'
+import EurusSidebar from '../components/EurusSidebar'
+import { EurusInfo } from '../components/InfoBar'
+import { EuCard, EuHeader, EuSplit } from '../components/EuWindow'
+
+const AgentView = lazy(() => import('../components/AgentView')) // brings the editor for the diffs
 
 // Mirrors the LiveKit agent state to main (voice:state) so the halo can show
 // it without a second room connection. Sends only on change.
@@ -53,8 +59,16 @@ const VoiceStateRelay: React.FC<{ connected: boolean }> = ({ connected }) => {
 const APP_COMMANDS: Record<string, () => void> = {
   '/flujos': () => window.eurus?.openFlowsWindow(),
   '/contexto': () => window.eurus?.openContextWindow(),
-  '/sesiones': () => window.eurus?.openConversationsWindow(),
   '/diseño': () => window.eurus?.canvasShow(),
+}
+const COMMAND_HELP: Record<string, string> = {
+  '/new': 'Empezar una conversación nueva',
+  '/compact': 'Resumir la conversación para que Eurus siga desde el resumen',
+  '/historial': 'Mostrar las conversaciones guardadas',
+  '/mapa': 'Ver la conversación como mapa',
+  '/flujos': 'Abrir los flujos',
+  '/contexto': 'Ver el prompt y el registro del contexto',
+  '/diseño': 'Abrir el lienzo de diseño',
 }
 
 // `/skill args` → a request Eurus understands; flows are rewritten first, so they win a name clash.
@@ -69,6 +83,7 @@ const wakeIntent = { current: false }
 // The agent publishes `eurus.reset` whenever the conversation restarts (voice, key, RPC); an
 // initial value is not a reset (restore-desktop-state 3.3).
 const ResetRelay: React.FC<{ onReset: () => void }> = ({ onReset }) => {
+  // ponytail: no reset id to match; opening a saved conversation mutes resets for a moment instead.
   const { agentAttributes } = useVoiceAssistant()
   const value = agentAttributes?.['eurus.reset']
   const seen = useRef<string | undefined | null>(null)
@@ -166,7 +181,7 @@ const DictationRelay: React.FC<{
 
 // Scrolling level meter of the user's mic while dictating, newest sample on the right:
 // dots in silence, bars while speaking.
-const WAVE_BARS = 40
+const WAVE_BARS = 140 // enough to fill a wide row; the row clips the oldest on the left
 const DictationWave: React.FC = () => {
   const { microphoneTrack } = useLocalParticipant()
   const volume = useTrackVolume(microphoneTrack?.track as LocalAudioTrack | undefined)
@@ -199,29 +214,20 @@ const DictationWave: React.FC = () => {
   )
 }
 
-// Voice wave levels: Eurus' voice while it speaks, the user's mic otherwise (gated above room
-// noise), flat while off or muted. `bands` per half, mirrored with the low band in the centre.
-function useVoiceLevels(bands: number, active: boolean) {
-  const { state, audioTrack } = useVoiceAssistant()
-  const { microphoneTrack, isMicrophoneEnabled } = useLocalParticipant()
-  const agent = useMultibandTrackVolume(audioTrack, { bands })
-  const mic = useMultibandTrackVolume(microphoneTrack?.track as LocalAudioTrack | undefined, { bands })
-  // ponytail: mic bands sit ≈ 0.55 in room noise; 0.6 gate / 0.3 span tuned by eye.
-  const half = !active ? Array<number>(bands).fill(0)
-    : state === 'speaking' ? agent
-    : mic.map((b) => (isMicrophoneEnabled ? Math.min(1, Math.max(0, (b - 0.6) / 0.3)) : 0))
-  return [...half].reverse().concat(half.slice(1))
-}
-
-
-const VoiceWave: React.FC<{ bands: number; active: boolean; max: number; className?: string }> = ({ bands, active, max, className = '' }) => {
-  const { state } = useVoiceAssistant()
-  const levels = useVoiceLevels(bands, active)
-  return (
-    <div className={`eu-voice-wave ${className}`} data-state={active ? state : 'off'} aria-hidden>
-      {levels.map((v, i) => <span key={i} style={{ height: 3 + v * max }} />)}
-    </div>
-  )
+// The sound of a LiveKit track as it is heard, for the voice wave.
+function useAnalyser(track: LocalAudioTrack | RemoteAudioTrack | undefined): AnalyserNode | undefined {
+  const [analyser, setAnalyser] = useState<AnalyserNode>()
+  const media = track?.mediaStreamTrack // changes when the mic restarts
+  useEffect(() => {
+    if (!track || !media) return
+    const made = createAudioAnalyser(track, { fftSize: 1024 })
+    setAnalyser(made.analyser)
+    return () => {
+      setAnalyser(undefined)
+      made.cleanup().catch(() => {})
+    }
+  }, [track, media])
+  return analyser
 }
 
 // LiveKit's agent state while the room is up: "Escuchando" only once Eurus is in the room
@@ -268,203 +274,111 @@ const MuteButton: React.FC<{ micOn: boolean; className: string; size: number }> 
   )
 }
 
-interface VoiceViewProps {
-  micOn: boolean
-  voiceStatus: string
-  dragHandlers: ReturnType<typeof useNativeDrag>
-}
-
-// Click on the cube's centre wakes Eurus or puts it to sleep (no words either way). A button,
-// because the native window drag swallows clicks; the cube's edges still drag the window.
-// Absent while the agent has no wake word model (`eurus.listening` off or unset).
-const WakeToggle: React.FC<{ onToggle: (awake: boolean) => void }> = ({ onToggle }) => {
+// Wakes Eurus or puts it to sleep, without words. Absent while the agent has no wake word
+// model (`eurus.listening` off or unset).
+const WakeButton: React.FC<{ onToggle: (awake: boolean) => void }> = ({ onToggle }) => {
   const { agentAttributes } = useVoiceAssistant()
   const listening = agentAttributes?.['eurus.listening']
   if (listening !== 'asleep' && listening !== 'awake') return null
   const asleep = listening === 'asleep'
+  const Icon = asleep ? Sun : Moon
   return (
-    <button className="eu-sq-wake" onClick={() => onToggle(asleep)}
-      title={asleep ? 'Despertar a Eurus' : 'Dormir a Eurus'} aria-label={asleep ? 'Despertar a Eurus' : 'Dormir a Eurus'} />
+    <button className="eu-ghost" onClick={() => onToggle(asleep)} title={asleep ? 'Despertar a Eurus' : 'Dormir a Eurus'}>
+      <Icon size={15} strokeWidth={1.5} />
+    </button>
   )
 }
 
-// Compact view (the orb): settings, voice on/off, text; the cube; status and the long view.
-const VoiceSquare: React.FC<VoiceViewProps & {
-  onToggleVoice: () => void; onChat: () => void; onLong: () => void
-  assistantState: AssistantState; onToggleAwake?: (awake: boolean) => void
-}> = ({ micOn, voiceStatus, dragHandlers, onToggleVoice, onChat, onLong, assistantState, onToggleAwake }) => {
-  const label = useVoiceLabel(micOn, voiceStatus)
+// Starts the call. It needs the LiveKit server: while that is down, the button starts it (local)
+// or opens Settings → LiveKit (remote). Until the first health check, calling is offered.
+const CallButton: React.FC<{ launch: LauncherStatus | null; connecting: boolean; className: string; onCall: () => void }> = ({ launch, connecting, className, onCall }) => {
+  const server = launch?.health?.server
+  const down = !!server && !server.up
+  if (launch?.running || (down && server.local)) {
+    return (
+      <button className={className} onClick={() => window.eurus?.launcherCommand('server', 'start')}
+        disabled={launch?.running} title={launch?.running ? 'Arrancando servidor y agente…' : 'Servidor LiveKit apagado: iniciarlo'}>
+        <Power size={15} strokeWidth={1.5} />
+      </button>
+    )
+  }
+  if (down) {
+    return (
+      <button className={className} onClick={() => window.eurus?.openSettingsWindow()} title="Servidor LiveKit sin conexión: abrir ajustes">
+        <Power size={15} strokeWidth={1.5} />
+      </button>
+    )
+  }
   return (
-    <div className="eu-square">
-      <button className="eu-ghost eu-sq-tl" onClick={() => window.eurus?.openSettingsWindow()} title="Ajustes">
-        <Settings size={15} strokeWidth={1.5} />
+    <button className={className} onClick={onCall} disabled={connecting} title="Conversación por voz">
+      <AudioLines size={15} strokeWidth={1.5} />
+    </button>
+  )
+}
+
+// States the voice wave already shows: there the label gives its place to the words.
+const QUIET_LABELS = new Set(['Escuchando', 'Hablando', 'Pensando…'])
+
+// The normal window's bottom while in a call: it takes the text box's place and nothing else moves.
+const VoiceBar: React.FC<{ micOn: boolean; voiceStatus: string; onText: () => void; onEnd: () => void }> = ({ micOn, voiceStatus, onText, onEnd }) => {
+  const label = useVoiceLabel(micOn, voiceStatus)
+  const { state, audioTrack } = useVoiceAssistant()
+  const { microphoneTrack, isMicrophoneEnabled } = useLocalParticipant()
+  const mic = useAnalyser(microphoneTrack?.track as LocalAudioTrack | undefined)
+  const agent = useAnalyser(audioTrack?.publication.track as RemoteAudioTrack | undefined)
+  const listening = micOn && isMicrophoneEnabled
+  return (
+    <div className="eu-well eu-pill eu-voice-bar">
+      <button className="eu-btn" onClick={onText} title="Escribir">
+        <Keyboard size={15} strokeWidth={1.5} />
       </button>
-      <button className="eu-ghost eu-sq-bl" data-active={micOn} onClick={onToggleVoice}
-        title={micOn ? 'Terminar conversación' : 'Hablar con Eurus'}>
-        <Mic size={15} strokeWidth={1.5} />
-      </button>
-      <button className="eu-ghost eu-sq-tr" onClick={onChat} title="Escribir">
-        <MessageSquare size={15} strokeWidth={1.5} />
-      </button>
-      <div {...dragHandlers} className="eu-sq-orb">
-        <CubeCanvas assistantState={assistantState} zoom={1.4} />
-        {onToggleAwake && <WakeToggle onToggle={onToggleAwake} />}
-      </div>
-      <span className="eu-chip">
-        {label}
-      </span>
-      <button className="eu-ghost eu-sq-br" onClick={onLong} title="Vista ampliada con transcripción">
-        <Scan size={15} strokeWidth={1.5} />
+      {/* While Eurus speaks the mic may pick it up: only its own voice is drawn. */}
+      <VoiceWave mic={listening && state !== 'speaking' ? mic : undefined} agent={agent}
+        thinking={state === 'thinking'} dim={!listening && state !== 'speaking'} />
+      {!QUIET_LABELS.has(label) && <span className="eu-hint" role="status">{label}</span>}
+      <MuteButton micOn={micOn} className="eu-btn" size={15} />
+      <button className="eu-send" onClick={onEnd} title="Terminar llamada">
+        <Square size={11} strokeWidth={0} fill="currentColor" />
       </button>
     </div>
   )
 }
 
-// Long view: the text view's header (cube mark, title, status on the right) with the user's
-// voice in the middle and mic, stop, ••• — with two fixed zones underneath: what Beimer said
-// last (top) and what Eurus answered last (bottom). Each new turn replaces its zone.
-type SpokenLine = { seg: SegmentLike; reply: boolean }
-
-// The latest run of consecutive segments from one speaker (= their current turn).
-function lastTurn(lines: SpokenLine[], reply: boolean): SegmentLike[] {
-  let end = lines.length - 1
-  while (end >= 0 && lines[end].reply !== reply) end--
-  let start = end
-  while (start > 0 && lines[start - 1].reply === reply) start--
-  return end < 0 ? [] : lines.slice(start, end + 1).map((l) => l.seg)
-}
-
-// Sizes the two turns (.eu-live) inside the pair: one shared text size, the largest from
-// LIVE_FONT_MAX down to LIVE_FONT_MIN at which both fit together. If they still don't, a turn
-// shorter than half the room keeps all its lines and the other gets the rest (half each when
-// both are long); a turn that then grows glides up (FLIP): new words push the old lines up and
-// under the fade instead of making them jump.
-const LIVE_FONT_MAX = 14
-const LIVE_FONT_MIN = 11
-const useLiveFit = (ref: React.RefObject<HTMLElement | null>) => {
-  const heights = useRef<number[]>([])
-  useLayoutEffect(() => {
-    const pair = ref.current
-    if (!pair) return
-    const halves = [...pair.querySelectorAll<HTMLElement>('.eu-live')]
-    const track = (box: HTMLElement) => box.firstElementChild as HTMLElement | null
-    const pad = (el: HTMLElement) => { const cs = getComputedStyle(el); return parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) }
-    const room = pair.clientHeight - pad(pair)
-    const needs = () => halves.map((box) => (track(box)?.offsetHeight ?? 0) + pad(box))
-    for (const box of halves) box.style.height = ''
-    let size = LIVE_FONT_MAX
-    const apply = () => { for (const box of halves) box.style.fontSize = `${size}px` }
-    apply()
-    let need = needs()
-    while (need[0] + need[1] > room && size > LIVE_FONT_MIN) { size -= 0.5; apply(); need = needs() }
-    if (need[0] + need[1] > room) {
-      const half = room / 2
-      const short = need.findIndex((n) => n < half)
-      halves.forEach((box, i) => {
-        box.style.height = `${short < 0 ? half : i === short ? need[i] : room - need[short]}px`
-      })
-    }
-    const still = matchMedia('(prefers-reduced-motion: reduce)').matches
-    halves.forEach((box, i) => {
-      const el = track(box)
-      const h = el?.offsetHeight ?? 0
-      const grew = h - (heights.current[i] ?? 0)
-      heights.current[i] = h
-      if (!el || grew <= 0 || still) return
-      el.style.transition = 'none'
-      el.style.transform = `translateY(${grew}px)`
-      void el.offsetHeight // commit the start position before animating back
-      el.style.transition = 'transform 280ms cubic-bezier(0.2, 0, 0, 1)'
-      el.style.transform = ''
-    })
-  })
-}
-
-const VoiceLong: React.FC<VoiceViewProps & {
-  onEnd: () => void; onCall: () => void; onCompact: () => void; onChat: () => void
-  spoken: SpokenHistory; launch: LauncherStatus | null
-}> = ({ micOn, voiceStatus, dragHandlers, onEnd, onCall, onCompact, onChat, spoken, launch }) => {
-  // Calling needs the LiveKit server: while it is down, the button starts it (local) or opens
-  // Settings → LiveKit (remote). Until the first health check, calling is offered as before.
-  const server = launch?.health?.server
-  const serverDown = !!server && !server.up
+// The call with Eurus goes on while an agent's session is in view: its controls, in the header.
+const CallControls: React.FC<{ micOn: boolean; voiceStatus: string; onEnd: () => void }> = ({ micOn, voiceStatus, onEnd }) => {
   const label = useVoiceLabel(micOn, voiceStatus)
-  const [menuOpen, setMenuOpen] = useState(false)
-  const pairRef = useRef<HTMLDivElement>(null)
-  useLiveFit(pairRef)
-  const lines: SpokenLine[] = [
-    ...spoken.user.map((seg) => ({ seg, reply: false })),
-    ...spoken.agent.map((seg) => ({ seg, reply: true })),
-  ].filter((l) => l.seg.text.trim())
-    .sort((a, b) => (a.seg.firstReceivedTime ?? 0) - (b.seg.firstReceivedTime ?? 0))
-  const zones = [lastTurn(lines, false), lastTurn(lines, true)]
   return (
-    <div className="eu-long">
-      {/* The cube is the voice view's protagonist: a full-height column on the left. */}
-      <button className="eu-orb" onClick={onCompact} title="Vista compacta" />
-      <div className="eu-long-main">
-      <div className="eu-header">
-        <span className="eu-title" data-flip="title">Eurus</span>
-        {menuOpen ? (
-          <>
-            <div {...dragHandlers} style={{ flex: 1, alignSelf: 'stretch', cursor: 'grab' }} />
-            <div className="eu-menu">
-              <button className="eu-ghost" onClick={onChat} title="Escribir"><MessageSquare size={15} strokeWidth={1.5} /></button>
-              <button className="eu-ghost" onClick={() => window.eurus?.openSettingsWindow()} title="Ajustes"><Settings size={15} strokeWidth={1.5} /></button>
-            </div>
-          </>
-        ) : (
-          <div {...dragHandlers} style={{ flex: 1, alignSelf: 'stretch', cursor: 'grab', display: 'flex', alignItems: 'center', padding: '0 12px' }}>
-            <VoiceWave bands={16} active={micOn} max={21} className="eu-voice-wave-long" />
-          </div>
-        )}
-        {/* Same place as the text view's status, so switching views keeps the header still. */}
-        <span className="eu-status" data-flip="status">
-          <span className="eu-dot" data-state={voiceStatus} />
-          {label}
-        </span>
-        <div className="eu-sep" />
-        <MuteButton micOn={micOn} className="eu-ghost eu-plain" size={15} />
-        {micOn ? (
-          <button className="eu-ghost eu-plain" onClick={onEnd} title="Terminar llamada">
-            <Square size={11} strokeWidth={0} fill="currentColor" />
+    <>
+      <span className="eu-hint" role="status">Eurus · {label}</span>
+      <MuteButton micOn={micOn} className="eu-ghost" size={15} />
+      <button className="eu-ghost" onClick={onEnd} title="Terminar la llamada con Eurus"><Square size={11} strokeWidth={0} fill="currentColor" /></button>
+    </>
+  )
+}
+
+// Compact view: just the normal window's bottom pill. In a call the voice bar; otherwise what the
+// user said last (or the state) with the call button. The conversation is in the normal window.
+const CompactView: React.FC<{
+  micOn: boolean; inCall: boolean; voiceStatus: string
+  dragHandlers: ReturnType<typeof useNativeDrag>; spoken: SpokenHistory; launch: LauncherStatus | null
+  onExpand: () => void; onCall: () => void; onEnd: () => void; onWake?: (awake: boolean) => void
+}> = ({ micOn, inCall, voiceStatus, dragHandlers, spoken, launch, onExpand, onCall, onEnd, onWake }) => {
+  const label = useVoiceLabel(micOn, voiceStatus)
+  const said = spoken.user.filter((s) => s.text.trim()).pop()?.text.trim() ?? ''
+  return (
+    <div className="eu-compact eu-dock" {...dragHandlers}>
+      {inCall ? (
+        <VoiceBar micOn={micOn} voiceStatus={voiceStatus} onText={onExpand} onEnd={onEnd} />
+      ) : (
+        <div className="eu-well eu-pill eu-voice-bar">
+          <button className="eu-btn" onClick={onExpand} title="Abrir la conversación">
+            <Maximize2 size={15} strokeWidth={1.5} />
           </button>
-        ) : launch?.running || (serverDown && server.local) ? (
-          <button className="eu-ghost eu-plain" onClick={() => window.eurus?.launcherCommand('server', 'start')}
-            disabled={launch?.running} title={launch?.running ? 'Arrancando servidor y agente…' : 'Servidor LiveKit apagado: iniciarlo'}>
-            <Power size={15} strokeWidth={1.5} />
-          </button>
-        ) : serverDown ? (
-          <button className="eu-ghost eu-plain" onClick={() => window.eurus?.openSettingsWindow()} title="Servidor LiveKit sin conexión: abrir ajustes">
-            <Power size={15} strokeWidth={1.5} />
-          </button>
-        ) : (
-          <button className="eu-ghost eu-plain" onClick={onCall} disabled={voiceStatus === 'connecting'} title="Llamar a Eurus">
-            <Phone size={15} strokeWidth={1.5} />
-          </button>
-        )}
-        <button className="eu-ghost" data-flip="more" data-active={menuOpen} onClick={() => setMenuOpen((v) => !v)} title={menuOpen ? 'Cerrar acciones' : 'Más acciones'}>
-          <Ellipsis size={18} strokeWidth={1.75} />
-        </button>
-      </div>
-      <div ref={pairRef} className="eu-live-pair">
-      {zones.map((turn, i) => (
-        // Eurus' answer dims once Beimer starts a new turn (the last line is his), until Eurus speaks again.
-        <div key={i} className={i ? 'eu-live eu-live-reply' : 'eu-live'}
-          data-stale={i === 1 && lines[lines.length - 1]?.reply === false}>
-          {turn.length > 0 && (
-            <div className="eu-live-track">
-              <p key={turn[0].id}>
-                {turn.map((seg) => (
-                  <span key={seg.id} data-final={seg.final !== false}>{seg.text} </span>
-                ))}
-              </p>
-            </div>
-          )}
+          <span className="eu-compact-said" title={said}>{QUIET_LABELS.has(label) && said ? said : label}</span>
+          {onWake && <WakeButton onToggle={onWake} />}
+          <CallButton className="eu-send" launch={launch} connecting={voiceStatus === 'connecting'} onCall={onCall} />
         </div>
-      ))}
-      </div>
-      </div>
+      )}
     </div>
   )
 }
@@ -485,7 +399,7 @@ const InputWindow: React.FC = () => {
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const textBoxRef = useRef<HTMLDivElement>(null)
   const dragHandlers = useNativeDrag()
-  const expanded = assistantState !== 'idle' && assistantState !== 'hearing'
+  const expanded = assistantState === 'listening' // the normal window; otherwise, the compact view
   const [attachments, setAttachments] = useState<Attachment[]>([])
   // Startup of the local LiveKit server and the voice agent (launcher.rs). Shown over the card
   // while it runs, kept on failure until clicked; the room is joined only after it.
@@ -510,15 +424,46 @@ const InputWindow: React.FC = () => {
   }
   const { room, status: voiceStatus, error: voiceError, connect: connectRoom, disconnect: voiceDisconnect, setMicEnabled, setOutputMode, setDictation, setAwake, brainEvents, resetVoiceContext, clearBrainEvents } = useLiveKit()
   const isConnected = voiceStatus === 'connected'
-  // Tracks whether the user is in hearing (mic-on) mode. LiveKit connection is
-  // separate — Eurus stays connected even when mic is off.
+  // The mic. LiveKit connection is separate — Eurus stays connected even when mic is off.
   const [micOn, setMicOn] = useState(false)
+  // In a call (from the moment it is asked for): the voice bar takes the text box's place.
+  const [inCall, setInCall] = useState(false)
+  // Sidebar (conversations and agents), as the user left it.
+  const [sideOpen, setSideOpen] = useState(() => localStorage.getItem('eurus.sidebar') !== '0')
+  useEffect(() => localStorage.setItem('eurus.sidebar', sideOpen ? '1' : '0'), [sideOpen])
+  useEffect(() => window.eurus?.onSidebarOpen(() => setSideOpen(true)), [])
+  // Right bar (details of whoever is in view), as the user left it.
+  const [infoOpen, setInfoOpen] = useState(() => localStorage.getItem('eurus.infobar') === '1')
+  const [infoSlot, setInfoSlot] = useState<HTMLDivElement | null>(null) // where an agent's details go
+  useEffect(() => localStorage.setItem('eurus.infobar', infoOpen ? '1' : '0'), [infoOpen])
+  // A short note in the header (compacting, a conversation that did not open).
+  const [notice, setNotice] = useState<string | null>(null)
+  useEffect(() => {
+    if (!notice || notice.endsWith('…')) return
+    const t = setTimeout(() => setNotice(null), 4000)
+    return () => clearTimeout(t)
+  }, [notice])
+  // A code agent's session in the conversation's place (picked in the sidebar); null = Eurus.
+  // One that ends, or that the ACP host no longer has, gives the place back to Eurus.
+  const agents = useAgents()
+  const [agentId, setAgentId] = useState<string | null>(null)
+  const agent = agents.find((a) => a.session === agentId) ?? null
+  useEffect(() => { if (!agent) window.eurus?.agentViewEnd() }, [!agent]) // eslint-disable-line react-hooks/exhaustive-deps
+  // `+` of «Agentes»: the session it opens takes the conversation's place once the host lists it.
+  const newAgentFrom = useRef<Set<string> | null>(null)
+  const newAgent = () => { newAgentFrom.current = new Set(agents.map((a) => a.session)); window.eurus?.chatNew() }
+  useEffect(() => {
+    const fresh = newAgentFrom.current && agents.find((a) => !newAgentFrom.current!.has(a.session))
+    if (fresh) { newAgentFrom.current = null; setAgentId(fresh.session) }
+  }, [agents])
+  // What is being written to each session, kept while looking at another one.
+  const [agentDrafts, setAgentDrafts] = useState<Record<string, string>>({})
+  const agentDraft = (agentId && agentDrafts[agentId]) || ''
+  const setAgentDraft = useCallback((text: string) => { if (agentId) setAgentDrafts((prev) => ({ ...prev, [agentId]: text })) }, [agentId])
+  const agentAttach = useRef<((paths?: string[]) => void) | null>(null)
   // Dictation guess not yet confirmed by the STT, drawn in grey after the text.
   const [interim, setInterim] = useState('')
-  const [showOpenItems, setShowOpenItems] = useState(false)
   const [showMap, setShowMap] = useState(false)
-  // `•••` swaps the header status for the secondary actions.
-  const [menuOpen, setMenuOpen] = useState(false)
   // Local log of typed messages routed to the voice agent — merged with
   // agent transcriptions in ConversationTranscript for the visible thread.
   const [voiceUserMessages, setVoiceUserMessages] = useState<UserSentMessage[]>([])
@@ -533,7 +478,7 @@ const InputWindow: React.FC = () => {
       const list = Array.isArray(saved) ? saved : []
       setVoiceUserMessages((prev) => [
         ...list.flatMap((m, i) => (m.role === 'user' ? [{ id: `restored-${i}`, text: m.text, timestamp: m.at }] : [])),
-        ...prev,
+        ...prev.filter((m) => !m.id.startsWith('restored-')), // StrictMode runs this twice in dev
       ])
       setRestoredAgent(list.flatMap((m, i) => (m.role === 'agent' ? [{ id: `restored-${i}`, text: m.text, final: true, firstReceivedTime: m.at }] : [])))
     }).catch(() => {}).finally(() => setHydrated(true))
@@ -551,7 +496,7 @@ const InputWindow: React.FC = () => {
         const text = m.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n').trim()
         return text ? [{ role: m.role, text, at: m.ts ?? 0 }] : []
       })
-      window.eurus?.transcriptSet(saved.slice(-50))
+      window.eurus?.transcriptSet(saved) // Rust keeps the last MAX_MESSAGES
     }, 500)
     return () => clearTimeout(t)
   }, [eurusMessages, hydrated])
@@ -590,10 +535,12 @@ const InputWindow: React.FC = () => {
       setSkills(list)
     }).catch(() => {})
   }
-  // `/new` starts a new conversation, the same reset as the clear button (without the confirm).
   const commands: Record<string, () => void> = {
     ...APP_COMMANDS,
-    '/new': () => { resetVoiceContext().finally(() => clearConversationLocal()) },
+    '/new': () => { setAgentId(null); resetVoiceContext().finally(() => clearConversationLocal()) },
+    '/compact': () => compact(),
+    '/historial': () => setSideOpen(true),
+    '/mapa': () => setShowMap((v) => !v),
   }
   const loadFlows = () => {
     window.eurus?.agentRpc('flowList', {}).then((r) => {
@@ -609,27 +556,22 @@ const InputWindow: React.FC = () => {
       inputRef, canSend: voiceAvailable, onEscape: () => window.eurus?.inputCollapse(),
       beforeSend: (text) => sendAttachments(asSkillCommand(asFlowCommand(text, flowNamesRef.current), skillNamesRef.current)),
     })
-  const slashQuery = /^\/\S*$/.test(value) ? value.slice(1).toLowerCase() : null
-  const slashAll = slashQuery === null ? [] : [...new Set([...Object.keys(commands).map((c) => c.slice(1)), ...flowNames, ...skills.map((s) => s.name)])]
-    .filter((n) => n.toLowerCase().startsWith(slashQuery))
-  // Menu state: Esc hides it for the text as typed; any keystroke brings it back.
-  const [slashDismissed, setSlashDismissed] = useState<string | null>(null)
-  const [slashSel, setSlashSel] = useState(0)
-  useEffect(() => setSlashSel(0), [slashQuery])
-  const slashMatches = value === slashDismissed ? [] : slashAll
-  const slashIdx = Math.min(slashSel, Math.max(slashMatches.length - 1, 0))
-  const slashStart = Math.max(0, Math.min(slashIdx - 5, slashMatches.length - 6)) // 6 visible, selection kept in view
+  const slashItems: SlashCommand[] = [
+    ...Object.keys(commands).map((c) => ({ name: c.slice(1), description: COMMAND_HELP[c] })),
+    ...flowNames.map((name) => ({ name, description: 'Lanzar este flujo' })),
+    ...skills,
+  ].filter((c, i, all) => all.findIndex((x) => x.name === c.name) === i) // a command wins over a flow, a flow over a skill
   const pickSlash = (name: string) => {
     const app = commands[`/${name}`]
     if (app) { setValue(''); app() }
     else { setValue(`/${name} `); inputRef.current?.focus() }
   }
+  const slash = useSlashMenu(value, slashItems, (c) => pickSlash(c.name))
   useEffect(() => { if (value === '/') { loadFlows(); loadSkills() } }, [value === '/']) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (expanded) inputRef.current?.focus()
-  }, [expanded])
-
+    if (expanded && !inCall) inputRef.current?.focus()
+  }, [expanded, inCall])
 
   // Receive typed messages that main has redirected to the voice agent.
   // We publish them via LiveKit text stream on the standard `lk.chat` topic
@@ -668,62 +610,12 @@ const InputWindow: React.FC = () => {
     return () => window.removeEventListener('focus', onFocus)
   }, [expanded])
 
-  // Resize window when expanded/collapsed. Expanded, the window fits the header + text box
-  // (which grows with the text up to 5 lines), plus room for the transcript once the voice
-  // conversation has started.
-  const hasConversation = voiceUserMessages.length > 0
-  const headerRef = useRef<HTMLDivElement>(null)
-  const bottomRef = useRef<HTMLDivElement>(null)
-  // Voice conversation (main's "hearing" state) shows the compact square or, via ⛶, the long view.
-  const voiceMode = assistantState === 'hearing'
-  const [voiceLong, setVoiceLong] = useState(false)
-  // The voice view last used (long or compact): the call comes back to it from the text box.
-  const lastVoiceLong = useRef(true)
-  useEffect(() => {
-    if (voiceMode) lastVoiceLong.current = voiceLong
-  }, [voiceMode, voiceLong])
-  // Only on leaving voice mode: startCall sets voiceLong just before main reports "hearing".
-  useEffect(() => {
-    if (!voiceMode) setVoiceLong(false)
-  }, [voiceMode])
-  // Text ↔ long voice morph (lib/morph): the cube, title, status and ••• slide with a spring,
-  // the rest cross-fades. The compact square switches without motion.
-  const view = expanded ? 'text' : voiceLong ? 'voice' : 'square'
+  const hasConversation = eurusMessages.length > 0
   const cardRef = useRef<HTMLDivElement>(null)
-  const dragging = useFileDrop(cardRef, (paths) => attachPaths(paths))
-  const prevView = useRef(view)
-  const morph = view !== 'square' && prevView.current !== 'square'
-  useMorph(cardRef, view, morph, view === 'voice') // into the call: calm (lib/morph)
-  useEffect(() => { prevView.current = view }, [view])
+  const dragging = useFileDrop(cardRef, (paths) => (agentAttach.current ?? attachPaths)(paths))
 
-  useEffect(() => {
-    if (!expanded) {
-      // Compact square 168×168 (matches main); long voice view 640×138 always: the thread of
-      // the text view stays there, so coming back from it never leaves the bar tall.
-      if (voiceLong) window.eurus?.inputResize(640, 138)
-      else window.eurus?.inputResize(168, 168)
-      return
-    }
-    const header = headerRef.current
-    const bottom = bottomRef.current
-    if (!header || !bottom) return
-    // Also on window resize: main's inputExpand sets a fixed height that the observer can't see.
-    const fit = () => {
-      const h = Math.ceil(header.offsetHeight + bottom.offsetHeight) + (hasConversation ? 360 : 0)
-      if (Math.abs(window.innerHeight - h) > 1) window.eurus?.inputResize(640, h)
-    }
-    const ro = new ResizeObserver(fit)
-    ro.observe(header)
-    ro.observe(bottom)
-    window.addEventListener('resize', fit)
-    return () => { ro.disconnect(); window.removeEventListener('resize', fit) }
-  }, [expanded, hasConversation, voiceLong])
-
-  // The app opens in the long voice view, already in the call. After the first state:get, so
-  // its 'idle' reply can't land after main's 'hearing' and drop the long view.
-  useEffect(() => {
-    window.eurus?.getState().then(() => startCall(false))
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  // The app opens already in the call (the window is born normal: windows::create_input).
+  useEffect(() => { startCall(false) }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Connection state for Settings → LiveKit, which also drives it from there.
   useEffect(() => {
@@ -744,11 +636,10 @@ const InputWindow: React.FC = () => {
     }
   }
   useEffect(() => window.eurus?.onLivekitCommand((action) => livekitControl.current(action)), [])
-  // The room dropped (server gone, Desconectar): the mic can't stay on with nothing to hear it.
-  // The long view stays, showing the call as ended with its call button.
+  // The room dropped or never came up: no call without it, back to the text box.
   useEffect(() => {
-    if (voiceStatus !== 'disconnected' || !micOn || reconnecting.current) return
-    if (voiceLong) { setMicEnabled(false); setMicOn(false) } else handleVoiceDisconnect()
+    if (reconnecting.current) return
+    if (voiceStatus === 'error' || (voiceStatus === 'disconnected' && micOn)) stopMic()
   }, [voiceStatus]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Mirror micOn into the voice data ref so CubeCanvas can render a persistent
@@ -772,8 +663,8 @@ const InputWindow: React.FC = () => {
     if (box && (atEnd || micOn)) box.scrollTop = box.scrollHeight
   }, [value, interim, micOn])
 
-  // Mic on with the input open = dictation: Eurus transcribes into the input, never answers.
-  const dictating = expanded && micOn
+  // Mic on outside a call = dictation: Eurus transcribes into the text box, never answers.
+  const dictating = micOn && !inCall
   useEffect(() => {
     if (voiceStatus === 'connected') setDictation(dictating)
   }, [dictating, voiceStatus, setDictation])
@@ -783,30 +674,36 @@ const InputWindow: React.FC = () => {
   const dictationBase = useRef('')
   useEffect(() => {
     if (dictating) {
-      dictationBase.current = value // snapshot only on start, hence `value` left out of deps
+      dictationBase.current = agent ? agentDraft : value // snapshot only on start, hence left out of deps
       setDictationStart(Date.now())
     } else {
       setDictationStart(null)
     }
   }, [dictating]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A dictation to an agent started during a call goes back to it, with the mic as it was.
+  const callAfterDictation = useRef<{ mic: boolean } | null>(null)
   const finishDictation = async () => {
-    await setMicEnabled(false)
-    setMicOn(false)
-    inputRef.current?.focus()
+    const call = callAfterDictation.current
+    callAfterDictation.current = null
+    if (call) {
+      setInCall(true)
+      callWanted.current = true
+      await setMicEnabled(call.mic)
+    } else await stopMic()
+    cardRef.current?.querySelector('textarea')?.focus()
   }
+  const dictatingRef = useRef(dictating), finishRef = useRef(finishDictation)
+  useEffect(() => { dictatingRef.current = dictating; finishRef.current = finishDictation })
+  // There is no text box to dictate into in the compact view, and each session has its own.
+  useEffect(() => () => { if (dictatingRef.current) finishRef.current() }, [expanded, agent?.session])
+  useEffect(() => { if (!expanded && dictating) stopMic() }, [dictating]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const cancelDictation = async () => {
     await finishDictation()
-    setValue(dictationBase.current)
+    if (agent) setAgentDraft(dictationBase.current)
+    else setValue(dictationBase.current)
   }
-
-  // Collapse to idle if connection fails while user is in hearing mode
-  useEffect(() => {
-    if (voiceStatus === 'error' && assistantState === 'hearing' && !voiceLong) {
-      window.eurus?.inputCollapse()
-    }
-  }, [voiceStatus, assistantState, voiceLong])
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // While dictating, Esc cancels the dictation instead of collapsing the input.
@@ -823,25 +720,7 @@ const InputWindow: React.FC = () => {
       fixed()
       return
     }
-    // `/` menu: arrows move, Tab or Enter take the highlighted one, Esc closes it.
-    if (slashMatches.length && !e.nativeEvent.isComposing) {
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        e.preventDefault()
-        const n = slashMatches.length
-        setSlashSel((slashIdx + (e.key === 'ArrowDown' ? 1 : n - 1)) % n)
-        return
-      }
-      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
-        e.preventDefault()
-        pickSlash(slashMatches[slashIdx])
-        return
-      }
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        setSlashDismissed(value)
-        return
-      }
-    }
+    if (slash.onKeyDown(e)) return
     // Fire orb impulse on printable keys & backspace
     if (e.key.length === 1 || e.key === 'Backspace') {
       const code = e.key === 'Backspace' ? 8 : e.key.charCodeAt(0)
@@ -853,41 +732,13 @@ const InputWindow: React.FC = () => {
     handleKeyDown(e)
   }
 
-  const handleOrbClick = () => {
-    if (assistantState === 'hearing') {
-      if (micOn) {
-        setMicEnabled(false)
-        setMicOn(false)
-      }
-      window.eurus?.inputCollapse()
-    } else if (expanded) {
-      window.eurus?.inputCollapse()
-    }
-  }
-
-  const handleActionMic = async () => {
-    // Only switch to the orb-only "hearing" mode when the input is collapsed.
-    // If the user already has the input expanded (or a conversation open),
-    // turning on the mic should NOT shrink the window — voice and text
-    // coexist in the same expanded UI.
-    if (!expanded) window.eurus?.inputHearing()
-    wakeIntent.current = true
-    if (!isConnected && !(await voiceConnect())) return
-    await setMicEnabled(true)
-    setMicOn(true)
-  }
-
   // Mic and text mode from outside the orb (global shortcuts, entering immersive mode).
   const micControl = useRef({ on: () => {}, toggle: () => {}, text: () => {}, mute: () => {}, unmute: () => {} })
   micControl.current = {
-    on: () => { if (!micOn) handleActionMic() },
-    toggle: () => { micOn ? handleVoiceDisconnect() : handleActionMic() },
-    // Cmd+Shift+T: into the text box (ending a call), or out of it back to the orb.
-    text: () => {
-      if (!expanded) return void handleOpenChat()
-      if (micOn) { setMicEnabled(false); setMicOn(false) } // stop dictation
-      window.eurus?.inputCollapse()
-    },
+    on: () => { if (!micOn) startCall() },
+    toggle: () => { micOn ? stopMic() : startCall() },
+    // Cmd+Shift+T: into the text box (ending a call), or out of it to the compact view.
+    text: () => { expanded && !inCall ? window.eurus?.inputCollapse() : openText() },
     // AirPods stem press (app/airpods.rs), in a call, like the iPhone app: mute turns the mic
     // off; unmute turns it on and wakes Eurus. A press repeating the mic's state is ignored.
     mute: () => { if (micOn && room.localParticipant.isMicrophoneEnabled) setMicEnabled(false) },
@@ -904,52 +755,80 @@ const InputWindow: React.FC = () => {
     return () => { off?.() }
   }, [])
 
-  const handleVoiceDisconnect = () => {
-    // Only stops the mic — keep LK connection alive. Hanging up from the long view
-    // returns to the text box it came from; from the orb, back to the collapsed orb.
-    setMicEnabled(false)
+  // Mic off, still in the room with Eurus: ends the call or the dictation.
+  const callWanted = useRef(false)
+  const stopMic = async () => {
+    callWanted.current = false
+    setInCall(false)
     setMicOn(false)
-    if (voiceLong) window.eurus?.inputExpand(true) // same size: no shrink-and-grow
-    else window.eurus?.inputCollapse()
+    await setMicEnabled(false)
   }
 
-  // To the text input; the voice conversation ends first (mic on there would mean dictation).
-  const handleOpenChat = async () => {
-    // Switch first so the morph starts at once; micOn false keeps dictation off meanwhile.
-    const wasOn = micOn
-    setMicOn(false)
-    window.eurus?.inputExpand(voiceLong) // from the call: same size, no shrink-and-grow
-    if (wasOn) await setMicEnabled(false)
+  // To the text box; a call ends first.
+  const openText = () => {
+    window.eurus?.inputExpand()
+    return stopMic()
   }
 
-  const handleOpenLong = () => {
-    setVoiceLong(true)
-    if (!micOn) handleActionMic()
-  }
-
-  // Mic toggle inside the expanded input = dictation into the text box.
-  const handleToggleMic = async () => {
-    await setMicEnabled(!micOn)
-    setMicOn(!micOn)
-  }
-
-  // The call: the voice view used last, long or compact (in the place it had), the
-  // room and the mic. Also the waveform button that leaves the text box for the conversation.
-  const startCall = async (wake = true) => {
-    const long = lastVoiceLong.current // the voice view used last, long or compact
-    setVoiceLong(long)
-    wakeIntent.current = wake
-    window.eurus?.inputHearing(long) // straight to that view, no other frame first
-    if (!isConnected && !(await voiceConnect())) return
+  // Mic button of the text box = dictation into it.
+  const startDictation = async () => {
     await setMicEnabled(true)
     setMicOn(true)
   }
 
-  // Hang up: mic off and out of the room (Eurus ends its session); the long view stays.
+  const dictateToAgent = async () => {
+    callAfterDictation.current = inCall ? { mic: room.localParticipant.isMicrophoneEnabled } : null
+    setInCall(false)
+    await startDictation()
+  }
+
+  // The call, in whichever view is open: the room and the mic. Hanging up, or going back to the
+  // text box, while it connects cancels it.
+  const startCall = async (wake = true) => {
+    callWanted.current = true
+    setInCall(true)
+    wakeIntent.current = wake
+    if (!isConnected && !(await voiceConnect())) return setInCall(false)
+    if (!callWanted.current) return
+    await setMicEnabled(true)
+    setMicOn(true)
+  }
+
+  // Hang up: mic off and out of the room (Eurus ends its session).
   const endCall = async () => {
-    await setMicEnabled(false)
-    setMicOn(false)
+    await stopMic()
     await voiceDisconnect()
+  }
+
+  // The whole history; a click goes back to one conversation as it was (Eurus loads it too).
+  const { items: conversations, load: loadConversations } = useConversations()
+  const [opening, setOpening] = useState<string | null>(null)
+  const muteResets = useRef(0)
+  const showSaved = (saved: Saved[]) => {
+    const at = (m: Saved) => m.at * 1000
+    setVoiceUserMessages(saved.flatMap((m, i) => (m.role === 'user' ? [{ id: `restored-${i}`, text: m.text, timestamp: at(m) }] : [])))
+    setRestoredAgent(saved.flatMap((m, i) => (m.role === 'assistant' ? [{ id: `restored-${i}`, text: m.text, final: true, firstReceivedTime: at(m) }] : [])))
+  }
+  const openConversation = async (id: string) => {
+    setOpening(id)
+    setAgentId(null)
+    muteResets.current = Infinity
+    const r = (await window.eurus?.agentRpc('conversationResume', { id }).catch(() => null)) as { ok?: boolean } | null
+    const saved = r?.ok ? await readConversation(id) : null
+    if (r?.ok) {
+      clearConversationLocal()
+      if (saved) showSaved(saved)
+    } else setNotice('No se pudo abrir esa conversación')
+    muteResets.current = Date.now() + 2000
+    setOpening(null)
+    loadConversations()
+  }
+  useEffect(() => { if (hasConversation) loadConversations() }, [eurusMessages.length === 0]) // eslint-disable-line react-hooks/exhaustive-deps
+  // `/compact`: Eurus goes on from a summary; the conversation stays whole on disk and here.
+  const compact = async () => {
+    setNotice('Compactando…')
+    const r = (await window.eurus?.agentRpc('conversationCompact', {}).catch(() => null)) as { code?: string } | null
+    setNotice({ compacted: 'Compactada: Eurus sigue desde el resumen', empty: 'Aún no hay nada que compactar', busy: 'Eurus está ocupado: prueba en un momento', unsupported: 'Con un modelo realtime aún no se puede compactar' }[r?.code ?? ''] ?? 'No se pudo compactar')
   }
 
   const clearConversationLocal = () => {
@@ -960,26 +839,39 @@ const InputWindow: React.FC = () => {
     window.eurus?.transcriptSet([])
   }
 
-  const handleClearConversation = async () => {
-    if (!hasConversation) return
-    if (!(await confirm('¿Limpiar la conversación con Eurus?'))) return
-    const ok = await resetVoiceContext()
-    clearConversationLocal()
-    if (!ok) {
-      console.warn('[Eurus] resetVoiceContext devolvió false; UI limpiada de todos modos')
-    }
-  }
-
   const pasteFiles = async (files: FileList) => {
     const items = (await Promise.all(Array.from(files).map(fileToAttachment))).filter((a): a is Attachment => a !== null)
     if (items.length) addAttachments(items)
   }
 
-  const statusLabel = dictating ? 'Transcribiendo…'
-    : voiceStatus === 'connected' ? 'Listo'
+  // Under whichever text box is being dictated into (Eurus' or an agent's).
+  const dictationControls = (
+    <>
+      <DictationWave />
+      <span className="eu-timer">{dictationStart !== null && <DictationTimer start={dictationStart} />}</span>
+      <button className="eu-ghost" onClick={cancelDictation} title="Cancelar el dictado (Esc)"><X size={16} strokeWidth={1.5} /></button>
+      <button className="eu-send" onClick={finishDictation} title="Terminar el dictado"><Check size={16} strokeWidth={2} /></button>
+    </>
+  )
+
+  const statusLabel = voiceStatus === 'connected' ? 'Listo'
     : voiceStatus === 'connecting' ? 'Conectando…'
     : voiceStatus === 'error' ? 'Sin conexión'
     : 'Desconectado'
+
+  // Same place in both states: right after the native lights.
+  const sideToggle = (
+    <button className="eu-ghost" aria-pressed={sideOpen} onClick={() => setSideOpen((v) => !v)}
+      title={sideOpen ? 'Ocultar conversaciones y agentes' : 'Mostrar conversaciones y agentes'}>
+      <PanelLeft size={15} strokeWidth={1.5} />
+    </button>
+  )
+  const infoToggle = (
+    <button className="eu-ghost" aria-pressed={infoOpen} onClick={() => setInfoOpen((v) => !v)}
+      title={infoOpen ? 'Ocultar detalles' : agent ? 'Detalles de la sesión' : 'Detalles de Eurus: contexto, tareas, tools'}>
+      <PanelRight size={15} strokeWidth={1.5} />
+    </button>
+  )
 
   return (
     <RoomContext.Provider value={room}>
@@ -987,228 +879,182 @@ const InputWindow: React.FC = () => {
     <SpokenHistoryRelay dictating={dictating} onChange={setSpoken} />
     <WakeOnMicRelay dictating={dictating} setAwake={setAwake} />
     <SystemMuteRelay />
-    <ResetRelay onReset={clearConversationLocal} />
-    <DictationRelay active={dictating && isConnected} value={value} setValue={setValue} onInterim={setInterim} />
-    <div
-      onPointerMove={(e) => {
-        // Viewport coordinates on the root, like EuCard.
-        document.documentElement.style.setProperty('--mx', `${e.clientX}px`)
-        document.documentElement.style.setProperty('--my', `${e.clientY}px`)
-      }}
-      ref={cardRef}
-      className="eu-card"
-      style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden', position: 'relative' }}
-    >
+    <ResetRelay onReset={() => { if (Date.now() > muteResets.current) clearConversationLocal() }} />
+    <DictationRelay active={dictating && isConnected} value={agent ? agentDraft : value} setValue={agent ? setAgentDraft : setValue} onInterim={setInterim} />
+    <EuCard ref={cardRef}>
         {/* Eurus' audio and the cube's voice data; nothing visible. */}
       {micOn && (
         <div style={{ display: 'none' }}>
-          <VoiceCube voiceStatus={voiceStatus} onDisconnect={handleVoiceDisconnect} />
+          <VoiceCube voiceStatus={voiceStatus} onDisconnect={stopMic} />
         </div>
       )}
-      {showLaunch && launch && (
-        <div
-          onClick={() => !launch.running && setShowLaunch(false)}
-          title={launch.running ? undefined : 'Cerrar'}
-          style={{
-            position: 'absolute', inset: 8, zIndex: 20, overflowY: 'auto', padding: '8px 10px',
-            borderRadius: 10, background: 'var(--color-surface)', border: '1px solid var(--color-edge-soft)',
-            fontFamily: 'ui-monospace, monospace', fontSize: 11, lineHeight: 1.45, whiteSpace: 'pre-wrap',
-            color: 'var(--color-fg-faint)', cursor: launch.running ? 'default' : 'pointer',
-          }}
-        >
-          {launch.lines.map((line, i) => (
-            <div key={i} style={launch.failed && i === launch.lines.length - 1 ? { color: 'var(--color-danger)' } : undefined}>{line}</div>
-          ))}
-        </div>
-      )}
-      {view === 'square' && (
-        <VoiceSquare micOn={micOn} voiceStatus={voiceStatus} dragHandlers={dragHandlers}
-          onToggleVoice={micOn ? handleVoiceDisconnect : handleActionMic} onChat={handleOpenChat} onLong={handleOpenLong}
-          assistantState={assistantState} onToggleAwake={isConnected ? setAwake : undefined} />
-      )}
-      {view === 'voice' && (
-        <VoiceLong micOn={micOn} voiceStatus={voiceStatus} dragHandlers={dragHandlers}
-          onEnd={endCall} onCall={() => startCall()} onCompact={() => setVoiceLong(false)}
-          onChat={handleOpenChat} spoken={spokenAll} launch={launch} />
-      )}
-      {/* One cube for the text and long voice views: switching modes moves and scales it
-          (CSS) instead of mounting a new canvas, so its motion never restarts. */}
-      {(expanded || voiceLong) && (
-        <div className="eu-orb-cube" data-mode={expanded ? 'text' : 'voice'} data-flip="orb" data-flip-transform aria-hidden>
-          <CubeCanvas assistantState={assistantState} zoom={1} />
-        </div>
+      {!expanded && (
+        <CompactView micOn={micOn} inCall={inCall} voiceStatus={voiceStatus}
+          dragHandlers={dragHandlers} spoken={spokenAll} launch={launch}
+          onExpand={() => window.eurus?.inputExpand()} onCall={() => startCall()} onEnd={endCall}
+          onWake={isConnected ? setAwake : undefined} />
       )}
 
-      {/* Chat layout: header on top, the conversation in the middle, the text box at the
-          bottom. main keeps the window's bottom edge put, so it grows upward. */}
-      {view === 'text' && (
-          <div ref={headerRef} className="eu-header">
-            <button className="eu-mark" onClick={handleOrbClick} title="Minimizar" />
-            <div className="eu-sep" />
-            <span
-              className="eu-title"
-              data-flip="title"
-              title={voiceAvailable ? undefined : 'Eurus no está conectado: lo que escribas no se enviará'}
+      {/* Normal window: the conversation always in view; only the bottom changes between the
+          text box and the voice bar. */}
+      {expanded && (
+        <EuSplit
+          sideLabel="Conversaciones y agentes"
+          side={sideOpen ? <EurusSidebar agents={agents} open={agent?.session ?? null} onOpen={setAgentId} onNew={commands['/new']}
+            conversations={conversations} opening={opening} onConversation={openConversation} onNewAgent={newAgent} /> : null}
+          sideBar={sideToggle}
+          aside={infoOpen && (agent ? <div ref={setInfoSlot} className="eu-info-slot" /> : <EurusInfo agents={agents} onAgent={setAgentId} />)}
+          asideBar={infoToggle}
+          header={
+            <EuHeader
+              lights={!sideOpen}
+              mark={
+                <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  {!sideOpen && sideToggle}
+                  {agent ? (
+                    <button className="eu-ghost" onClick={() => setAgentId(null)} title="Volver a Eurus"><ArrowLeft size={16} strokeWidth={1.5} /></button>
+                  ) : (
+                  <button className="eu-ghost" onClick={() => window.eurus?.inputCollapse()} title="Vista compacta">
+                    <Minimize2 size={15} strokeWidth={1.5} />
+                  </button>
+                  )}
+                </span>
+              }
+              title={agent ? agent.title || agent.profileName || 'Sesión' : 'Eurus'}
+              // Only what is worth telling: connected and idle says nothing.
+              subtitle={agent ? [agent.profileName, agent.cwd?.split('/').pop(), agent.state !== 'idle' && STATE_LABEL[agent.state]].filter(Boolean).join(' · ')
+                : notice ?? (opening ? 'Abriendo la conversación…' : voiceStatus !== 'connected' && (
+                <>
+                  <span className="eu-dot" data-state={voiceStatus} />
+                  {statusLabel}
+                </>
+              ))}
             >
-              Eurus
-            </span>
-            <div {...dragHandlers} style={{ flex: 1, alignSelf: 'stretch', cursor: 'grab' }} />
-            {menuOpen ? (
-              <div className="eu-menu">
-                <button className="eu-ghost" data-active={showOpenItems} onClick={() => setShowOpenItems((v) => !v)} title="Elementos abiertos">
-                  <LayoutPanelLeft size={15} strokeWidth={1.5} />
+              {agent ? (
+                <>
+                {inCall && <CallControls micOn={micOn} voiceStatus={voiceStatus} onEnd={endCall} />}
+                <button className="eu-ghost" onClick={() => window.eurus?.panelShow(agent.session)} title="Abrir en su ventana">
+                  <ArrowUpRight size={16} strokeWidth={1.5} />
                 </button>
-                <button className="eu-ghost" data-active={showMap} disabled={!hasConversation} onClick={() => setShowMap((v) => !v)}
-                  title={showMap ? 'Cerrar mapa' : 'Abrir mapa de conversación'}>
-                  <Network size={15} strokeWidth={1.5} />
-                </button>
-                <button className="eu-ghost" disabled={!hasConversation} onClick={handleClearConversation} title="Limpiar conversación">
-                  <Eraser size={15} strokeWidth={1.5} />
-                </button>
-                <PinButton size={15} style={{ width: 32, height: 32, padding: 0, justifyContent: 'center', alignItems: 'center' }} />
-                <button className="eu-ghost" onClick={() => window.eurus?.chatNew()} title="Nueva sesión">
-                  <Plus size={15} strokeWidth={1.5} />
-                </button>
-                <button className="eu-ghost" onClick={() => window.eurus?.openSettingsWindow()} title="Ajustes">
-                  <Settings size={15} strokeWidth={1.5} />
-                </button>
-              </div>
-            ) : (
-              <span className="eu-status" data-flip="status">
-                {dictating ? <AudioLines size={15} strokeWidth={1.5} /> : <span className="eu-dot" data-state={voiceStatus} />}
-                {statusLabel}
-              </span>
-            )}
-            <div className="eu-sep" />
-            <button className="eu-ghost" data-flip="more" data-active={menuOpen} onClick={() => setMenuOpen((v) => !v)} title={menuOpen ? 'Cerrar acciones' : 'Más acciones'}>
-              <Ellipsis size={18} strokeWidth={1.75} />
-            </button>
-          </div>
-      )}
-
-      {/* Voice conversation thread. Renders only once a typed message has been routed to
-          the agent or the agent has spoken — combines local sent messages and agent
-          transcriptions. */}
-      {view === 'text' && hasConversation && !showMap && (
-        <EurusTranscript userMessages={voiceUserMessages} brainEvents={brainEvents} spoken={spokenAll} />
-      )}
-      {view === 'text' && hasConversation && showMap && (
-        <div
-          style={{
-            flex: 1,
-            minHeight: 320,
-            borderTop: '1px solid var(--color-edge-soft)',
-            position: 'relative',
-          }}
+                </>
+              ) : (
+                isConnected && <WakeButton onToggle={setAwake} />
+              )}
+              {!infoOpen && infoToggle}
+            </EuHeader>
+          }
         >
-          <EurusConversationMap
-            userMessages={voiceUserMessages}
-            brainEvents={brainEvents}
-            onClose={() => setShowMap(false)}
-          />
-        </div>
-      )}
+          {agent ? (
+            <Suspense fallback={<div className="eu-talk" />}>
+              <AgentView key={agent.session} agent={agent} attachRef={agentAttach} onBack={() => setAgentId(null)} infoSlot={infoOpen ? infoSlot : null}
+                draft={agentDraft} setDraft={setAgentDraft}
+                dictation={{ on: dictating, available: isConnected, interim, controls: dictationControls, start: dictateToAgent, finish: finishDictation, cancel: cancelDictation }} />
+            </Suspense>
+          ) : (
+          <div className="eu-body">
+          <div className="eu-col">
+          <div className="eu-talk">
+            {hasConversation && showMap ? (
+              <EurusConversationMap userMessages={voiceUserMessages} brainEvents={brainEvents} onClose={() => setShowMap(false)} />
+            ) : hasConversation ? (
+              <EurusTranscript userMessages={voiceUserMessages} brainEvents={brainEvents} spoken={spokenAll} />
+            ) : (
+              <p className="eu-pane-empty">Habla o escribe para empezar.</p>
+            )}
+            {/* Starting the local server and Eurus: one system line at the end of the chat, like
+                the thinking dots; on failure its steps stay under it until closed. */}
+            {showLaunch && launch && (
+              <div className="eu-launch" role="status" data-failed={launch.failed || undefined}>
+                {launch.running && (
+                  <span className="eu-thinking"><span className="thinking-dot" /><span className="thinking-dot" /><span className="thinking-dot" /></span>
+                )}
+                {launch.failed ? (
+                  <details>
+                    <summary>{launch.lines[launch.lines.length - 1]}</summary>
+                    <pre>{launch.lines.join('\n')}</pre>
+                  </details>
+                ) : <span>{launch.lines[launch.lines.length - 1]}</span>}
+                {!launch.running && (
+                  <button className="eu-ghost" onClick={() => setShowLaunch(false)} title="Cerrar"><X size={13} strokeWidth={1.5} /></button>
+                )}
+              </div>
+            )}
+          </div>
 
-      {/* Open items drawer (sessions + content windows), above the text box so it doesn't
-          shove the input around. */}
-      {view === 'text' && showOpenItems && (
-        <OpenItemsPanel onClose={() => setShowOpenItems(false)} />
-      )}
-
-      {view === 'text' && (
-        <div ref={bottomRef} style={{ flexShrink: 0, paddingTop: hasConversation || showOpenItems ? 8 : 0 }}>
-          <div className="eu-well">
+          <div className="eu-dock">
+          {inCall ? (
+            <VoiceBar micOn={micOn} voiceStatus={voiceStatus} onText={openText} onEnd={endCall} />
+          ) : (
+          <div className="eu-well eu-pill">
             {hasContext && <ContextBadges items={attachedContext} onRemove={toggleContext} />}
             <AttachmentTray items={attachments} onRemove={(i) => setAttachments((p) => p.filter((_, j) => j !== i))} onClear={() => setAttachments([])} />
 
-            {/* Textarea over a mirror of its text: the mirror sizes the box and draws the
-                grey dictation guess right after the confirmed text. */}
-            {/* Up to 5 lines; beyond that it scrolls, with a top fade once scrolled. */}
-            <div ref={textBoxRef} className="eu-text"
-              onScroll={(e) => { e.currentTarget.dataset.scrolled = String(e.currentTarget.scrollTop > 0) }}
-              style={{
-                minHeight: 26, maxHeight: 4 + 22 * 5, overflowY: 'auto', scrollbarWidth: 'none',
-                display: 'grid', fontSize: '15px', lineHeight: '22px', padding: '4px 6px 0',
-              }}>
-              <div aria-hidden style={{
-                gridArea: '1 / 1', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere',
-                color: 'transparent', pointerEvents: 'none',
-              }}>
-                {value}
-                {interim && <span style={{ color: 'var(--color-fg-faint)' }}>{value && !/\s$/.test(value) ? ' ' : ''}{interim}</span>}
-                {'​'}
-              </div>
-              <textarea ref={inputRef} rows={1} value={value} onChange={(e) => setValue(e.target.value)}
-                onKeyDown={handleInputKeyDown}
-                // Pasted screenshots attach like dropped ones; plain text pastes as usual.
-                onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); pasteFiles(e.clipboardData.files) } }}
-                // Clicking the orb doesn't activate Eurus: without the keyboard, ask for it.
-                onPointerDown={() => { if (!document.hasFocus()) window.eurus?.inputExpand() }}
-                placeholder={interim ? '' : 'Pregúntame lo que quieras…'}
-                className="eu-input"
+            {slash.menu}
+            <div className="eu-pill-row" data-dictating={dictating}>
+              {!dictating && (
+                <button className="eu-ghost" onClick={() => attachPaths()} title="Adjuntar archivos (o arrástralos aquí)">
+                  <Plus size={18} strokeWidth={1.5} />
+                </button>
+              )}
+              {/* Textarea over a mirror of its text: the mirror sizes the box and draws the
+                  grey dictation guess right after the confirmed text. */}
+              {/* Up to 5 lines; beyond that it scrolls, with a top fade once scrolled. */}
+              <div ref={textBoxRef} className="eu-text"
+                onScroll={(e) => { e.currentTarget.dataset.scrolled = String(e.currentTarget.scrollTop > 0) }}
                 style={{
-                  gridArea: '1 / 1', height: '100%', overflow: 'hidden', overflowWrap: 'anywhere',
-                  background: 'transparent', color: 'rgba(255,255,255,0.92)',
-                  fontSize: 'inherit', lineHeight: 'inherit', fontFamily: 'inherit',
-                  outline: 'none', border: 'none', cursor: 'text', resize: 'none', padding: 0,
-                }} />
-            </div>
-
-            <div className="eu-actions">
+                  minHeight: 30, maxHeight: 8 + 22 * 5, overflowY: 'auto', scrollbarWidth: 'none',
+                  display: 'grid', fontSize: '14px', lineHeight: '22px', padding: '4px 4px',
+                }}>
+                <div aria-hidden style={{
+                  gridArea: '1 / 1', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere',
+                  color: 'transparent', pointerEvents: 'none',
+                }}>
+                  {value}
+                  {interim && <span style={{ color: 'var(--color-fg-faint)' }}>{value && !/\s$/.test(value) ? ' ' : ''}{interim}</span>}
+                  {'​'}
+                </div>
+                <textarea ref={inputRef} rows={1} value={value} onChange={(e) => setValue(e.target.value)}
+                  onKeyDown={handleInputKeyDown}
+                  // Pasted screenshots attach like dropped ones; plain text pastes as usual.
+                  onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); pasteFiles(e.clipboardData.files) } }}
+                  // Clicking the orb doesn't activate Eurus: without the keyboard, ask for it.
+                  onPointerDown={() => { if (!document.hasFocus()) window.eurus?.inputExpand() }}
+                  placeholder={interim ? '' : 'Pregúntame lo que quieras…'}
+                  className="eu-input"
+                  style={{
+                    gridArea: '1 / 1', height: '100%', overflow: 'hidden', overflowWrap: 'anywhere',
+                    background: 'transparent', color: 'rgba(255,255,255,0.92)',
+                    fontSize: 'inherit', lineHeight: 'inherit', fontFamily: 'inherit',
+                    outline: 'none', border: 'none', cursor: 'text', resize: 'none', padding: 0,
+                  }} />
+              </div>
               {dictating ? (
-                <>
-                  <DictationWave />
-                  <span className="eu-kbd eu-timer">{dictationStart !== null && <DictationTimer start={dictationStart} />}</span>
-                  <div style={{ flex: 1 }} />
-                  <kbd className="eu-kbd eu-kbd-text">Esc</kbd>
-                  <button className="eu-text-btn" onClick={cancelDictation}>Cancelar</button>
-                  <button className="eu-primary" onClick={finishDictation}>
-                    <Check size={15} strokeWidth={2.25} />
-                    Terminar
-                  </button>
-                </>
+                dictationControls
               ) : (
                 <>
-              <button className="eu-btn" data-active={attachments.length > 0} onClick={() => attachPaths()} title="Adjuntar archivos (o arrástralos aquí)">
-                <Paperclip size={15} strokeWidth={1.5} />
-              </button>
-              <button className="eu-btn" data-active={micOn} disabled={!isConnected} onClick={handleToggleMic}
-                title={micOn ? 'Detener dictado' : 'Dictar'}>
-                <Mic size={15} strokeWidth={1.5} />
-              </button>
-              <button className="eu-btn" onClick={() => startCall()} title="Conversación por voz">
-                <AudioLines size={15} strokeWidth={1.5} />
-              </button>
-              <div style={{ flex: 1, minWidth: 0, padding: '0 4px' }}>
-                {slashMatches.length ? (
-                  // `/` commands in the action row, below the text, so they never cover it.
-                  <div role="listbox" aria-label="Comandos" style={{ display: 'flex', gap: 4, overflow: 'hidden' }}>
-                    {slashMatches.slice(slashStart, slashStart + 6).map((n, i) => (
-                      <button key={n} className="eu-tab" onClick={() => pickSlash(n)} tabIndex={-1}
-                        role="option" aria-selected={slashStart + i === slashIdx} data-active={slashStart + i === slashIdx}
-                        onMouseEnter={() => setSlashSel(slashStart + i)}
-                        style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 11 }}
-                        title={n === 'new' ? 'Nueva conversación' : APP_COMMANDS[`/${n}`] ? 'Abrir ventana'
-                          : flowNames.includes(n) ? `Lanzar el flujo ${n}` : skills.find((s) => s.name === n)?.description}>
-                        /{n}
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  // Latest clipboard item only: the action row stays quiet.
-                  <ClipboardSuggestions items={availableItems.slice(0, 1)} onAttach={toggleContext} size="sm" />
-                )}
-              </div>
-              <kbd className="eu-kbd"><CornerDownLeft size={12} strokeWidth={1.75} /></kbd>
-              <span className="eu-hint">para enviar</span>
-              <button className="eu-send" onClick={handleSend} disabled={!value.trim() || !voiceAvailable} title={voiceAvailable ? 'Enviar' : 'Eurus no está conectado'}>
-                <ArrowRight size={16} strokeWidth={2} />
-              </button>
+                  {/* Latest clipboard item only, and only while there is nothing written. */}
+                  {!value && <ClipboardSuggestions items={availableItems.slice(0, 1)} onAttach={toggleContext} maxTruncate={14} size="sm" />}
+                  <button className="eu-ghost" disabled={!isConnected} onClick={startDictation} title="Dictar">
+                    <Mic size={16} strokeWidth={1.5} />
+                  </button>
+                  {/* One round button: send what is written, or talk. */}
+                  {value.trim() ? (
+                    <button className="eu-send" onClick={handleSend} disabled={!voiceAvailable} title={voiceAvailable ? 'Enviar' : 'Eurus no está conectado'}>
+                      <ArrowUp size={16} strokeWidth={2} />
+                    </button>
+                  ) : (
+                    <CallButton className="eu-send" launch={launch} connecting={voiceStatus === 'connecting'} onCall={() => startCall()} />
+                  )}
                 </>
               )}
             </div>
           </div>
-        </div>
+          )}
+          </div>
+          </div>
+          </div>
+          )}
+        </EuSplit>
       )}
 
       {/* Brain permission requests now route through main → ConfirmationWindow. */}
@@ -1232,7 +1078,7 @@ const InputWindow: React.FC = () => {
           </span>
         </div>
       )}
-    </div>
+    </EuCard>
     </RoomContext.Provider>
   )
 }

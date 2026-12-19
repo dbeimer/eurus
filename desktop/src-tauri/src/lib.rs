@@ -58,6 +58,7 @@ fn ipc_connect(window: WebviewWindow, on_message: Channel, as_label: Option<Stri
     // A box in the `agents` window opens its own channel under its panel's label.
     let label = match as_label {
         Some(l) if window.label() == "agents" && l.starts_with("panel-") => l,
+        Some(l) if window.label() == "input" && l.starts_with("view-") => l,
         _ => window.label().to_string(),
     };
     let reconnect = window.app_handle().state::<host::Channels>().connect(&label, on_message);
@@ -117,6 +118,7 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![ipc_send, ipc_invoke, ipc_connect])
         .setup(|a| {
+            host::cursor_in_background();
             app::setup(a.handle());
             Ok(())
         })

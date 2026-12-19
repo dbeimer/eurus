@@ -17,6 +17,7 @@ def isolated_context_files(monkeypatch, tmp_path):
     monkeypatch.setattr(context_files, "DIR", tmp_path / "conversations")
     monkeypatch.setattr(context_files, "KEEP", 0)
     monkeypatch.setattr(context_files, "_current", None)
+    monkeypatch.setattr(context_files, "_title", "")
     monkeypatch.setattr(context_files, "_held", None)
 
 
