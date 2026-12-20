@@ -12,6 +12,7 @@ pub mod desktop_state;
 pub mod ipc;
 pub mod notice;
 pub mod sessions;
+pub mod update;
 pub mod windows;
 
 use crate::host::{self, Rect};

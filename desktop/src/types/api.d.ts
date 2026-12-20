@@ -397,6 +397,8 @@ export interface EurusAPI {
   listAppWindows: () => Promise<{ id: string; title: string; focused: boolean }[]>
   closeAppWindow: (id: string) => Promise<{ ok: boolean; code: string }>
   showAppWindow: (id: string) => Promise<{ ok: boolean; code: string }>
+  /** Newer release: asks natively and installs it (the app restarts). Its version, or null if already the latest. */
+  checkUpdate: () => Promise<string | null>
   onPanelsChanged: (callback: () => void) => () => void
   acpReadFile: (filePath: string) => Promise<string>
   /** Dropped paths as attachments; without paths, the file picker first. */

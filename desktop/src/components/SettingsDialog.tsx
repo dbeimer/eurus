@@ -108,6 +108,7 @@ function LiveKitEditor({
   }, [])
   // Server and voice agent as launcher.rs sees them (health every 2 s) and the last startup's steps.
   const [launch, setLaunch] = useState<LauncherStatus | null>(null)
+  const [update, setUpdate] = useState('')
   useEffect(() => {
     window.eurus?.launcherStatus().then(setLaunch)
     return window.eurus?.onLauncherLog(setLaunch)
@@ -168,7 +169,14 @@ function LiveKitEditor({
             }}>{launch.lines.join('\n')}</pre>
           </details>
         )}
-        <button className="eu-text-btn" style={{ marginRight: 'auto', fontSize: 11 }} onClick={() => window.eurus?.showAppWindow('setup')}>Asistente de configuración</button>
+        <button className="eu-text-btn" style={{ fontSize: 11 }} onClick={() => window.eurus?.showAppWindow('setup')}>Asistente de configuración</button>
+        <button className="eu-text-btn" style={{ marginRight: 'auto', fontSize: 11 }} disabled={update === 'Buscando…'} onClick={() => {
+          setUpdate('Buscando…')
+          window.eurus?.checkUpdate().then(
+            (v) => setUpdate(v ? `Eurus ${v} disponible` : 'Ya tienes la última versión'),
+            (e) => setUpdate(`No se pudo buscar: ${e.message}`),
+          )
+        }}>{update || 'Buscar actualizaciones'}</button>
         <SaveButton onClick={onSave} saving={saving} savedOk={savedOk} />
         {savedOk && lk.status === 'connected' && (
           <span style={{ ...hintStyle, alignSelf: 'flex-end' }}>Reconecta para usar la nueva configuración.</span>

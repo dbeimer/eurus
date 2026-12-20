@@ -2,6 +2,10 @@
 # publica el .dmg en el release de GitHub. Mismos secretos que fingerward:
 #   DEVELOPER_ID_P12 (base64 del .p12 con el certificado Developer ID Application),
 #   DEVELOPER_ID_P12_PASSWORD, APPLE_ID, APPLE_PASSWORD (contraseña de app), APPLE_TEAM_ID.
+# Las actualizaciones dentro de la app (plugin updater) se firman con otra clave, la del plugin:
+#   TAURI_SIGNING_PRIVATE_KEY (contenido de ~/.tauri/eurus-updater.key) y
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD (llavero de macOS: eurus-updater-key-password).
+# tauri-action sube el .app.tar.gz firmado y latest.json, que la app consulta al arrancar.
 # La versión sale de desktop/src-tauri/tauri.conf.json: súbela antes de crear el tag.
 name: release
 on:
@@ -32,6 +36,8 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: desktop
           tagName: ${{ github.ref_name }}

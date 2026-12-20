@@ -100,6 +100,7 @@ export function createApi(asLabel?: string) {
     listAppWindows: () => invoke('app-windows:list'),
     closeAppWindow: (id) => invoke('app-windows:close', id),
     showAppWindow: (id) => invoke('app-windows:show', id),
+    checkUpdate: () => invoke('update:check'),
     onPanelsChanged: (cb) => on('panels:changed', cb),
     acpListAgentSessions: (cwd) => invoke('acp:listAgentSessions', cwd),
     acpLoadAgentSession: (sessionId) => invoke('acp:loadAgentSession', sessionId),

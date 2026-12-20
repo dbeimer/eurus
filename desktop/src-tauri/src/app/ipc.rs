@@ -270,6 +270,7 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
             ok(Value::Null)
         }
         // Any window → Eurus RPC through the orb (eurus-agent/docs/agent-config.md).
+        "update:check" => later(async move { Ok(json!(update::check(app2).await?)) }),
         "agent:rpc" => {
             let (method, payload) = (a(0), a(1));
             // Compacting waits for the model; opening a conversation, for the running tools.
