@@ -1,50 +1,43 @@
 //! Updates: Tauri's updater reads `latest.json` from the latest GitHub release and checks it with
 //! the updater's own key (`plugins.updater.pubkey`; the private half signs in release.yml), not
-//! the Developer ID that signs the .app. Checked once per start; Settings → «Buscar
-//! actualizaciones» checks again. Installing replaces the .app and restarts it.
+//! the Developer ID that signs the .app. Checked once per start (quietly: a newer one only shows
+//! as the «Actualizar» tag next to Ajustes); Ajustes → Actualizaciones checks again and installs.
 
-use super::{confirm, desktop_state, main, spawn};
-use serde_json::json;
+use super::{desktop_state, emit, main, spawn};
+use serde_json::{json, Value};
+use std::sync::Mutex;
 use tauri::AppHandle;
 use tauri_plugin_updater::{Update, UpdaterExt};
-use tokio::sync::oneshot;
 
-/// Looks for a newer release; if there is one, its notice goes to the confirmation window (the
-/// answer comes later). Its version, or `None` if this is already the latest.
-pub async fn check(app: AppHandle) -> Result<Option<String>, String> {
-    let updater = app.updater().map_err(|e| e.to_string())?;
-    let Some(update) = updater.check().await.map_err(|e| e.to_string())? else { return Ok(None) };
-    let version = update.version.clone();
-    spawn(async move {
-        if let Err(e) = offer(app, update).await {
-            eprintln!("[update] {e}");
-        }
-    });
-    Ok(Some(version))
+/// The newer release found by the last check, ready to install.
+static PENDING: Mutex<Option<Update>> = Mutex::new(None);
+
+/// `{version, current, notes}` of the pending update, or null: the tag next to Ajustes and the
+/// Actualizaciones tab show it (`update:get`, `update:state`).
+pub fn state() -> Value {
+    PENDING.lock().unwrap().as_ref().map_or(Value::Null, |u| json!({
+        "version": u.version, "current": u.current_version,
+        "notes": summary(u.body.as_deref().unwrap_or("")),
+    }))
 }
 
-/// The notice: version, the release's notes and «Actualizar y reiniciar» / «Más tarde».
-async fn offer(app: AppHandle, update: Update) -> Result<(), String> {
-    let request = json!({
-        "id": format!("update-{}", update.version),
-        "source": "update",
-        "question": format!("Eurus {} está disponible. Tienes la {}.", update.version, update.current_version),
-        "notes": summary(update.body.as_deref().unwrap_or("")),
-        "options": [
-            { "id": "install", "label": "Actualizar y reiniciar", "intent": "allow" },
-            { "id": "later", "label": "Más tarde", "intent": "neutral" },
-        ],
-        "voice": null,
-    });
-    let (tx, rx) = oneshot::channel();
-    main(&app, move |app, st| {
-        confirm::enqueue(app, st, request, Box::new(move |option| { let _ = tx.send(option); }))
-    })
-    .await;
-    if rx.await.ok().flatten().as_deref() != Some("install") {
-        return Ok(());
+/// Looks for a newer release and tells the windows. Its state (see `state`), null if this is
+/// already the latest.
+pub async fn check(app: AppHandle) -> Result<Value, String> {
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    let found = updater.check().await.map_err(|e| e.to_string())?;
+    *PENDING.lock().unwrap() = found;
+    let st = state();
+    for label in ["input", "settings"] {
+        emit(&app, label, "update:state", vec![st.clone()]);
     }
-    // Download and signature check first: a failure leaves the running app as it was.
+    Ok(st)
+}
+
+/// «Actualizar»: download, signature check, install and restart. A failure leaves the running
+/// app as it was.
+pub async fn install(app: AppHandle) -> Result<Value, String> {
+    let update = PENDING.lock().unwrap().clone().ok_or("No hay ninguna actualización pendiente")?;
     update.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
     main(&app, |app, st| {
         desktop_state::flush(app, st); // the windows and sessions to bring back
@@ -68,12 +61,12 @@ pub fn check_at_start(app: &AppHandle) {
 }
 
 /// The release notes (`latest.json` → `notes`, the GitHub release body that release.yml builds
-/// from the merged PRs) as a few lines for the notice: "* Title by @user in URL" → "Title".
+/// from the merged PRs) as a few lines for Ajustes → Actualizaciones: "* Title by @user in URL" → "Title".
 fn summary(body: &str) -> Vec<String> {
     body.lines()
         .filter_map(|l| l.trim().strip_prefix("* ").or_else(|| l.trim().strip_prefix("- ")))
         .map(|l| l.split(" by @").next().unwrap_or(l).trim().to_string())
-        .take(6) // ponytail: a notice, not a changelog; the release page has the rest
+        .take(6) // ponytail: a summary, not a changelog; the release page has the rest
         .collect()
 }
 
