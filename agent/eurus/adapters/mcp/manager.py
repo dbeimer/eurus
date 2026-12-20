@@ -6,6 +6,7 @@ import asyncio
 import base64
 import contextlib
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -37,6 +38,20 @@ async def _skip_output_validation(self, name, result):
 ClientSession.validate_tool_result = _skip_output_validation
 
 _sdk_operation = ContextVar("eurus_mcp_sdk_operation", default=False)
+
+
+_CONNECTIONS = itertools.count(1)
+
+
+def _fill(value, label: str):
+    """`value` with every `{connection}` in its strings replaced by `label`."""
+    if isinstance(value, str):
+        return value.replace("{connection}", label)
+    if isinstance(value, dict):
+        return {k: _fill(v, label) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(_fill(v, label) for v in value)
+    return value
 
 
 class _SDKLogFilter(logging.Filter):
@@ -202,6 +217,10 @@ class MCPManager:
         self.clients = {}
         self.catalog: dict[tuple[str, str], RemoteTool] = {}
         self.status: dict[str, str] = {}
+        # Per connection: `{connection}` in a server's default arguments and setup calls becomes
+        # a label no other connection holds (Cua Driver keeps a session name for the connection
+        # that took it).
+        self.defaults: dict[str, dict] = {}
         self.tools = []
         self._pending: dict[asyncio.Task, str] = {}  # task -> server id
         self._closed = False
@@ -268,6 +287,9 @@ class MCPManager:
                 self.catalog[(server_id, remote.original_name)] = remote
                 self.tools.append(self._wrapper(remote))
             self.status[server_id] = "ready"
+            label = f"eurus-{os.getpid()}-{next(_CONNECTIONS)}"
+            self.defaults[server_id] = _fill(config.default_arguments, label)
+            init_calls = _fill(config.init_calls, label)
         except Exception as exc:
             code = "timeout" if isinstance(exc, TimeoutError) else "unavailable"
             self.status[server_id] = code
@@ -278,6 +300,11 @@ class MCPManager:
         finally:
             _sdk_operation.reset(token)
         await self._event(self._context(), server_id, "connect", self.status[server_id])
+        for tool, arguments in init_calls if self.status[server_id] == "ready" else ():
+            try:
+                await self.call(server_id, tool, arguments)
+            except Exception:  # a failed setup call leaves the server usable; call() logs it
+                pass
 
     def _wrapper(self, remote):
         async def invoke(raw_arguments: dict, context: RunContext = None):
@@ -323,6 +350,9 @@ class MCPManager:
         try:
             if not isinstance(arguments, dict):
                 raise ValueError()
+            accepted = remote.schema["parameters"].get("properties", {})
+            defaults = self.defaults.get(server_id, {})
+            arguments = {**{k: v for k, v in defaults.items() if k in accepted}, **arguments}
             validator = validators.validator_for(remote.schema["parameters"])
             # Do not retrieve remote $ref schemas over the network.
             validator(remote.schema["parameters"], registry=Registry()).validate(arguments)
@@ -391,6 +421,7 @@ class MCPManager:
         names = {self.catalog.pop(k).published_name for k in gone}
         self.tools = [t for t in self.tools if t.id not in names]
         self.status.pop(server_id, None)
+        self.defaults.pop(server_id, None)
         del self.configs[server_id]
         await self._event(self._context(), server_id, "disconnect", "removed")
 
