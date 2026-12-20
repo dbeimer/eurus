@@ -647,8 +647,10 @@ export interface ConfirmationRequestDetails {
 
 export interface ConfirmationRequest {
   id: string
-  source: 'acp-tool' | 'voice-agent'
+  source: 'acp-tool' | 'voice-agent' | 'update'
   question: string
+  /** `update`: the new release's notes, a few lines (src-tauri/src/app/update.rs). */
+  notes?: string[]
   details?: ConfirmationRequestDetails
   options: ConfirmationOption[]
   voice?: {

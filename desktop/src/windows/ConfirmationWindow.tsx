@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ShieldAlert, Mic } from 'lucide-react'
+import { ShieldAlert, Mic, Download } from 'lucide-react'
 import { useConfirmationQueue, type ActiveConfirmation } from '../hooks/useConfirmationQueue'
 import type { ConfirmationRequestDetails } from '../types/api'
 import { EuCard, EuHeader } from '../components/EuWindow'
@@ -173,18 +173,27 @@ function ConfirmationCard({ active, onRespond }: { active: ActiveConfirmation; o
   const [showDetails, setShowDetails] = useState(false)
   const { request, index, total, voice, round, resetCounter } = active
   const voiceMode = voice && request.source === 'acp-tool'
+  const update = request.source === 'update'
 
   return (
     <EuCard className="eu-confirm">
       <EuHeader
-        mark={<ShieldAlert size={16} strokeWidth={1.5} style={{ color: 'var(--color-orange)' }} />}
-        title="Solicitud de permiso"
+        mark={update
+          ? <Download size={16} strokeWidth={1.5} style={{ color: 'var(--color-fg)' }} />
+          : <ShieldAlert size={16} strokeWidth={1.5} style={{ color: 'var(--color-orange)' }} />}
+        title={update ? 'Nueva versión' : 'Solicitud de permiso'}
         lights={false}
         subtitle={total > 1 ? `${index} de ${total}` : undefined}
       />
       <div className="eu-well eu-bare" style={{ flex: 1, minHeight: 0, justifyContent: 'flex-start', gap: 12, padding: '4px 8px 8px', overflowY: 'auto' }}>
         {request.question && request.question !== request.details?.title ? (
           <div style={{ fontSize: '13px', color: 'var(--color-fg)' }}>{request.question}</div>
+        ) : null}
+
+        {request.notes?.length ? (
+          <ul style={{ margin: 0, paddingLeft: 16, listStyle: 'disc', display: 'flex', flexDirection: 'column', gap: 3, fontSize: '11px', color: 'var(--color-fg-2)', lineHeight: 1.45 }}>
+            {request.notes.map((n) => <li key={n}>{n}</li>)}
+          </ul>
         ) : null}
 
         {showDetails && request.details ? <DetailsBlock details={request.details} /> : null}
@@ -207,7 +216,7 @@ function ConfirmationCard({ active, onRespond }: { active: ActiveConfirmation; o
           ))}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+        {update ? null : <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
           {request.details ? (
             <>
               <button className="eu-text-btn" onClick={() => setShowDetails((v) => !v)}>
@@ -217,7 +226,7 @@ function ConfirmationCard({ active, onRespond }: { active: ActiveConfirmation; o
             </>
           ) : null}
           <button className="eu-text-btn" onClick={() => onRespond(null)}>Cancelar</button>
-        </div>
+        </div>}
       </div>
     </EuCard>
   )

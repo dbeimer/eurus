@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { getVersion } from '@tauri-apps/api/app'
 import { X, Plus, Trash2, Pencil, FolderOpen } from 'lucide-react'
 import { profileColor } from '../lib/agentColor'
 import AgentConfigEditor, { fetchConfig } from './AgentConfigEditor'
@@ -108,7 +109,6 @@ function LiveKitEditor({
   }, [])
   // Server and voice agent as launcher.rs sees them (health every 2 s) and the last startup's steps.
   const [launch, setLaunch] = useState<LauncherStatus | null>(null)
-  const [update, setUpdate] = useState('')
   useEffect(() => {
     window.eurus?.launcherStatus().then(setLaunch)
     return window.eurus?.onLauncherLog(setLaunch)
@@ -169,16 +169,7 @@ function LiveKitEditor({
             }}>{launch.lines.join('\n')}</pre>
           </details>
         )}
-        <div style={{ display: 'flex', gap: 16, marginRight: 'auto' }}>
-          <button className="eu-text-btn" style={{ fontSize: 11 }} onClick={() => window.eurus?.showAppWindow('setup')}>Asistente de configuración</button>
-          <button className="eu-text-btn" style={{ fontSize: 11 }} disabled={update === 'Buscando…'} onClick={() => {
-          setUpdate('Buscando…')
-          window.eurus?.checkUpdate().then(
-            (v) => setUpdate(v ? `Eurus ${v} disponible` : 'Ya tienes la última versión'),
-            (e) => setUpdate(`No se pudo buscar: ${e.message}`),
-          )
-        }}>{update || 'Buscar actualizaciones'}</button>
-        </div>
+        <button className="eu-text-btn" style={{ marginRight: 'auto', fontSize: 11 }} onClick={() => window.eurus?.showAppWindow('setup')}>Asistente de configuración</button>
         <SaveButton onClick={onSave} saving={saving} savedOk={savedOk} />
         {savedOk && lk.status === 'connected' && (
           <span style={{ ...hintStyle, alignSelf: 'flex-end' }}>Reconecta para usar la nueva configuración.</span>
@@ -222,8 +213,32 @@ function LiveKitEditor({
           {lk.error && lk.status !== 'connected' ? lk.error : 'La app entra a la sala y el agente de voz la atiende.'}
         </span>
       </Section>
+      <UpdateSection />
       <SharedToolsSection />
     </Tab>
+  )
+}
+
+// The app's version and «Buscar actualizaciones» (src-tauri/src/app/update.rs): a newer release
+// shows its notice in the confirmation window.
+function UpdateSection() {
+  const [version, setVersion] = useState('')
+  const [state, setState] = useState<'idle' | 'checking' | 'latest' | 'found' | 'error'>('idle')
+  const [error, setError] = useState('')
+  useEffect(() => { getVersion().then(setVersion, () => {}) }, [])
+  const check = () => {
+    setState('checking')
+    window.eurus?.checkUpdate().then(
+      (v) => setState(v ? 'found' : 'latest'),
+      (e) => { setError(e.message); setState('error') },
+    )
+  }
+  const label = { idle: version && `Versión ${version}`, checking: 'Buscando…', latest: `Versión ${version} · al día`, found: 'Hay una versión nueva', error: 'No se pudo buscar' }[state]
+  return (
+    <Section key="update" title="Actualizaciones" dot={state === 'latest' ? 'connected' : state === 'error' ? 'error' : null} state={label}
+      actions={<Action disabled={state === 'checking'} onClick={check}>Buscar actualizaciones</Action>}>
+      <span style={hintStyle}>{state === 'error' ? error : 'Eurus busca versiones nuevas al abrirse y te pregunta antes de instalarlas.'}</span>
+    </Section>
   )
 }
 
