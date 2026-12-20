@@ -280,3 +280,50 @@ def find_transcript(session_id: str | None, dirs: list[str], root: Path) -> Path
                 files.append(f)
     files.sort(key=lambda f: f.stat().st_mtime, reverse=True)
     return files[0] if files else None
+
+
+def transcript_updates(lines: list[str]) -> tuple[list[dict], bool]:
+    """New transcript lines written by another client, as ACP updates for the viewers, and
+    whether its turn ended in them."""
+    out: list[dict] = []
+    ended = False
+    for raw in lines:
+        try:
+            line = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(line, dict) or line.get("isSidechain") is True:
+            continue
+        kind = line.get("type")
+        message = line.get("message") if isinstance(line.get("message"), dict) else {}
+        content = message.get("content")
+        if isinstance(content, str):
+            content = [{"type": "text", "text": content}]
+        blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+        if kind == "system" and line.get("subtype") == "turn_duration":
+            ended = True
+        elif kind == "user" and line.get("isMeta") is not True:
+            for b in blocks:
+                if b.get("type") == "text" and b.get("text"):
+                    out.append({"sessionUpdate": "user_message_chunk",
+                                "content": {"type": "text", "text": b["text"]}})  # fmt: skip
+                elif b.get("type") == "tool_result":
+                    status = "failed" if b.get("is_error") else "completed"
+                    out.append({"sessionUpdate": "tool_call_update",
+                                "toolCallId": b.get("tool_use_id"), "status": status})  # fmt: skip
+        elif kind == "assistant":
+            for b in blocks:
+                t = b.get("type")
+                if t == "text" and b.get("text"):
+                    out.append({"sessionUpdate": "agent_message_chunk",
+                                "content": {"type": "text", "text": b["text"]}})  # fmt: skip
+                elif t == "thinking" and b.get("thinking"):
+                    out.append({"sessionUpdate": "agent_thought_chunk",
+                                "content": {"type": "text", "text": b["thinking"]}})  # fmt: skip
+                elif t == "tool_use":
+                    out.append({"sessionUpdate": "tool_call", "toolCallId": b.get("id"),
+                                "title": b.get("name") or "tool", "kind": "other",
+                                "status": "in_progress", "rawInput": b.get("input")})  # fmt: skip
+            if message.get("stop_reason") == "end_turn":
+                ended = True
+    return out, ended

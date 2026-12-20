@@ -1,5 +1,6 @@
 """Pure pieces of the ACP host (ported from the Rust host's unit tests)."""
 
+import asyncio
 import json
 
 import pytest
@@ -190,3 +191,57 @@ async def test_failed_auth_restart_ends_the_turn_instead_of_leaving_it_busy(core
 def test_profile_null_string_means_the_active_profile(monkeypatch):
     monkeypatch.setattr(store, "active_profile", lambda: {"name": "claude"})
     assert S.resolve_profile("null") == {"name": "claude"}
+
+
+def test_turn_of_another_client_is_followed_and_blocks_prompts(core, monkeypatch, tmp_path):
+    """Another client (Warp) writes the transcript: working, its updates reach the viewers,
+    prompts refused, and at its end our agent loads the session again."""
+    folder = store.project_dir("/w", tmp_path)
+    folder.mkdir()
+    f = folder / "agent-1.jsonl"
+    f.write_text('{"type":"user","message":{"content":"antes"}}\n')
+    monkeypatch.setattr(store, "claude_root", lambda: tmp_path)
+    sent, spawned = [], []
+    monkeypatch.setattr(core, "to_viewers", lambda s, msg, skip=None: sent.append(msg["update"]))
+    monkeypatch.setattr(S, "_spawn", lambda coro: (spawned.append(coro), coro.close()))
+    add(core, ("a", {"cwd": "/w", "session_id": "agent-1", "conn": object(),
+                     "profile": {"name": "Claude Code"}}))  # fmt: skip
+    S.watch_tick(0)  # finds the file: what was there came with the load
+    assert core.sessions["a"].external is False
+
+    def write(*lines):
+        with f.open("a") as fh:
+            fh.write("".join(json.dumps(x) + "\n" for x in lines))
+
+    write({"type": "user", "message": {"content": "arregla el orbe"}},
+          {"type": "assistant", "message": {"content": [
+              {"type": "text", "text": "Voy"},
+              {"type": "tool_use", "id": "t1", "name": "Edit", "input": {}}]}})  # fmt: skip
+    S.watch_tick(1)
+    s = core.sessions["a"]
+    assert s.external and S.list_sessions()[0]["state"] == "working"
+    kinds = [u["sessionUpdate"] for u in sent]
+    assert kinds == ["user_message_chunk", "agent_message_chunk", "tool_call"]
+    assert asyncio.run(S.prompt("a", "hola", None, None, None))["external"] is True
+
+    write({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1"}]}},
+          {"type": "system", "subtype": "turn_duration"})  # fmt: skip
+    S.watch_tick(2)
+    assert sent[-1]["status"] == "completed"
+    assert s.external is False and s.starting is True and len(spawned) == 1
+
+
+def test_own_turn_writes_are_not_another_client(core, monkeypatch, tmp_path):
+    folder = store.project_dir("/w", tmp_path)
+    folder.mkdir()
+    f = folder / "agent-1.jsonl"
+    f.write_text("")
+    monkeypatch.setattr(store, "claude_root", lambda: tmp_path)
+    add(core, ("a", {"cwd": "/w", "session_id": "agent-1", "conn": object(),
+                     "profile": {"name": "Claude Code"}, "busy": True}))  # fmt: skip
+    S.watch_tick(0)
+    f.write_text('{"type":"assistant","message":{"content":"mío"}}\n')
+    S.watch_tick(1)
+    core.sessions["a"].busy = False
+    S.watch_tick(2)  # within the grace after our own turn
+    assert core.sessions["a"].external is False

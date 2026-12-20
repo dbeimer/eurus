@@ -190,7 +190,19 @@ async def test_isolated_session_gets_a_worktree_released_on_end(core_home):
     repo.mkdir()
     for args in (
         ["init", "-q"],
-        ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "i"],
+        [
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "i",
+        ],
     ):
         subprocess.run(["git", *args], cwd=repo, check=True)
     client, _ = await connect(home)

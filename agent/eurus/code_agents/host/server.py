@@ -96,7 +96,8 @@ async def handle(cid: int, op: str, m: dict):
             raise HostError("Session not found")
         s.viewers.add((cid, sub))
         return {
-            "session": sid, "init": s.init_state(), "busy": s.busy, "replay": s.replay.items,
+            "session": sid, "init": s.init_state(), "busy": s.busy or s.external,
+            "replay": s.replay.items,
             "replayTrimmed": s.replay.trimmed, "commands": s.commands, "title": s.title,
             "requests": [p.request for p in c.pending.values() if p.request.get("session") == sid],
         }  # fmt: skip
@@ -181,6 +182,8 @@ async def run() -> None:
     print(f"[acp-host] listening at {path}", file=sys.stderr, flush=True)
     restore = asyncio.create_task(S.restore())
     _tasks.add(restore)
+    watch = asyncio.create_task(S.watch_others())
+    _tasks.add(watch)
     async with server:
         await server.serve_forever()
 

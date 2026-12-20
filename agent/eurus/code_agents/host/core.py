@@ -76,6 +76,11 @@ class Session:
     plan: list | None = None
     replay: Replay = field(default_factory=Replay)
     busy: bool = False
+    # Another client (Warp, a terminal) is in a turn of this agent session: seen in its
+    # transcript, no prompts until it ends. `tail`: [agent session id, file, offset, own until].
+    external: bool = False
+    external_at: float = 0.0
+    tail: list | None = None
     failed: bool = False
     starting: bool = False
     # [turnId, final text so far]

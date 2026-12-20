@@ -11,6 +11,7 @@ import os
 import random
 import string
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -90,7 +91,7 @@ def list_sessions() -> list[dict]:
         waiting = any(p.request.get("session") == s.id for p in c.pending.values())
         state = (
             "starting" if s.starting else "needs_permission" if waiting
-            else "working" if s.busy else "error" if s.failed else "idle"
+            else "working" if s.busy or s.external else "error" if s.failed else "idle"
         )  # fmt: skip
         plan = None
         if s.plan:
@@ -98,8 +99,9 @@ def list_sessions() -> list[dict]:
             plan = {"done": done, "total": len(s.plan)}
         item = {
             "session": s.id, "title": s.title, "cwd": s.cwd, "profileName": s.profile.get("name"),
-            "profileId": s.profile.get("id"), "connected": s.connected(), "busy": s.busy,
-            "state": state, "plan": plan, "stopReason": s.last_stop,
+            "profileId": s.profile.get("id"), "connected": s.connected(),
+            "busy": s.busy or s.external, "external": s.external, "state": state, "plan": plan,
+            "stopReason": s.last_stop,
             "isActive": c.active == s.id, "default": s.default, "hidden": s.hidden,
             "worktree": s.worktree,
         }  # fmt: skip
@@ -670,6 +672,8 @@ async def prompt(
     s = c.sessions[sid]
     if s.busy or (s.starting and s.connected()):  # starting while connected: an MCP switch
         return {"session": sid, "error": "busy"}
+    if s.external:
+        return {"session": sid, "error": "busy", "external": True}
     if not s.connected():
         return {"session": sid, "error": "Not connected"}
     fut = None
@@ -1303,3 +1307,85 @@ async def restore() -> None:
             )
         elif not busy and title and (s := CORE.sessions.get(sid)) and s.title is None:
             s.title = title
+
+
+# ── Turns of other clients ──────────────────────────────────────────────────
+
+# No writes for this long: the other client is done (an interrupted turn leaves no end mark).
+EXTERNAL_QUIET = 60.0
+# Writes this soon after our own turn are still ours (the agent closes its transcript late).
+OWN_GRACE = 5.0
+
+
+async def watch_others() -> None:
+    """Follows the transcript of each Claude session: another client working in the same agent
+    session (Warp, a terminal) shows as working, its progress reaches the viewers and prompts
+    wait until it ends. Our own agent process only learns that history by loading it again."""
+    while True:
+        await asyncio.sleep(1)
+        try:
+            watch_tick(time.monotonic())
+        except Exception as exc:
+            log(f"watch: {exc}")
+
+
+def watch_tick(now: float) -> None:
+    for s in list(CORE.sessions.values()):
+        if s.llm or not s.connected() or not store.has_reader(s.profile):
+            continue
+        t = s.tail
+        if t is None or t[0] != s.session_id:
+            f = store.find_transcript(s.session_id, [s.cwd], store.claude_root())
+            if f is None:
+                continue
+            # Everything up to now came with the load: follow from the end.
+            s.tail = t = [s.session_id, f, f.stat().st_size, 0.0]
+        try:
+            size = t[1].stat().st_size
+        except OSError:
+            s.tail = None
+            continue
+        if s.busy or s.starting:
+            t[3] = now + OWN_GRACE
+        if now < t[3] or size < t[2]:
+            t[2] = size
+            continue
+        if size > t[2]:
+            with t[1].open("rb") as fh:
+                fh.seek(t[2])
+                chunk = fh.read(size - t[2])
+            whole = chunk[: chunk.rfind(b"\n") + 1]  # a line still being written waits
+            t[2] += len(whole)
+            updates, ended = store.transcript_updates(
+                whole.decode("utf-8", errors="replace").splitlines()
+            )
+            if updates and not s.external:
+                s.external = True
+                CORE.changed()
+            if s.external:
+                s.external_at = now
+                for u in updates:
+                    emit_update(s.id, u)
+                if ended:
+                    end_external(s)
+        elif s.external and now - s.external_at > EXTERNAL_QUIET:
+            end_external(s)
+
+
+def end_external(s: Session) -> None:
+    """The other client's turn is over: our agent process loads the session again so a prompt
+    from here continues from that history, not from the one it loaded before."""
+    s.external = False
+    s.starting = True  # no prompt lands while it loads; its own writes are not another client's
+    CORE.changed()
+
+    async def reload() -> None:
+        try:
+            await load_into(s.id, s.session_id)
+        except Exception as exc:
+            log(f"{s.id}: reload after another client's turn: {exc}")
+        finally:
+            s.starting = False
+            CORE.changed()
+
+    _spawn(reload())

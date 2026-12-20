@@ -87,6 +87,8 @@ async def test_worker_uses_shared_lifecycle_and_retains_host_greeting(monkeypatc
         "setAgentConfig",
         "resetContext",
         "skillList",
+        "skillSet",
+        "toolSet",
         "setOutputMode",
         "setBridge",
         "setDictation",
@@ -101,6 +103,11 @@ async def test_worker_uses_shared_lifecycle_and_retains_host_greeting(monkeypatc
         "flowRuns",
         "flowRun",
         "flowAction",
+        # Past conversations (adapters/livekit/conversation_history.py).
+        "conversationList",
+        "conversationRead",
+        "conversationResume",
+        "conversationCompact",
         # Clients watch Eurus's terminals (adapters/livekit/terminal_relay.py).
         "terminalList",
         "terminalOpen",

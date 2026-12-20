@@ -72,7 +72,9 @@ sequenceDiagram
   H-->>P: update, turn_ended
 ```
 
-**Resumen** (`list`): `{session, title, cwd, profileName, profileId, connected, busy, state (starting|idle|working|needs_permission|error), plan ({done,total}|null), stopReason, isActive, default, hidden, worktree, repo?, branch?}`.
+**Resumen** (`list`): `{session, title, cwd, profileName, profileId, connected, busy, external, state (starting|idle|working|needs_permission|error), plan ({done,total}|null), stopReason, isActive, default, hidden, worktree, repo?, branch?}`.
+
+**Turnos de otro cliente**: el host sigue el historial de Claude Code de cada sesión. Si otro cliente (Warp, una terminal) trabaja en la misma sesión del agente, la sesión sale `working` con `external: true` y `busy: true`, su progreso llega a los visores como actualizaciones normales y `prompt` responde `{error: "busy", external: true}`. Al terminar ese turno (o tras 60 s sin escrituras) el host vuelve a cargar la sesión (`session/load`) para que el siguiente prompt parta de ese historial.
 
 **Petición** (permiso o escritura pendiente): `{id, session, kind: "permission", task, toolCall, options}` o `{id, session, kind: "write", path, oldText, newText, isNew}`.
 
