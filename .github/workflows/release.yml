@@ -27,6 +27,19 @@ jobs:
         with: { workspaces: desktop/src-tauri }
       - run: pnpm install --frozen-lockfile
         working-directory: desktop
+      # Notas del release: las PR fusionadas desde el tag anterior (lo nuevo y las correcciones),
+      # generadas por GitHub. Van al release y a latest.json, cuyo resumen muestra la app.
+      - id: notes
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          {
+            echo 'body<<EUR_NOTES'
+            gh api repos/${{ github.repository }}/releases/generate-notes -f tag_name=${{ github.ref_name }} --jq .body
+            echo
+            echo 'Eurus Desktop for macOS (Apple Silicon), signed and notarized.'
+            echo 'Download the `.dmg`, drag Eurus to Applications, then set up the agent: see the README.'
+            echo 'EUR_NOTES'
+          } >> "$GITHUB_OUTPUT"
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -42,8 +55,6 @@ jobs:
           projectPath: desktop
           tagName: ${{ github.ref_name }}
           releaseName: Eurus ${{ github.ref_name }}
-          releaseBody: |
-            Eurus Desktop for macOS (Apple Silicon), signed and notarized.
-            Download the `.dmg`, drag Eurus to Applications, then set up the agent: see the README.
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: false
           prerelease: false

@@ -12,9 +12,11 @@ pub async fn check(app: AppHandle) -> Result<Option<String>, String> {
     let updater = app.updater().map_err(|e| e.to_string())?;
     let Some(update) = updater.check().await.map_err(|e| e.to_string())? else { return Ok(None) };
     let version = update.version.clone();
+    let notes = summary(update.body.as_deref().unwrap_or(""));
     let question = format!(
-        "Eurus {version} está disponible (tienes la {}). ¿Actualizar ahora? La app se reinicia al terminar.",
-        update.current_version
+        "Eurus {version} está disponible (tienes la {}).{}\n\n¿Actualizar ahora? La app se reinicia al terminar.",
+        update.current_version,
+        if notes.is_empty() { String::new() } else { format!("\n\nNovedades:\n{notes}") }
     );
     let app2 = app.clone();
     let yes = tauri::async_runtime::spawn_blocking(move || crate::host::confirm(&app2, &question))
@@ -44,4 +46,26 @@ pub fn check_at_start(app: &AppHandle) {
             eprintln!("[update] {e}");
         }
     });
+}
+
+/// The release notes (`latest.json` → `notes`, the GitHub release body that release.yml builds
+/// from the merged PRs) as a few lines for the dialog: "* Title by @user in URL" → "• Title".
+fn summary(body: &str) -> String {
+    let items: Vec<String> = body
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("* ").or_else(|| l.trim().strip_prefix("- ")))
+        .map(|l| format!("• {}", l.split(" by @").next().unwrap_or(l).trim()))
+        .take(8) // ponytail: a dialog, not a changelog; the release page has the rest
+        .collect();
+    items.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn summary_keeps_pr_titles() {
+        let body = "## What's Changed\n* feat: cursor by @dbeimer in https://x/pull/2\n- fix: voz\n\n**Full Changelog**: v0.1.0...v0.2.0\nEurus Desktop for macOS";
+        assert_eq!(super::summary(body), "• feat: cursor\n• fix: voz");
+        assert_eq!(super::summary("Eurus Desktop for macOS"), "");
+    }
 }
