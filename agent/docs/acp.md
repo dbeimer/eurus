@@ -30,9 +30,9 @@ Una línea JSON por mensaje. Petición `{"req": n, "op": "...", ...}` → respue
 | `requests` | — | `{requests: [Petición]}` pendientes |
 | `active` | `id` | `{ok}`. La sesión que el usuario tiene enfocada (escritorio) |
 | `open` | `id?`, `cwd?`, `profile?` (id o nombre), `model?`, `mode?`, `isolate?` (por defecto sí, salvo `default`), `worktree?`, `default?`, `hidden?`, `message?`, `turnId?`, `resume?` (sessionId a cargar), `llm?`, `mcpServers?` (con `llm`) | `{session, existed, init, cwd, isolated?, branch?, turnId?}`. Si `id` ya existe, o se pide `default` sin `id` y ya hay una, la devuelve tal cual (`existed: true`) |
-| `attach` | `id`, `sub` (nombre del visor dentro de la conexión) | `{session, init, busy, replay, replayTrimmed, commands, title, requests}` y empiezan los eventos de sesión para ese `(conexión, sub)` |
+| `attach` | `id`, `sub` (nombre del visor dentro de la conexión) | `{session, init, busy, replay, replayTrimmed, commands, title, requests}` (`busy` también es `true` durante un turno de otro cliente) y empiezan los eventos de sesión para ese `(conexión, sub)` |
 | `detach` | `id`, `sub` | `{ok}` |
-| `prompt` | `id?`, `content` (texto o bloques ACP), `turnId?`, `sub?` (visor que lo envía: no recibe su propia burbuja), `wait?` (s) | `{session, turnId}`; con `wait`, al terminar el turno `{…, response}` o `{…, timeout: true}`; ocupada → `{session, error: "busy"}` |
+| `prompt` | `id?`, `content` (texto o bloques ACP), `turnId?`, `sub?` (visor que lo envía: no recibe su propia burbuja), `wait?` (s) | `{session, turnId}`; con `wait`, al terminar el turno `{…, response}` o `{…, timeout: true}`; ocupada → `{session, error: "busy"}`; con un turno de otro cliente en curso → `{session, error: "busy", external: true}` |
 | `cancel` | `id` | `{success}` |
 | `respond` | `request`, permiso: `option` (optionId o nada = cancelar); escritura: `accepted`, `content?` | `{ok}` (`false` si ya estaba resuelta) |
 | `options` | `id?` | `{session, profileName, cwd, options, profiles}` |
@@ -128,7 +128,7 @@ Si el participante sale de la sala, el relé hace `detach` de todo lo suyo.
 
 ## Cola de entradas de Eurus
 
-El host ACP no encola: `prompt` a una sesión ocupada responde `{session, error: "busy"}`. Eurus
+El host ACP no encola: `prompt` a una sesión ocupada responde `{session, error: "busy"}` (con `external: true` si el turno es de otro cliente). Eurus
 guarda en su propia cola (en memoria, `AcpOutbox`) lo que no pudo entregar y lo envía como un
 solo `prompt` cuando termina el turno de esa sesión. Contrato completo (`id`, `replaces`,
 cabecera de entrega, tool `acp_outbox`, `queued` en `acp_list_sessions`, errores `not_found`,
