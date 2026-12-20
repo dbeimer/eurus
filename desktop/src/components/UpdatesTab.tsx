@@ -26,7 +26,7 @@ export default function UpdatesTab() {
     <Tab>
       <Section key="installed" title="Versión instalada" dot={error ? 'error' : update ? 'connecting' : checked ? 'connected' : null} state={state}
         actions={update
-          ? <button className="eu-update-tag" disabled={!!busy} onClick={() => run('installing')}>Actualizar</button>
+          ? <button className="eu-primary" style={{ height: 28, fontSize: '12px' }} disabled={!!busy} onClick={() => run('installing')}>Actualizar</button>
           : <Action disabled={!!busy} onClick={() => run('checking')}>Buscar actualizaciones</Action>}>
         <span style={{ fontSize: 22, fontWeight: 600, color: 'var(--color-fg)', letterSpacing: '-0.01em' }}>Eurus {version}</span>
         <span style={hintStyle}>
