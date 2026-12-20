@@ -1,5 +1,6 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 import { Plus, Settings, SquarePen, Workflow } from 'lucide-react'
+import { getVersion } from '@tauri-apps/api/app'
 import { openUpdates, useUpdate } from '../hooks/useUpdate'
 import type { PanelInfo } from '../types/api'
 import { dayOf, hour, nameOf, type Item } from '../hooks/useConversations'
@@ -13,6 +14,8 @@ const EurusSidebar: React.FC<{
   onOpen: (session: string | null) => void; onConversation: (id: string) => void; onNew: () => void; onNewAgent: () => void
 }> = ({ agents, open: opened, conversations, opening, onOpen, onConversation, onNew, onNewAgent }) => {
   const [update] = useUpdate()
+  const [version, setVersion] = useState('')
+  useEffect(() => { getVersion().then(setVersion, () => {}) }, [])
   let day = ''
   return (
     <>
@@ -51,7 +54,9 @@ const EurusSidebar: React.FC<{
       </div>
       <div className="eu-side-foot" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <button className="eu-side-row" style={{ flex: 1 }} onClick={() => window.eurus?.openSettingsWindow()}><Settings size={15} strokeWidth={1.5} /><span>Ajustes</span></button>
-        {update && <button className="eu-update-tag" title={`Eurus ${update.version} disponible`} onClick={openUpdates}>Actualizar</button>}
+        {update
+          ? <button className="eu-outline-btn" title={`Eurus ${update.version} disponible`} onClick={openUpdates}>Actualizar</button>
+          : version && <button className="eu-text-btn" style={{ fontSize: 11, color: 'var(--color-fg-tertiary)' }} title="Actualizaciones" onClick={openUpdates}>v{version}</button>}
       </div>
     </>
   )

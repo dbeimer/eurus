@@ -659,13 +659,6 @@ svg.lucide { stroke-width: 1.25; }
 .eu-side-lists h5 { margin: 12px 8px 2px; font-size: 11px; font-weight: 400; color: rgba(255, 255, 255, 0.3); }
 .eu-side-lists h5::first-letter { text-transform: uppercase; }
 .eu-side-foot { margin-top: 8px; }
-/* A newer release, next to Ajustes (hooks/useUpdate.ts): the one bright colour outside errors. */
-.eu-update-tag {
-  flex-shrink: 0; height: 20px; padding: 0 9px; border: 0; border-radius: 999px;
-  background: #ff9f0a; color: #1a1205; font-size: 11px; font-weight: 600; letter-spacing: 0.01em;
-  cursor: pointer; transition: filter 0.15s;
-}
-.eu-update-tag:hover { filter: brightness(1.08); }
 .eu-side-row:disabled { cursor: default; }
 .eu-side-row[aria-busy="true"] { animation: eu-breathe 1.2s ease-in-out infinite; }
 @keyframes eu-breathe { 50% { opacity: 0.45; } }
@@ -795,9 +788,14 @@ svg.lucide { stroke-width: 1.25; }
 }
 .eu-primary:active { transform: scale(0.97); }
 .eu-primary:disabled { opacity: 0.4; cursor: not-allowed; }
-/* Quieter twin of .eu-primary (Ajustes → Actualizaciones): same size, the outline and tint of .eu-option. */
-.eu-primary.eu-soft { border: 0.5px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.035); color: rgba(255, 255, 255, 0.9); padding: 0 14px; }
-.eu-primary.eu-soft:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.24); color: #fff; }
+/* Outlined button (Ajustes → Actualizaciones, «Actualizar» next to Ajustes): transparent, thin border and text in the accent. */
+.eu-outline-btn {
+  height: 24px; flex-shrink: 0; padding: 0 10px; border-radius: 6px;
+  border: 0.5px solid var(--color-accent); background: transparent; color: var(--color-accent);
+  font-size: 11px; font-weight: 500; cursor: pointer; transition: background 0.15s;
+}
+.eu-outline-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.06); }
+.eu-outline-btn:disabled { opacity: 0.45; cursor: default; }
 
 /* ── Other windows (EuCard / EuHeader in components/EuWindow.tsx) ── */
 /* A well that takes the rest of the window; its one child fills it. */

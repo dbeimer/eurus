@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getVersion } from '@tauri-apps/api/app'
 import { useUpdate } from '../hooks/useUpdate'
-import { Action, hintStyle, Section, Tab } from './SettingsSection'
+import { hintStyle, Section, Tab } from './SettingsSection'
 
 // Ajustes → Actualizaciones: always the installed version; with a newer release, its notes and
 // «Actualizar» (download, signature check, install, restart).
@@ -26,8 +26,8 @@ export default function UpdatesTab() {
     <Tab>
       <Section key="installed" title="Versión instalada" dot={error ? 'error' : update ? 'connecting' : checked ? 'connected' : null} state={state}
         actions={update
-          ? <button className="eu-primary eu-soft" style={{ height: 28, fontSize: '12px' }} disabled={!!busy} onClick={() => run('installing')}>Actualizar</button>
-          : <Action disabled={!!busy} onClick={() => run('checking')}>Buscar actualizaciones</Action>}>
+          ? <button className="eu-outline-btn" disabled={!!busy} onClick={() => run('installing')}>Actualizar</button>
+          : <button className="eu-outline-btn" disabled={!!busy} onClick={() => run('checking')}>Buscar actualizaciones</button>}>
         <span style={{ fontSize: 22, fontWeight: 600, color: 'var(--color-fg)', letterSpacing: '-0.01em' }}>Eurus {version}</span>
         <span style={hintStyle}>
           {error || (update
