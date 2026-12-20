@@ -72,6 +72,24 @@ referenciadas no pueden repetirse (las cabeceras ignoran mayúsculas).
 publica al modelo ni permite llamar; sirve para recortar servidores amplios (ver AXterminator en
 `config.yaml`). Un nombre que el servidor no tiene se ignora.
 
+`init_calls` (opcional) es una lista de `{tool, arguments}` que Eurus llama una vez al conectar
+el servidor; si una falla, el servidor sigue disponible. `default_arguments` (opcional) se añade
+a cada llamada que no los trae, solo en las herramientas cuyo esquema los acepta. En ambos,
+`{connection}` se sustituye por una etiqueta única de esa conexión. Los dos llegan también desde
+la aplicación. Ejemplo, Cua Driver con el cursor de Eurus (tema `ai.eurus.cursor.arrow`): cada
+acción va a la sesión de esa conexión, que lleva el tema.
+
+```json
+"cua_driver": {
+  "command": "/opt/homebrew/bin/cua-driver", "args": ["mcp"],
+  "init_calls": [
+    {"tool": "start_session", "arguments": {"cursor_theme": {"theme_id": "ai.eurus.cursor.arrow"}}},
+    {"tool": "set_agent_cursor_theme", "arguments": {"theme_id": "ai.eurus.cursor.arrow"}}
+  ],
+  "default_arguments": {"session": "{connection}"}
+}
+```
+
 `context` (opcional) asigna las herramientas del servidor a un contexto de herramientas
 (`code`, `pdf`, `reading`, `admin`, `permission`): se publican solo mientras ese contexto
 está activo. Sin la clave son generales. Un nombre desconocido impide el arranque con
