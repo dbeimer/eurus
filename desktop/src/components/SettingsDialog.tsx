@@ -168,6 +168,7 @@ function LiveKitEditor({
             }}>{launch.lines.join('\n')}</pre>
           </details>
         )}
+        <button className="eu-text-btn" style={{ marginRight: 'auto', fontSize: 11 }} onClick={() => window.eurus?.showAppWindow('setup')}>Asistente de configuración</button>
         <SaveButton onClick={onSave} saving={saving} savedOk={savedOk} />
         {savedOk && lk.status === 'connected' && (
           <span style={{ ...hintStyle, alignSelf: 'flex-end' }}>Reconecta para usar la nueva configuración.</span>

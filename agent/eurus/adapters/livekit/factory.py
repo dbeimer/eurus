@@ -264,50 +264,57 @@ async def swap_voice(session, config: dict) -> None:
     agent.update_options(stt=whisper, tts=speech, vad=detector)
 
 
+async def load_tts(config: dict):
+    """The configured speech engine, loaded (local models in memory). Also the setup's voice
+    preview (`eurus.config.setup`), which needs no session."""
+    pipeline = config.get("pipeline", {})
+    tts_provider = pipeline.get("tts_provider", "openai")
+    if tts_provider == "elevenlabs":
+        from livekit.plugins import elevenlabs
+
+        api_key = os.getenv("EURUS_ELEVENLABS_API_KEY")
+        if not api_key:
+            raise RuntimeError("Configura EURUS_ELEVENLABS_API_KEY en .env para usar ElevenLabs")
+        speech = elevenlabs.TTS(
+            api_key=api_key,
+            encoding="pcm_24000",
+            voice_id=pipeline.get("elevenlabs", {}).get("voice_id"),
+            model=pipeline.get("elevenlabs", {}).get("model", "eleven_flash_v2_5"),
+        )
+    elif tts_provider == "phonon":
+        from eurus.adapters.audio.phonon import PhononTTS
+
+        speech = PhononTTS(**pipeline.get("phonon", {}))
+        reading = config.get("reading") or {}
+        speech.reading_voice = reading.get("voice")
+        speech.reading_voice_path = reading.get("voice_path")
+    elif tts_provider == "macos_tts":
+        from eurus.adapters.audio.macos_tts import MacosTTS
+
+        speech = MacosTTS(**pipeline.get("macos_tts", {}))
+    elif tts_provider == "openai":
+        speech = openai.TTS(
+            api_key=os.environ.get("EURUS_OPENAI_API_KEY"),
+            model=pipeline.get("tts_model", "gpt-4o-mini-tts"),
+            voice=pipeline.get("tts_voice", "coral"),
+        )
+    else:
+        raise ValueError(f"Proveedor TTS desconocido: {tts_provider}")
+    if tts_provider in ("phonon", "macos_tts"):  # local models: in memory before the first turn
+        try:
+            await speech.load()
+        except BaseException:
+            await close_components([speech])
+            raise
+    return speech
+
+
 async def _load_voice(config: dict):
     pipeline = config.get("pipeline", {})
     acquired = []
     try:
-        tts_provider = pipeline.get("tts_provider", "openai")
-        if tts_provider == "elevenlabs":
-            from livekit.plugins import elevenlabs
-
-            api_key = os.getenv("EURUS_ELEVENLABS_API_KEY")
-            if not api_key:
-                raise RuntimeError(
-                    "Configura EURUS_ELEVENLABS_API_KEY en .env para usar ElevenLabs"
-                )
-            speech = elevenlabs.TTS(
-                api_key=api_key,
-                encoding="pcm_24000",
-                voice_id=pipeline.get("elevenlabs", {}).get("voice_id"),
-                model=pipeline.get("elevenlabs", {}).get("model", "eleven_flash_v2_5"),
-            )
-        elif tts_provider == "phonon":
-            from eurus.adapters.audio.phonon import PhononTTS
-
-            speech = PhononTTS(**pipeline.get("phonon", {}))
-            reading = config.get("reading") or {}
-            speech.reading_voice = reading.get("voice")
-            speech.reading_voice_path = reading.get("voice_path")
-            acquired.append(speech)
-            await speech.load()
-        elif tts_provider == "macos_tts":
-            from eurus.adapters.audio.macos_tts import MacosTTS
-
-            speech = MacosTTS(**pipeline.get("macos_tts", {}))
-            acquired.append(speech)
-            await speech.load()
-        elif tts_provider == "openai":
-            speech = openai.TTS(
-                api_key=os.environ.get("EURUS_OPENAI_API_KEY"),
-                model=pipeline.get("tts_model", "gpt-4o-mini-tts"),
-                voice=pipeline.get("tts_voice", "coral"),
-            )
-        else:
-            raise ValueError(f"Proveedor TTS desconocido: {tts_provider}")
-        if speech not in acquired:
-            acquired.append(speech)
+        speech = await load_tts(config)
+        acquired.append(speech)
         stt_provider = pipeline.get("stt_provider", "mlx_whisper")
         if stt_provider == "macos_stt":
             from eurus.adapters.audio.macos_stt import MacosSTT

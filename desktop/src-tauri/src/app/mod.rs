@@ -399,7 +399,11 @@ async fn start(app: AppHandle, resume: bool) {
     main(&app, move |app, st| {
         desktop_state::set_messages(st, &messages);
         set_assistant_state(app, st, "idle");
-        windows::create_input(app, st);
+        if crate::setup::done() {
+            windows::create_input(app, st);
+        } else {
+            windows::create_setup(app, st);
+        }
         if store::presentation() == "immersive" {
             windows::apply_presentation(app, st, "immersive");
         }

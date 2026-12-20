@@ -35,6 +35,7 @@ export const desktopWindowTypes: WindowTypeDecl[] = [
   { type: 'context', label: 'contexto en vivo' },
   { type: 'canvas', label: 'diseño', context: 'canvas' },
   { type: 'settings', label: 'Ajustes' },
+  { type: 'setup', label: 'configuración inicial' },
 ]
 
 export const desktopContexts: ClientContext[] = [
@@ -160,12 +161,12 @@ export const desktopCapabilities: ClientCapability[] = [
   {
     namespace: 'window',
     name: 'show',
-    description: 'Open (or bring to front) an app window by id: flows, context, conversations (the history: the main window with its sidebar open, to look at a saved conversation or go back to it) or settings. Returns {ok, code}.',
+    description: 'Open (or bring to front) an app window by id: flows, context, conversations (the history: the main window with its sidebar open, to look at a saved conversation or go back to it), settings or setup (the first-run guide: requirements and the voice pipeline block by block). Returns {ok, code}.',
     rpc_method: 'showWindow',
     input_schema: {
       type: 'object',
       properties: {
-        windowId: { type: 'string', enum: ['flows', 'context', 'conversations', 'settings'], description: 'Which app window.' },
+        windowId: { type: 'string', enum: ['flows', 'context', 'conversations', 'settings', 'setup'], description: 'Which app window.' },
       },
       required: ['windowId'],
     },

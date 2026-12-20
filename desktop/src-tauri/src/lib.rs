@@ -16,6 +16,7 @@ mod host;
 mod mcp;
 mod store;
 mod launcher;
+mod setup;
 
 use serde_json::{json, Value};
 use std::sync::Mutex;

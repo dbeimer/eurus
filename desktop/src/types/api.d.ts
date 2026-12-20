@@ -335,6 +335,20 @@ export interface AppSettings {
   appearance?: AppearanceConfig
 }
 
+export interface SetupCheck {
+  agentDir: string | null
+  brew: boolean
+  items: { id: 'livekit' | 'uv' | 'agent' | 'deps'; ok: boolean; detail: string; fix: string | null }[]
+}
+
+export interface SetupConfig {
+  values: Record<string, string | boolean | null>
+  keys: Record<string, boolean>
+  /** Where each speech engine keeps its voice (`pipeline.phonon.voice`, …). */
+  voicePaths: Record<string, string>
+  choices: Record<string, string[]>
+}
+
 export interface EurusAPI {
   getState: () => Promise<SharedState>
   onStateUpdated: (callback: (state: SharedState) => void) => () => void
@@ -418,6 +432,20 @@ export interface EurusAPI {
   launcherStatus: () => Promise<LauncherStatus>
   onLauncherLog: (callback: (status: LauncherStatus) => void) => () => void
   launcherCommand: (target: 'server' | 'agent', action: 'start' | 'restart' | 'stop') => void
+  setupCheck: (dir?: string | null) => Promise<SetupCheck>
+  setupInstall: (id: string, dir?: string | null) => Promise<{ ok: boolean; error?: string | null }>
+  onSetupLine: (callback: (id: string, line: string) => void) => () => void
+  setupPickFolder: () => Promise<string | null>
+  /** Without `input`: what the agent has now. With it: validate and save (`ok` false + `error`). */
+  setupConfig: (dir: string, input?: { values: Record<string, unknown>; keys: Record<string, string> }) => Promise<SetupConfig & { ok?: boolean; error?: string }>
+  setupFinish: (dir: string, livekit: { local: boolean; url?: string; apiKey?: string; apiSecret?: string }) => Promise<void>
+  /** The voices a speech engine offers here (ElevenLabs: the account's, with its key). */
+  setupVoices: (dir: string, provider: string, keys: Record<string, string>) => Promise<{ ok: boolean; voices?: { id: string; name: string; note: string }[]; error?: string }>
+  /** Starts saying `text` in that voice; its audio comes on `onSetupAudio` with the returned id. A newer line cuts it. */
+  setupSay: (dir: string, req: { provider: string; voice: string | null; text: string; keys: Record<string, string> }) => Promise<number>
+  setupHush: (dir: string) => Promise<void>
+  /** Chunks of a line as they are synthesized (16-bit PCM in base64), then `done` or `error`. */
+  onSetupAudio: (callback: (msg: { id: number; pcm?: string; rate?: number; channels?: number; done?: boolean; error?: string }) => void) => () => void
   livekitGetStatus: () => Promise<LiveKitState>
   onLivekitStatus: (callback: (state: LiveKitState) => void) => () => void
   livekitCommand: (action: 'connect' | 'disconnect' | 'reconnect') => void

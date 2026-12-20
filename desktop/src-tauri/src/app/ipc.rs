@@ -453,6 +453,48 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
                 Ok(res.unwrap_or_else(|e| json!({ "ok": false, "reason": e })))
             })
         }
+        "setup:check" => {
+            let dir = s(&a(0));
+            later(async move { tauri::async_runtime::spawn_blocking(move || crate::setup::check(dir)).await.map_err(|e| e.to_string()) })
+        }
+        "setup:install" => {
+            let (id, dir) = (a(0).as_str().unwrap_or("").to_string(), s(&a(1)));
+            later(async move { tauri::async_runtime::spawn_blocking(move || crate::setup::install(&app2, &id, dir)).await.map_err(|e| e.to_string()) })
+        }
+        "setup:pick-folder" => later(async move {
+            Ok(tauri::async_runtime::spawn_blocking(move || host::pick_folder(&app2)).await.ok().flatten().map(Value::String).unwrap_or(Value::Null))
+        }),
+        "setup:config" => {
+            let (dir, input) = (a(0).as_str().unwrap_or("").to_string(), a(1));
+            later(async move {
+                let op = if input.is_null() { "get" } else { "set" };
+                tauri::async_runtime::spawn_blocking(move || crate::setup::agent_config(&dir, op, Some(&input).filter(|v| !v.is_null())))
+                    .await.map_err(|e| e.to_string())?
+            })
+        }
+        "setup:voices" => {
+            let (dir, req) = (a(0).as_str().unwrap_or("").to_string(), json!({ "op": "voices", "provider": a(1), "keys": a(2) }));
+            let app = app.clone();
+            later(async move { tauri::async_runtime::spawn_blocking(move || crate::setup::voice_request(&app, &dir, req)).await.map_err(|e| e.to_string())? })
+        }
+        "setup:say" => {
+            let (dir, req, app) = (a(0).as_str().unwrap_or("").to_string(), a(1), app.clone());
+            later(async move { tauri::async_runtime::spawn_blocking(move || crate::setup::say(&app, &dir, req).map(|id| json!(id))).await.map_err(|e| e.to_string())? })
+        }
+        "setup:hush" => {
+            let (dir, app) = (a(0).as_str().unwrap_or("").to_string(), app.clone());
+            tauri::async_runtime::spawn_blocking(move || crate::setup::hush(&app, &dir));
+            ok(Value::Null)
+        }
+        "setup:finish" => {
+            store_changed(app, crate::setup::finish(a(0).as_str().unwrap_or(""), &a(1)));
+            if win(app, "input").is_none() {
+                windows::create_input(app, st);
+            }
+            let launch = app.clone();
+            tauri::async_runtime::spawn_blocking(move || crate::launcher::sync(launch));
+            ok(Value::Null)
+        }
         "settings:get" => ok(store::read()),
         "launcher:status" => ok(crate::launcher::status()),
         "settings:save" => {
