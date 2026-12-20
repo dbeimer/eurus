@@ -29,6 +29,7 @@ const FlowsWindow = lazy(() => import('./windows/FlowsWindow'))
 const ContextWindow = lazy(() => import('./windows/ContextWindow'))
 const AgentsWindow = lazy(() => import('./windows/AgentsWindow'))
 const HaloWindow = lazy(() => import('./windows/HaloWindow'))
+const SetupWindow = lazy(() => import('./windows/SetupWindow'))
 
 function Root() {
   switch (windowType) {
@@ -50,6 +51,8 @@ function Root() {
       return <AgentsWindow />
     case 'halo':
       return <HaloWindow />
+    case 'setup':
+      return <SetupWindow />
     default:
       return <InputWindow />
   }

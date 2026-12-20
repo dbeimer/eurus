@@ -269,6 +269,11 @@ pub fn create_settings(app: &AppHandle, st: &mut State) {
     open_app_window(app, st, "settings", "window=settings", "settings", (420.0, 520.0), (360.0, 400.0), false);
 }
 
+/// First-run setup: requirements, then the voice pipeline block by block (`setup.rs`).
+pub fn create_setup(app: &AppHandle, st: &mut State) {
+    open_app_window(app, st, "setup", "window=setup", "setup", (1040.0, 680.0), (860.0, 560.0), false);
+}
+
 /// Shows the multi-agent window (creating it if needed). `focus` false = without taking focus.
 pub fn show_agents(app: &AppHandle, st: &mut State, focus: bool) {
     if win(app, "agents").is_some() {
@@ -308,7 +313,7 @@ fn urlencode(s: &str) -> String {
 }
 
 /// The singletons the agent's window tools can list, show and close.
-pub const APP_WINDOWS: [(&str, &str); 4] = [("agents", "Agentes"), ("flows", "Flujos"), ("context", "Contexto en vivo"), ("settings", "Ajustes")];
+pub const APP_WINDOWS: [(&str, &str); 5] = [("agents", "Agentes"), ("flows", "Flujos"), ("context", "Contexto en vivo"), ("settings", "Ajustes"), ("setup", "Configuración inicial")];
 
 pub fn open_app_window_by_id(app: &AppHandle, st: &mut State, id: &str) -> bool {
     match id {
@@ -322,6 +327,7 @@ pub fn open_app_window_by_id(app: &AppHandle, st: &mut State, id: &str) -> bool 
             emit(app, "input", "sidebar:open", vec![]);
         }
         "settings" => create_settings(app, st),
+        "setup" => create_setup(app, st),
         _ => return false,
     }
     true
@@ -374,7 +380,7 @@ pub fn on_loaded(app: &AppHandle, st: &mut State, label: &str, first: bool) {
     } else if label == "agents" {
         show_here(app, st, label, false); // a new session must not take the focus
         input_show_inactive(app);
-    } else if matches!(label, "settings" | "flows" | "context") {
+    } else if matches!(label, "settings" | "flows" | "context" | "setup") {
         show_here(app, st, label, true);
         input_show_inactive(app);
     } else if let Some(id) = label.strip_prefix("panel-") {
@@ -444,6 +450,7 @@ pub fn close(app: &AppHandle, st: &mut State, label: &str) {
         "settings" => save_bounds(app, label, "settings", true),
         "flows" => save_bounds(app, label, "flows", true),
         "context" => save_bounds(app, label, "context", true),
+        "setup" => save_bounds(app, label, "setup", true),
         "agents" => {
             save_bounds(app, label, "agents", true);
             if keep_agents(st.hosted.is_empty(), st.quitting) {
@@ -467,6 +474,13 @@ pub fn on_closed(app: &AppHandle, st: &mut State, label: &str) {
     st.pinned.remove(label);
     if let Some(cwd) = st.git_subs.remove(label) {
         crate::git::unsubscribe(&cwd, label);
+    }
+    // Setup closed before the main window ever existed (first run): it comes now.
+    if label == "setup" {
+        std::thread::spawn(crate::setup::stop_voice);
+    }
+    if label == "setup" && win(app, "input").is_none() && !st.quitting {
+        create_input(app, st);
     }
     if label == "input" {
         let next = if st.panels.is_empty() { "idle" } else { "showing" };
@@ -517,7 +531,7 @@ pub fn layer_id(label: &str) -> Option<String> {
     if let Some(id) = label.strip_prefix("panel-") {
         return Some(id.to_string());
     }
-    if label.starts_with("content-") || matches!(label, "settings" | "flows" | "context") {
+    if label.starts_with("content-") || matches!(label, "settings" | "flows" | "context" | "setup") {
         return Some(label.to_string());
     }
     None
@@ -528,6 +542,7 @@ fn layer_kind_title(st: &State, label: &str) -> Option<(String, String)> {
         "settings" => Some(("settings".into(), "Ajustes".into())),
         "flows" => Some(("flows".into(), "Flujos".into())),
         "context" => Some(("context".into(), "Contexto en vivo".into())),
+        "setup" => Some(("setup".into(), "Configuración inicial".into())),
         l if l.starts_with("panel-") => {
             let d = &st.panels.get(&l[6..])?.data;
             let title = d["title"].as_str().filter(|t| !t.is_empty()).map(String::from)
@@ -624,6 +639,7 @@ fn min_size(label: &str) -> (f64, f64) {
     match label {
         "settings" => (360.0, 400.0),
         "flows" | "context" => (720.0, 480.0),
+        "setup" => (860.0, 560.0),
         _ => (280.0, 180.0),
     }
 }
