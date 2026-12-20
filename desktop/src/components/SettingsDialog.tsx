@@ -169,14 +169,16 @@ function LiveKitEditor({
             }}>{launch.lines.join('\n')}</pre>
           </details>
         )}
-        <button className="eu-text-btn" style={{ fontSize: 11 }} onClick={() => window.eurus?.showAppWindow('setup')}>Asistente de configuración</button>
-        <button className="eu-text-btn" style={{ marginRight: 'auto', fontSize: 11 }} disabled={update === 'Buscando…'} onClick={() => {
+        <div style={{ display: 'flex', gap: 16, marginRight: 'auto' }}>
+          <button className="eu-text-btn" style={{ fontSize: 11 }} onClick={() => window.eurus?.showAppWindow('setup')}>Asistente de configuración</button>
+          <button className="eu-text-btn" style={{ fontSize: 11 }} disabled={update === 'Buscando…'} onClick={() => {
           setUpdate('Buscando…')
           window.eurus?.checkUpdate().then(
             (v) => setUpdate(v ? `Eurus ${v} disponible` : 'Ya tienes la última versión'),
             (e) => setUpdate(`No se pudo buscar: ${e.message}`),
           )
         }}>{update || 'Buscar actualizaciones'}</button>
+        </div>
         <SaveButton onClick={onSave} saving={saving} savedOk={savedOk} />
         {savedOk && lk.status === 'connected' && (
           <span style={{ ...hintStyle, alignSelf: 'flex-end' }}>Reconecta para usar la nueva configuración.</span>
