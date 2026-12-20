@@ -397,6 +397,13 @@ export interface EurusAPI {
   listAppWindows: () => Promise<{ id: string; title: string; focused: boolean }[]>
   closeAppWindow: (id: string) => Promise<{ ok: boolean; code: string }>
   showAppWindow: (id: string) => Promise<{ ok: boolean; code: string }>
+  /** Looks for a newer release (src-tauri/src/app/update.rs); null if this is the latest. */
+  checkUpdate: () => Promise<UpdateInfo | null>
+  /** The newer release found by the last check, or null. */
+  getUpdate: () => Promise<UpdateInfo | null>
+  /** Downloads, checks and installs the pending update; the app restarts. */
+  installUpdate: () => Promise<void>
+  onUpdateState: (cb: (info: UpdateInfo | null) => void) => () => void
   onPanelsChanged: (callback: () => void) => () => void
   acpReadFile: (filePath: string) => Promise<string>
   /** Dropped paths as attachments; without paths, the file picker first. */
@@ -641,6 +648,13 @@ export interface ConfirmationRequestDetails {
   kind?: string
   locations?: { path: string; line?: number }[]
   rawInput?: unknown
+}
+
+export interface UpdateInfo {
+  version: string
+  current: string
+  /** A few lines of the release notes (its merged PRs). */
+  notes: string[]
 }
 
 export interface ConfirmationRequest {

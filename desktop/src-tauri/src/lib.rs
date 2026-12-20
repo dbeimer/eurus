@@ -117,10 +117,12 @@ pub fn run() {
         .manage(app::Core(Mutex::new(app::State::default())))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![ipc_send, ipc_invoke, ipc_connect])
         .setup(|a| {
             host::cursor_in_background();
             app::setup(a.handle());
+            app::update::check_at_start(a.handle());
             Ok(())
         })
         .build(tauri::generate_context!())

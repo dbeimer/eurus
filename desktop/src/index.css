@@ -788,6 +788,14 @@ svg.lucide { stroke-width: 1.25; }
 }
 .eu-primary:active { transform: scale(0.97); }
 .eu-primary:disabled { opacity: 0.4; cursor: not-allowed; }
+/* Outlined button (Ajustes → Actualizaciones, «Actualizar» next to Ajustes): transparent, thin border and text in the accent. */
+.eu-outline-btn {
+  height: 24px; flex-shrink: 0; padding: 0 10px; border-radius: 6px;
+  border: 0.5px solid var(--color-accent); background: transparent; color: var(--color-accent);
+  font-size: 11px; font-weight: 500; cursor: pointer; transition: background 0.15s;
+}
+.eu-outline-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.06); }
+.eu-outline-btn:disabled { opacity: 0.45; cursor: default; }
 
 /* ── Other windows (EuCard / EuHeader in components/EuWindow.tsx) ── */
 /* A well that takes the rest of the window; its one child fills it. */

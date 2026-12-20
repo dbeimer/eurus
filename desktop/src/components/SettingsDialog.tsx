@@ -4,6 +4,7 @@ import { profileColor } from '../lib/agentColor'
 import AgentConfigEditor, { fetchConfig } from './AgentConfigEditor'
 import AgentSwitches from './AgentSwitches'
 import SharedToolsSection from './SharedToolsSection'
+import UpdatesTab from './UpdatesTab'
 import SessionsViewSetting from './SessionsViewSetting'
 import { EuHeader, EuSplit } from './EuWindow'
 import { Action, hintStyle, SaveButton, Section, Tab, Toggle } from './SettingsSection'
@@ -732,7 +733,7 @@ function AppearanceEditor({
   )
 }
 
-const SECTIONS = [['eurus', 'Eurus'], ['agents', 'Agentes de código'], ['mcp', 'MCP'], ['voice', 'Conexión'], ['appearance', 'Apariencia']] as const
+const SECTIONS = [['eurus', 'Eurus'], ['agents', 'Agentes de código'], ['mcp', 'MCP'], ['voice', 'Conexión'], ['appearance', 'Apariencia'], ['updates', 'Actualizaciones']] as const
 
 export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly, onProfileActivated }: SettingsDialogProps) {
   const [settings, _setSettings] = useState<AppSettings | null>(null)
@@ -743,7 +744,20 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
   }, [])
   const [editingId, setEditingId] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const [activeTab, setActiveTab] = useState<'agents' | 'voice' | 'mcp' | 'eurus' | 'appearance'>('eurus')
+  type TabKey = (typeof SECTIONS)[number][0]
+  const [activeTab, setActiveTab] = useState<TabKey>('eurus')
+  // «Actualizar» next to Ajustes in the main window asks for a tab (hooks/useUpdate.ts → openUpdates).
+  useEffect(() => {
+    const take = () => {
+      const tab = localStorage.getItem('eurus.settingsTab') as TabKey | null
+      if (!tab) return
+      localStorage.removeItem('eurus.settingsTab')
+      if (SECTIONS.some(([key]) => key === tab)) setActiveTab(tab)
+    }
+    take()
+    window.addEventListener('storage', take)
+    return () => window.removeEventListener('storage', take)
+  }, [])
   const [brainConfig, setBrainConfig] = useState<BrainConfig>(EMPTY_BRAIN)
   const brainConfigRef = useRef(brainConfig)
   brainConfigRef.current = brainConfig
@@ -1048,6 +1062,8 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
             />
           </div>
         )}
+
+        {activeTab === 'updates' && !profilesOnly && <UpdatesTab />}
 
         {/* ── Tab: Apariencia ── */}
         {activeTab === 'appearance' && !profilesOnly && (

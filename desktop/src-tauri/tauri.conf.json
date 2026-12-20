@@ -18,6 +18,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": [
       "app",
       "dmg"
@@ -35,5 +36,13 @@
     },
     "category": "Productivity",
     "shortDescription": "Local-first voice assistant for macOS"
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEYxQkFCNTcyODlBRTAzRjQKUldUMEE2Nkpjclc2OGRTNkQ5ZlFBT2JQL1BmM0luUUhKTmxZSTVGNFpyZDAxTDNaT0dFcDBDWG8K",
+      "endpoints": [
+        "https://github.com/dbeimer/eurus/releases/latest/download/latest.json"
+      ]
+    }
   }
 }
