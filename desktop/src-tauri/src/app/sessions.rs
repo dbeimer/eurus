@@ -182,8 +182,8 @@ pub fn on_panel_closed(app: &AppHandle, st: &mut State, id: &str) {
         app.state::<host::Channels>().forget(&panel_label(id));
         windows::layer_remove(app, st, id);
         broadcast_agents(app);
-        // Last box gone and the window hidden: nothing to show, free its WebContent.
-        if st.hosted.is_empty() && win(app, "agents").is_some() && !visible(app, "agents") {
+        // Last box gone: nothing left to show, the window goes with it.
+        if st.hosted.is_empty() && win(app, "agents").is_some() {
             windows::close(app, st, "agents");
         }
     }
