@@ -1,8 +1,8 @@
-"""Sentence embeddings from an ONNX encoder, e.g. the int8 `bge-m3` (1024 dims, 100+
-languages, ~570 MB). Uses the export's `sentence_embedding` output when it has one;
-otherwise pools `last_hidden_state` (the first output): `cls` (bge-m3) or `mean`. Needs the
-optional extra `embeddings` (`tokenizers`); `onnxruntime` is a core dependency. A short
-request takes ~40 ms on four CPU cores."""
+"""Sentence embeddings from an ONNX encoder, e.g. the int8 `multilingual-e5-small` (the
+default, 384 dims, ~130 MB, ~3 ms a request on Apple Silicon) or `bge-m3` (1024 dims,
+~570 MB, ~17 ms). Uses the export's `sentence_embedding` output when it has one; otherwise
+pools `last_hidden_state` (the first output): `cls` (bge-m3) or `mean` (e5). Needs the
+optional extra `embeddings` (`tokenizers`); `onnxruntime` is a core dependency."""
 
 from __future__ import annotations
 

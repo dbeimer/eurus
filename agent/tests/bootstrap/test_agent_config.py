@@ -89,7 +89,8 @@ def test_tool_search_rebuilds_the_agent_now_and_never_takes_a_model_path():
     reply = config.set({"tool_search.enabled": True, "tool_search.top_k": 5})
     assert reply["ok"] and reply["pendingRestart"] == []
     options, factory = runtime.agent.configure_tool_search.call_args.args
-    assert options["enabled"] and options["top_k"] == 5 and factory is None
+    # config.yaml points at e5-small: a missing folder only logs and stays lexical
+    assert options["enabled"] and options["top_k"] == 5 and callable(factory)
     runtime._spawn.assert_called_once()
     reply = config.set({"tool_search.embeddings.path": "/tmp/model"})
     assert reply == {"ok": False, "error": "read_only", "setting": "tool_search.embeddings.path"}

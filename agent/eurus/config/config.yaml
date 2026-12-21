@@ -146,10 +146,13 @@ tool_search:
   learn_examples: true # Pide al modelo de voz frases de ejemplo para tools nuevas (una vez).
   # ranking: {seeds: 2, spread: 0.5, boost: 1.5, penalty: 0.5, lexical_weight: 1.0}
   # Búsqueda híbrida (palabras + embeddings locales, extra `embeddings`): más acierto con frases
-  # que no comparten palabras con la tool. Modelo recomendado, bge-m3 int8 (~570 MB):
-  #   uv run hf download Xenova/bge-m3 onnx/model_quantized.onnx tokenizer.json \
-  #     --local-dir storage/models/bge-m3
-  # embeddings: {kind: onnx, path: storage/models/bge-m3}
+  # que no comparten palabras con la tool. Modelo por defecto, multilingual-e5-small int8
+  # (~130 MB, ~3 ms por consulta); si falta la carpeta o el extra, queda solo palabras:
+  #   uv sync --extra embeddings
+  #   uv run hf download Xenova/multilingual-e5-small onnx/model_quantized.onnx tokenizer.json \
+  #     --local-dir storage/models/e5-small
+  # Más acierto (~1 punto) a 6 veces la latencia: bge-m3 (Xenova/bge-m3, ~570 MB, pooling: cls).
+  embeddings: {kind: onnx, path: storage/models/e5-small, pooling: mean}
   # dense_ranking: {seeds: 2, spread: 0.25, boost: 1.0, penalty: 0.75, lexical_weight: 0.5}
 
 # Active transcript on disk; restored only when the client reconnects with `resume: true`

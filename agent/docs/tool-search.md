@@ -104,22 +104,39 @@ mitad de las frases y se midieron con la otra mitad.
 ## Embeddings (opcional)
 
 Extra `embeddings` (`tokenizers`, `safetensors`); `onnxruntime` ya es dependencia. Modelo
-recomendado: **bge-m3 cuantizado a int8** (1024 dimensiones, más de 100 idiomas, ~570 MB):
+por defecto: **multilingual-e5-small cuantizado a int8** (384 dimensiones, ~130 MB, ~3 ms por
+consulta). `config.yaml` ya apunta a su carpeta; si falta la carpeta o el extra, queda el
+índice por palabras con un aviso en el log.
 
 ```bash
 uv sync --extra embeddings
-uv run hf download Xenova/bge-m3 onnx/model_quantized.onnx tokenizer.json \
-  --local-dir storage/models/bge-m3
+uv run hf download Xenova/multilingual-e5-small onnx/model_quantized.onnx tokenizer.json \
+  --local-dir storage/models/e5-small
 ```
 
 ```yaml
 tool_search:
   enabled: true
-  embeddings: {kind: onnx, path: storage/models/bge-m3}
+  embeddings: {kind: onnx, path: storage/models/e5-small, pooling: mean}
 ```
 
+Alternativa con más acierto y más coste: **bge-m3 int8** (`Xenova/bge-m3`, 1024 dimensiones,
+~570 MB, `pooling: cls`). En un Mac con Apple Silicon, con los pesos de `dense_ranking` y las
+137 frases (éxito@8):
+
+| Modelo | Con ejemplos | Sin ejemplos | ms/consulta | Tamaño |
+|---|---|---|---|---|
+| **e5-small** (por defecto, sin prefijos) | 0,971 | 0,664 | ~3 | ~130 MB |
+| bge-m3 | 0,985 | 0,876 | ~17 | ~570 MB |
+| Solo palabras | 0,934 | — | 0,1 | — |
+
+Se eligió e5-small por la latencia: una o dos frases menos de 137, a un sexto del tiempo. Su
+punto débil son las tools sin frases de ejemplo (un MCP recién añadido), y dura hasta que
+`learn_examples` las escribe. Los prefijos que recomienda e5 (`query:`/`passage:`) suben el
+caso sin ejemplos a ~0,72-0,78 pero no mejoran el caso con ejemplos, así que no se usan.
+
 - `kind: onnx`: cualquier encoder ONNX. Usa la salida `sentence_embedding` si existe; si no,
-  agrupa `last_hidden_state` con `pooling: cls` (bge-m3) o `mean`. `file` elige el `.onnx`
+  agrupa `last_hidden_state` con `pooling: cls` (bge-m3) o `mean` (e5). `file` elige el `.onnx`
   (por defecto busca `model_quantized.onnx` y `onnx/model_quantized.onnx`).
 - `kind: bert`: una carpeta de sentence-transformers con `model.safetensors`, ejecutada en
   numpy sin torch. Por ejemplo `paraphrase-multilingual-MiniLM-L12-v2` (384 dimensiones,
@@ -130,11 +147,9 @@ y lo reemplaza cuando termina: ~20 s la primera vez y ~2 s después, porque los 
 en `storage/tool_vectors/<modelo>.json`. Si el modelo falta o falla, queda el índice por
 palabras con un aviso en el log, y no se reintenta en cada `rebuild()`.
 
-La descarga desde Hugging Face no se probó en el entorno de desarrollo, que no tiene acceso a
-ese sitio. La evaluación usó el mismo modelo (`model_quantized.onnx` de bge-m3 y el
-`tokenizer.json` del mismo repositorio), obtenido de la imagen pública
-`semitechnologies/transformers-inference:baai-bge-m3-onnx`. Se comprobó que su
-`sentence_embedding` coincide con el CLS normalizado (coseno 1,0).
+La descarga con `hf download` de los dos modelos se probó en un Mac. En la primera
+evaluación, bge-m3 salió de la imagen pública
+`semitechnologies/transformers-inference:baai-bge-m3-onnx`, con el mismo `model_quantized.onnx`.
 
 ## Evaluación
 
