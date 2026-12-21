@@ -134,6 +134,12 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|handle, event| match event {
             RunEvent::Reopen { .. } => app::on_main(handle, |app, st| app::activate(app, st)),
+            // «Abrir con › Eurus» / double click on an associated file (`bundle.fileAssociations`).
+            #[cfg(target_os = "macos")]
+            RunEvent::Opened { urls } => {
+                let paths = urls.iter().filter_map(|u| u.to_file_path().ok()).map(|p| p.to_string_lossy().into_owned()).collect();
+                app::finder::open_paths(handle, paths, false);
+            }
             RunEvent::ExitRequested { api, code, .. } => {
                 // Our own `exit(code)` goes through. Otherwise: last window gone (macOS apps stay)
                 // or Cmd+Q with windows open, which runs the quit path (agents, worktrees).

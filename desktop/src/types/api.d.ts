@@ -604,6 +604,8 @@ export interface EurusAPI {
   onSidebarOpen: (cb: () => void) => () => void
   /** An item of the app's menu bar that acts on this window (src-tauri/src/app/menu.rs). */
   onMenuCommand: (cb: (id: string) => void) => () => void
+  /** Finder's «Enviar a Eurus»: file paths to attach to the conversation (app/finder.rs). */
+  onFilesSend: (cb: (paths: string[]) => void) => () => void
   onFlowsSelect: (cb: (sel: { flow: string | null; run: string | null }) => void) => () => void
   /** A proactive notice Eurus just finished saying; Rust shows a notification if `input` is unfocused. */
   proactiveNotice: (payload: NoticePayload) => void

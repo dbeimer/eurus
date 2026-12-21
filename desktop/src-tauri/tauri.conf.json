@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Eurus",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "identifier": "io.github.dbeimer.eurus",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -35,7 +35,80 @@
       "minimumSystemVersion": "13.0"
     },
     "category": "Productivity",
-    "shortDescription": "Local-first voice assistant for macOS"
+    "shortDescription": "Local-first voice assistant for macOS",
+    "fileAssociations": [
+      {
+        "ext": [
+          "md",
+          "markdown"
+        ],
+        "name": "Markdown",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "txt",
+          "json",
+          "yaml",
+          "yml",
+          "toml",
+          "csv",
+          "log"
+        ],
+        "name": "Texto",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "png",
+          "jpg",
+          "jpeg",
+          "gif",
+          "webp",
+          "svg"
+        ],
+        "name": "Imagen",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "mp3",
+          "wav",
+          "m4a",
+          "flac",
+          "ogg"
+        ],
+        "name": "Audio",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "mp4",
+          "mov",
+          "m4v",
+          "webm"
+        ],
+        "name": "Vídeo",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "glb",
+          "gltf",
+          "obj",
+          "fbx"
+        ],
+        "name": "Modelo 3D",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "excalidraw"
+        ],
+        "name": "Diseño",
+        "role": "Viewer"
+      }
+    ]
   },
   "plugins": {
     "updater": {

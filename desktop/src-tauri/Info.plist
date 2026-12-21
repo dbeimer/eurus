@@ -4,5 +4,39 @@
 <dict>
   <key>NSMicrophoneUsageDescription</key>
   <string>Eurus usa el micrófono para el modo de voz.</string>
+  <!-- Finder's right-click services, served by app/finder.rs (NSMessage = its selectors). -->
+  <key>NSServices</key>
+  <array>
+    <dict>
+      <key>NSMenuItem</key>
+      <dict>
+        <key>default</key>
+        <string>Abrir en Eurus</string>
+      </dict>
+      <key>NSMessage</key>
+      <string>openInEurus</string>
+      <key>NSRequiredContext</key>
+      <dict/>
+      <key>NSSendFileTypes</key>
+      <array>
+        <string>public.item</string>
+      </array>
+    </dict>
+    <dict>
+      <key>NSMenuItem</key>
+      <dict>
+        <key>default</key>
+        <string>Enviar a Eurus</string>
+      </dict>
+      <key>NSMessage</key>
+      <string>sendToEurus</string>
+      <key>NSRequiredContext</key>
+      <dict/>
+      <key>NSSendFileTypes</key>
+      <array>
+        <string>public.item</string>
+      </array>
+    </dict>
+  </array>
 </dict>
 </plist>

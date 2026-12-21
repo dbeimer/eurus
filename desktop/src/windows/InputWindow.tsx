@@ -950,6 +950,10 @@ const InputWindow: React.FC = () => {
     updates: openUpdates,
   } as Record<string, () => void>)[id]?.()
   useEffect(() => window.eurus?.onMenuCommand((id) => menuRef.current(id)), [])
+  // Finder's «Enviar a Eurus»: same as attaching them with the clip button.
+  const attachRef = useRef(attachPaths)
+  attachRef.current = attachPaths
+  useEffect(() => window.eurus?.onFilesSend((paths) => attachRef.current(paths)), [])
 
   const clearConversationLocal = () => {
     setVoiceUserMessages([])

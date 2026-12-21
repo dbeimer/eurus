@@ -9,6 +9,7 @@ pub mod confirm;
 pub mod content;
 pub mod core_link;
 pub mod desktop_state;
+pub mod finder;
 pub mod ipc;
 pub mod menu;
 pub mod notice;
@@ -384,6 +385,8 @@ pub fn setup(app: &AppHandle) {
     watch_displays(app.clone());
     register_shortcuts(app);
     airpods::observe(app);
+    #[cfg(target_os = "macos")]
+    finder::register_services(app);
     let app2 = app.clone();
     spawn(async move {
         let port = crate::bridge::start(app2.clone()).await;
