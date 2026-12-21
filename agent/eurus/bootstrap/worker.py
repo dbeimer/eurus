@@ -4,6 +4,7 @@ import asyncio
 import itertools
 import os
 import time
+from pathlib import Path
 
 
 async def entrypoint(ctx):
@@ -65,7 +66,7 @@ async def entrypoint(ctx):
             room_input_options=RoomInputOptions(
                 noise_cancellation=_noise_cancellation(),
                 text_input_cb=lambda session, event: _on_text(
-                    runtime, event.text, images, _attachment_names(event)
+                    runtime, event.text, images, _attachments(event)
                 ),
             ),
         )
@@ -742,6 +743,7 @@ def _register_images(room, runtime) -> set[asyncio.Task]:
     tasks: set[asyncio.Task] = set()
 
     async def receive(reader) -> None:
+        name = reader.info.name
         opts = runtime.agent.files
         limit = opts["max_file_mb"] * 1024 * 1024
         raw = bytearray()
@@ -750,6 +752,8 @@ def _register_images(room, runtime) -> set[asyncio.Task]:
             if len(raw) > limit:
                 logger.warning("Dropped image over {} MB | {}", limit // 2**20, reader.info.name)
                 return
+        # A pasted image has no file: kept on disk, so a code agent can be handed its path.
+        PASTED[name] = await asyncio.to_thread(_keep_pasted, name, bytes(raw))
         try:
             image = await asyncio.to_thread(
                 encode_image, bytes(raw), reader.info.name, opts["max_image_side"]
@@ -776,26 +780,64 @@ def _register_images(room, runtime) -> set[asyncio.Task]:
     return tasks
 
 
-def _attachment_names(event) -> list[str]:
-    """Names of the files attached to a typed message (text-stream attribute, not its text)."""
+# Images received, by name: where `_keep_pasted` put them (used for those without a file, pasted).
+# ponytail: every image is kept, even those that have a file; they are small (already shrunk)
+# and go after a day. Two pasted with the same name in one message: the last one wins.
+PASTED: dict[str, str] = {}
+PASTED_DIR = Path("~/.eurus/tmp/attachments").expanduser()
+PASTED_KEEP_S = 24 * 3600
+
+
+def _keep_pasted(name: str, data: bytes) -> str:
+    """Writes an attached image under `PASTED_DIR` (older ones go) and returns its path."""
+    import secrets
+
+    PASTED_DIR.mkdir(parents=True, exist_ok=True)
+    for old in PASTED_DIR.iterdir():
+        if time.time() - old.stat().st_mtime > PASTED_KEEP_S:
+            old.unlink(missing_ok=True)
+    path = PASTED_DIR / f"{secrets.token_hex(3)}-{Path(name).name}"
+    path.write_bytes(data)
+    return str(path)
+
+
+def _some_path(name: str) -> dict:
+    return {"path": PASTED[name]} if name in PASTED else {}
+
+
+def _attachments(event) -> list[dict]:
+    """The files attached to a typed message (text-stream attribute, not its text):
+    `{name, path?}`; older clients send bare names."""
     import json
 
     raw = (event.info.attributes or {}).get("eurus.attachments") if event.info else None
     try:
-        names = json.loads(raw) if raw else []
+        items = json.loads(raw) if raw else []
     except ValueError:
         return []
-    return [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
+    out = []
+    for i in items if isinstance(items, list) else []:
+        item = {"name": i} if isinstance(i, str) else i
+        if isinstance(item, dict) and isinstance(item.get("name"), str):
+            out.append(
+                {k: v for k, v in item.items() if k in ("name", "path") and isinstance(v, str)}
+            )
+    return out
 
 
 async def _on_text(
-    runtime, text: str, images: set[asyncio.Task] = frozenset(), attachments: list[str] = ()
+    runtime, text: str, images: set[asyncio.Task] = frozenset(), attachments: list[dict] = ()
 ) -> None:
     """Client text (lk.chat): interrupt like the SDK default; plain prose in text mode."""
     from eurus.application.conversation import TEXT_INSTRUCTIONS
 
     if images:  # its attached images were sent first: they join the context before the reply
         await asyncio.gather(*images, return_exceptions=True)
+    from eurus.code_agents.ops import remember_attachments
+
+    # Pasted images get the path they were kept at; `acp_send` hands these on as references.
+    attachments = [a if a.get("path") else {**a, **_some_path(a["name"])} for a in attachments]
+    remember_attachments(attachments)
 
     from eurus.tools.skills_tool import note_user_turn
 
@@ -813,7 +855,8 @@ async def _on_text(
         if text is None:
             return
     if attachments and hasattr(runtime.agent, "attach_names"):
-        await runtime.agent.attach_names(attachments)  # own context item, not the user's text
+        names = [f"{a['name']} ({a['path']})" if a.get("path") else a["name"] for a in attachments]
+        await runtime.agent.attach_names(names)  # own context item, not the user's text
     await runtime.session.interrupt()
     wake = getattr(runtime.agent, "wake", None)
     if wake is not None:

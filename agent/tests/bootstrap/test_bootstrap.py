@@ -674,19 +674,21 @@ async def test_start_wake_word_needs_pipeline_and_enabled(tmp_path):
     assert wake.state == "asleep" and await load is None  # missing model: no detector
 
 
-def test_attachment_names_come_from_the_stream_attribute():
+def test_attachments_come_from_the_stream_attribute():
     from types import SimpleNamespace as NS
 
     def event(attrs):
         return NS(info=NS(attributes=attrs))
 
-    assert worker._attachment_names(event({"eurus.attachments": '["a.pdf", "b.png"]'})) == [
-        "a.pdf",
-        "b.png",
+    raw = '[{"name": "a.pdf", "path": "/x/a.pdf"}, {"name": "shot.png"}, "old.txt", 3]'
+    assert worker._attachments(event({"eurus.attachments": raw})) == [
+        {"name": "a.pdf", "path": "/x/a.pdf"},
+        {"name": "shot.png"},
+        {"name": "old.txt"},  # older clients: bare names
     ]
-    assert worker._attachment_names(event({})) == []
-    assert worker._attachment_names(event({"eurus.attachments": "no json"})) == []
-    assert worker._attachment_names(NS(info=None)) == []
+    assert worker._attachments(event({})) == []
+    assert worker._attachments(event({"eurus.attachments": "no json"})) == []
+    assert worker._attachments(NS(info=None)) == []
 
 
 SHARING_MANIFESTS = {
