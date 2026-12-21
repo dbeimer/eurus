@@ -171,22 +171,20 @@ export function useEurusMessages(
       if (item.kind === 'agent-voice') {
         const seg = item.payload as SegmentLike
         const msg = ensureAgentMessage(item.ts)
-        // Maintain a single text part with the latest accumulated text from
-        // all agent segments seen so far in this turn. Track each segment
-        // payload as a "chunk" so the raw debug shows the full streaming
-        // history (matches how ACP messages render their _chunks).
-        const textPart = msg.parts.find((p) => p.type === 'text') as
-          | { type: 'text'; text: string; _raw?: unknown; _chunks?: unknown[] }
-          | undefined
+        // One text part per spoken segment, placed where it started, so text and
+        // tools read in the order they happened (like ACP sessions). Updates of
+        // the same segment land in its part; each payload is kept as a "chunk"
+        // for the raw debug view.
+        const textPart = msg.parts.find(
+          (p) => p.type === 'text' && (p._raw as SegmentLike | undefined)?.id === seg.id,
+        ) as { type: 'text'; text: string; _raw?: unknown; _chunks?: unknown[] } | undefined
         if (textPart) {
           textPart.text = seg.text.length > textPart.text.length ? seg.text : textPart.text
           textPart._raw = seg
           const prevChunks = textPart._chunks ?? []
           textPart._chunks = [...prevChunks, seg]
         } else {
-          // Insert text part at the BEGINNING so it reads as the agent's
-          // intent, with tools/thoughts following it visually.
-          msg.parts.unshift({
+          msg.parts.push({
             type: 'text',
             text: seg.text,
             _raw: seg,
