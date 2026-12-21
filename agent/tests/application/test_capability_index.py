@@ -126,4 +126,3 @@ def test_graph_ignores_follow_ups_outside_the_index():
     index = CapabilityIndex(CAPS, graph=graph)
     graph.link("get_time", "ghost", 1.0)  # even a stray edge never yields a missing hit
     assert all(h.capability.name != "ghost" for h in index.search("qué hora es", k=10))
-
