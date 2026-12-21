@@ -259,7 +259,8 @@ const AgentsWindow: React.FC = () => {
     <EuCard>
       <EuHeader
         title="Agentes"
-        tabs={tabs.length > 0 && tabs.map((project) => (
+        subtitle={tabs.length === 1 ? baseName(tabs[0]) : undefined} // one project: its name, not a one-tab set
+        tabs={tabs.length > 1 && tabs.map((project) => (
           <button key={project} className="eu-tab" data-active={project === active} onClick={() => select(project)} title={project}>
             <span>{baseName(project)}</span>
             {dots.has(project) && <span style={{ width: 6, height: 6, borderRadius: 3, background: '#fff' }} />}
