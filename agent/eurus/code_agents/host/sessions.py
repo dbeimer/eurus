@@ -733,8 +733,8 @@ async def prompt(
                         "content": {"type": "text", "text": typed}})  # fmt: skip
     bubbles += [
         {"sessionUpdate": "user_message_chunk", "content": b}
-        for b in blocks if dig(b, "type") == "image"
-    ]  # fmt: skip
+        for b in blocks if dig(b, "type") in ("image", "resource_link")
+    ]  # fmt: skip  (files as chips in the bubble, for viewers that open the session later)
     instructed, s.instructed = s.instructed, True
     s.last_task = typed
     s.busy, s.failed, s.cancelled = True, False, False
