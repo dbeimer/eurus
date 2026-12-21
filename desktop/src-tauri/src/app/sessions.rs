@@ -51,9 +51,12 @@ pub fn create_panel_window(app: &AppHandle, st: &mut State, id: &str, data: Valu
     st.panels.insert(id.to_string(), Panel { data, acp: None, steal_focus, ended: false });
     st.panel_order.push(id.to_string());
     if host_it {
+        let from_agents = st.panels[id].data["fromAgents"] == true;
         st.hosted.insert(id.to_string());
         windows::show_agents(app, st, false);
-        windows::input_show_inactive(app);
+        if !from_agents {
+            windows::input_show_inactive(app);
+        }
         broadcast_agents(app);
     } else {
         open_native_panel(app, st, id, is_chat);
@@ -142,9 +145,11 @@ pub fn on_panel_loaded(app: &AppHandle, st: &mut State, id: &str) {
     if p.data["hidden"] == true {
         return;
     }
-    let focus = p.steal_focus;
+    let (focus, from_agents) = (p.steal_focus, p.data["fromAgents"] == true);
     show_panel_window(app, st, id, focus);
-    windows::input_show_inactive(app); // keep the orb visible alongside new panels
+    if !from_agents {
+        windows::input_show_inactive(app); // keep the orb visible alongside new panels
+    }
 }
 
 /// Shows a hidden panel (e.g. the default assistant) without stealing focus by default.
@@ -378,6 +383,7 @@ fn mirror(app: &AppHandle, st: &mut State, list: Vec<Value>) {
         close_panel(app, st, &id);
     }
     notify_panels_changed(app);
+    broadcast_agents(app); // the boxes' state (working…) comes from this list
     broadcast_agents(app);
 }
 

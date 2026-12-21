@@ -1,3 +1,4 @@
+import { createContext, memo, useContext } from 'react'
 import { usePanelApi } from '../hooks/usePanelApi'
 import { Wrench, FileText, FilePen, Loader, CheckCircle, AlertCircle, ArrowUpRight, Play, Music, Film, Image as ImageIcon } from 'lucide-react'
 import type { Message, Part } from '../types/acp'
@@ -27,11 +28,33 @@ function ToolStatusIcon({ status }: { status: string }) {
   return <Wrench size={11} strokeWidth={1.5} style={{ color: 'var(--color-fg-muted)' }} />
 }
 
+// Media that shows up again in a conversation (the same image read, listed or polled twice) is
+// shown once, under the first tool call that brought it: bare src → that call's id.
+export function mediaOwners(messages: Message[]): Map<string, string> {
+  const owners = new Map<string, string>()
+  for (const msg of messages) {
+    for (const p of msg.parts) {
+      if (p.type !== 'tool_call' || p.meta?.parentToolUseId || p.meta?.toolName === 'Agent') continue
+      for (const m of toolMedia([p])) {
+        const bare = m.src.split('?')[0]
+        if (!owners.has(bare)) owners.set(bare, p.toolCallId)
+      }
+    }
+  }
+  return owners
+}
+export const MediaOwners = createContext<Map<string, string> | null>(null)
+
 // Horizontal strip of the media some tool calls returned (images, video, audio, local files);
 // a click opens it in a content window.
 function MediaStrip({ parts, panelId }: { parts: ToolCallPart[]; panelId?: string }) {
   const eurus = usePanelApi()
-  const media = toolMedia(parts)
+  const owners = useContext(MediaOwners)
+  const ids = new Set(parts.map((p) => p.toolCallId))
+  const media = toolMedia(parts).filter((m) => {
+    const owner = owners?.get(m.src.split('?')[0])
+    return !owner || ids.has(owner)
+  })
   if (!media.length) return null
   const open = (m: ToolMedia) => eurus.contentShow({
     type: m.kind,
@@ -69,7 +92,10 @@ function MediaStrip({ parts, panelId }: { parts: ToolCallPart[]; panelId?: strin
   )
 }
 
-export default function MessageBubble({ message, agentName, panelId, quiet, raw = !quiet }: MessageBubbleProps) {
+// Memo: the draft lives above the thread, so each keystroke would re-render every bubble.
+export default memo(MessageBubble)
+
+function MessageBubble({ message, agentName, panelId, quiet, raw = !quiet }: MessageBubbleProps) {
   const eurus = usePanelApi()
   const isUser = message.role === 'user'
   const isAgent = message.role === 'agent'

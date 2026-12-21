@@ -1,4 +1,5 @@
 import { useState, useCallback, RefObject } from 'react'
+import { EURUS_DRAFT, useDraft } from '../lib/drafts'
 import { ClipboardData } from '../types/api'
 
 interface Options {
@@ -9,7 +10,7 @@ interface Options {
 }
 
 export function useMessageComposer(clipboardHistory: ClipboardData[], options?: Options) {
-  const [value, setValue] = useState('')
+  const [value, setValue] = useDraft(EURUS_DRAFT) // only Eurus' box uses this hook
   const [attachedContext, setAttachedContext] = useState<ClipboardData[]>([])
 
   const toggleContext = useCallback((item: ClipboardData) => {

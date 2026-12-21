@@ -210,6 +210,7 @@ export default function ConversationTranscript({ userMessages, brainEvents = [] 
           color: var(--color-fg);
           border-bottom-right-radius: 4px;
           white-space: pre-wrap;
+          font-style: italic;
         }
         .ct-bubble-agent {
           align-self: stretch;

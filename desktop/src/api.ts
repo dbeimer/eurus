@@ -82,7 +82,7 @@ export function createApi(asLabel?: string) {
 
     // Messages
     sendMessage: (message, opts) => send('message:send', message, opts),
-    chatNew: () => send('chat:new'),
+    chatNew: (cwd) => send('chat:new', cwd),
 
     // ACP
     acpCancel: () => invoke('acp:cancel'),
@@ -129,6 +129,7 @@ export function createApi(asLabel?: string) {
 
     // Images forwarded to panel from InputWindow
     closePanel: (sessionId) => send('panel:close', sessionId),
+    endSession: (sessionId) => send('panel:end', sessionId),
     closeContentBySource: (sourceId) => invoke('content:close-by-source', sourceId),
     contentSaveFile: (filePath, content) => invoke('content:save-file', filePath, content),
     contentSaveAs: (id, dest, content) => invoke('content:save-as', id, dest ?? null, content ?? null),
