@@ -544,10 +544,10 @@ svg.lucide { stroke-width: 1.25; }
 .eu-thread .eu-msg-user { max-width: 84% !important; }
 .eu-thread .eu-msg-who { display: none; }
 .eu-thread .eu-msg-user { align-self: flex-end; }
-/* No bubbles: plain text, Eurus bright with a thin line on its left, the user dimmer with it on the right. */
+/* No bubbles: plain text; the replies (Eurus, agents) without a line, the user dimmer with a thin one on the right. */
 .eu-thread .eu-part-text {
   width: fit-content; max-width: 100%; padding: 2px 14px;
-  border: solid rgba(255, 255, 255, 0.28); border-width: 0 0 0 1px;
+  border: solid rgba(255, 255, 255, 0.28); border-width: 0;
 }
 .eu-thread .eu-msg-user .eu-part-text { border-width: 0 1px 0 0; }
 .eu-thread .eu-part-text > div > div > :last-child { margin-bottom: 0 !important; } /* inline in MarkdownRenderer */
