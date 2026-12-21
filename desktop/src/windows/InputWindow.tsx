@@ -117,12 +117,16 @@ const WakeOnMicRelay: React.FC<{ dictating: boolean; setAwake: (awake: boolean) 
   return null
 }
 
-// The system (and the AirPods) follow the app's mic button, as on the iPhone.
-const SystemMuteRelay: React.FC = () => {
+// The system (and the AirPods) follow the app's mic button, as on the iPhone. macOS hands the
+// AirPods press only to an app that records the mic, and here WebKit records it: in a call with
+// the mic on, the app holds its own capture too (app/airpods.rs). Muted, it closes, so the mic is
+// really off (no indicator, no ducking); the AirPods can't unmute then, the app's button does.
+const SystemMuteRelay: React.FC<{ micOn: boolean }> = ({ micOn }) => {
   const { isMicrophoneEnabled } = useLocalParticipant()
   useEffect(() => {
     window.eurus?.setInputMuted(!isMicrophoneEnabled)
   }, [isMicrophoneEnabled])
+  useEffect(() => { window.eurus?.setCallCapture(micOn && isMicrophoneEnabled) }, [micOn, isMicrophoneEnabled])
   return null
 }
 
@@ -849,9 +853,6 @@ const InputWindow: React.FC = () => {
       setMicEnabled(true).then(() => setAwake(true))
     },
   }
-  // macOS hands the AirPods press only to an app that records the mic, and here WebKit records
-  // it: during a call the app holds its own capture too (app/airpods.rs).
-  useEffect(() => { window.eurus?.setCallCapture(micOn) }, [micOn])
   useEffect(() => {
     const off = window.eurus?.onInputMic((action) => micControl.current[action]())
     return () => { off?.() }
@@ -998,7 +999,7 @@ const InputWindow: React.FC = () => {
     <VoiceStateRelay connected={isConnected} />
     <SpokenHistoryRelay dictating={dictating} onChange={setSpoken} />
     <WakeOnMicRelay dictating={dictating} setAwake={setAwake} />
-    <SystemMuteRelay />
+    <SystemMuteRelay micOn={micOn} />
     <ResetRelay onReset={() => { if (Date.now() > muteResets.current) clearConversationLocal() }} />
     <DictationRelay active={dictating && isConnected} draftKey={draftKey} onInterim={setInterim} />
     <EuCard ref={cardRef}>
