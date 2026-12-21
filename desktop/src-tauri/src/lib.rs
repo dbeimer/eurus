@@ -122,6 +122,8 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![ipc_send, ipc_invoke, ipc_connect])
+        .menu(app::menu::build)
+        .on_menu_event(app::menu::on_event)
         .setup(|a| {
             host::cursor_in_background();
             app::setup(a.handle());

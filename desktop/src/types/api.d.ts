@@ -602,6 +602,8 @@ export interface EurusAPI {
   // «Conversaciones» window: Eurus's saved conversations; its data comes over agentRpc
   /** Eurus asked to show the history (`client_window` show conversations): the sidebar opens. */
   onSidebarOpen: (cb: () => void) => () => void
+  /** An item of the app's menu bar that acts on this window (src-tauri/src/app/menu.rs). */
+  onMenuCommand: (cb: (id: string) => void) => () => void
   onFlowsSelect: (cb: (sel: { flow: string | null; run: string | null }) => void) => () => void
   /** A proactive notice Eurus just finished saying; Rust shows a notification if `input` is unfocused. */
   proactiveNotice: (payload: NoticePayload) => void

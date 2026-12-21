@@ -14,6 +14,7 @@ import { useMessageComposer } from '../hooks/useMessageComposer'
 import { EURUS_DRAFT, getDraft, setDraft, useDraft } from '../lib/drafts'
 import { asFlowCommand } from '../components/flows/flowGraph'
 import { useTheme } from '../hooks/useTheme'
+import { openUpdates } from '../hooks/useUpdate'
 import { useLiveKit } from '../hooks/useLiveKit'
 import ContextBadges from '../components/ContextBadges'
 import ClipboardSuggestions from '../components/ClipboardSuggestions'
@@ -932,6 +933,22 @@ const InputWindow: React.FC = () => {
     const r = (await window.eurus?.agentRpc('conversationCompact', {}).catch(() => null)) as { code?: string } | null
     setNotice({ compacted: 'Compactada: Eurus sigue desde el resumen', empty: 'Aún no hay nada que compactar', busy: 'Eurus está ocupado: prueba en un momento', unsupported: 'Con un modelo realtime aún no se puede compactar' }[r?.code ?? ''] ?? 'No se pudo compactar')
   }
+
+  // The menu bar (src-tauri/src/app/menu.rs): the items that act on this window's state. A ref
+  // keeps the latest handlers, so the listener is registered once.
+  const menuRef = useRef<(id: string) => void>(() => {})
+  menuRef.current = (id) => ({
+    new: commands['/new'],
+    'new-agent': newAgent,
+    compact: () => { void compact() },
+    history: () => setSideOpen(true),
+    map: () => setShowMap((v) => !v),
+    call: () => { void (inCall ? endCall() : startCall()) },
+    sidebar: () => setSideOpen((v) => !v),
+    details: () => setInfoOpen((v) => !v),
+    updates: openUpdates,
+  } as Record<string, () => void>)[id]?.()
+  useEffect(() => window.eurus?.onMenuCommand((id) => menuRef.current(id)), [])
 
   const clearConversationLocal = () => {
     setVoiceUserMessages([])

@@ -266,6 +266,7 @@ export function createApi(asLabel?: string) {
     onSettingsState: (cb) => on('settings:state', cb),
     openContextWindow: () => send('context:open-window'),
     onSidebarOpen: (cb) => on('sidebar:open', cb),
+    onMenuCommand: (cb) => on('menu:command', cb),
     contextEvent: (value) => send('context:event', value),
     onContextEvent: (cb) => on('context:event', cb),
     onFlowsSelect: (cb) => on('flows:select', cb),
