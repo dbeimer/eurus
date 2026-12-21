@@ -35,7 +35,15 @@ SPECS: tuple[tuple[str, str, str, dict, list[str]], ...] = (
             "attachments": {
                 "type": "boolean",
                 "description": "Also hand the agent the files the user attached to their last "
-                "typed message; forces event mode.",
+                "typed message, as references (their paths, never the content: the agent reads "
+                "them if it needs to); forces event mode.",
+            },
+            "files": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Paths of files or folders to reference in the message (absolute "
+                "or ~/…), e.g. one the user names or one you found; sent as references, not "
+                "content.",
             },
             "replaces": {
                 "type": "string",
