@@ -150,6 +150,7 @@ class EurusVoiceAgent(Agent):
     """
 
     dictation = False  # the client writes what the user says: transcribe, never answer
+    dictation_by: str | None = None  # the client that turned it on: leaving turns it off
     # Preemptive reply (SDK, before the end of turn): (message id, text, notes, started).
     _preflight: tuple[str, str, float] | None = None
     _noted: tuple[str | None, ...] = ()  # user message ids already through the turn hook

@@ -693,6 +693,10 @@ async def _attach_client_tools(room, runtime, identity: str, voice=None, agent_m
         nonlocal focus_owner
         if focus_owner == who:
             agent.spec_focus, focus_owner = None, None
+        # A dictation does not outlive its client: a restarted app comes back in a call, and its
+        # `setDictation(false)` can arrive before Eurus is in the room, so it would never land.
+        if getattr(agent, "dictation_by", None) == who:
+            agent.dictation, agent.dictation_by = False, None
         attached.pop(who, None)
         catalog.withdraw(who)
         namespaces.pop(who, None)
@@ -865,6 +869,7 @@ def _register_rpc(participant, runtime, on_reset=None, voice=None, config=None) 
 
     async def set_dictation(data) -> str:
         runtime.agent.dictation = bool(json.loads(data.payload or "{}").get("active"))
+        runtime.agent.dictation_by = data.caller_identity if runtime.agent.dictation else None
         return json.dumps(
             {"ok": True, "code": "dictation_on" if runtime.agent.dictation else "dictation_off"}
         )
