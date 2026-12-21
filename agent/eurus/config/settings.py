@@ -532,6 +532,56 @@ class _UniqueLoader(yaml.SafeLoader):
         return mapping
 
 
+TOOL_SEARCH_CORE = [
+    "get_time", "web_search", "memory", "recall", "terminal", "look_at_screen",
+    "new_conversation", "sleep", "stay_silent", "skill_view", "script_run",
+    "client_window_list", "client_content_show", "acp_create_session",
+    "resume_last_conversation",
+]  # fmt: skip
+TOOL_SEARCH_RANKING = {
+    "seeds": 2,
+    "spread": 0.5,
+    "boost": 1.5,
+    "penalty": 0.5,
+    "lexical_weight": 1.0,
+}
+
+
+def tool_search_options(value: Any) -> dict:
+    """Validate `tool_search` (docs/tool-search.md): core tools, top k and ranking knobs."""
+    options = {
+        "enabled": False,
+        "top_k": 8,
+        "core": TOOL_SEARCH_CORE,
+        "locked": ["admin"],
+        "skills": True,
+        "learn_examples": True,
+        "ranking": dict(TOOL_SEARCH_RANKING),
+    }
+    supplied = _mapping(value, "tool_search")
+    if supplied.keys() - options.keys():
+        raise ConfigurationError("tool_search: clave desconocida")
+    options.update({k: v for k, v in supplied.items() if k != "ranking"})
+    for key in ("enabled", "skills", "learn_examples"):
+        if type(options[key]) is not bool:
+            raise ConfigurationError(f"tool_search.{key}: usa true o false")
+    if type(options["top_k"]) is not int or not 1 <= options["top_k"] <= 30:
+        raise ConfigurationError("tool_search.top_k: usa un entero de 1 a 30")
+    for key in ("core", "locked"):
+        names = options[key]
+        if not isinstance(names, list) or any(not isinstance(n, str) or not n for n in names):
+            raise ConfigurationError(f"tool_search.{key}: usa una lista de nombres")
+    ranking = _mapping(supplied.get("ranking", {}), "tool_search.ranking")
+    if ranking.keys() - TOOL_SEARCH_RANKING.keys():
+        raise ConfigurationError("tool_search.ranking: clave desconocida")
+    for key, number in ranking.items():
+        if isinstance(number, bool) or not isinstance(number, int | float) or number < 0:
+            raise ConfigurationError(f"tool_search.ranking.{key}: usa un número no negativo")
+        options["ranking"][key] = number
+    options["ranking"]["seeds"] = int(options["ranking"]["seeds"])
+    return options
+
+
 def _mapping(value: Any, key: str) -> dict:
     if not isinstance(value, dict):
         raise ConfigurationError(f"{key}: se requiere un objeto YAML")
@@ -561,6 +611,10 @@ class Settings:
     @property
     def tool_scripts(self) -> dict:
         return tool_scripts_options(self.data.get("tool_scripts", {}))
+
+    @property
+    def tool_search(self) -> dict:
+        return tool_search_options(self.data.get("tool_search", {}))
 
     @property
     def projects_dir(self) -> Path:
@@ -671,6 +725,8 @@ def settings_from_dict(
         skills_options(data["skills"])
     if "tool_scripts" in data:
         tool_scripts_options(data["tool_scripts"])
+    if "tool_search" in data:
+        tool_search_options(data["tool_search"])
     if "screen" in data:
         screen_options(data["screen"])
     if "files" in data:

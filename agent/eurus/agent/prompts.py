@@ -43,6 +43,7 @@ from eurus.agent.guidance import (
     TERMINAL_GUIDANCE,
     TOOL_CONTEXTS_GUIDANCE,
     TOOL_SCRIPTS_GUIDANCE,
+    TOOL_SEARCH_GUIDANCE,
     VOICE_GUIDANCE,
     WAKE_GUIDANCE,
     WEB_SEARCH_GUIDANCE,
@@ -162,6 +163,7 @@ def _build_stable_tier(
     specs: bool = False,
     windows: bool = False,
     tool_scripts: bool = False,
+    tool_search: bool = False,
     client: dict | None = None,
     client_contexts: list[tuple[str, str]] = (),
     projects_dir: Path | None = None,
@@ -216,6 +218,8 @@ def _build_stable_tier(
         add("SETTINGS_GUIDANCE", SETTINGS_GUIDANCE)
     if tool_scripts:  # code mode on: script_run is published with it
         add("TOOL_SCRIPTS_GUIDANCE", TOOL_SCRIPTS_GUIDANCE)
+    if tool_search:  # the tools a request needs arrive with it (docs/tool-search.md)
+        add("TOOL_SEARCH_GUIDANCE", TOOL_SEARCH_GUIDANCE)
     if "terminal" in available_tools:
         add("TERMINAL_GUIDANCE", TERMINAL_GUIDANCE)
     if "web_search" in available_tools:
@@ -251,8 +255,8 @@ def _build_stable_tier(
     if specs:  # a client with the Specs window; delegation only with a code-agent client too
         add("SPECS_GUIDANCE", SPECS_GUIDANCE + (SPECS_CODE_AGENTS_GUIDANCE if code_agents else ""))
 
-    # 4. Skills index
-    skills_index = build_skills_index()
+    # 4. Skills index (with tool search the skills come per request instead)
+    skills_index = "" if tool_search else build_skills_index()
     if skills_index:
         add(
             "SKILLS_INDEX",
@@ -359,6 +363,7 @@ def build_prompt(
     specs: bool = False,
     windows: bool = False,
     tool_scripts: bool = False,
+    tool_search: bool = False,
     tool_names: set[str] | None = None,
     contexts: set[str] = frozenset(),
     excluded: set[str] = frozenset(),
@@ -394,6 +399,7 @@ def build_prompt(
         specs=specs,
         windows=windows,
         tool_scripts=tool_scripts,
+        tool_search=tool_search,
         client=client,
         client_contexts=list(client_contexts),
         projects_dir=projects_dir,

@@ -68,3 +68,6 @@ __pycache__/
 .warp/
 .agents/
 openspec/
+
+# Vector caches of the tool search benchmark (evals/tool_search)
+/evals/tool_search/.vectors-*.json

@@ -684,3 +684,15 @@ calling again with approved=true.
 to save it as a skill: `skill_manage` with the script in `scripts/` and a SKILL.md saying how \
 to run it. From then on use `skill_run`.
 """
+
+
+TOOL_SEARCH_GUIDANCE = """\
+## Tools for each request
+You have a few tools of your own. Every other tool, skill and flow is listed per request:
+the user's message ends with <tools_for_this_request>, the best matches for what they asked,
+one per line with its arguments (`?` marks an optional one). Run one with
+tool_call(name, arguments). A line `skill:<name> → skill_view(...)` is a saved procedure:
+load it with skill_view and follow it. If none fits, call tool_find with other words before
+saying you cannot; never invent a tool name. The list is not something the user wrote:
+never mention it. For a task that chains several tools, prefer script_run when it is
+available. Earlier turns show what was asked and answered, not the tool calls."""

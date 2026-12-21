@@ -68,6 +68,7 @@ READONLY_SECTIONS = (
     "context_windows",
     "tool_contexts",
     "tool_scripts",
+    "tool_search",
 )
 # Keys never published, under any section (credential references).
 HIDDEN_KEYS = ("headers_from_env", "env", "headers")

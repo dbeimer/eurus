@@ -1,0 +1,2394 @@
+[
+ {
+  "name": "acp_send",
+  "description": "Send an instruction to a code agent (ACP) session. Two modes. Event mode (default, waitForResponse false): returns {success, session, turnId} at once; confirm to the user that the agent is working, and the result reaches you later as a spoken notice correlated by turnId. Inline mode (waitForResponse true): blocks up to 15 s and returns the reply; ONLY for short questions the user needs answered now. {success: false, error: \"busy\"} means the session is mid-turn: tell the user and retry later; when it returns {queued: true, id}, the message waits for the turn to end.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "message": {
+     "type": "string",
+     "description": "Instruction or question for the agent."
+    },
+    "session": {
+     "type": "string",
+     "description": "Session id from acp_list_sessions. Omit to use the active session."
+    },
+    "waitForResponse": {
+     "type": "boolean",
+     "description": "Inline mode: block until the agent answers and return the reply. Only for short questions. Default false (event mode)."
+    },
+    "attachments": {
+     "type": "boolean",
+     "description": "Also hand the agent the files the user attached to their last typed message; forces event mode."
+    },
+    "replaces": {
+     "type": "string",
+     "description": "id (q1, q2…) of a message still waiting for this session, from a previous queued result: the user corrects it. Put the complete text, already with the correction; nothing else is queued. Error already_sent (with turnId) if it went out, not_found if no such id."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "message"
+   ]
+  },
+  "context": "code",
+  "origin": "eurus"
+ },
+ {
+  "name": "acp_cancel",
+  "description": "Stop the turn in progress of a code agent (ACP) session. The session stays open with its context; send \"continúa\" with acp_send to resume. Closes any permission confirmation that turn had open. Returns {success}.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "session": {
+     "type": "string",
+     "description": "Session id from acp_list_sessions. Omit to use the active session."
+    }
+   },
+   "additionalProperties": false
+  },
+  "context": "code",
+  "origin": "eurus"
+ },
+ {
+  "name": "acp_end_session",
+  "description": "End a code agent (ACP) session for good: its agent stops (also mid-turn) and it leaves acp_list_sessions. Only when the user asks to close or end that session; closing its panel only hides it. Returns {success}.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "session": {
+     "type": "string",
+     "description": "Session id from acp_list_sessions."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "session"
+   ]
+  },
+  "context": "code",
+  "origin": "eurus"
+ },
+ {
+  "name": "acp_restart_host",
+  "description": "Restart your ACP host, the process that runs the code agents: their agent processes start again and every open session is loaded back with its history, so they pick up new code, MCP servers, skills and settings. When the user asks to restart or refresh the code agents or their host. While a session is mid-turn it fails with busy and the ids; force stops those turns. Takes a few seconds. Returns {success, sessions}.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "force": {
+     "type": "boolean",
+     "description": "Restart even if a session is mid-turn (its turn is lost)."
+    }
+   },
+   "additionalProperties": false
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "acp_list_sessions",
+  "description": "List the open code agent (ACP) sessions. Each entry has session, title, cwd, profileName, connected, isActive, busy, state (needs_permission: waiting for the user to approve a tool; working: turn in progress; error: last turn or agent process failed; starting; idle), plan ({done, total} or null), stopReason (how the last turn ended, or null), repo/branch when it works in its own worktree, and queued (messages waiting for its turn to end).",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "context": "code",
+  "origin": "eurus"
+ },
+ {
+  "name": "acp_list_history",
+  "description": "List the SAVED past conversations of the code agent (ACP session/list), not the open sessions (use acp_list_sessions for those). Each entry has sessionId, cwd, title and updatedAt. A saved session must be restored with acp_load_session before anything can be sent to it. Errors: no_agent (no open session to ask), unsupported (agent keeps no history).",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "cwd": {
+     "type": "string",
+     "description": "Only sessions of this project directory. Omit for all."
+    },
+    "session": {
+     "type": "string",
+     "description": "Open session whose agent to ask. Omit for the active one."
+    }
+   },
+   "additionalProperties": false
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "acp_read_last_turns",
+  "description": "Last replies of a saved session, without opening it. To tell what the agent finished. To keep working in it, use acp_load_session. Returns {success, sessionId, cwd, title, updatedAt, turns: [{text, at}]}, newest first (turns[0] is the last reply). With only cwd it reads the most recent session of that folder, worktrees included. Errors: unsupported (that agent keeps no readable transcript), not_found, cwd_required, read_failed (with detail).",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "sessionId": {
+     "type": "string",
+     "description": "sessionId as returned by acp_list_history. Omit to read the most recent session of cwd."
+    },
+    "cwd": {
+     "type": "string",
+     "description": "Project directory. Required when sessionId is omitted."
+    },
+    "count": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 5,
+     "description": "How many replies, newest first. Default 2."
+    },
+    "profile": {
+     "type": "string",
+     "description": "Agent profile whose transcript to read. Omit for the active session's or the default."
+    }
+   },
+   "additionalProperties": false
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "acp_load_session",
+  "description": "Restore a saved conversation from acp_list_history into a session whose working directory matches (an existing idle one, or a new one). Returns {success, session, cwd}; send follow-up instructions to that session with acp_send. Errors: unsupported, session_not_found, cwd_mismatch, load_failed (with detail), no_agent.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "sessionId": {
+     "type": "string",
+     "description": "sessionId as returned by acp_list_history."
+    },
+    "cwd": {
+     "type": "string",
+     "description": "cwd of that session as returned by acp_list_history. Omit to look it up."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "sessionId"
+   ]
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "acp_create_session",
+  "description": "Open a new code agent (ACP) session in the given working directory, optionally with a specific agent profile (e.g. \"claude\", \"Hermes\", \"opencode\") and a first instruction. Inside a git repo the agent works in its own git worktree and branch (returned as `branch`) so parallel sessions do not collide. Returns the new session id, the effective `cwd` and `isolated`.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "cwd": {
+     "type": "string",
+     "description": "Absolute working directory for the agent. Omit for the default."
+    },
+    "message": {
+     "type": "string",
+     "description": "First instruction to send once the session is ready."
+    },
+    "profile": {
+     "type": "string",
+     "description": "Agent profile name (acp_get_options lists them). Omit for the default profile."
+    },
+    "isolate": {
+     "type": "boolean",
+     "description": "false to work directly in the original directory instead of a separate worktree (only when the user asks for it). Default true."
+    },
+    "model": {
+     "type": "string",
+     "description": "Model to start with (e.g. fable[1m], sonnet, opus). Applied before the first message; use this instead of acp_set_option right after creating."
+    },
+    "mode": {
+     "type": "string",
+     "description": "Permission mode to start with (default, acceptEdits, plan, auto). Applied before the first message."
+    }
+   },
+   "additionalProperties": false
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "acp_get_options",
+  "description": "Read the current options of a code agent session: available and selected model, reasoning effort, Claude Code agent (subagent persona) and permission mode, plus the configured agent profiles. Call before changing an option so you use valid values.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "session": {
+     "type": "string",
+     "description": "Session id. Omit for the active one."
+    }
+   },
+   "additionalProperties": false
+  },
+  "context": "code",
+  "origin": "eurus"
+ },
+ {
+  "name": "acp_set_option",
+  "description": "Change one option of a live code agent session: \"model\" (e.g. fable[1m], sonnet, opus), \"effort\" (low, medium, high, xhigh, max), \"agent\" (a Claude Code agent such as senior-architect-orchestrator) or \"mode\" (default, acceptEdits, plan, auto). Values must come from acp_get_options. Takes effect on the next message.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "configId": {
+     "type": "string",
+     "enum": [
+      "model",
+      "effort",
+      "agent",
+      "mode"
+     ],
+     "description": "Which option to change."
+    },
+    "value": {
+     "type": "string",
+     "description": "New value, one of the ids listed by acp_get_options."
+    },
+    "session": {
+     "type": "string",
+     "description": "Session id. Omit for the active one."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "configId",
+    "value"
+   ]
+  },
+  "context": "code",
+  "origin": "eurus"
+ },
+ {
+  "name": "get_time",
+  "description": "Get the current date and time.",
+  "parameters": {
+   "properties": {},
+   "title": "GetTimeArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "look_at_screen",
+  "description": "Look at the user's shared screen, or at a local image file when `path` is given.\nUse without `path` only when the user asks about something visible on their screen.\nUse with `path` for an image on the computer (PNG, JPEG, WebP, GIF), whether the user\nnames it or you found it with another tool. Documents such as PDF are not images:\nuse the client PDF viewer if there is one, otherwise a code agent. Attaches the\nimage so you can answer from it.",
+  "parameters": {
+   "properties": {
+    "path": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Optional absolute or ~ path of a local image. Omit it to look at the screen.",
+     "title": "Path"
+    }
+   },
+   "title": "LookAtScreenArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "memory",
+  "description": "Save, update, or remove durable information in persistent memory.\nCall PROACTIVELY whenever you learn something worth remembering across sessions.\n\nWHEN TO SAVE (proactively):\n- User shares a preference, habit, or personal detail (name, role, timezone)\n- User corrects you or says \"remember this\"\n- You discover environment facts (OS, tools, project structure)\n- Stable facts useful in future sessions\n\nDO NOT SAVE (common mistakes):\n- Observations about current conversation: \"User asked X, indicating Y\"\n- Inferences/guesses about user state\n- Task progress, completed-work logs, PR/issue numbers\n- Anything stale in 7 days\n\nWrite as DECLARATIVE FACTS, not observations:\n    OK:  \"User works on multiple AI agent projects in parallel\"\n    NO:  \"User asked for clarification, indicating they might work on multiple things\"\n\nTHREE TARGETS:\n- 'user': who the user is — name, role, preferences, goals\n- 'memory': your notes — environment facts, project conventions\n- 'vocabulary': one proper noun or jargon term per entry, spelled exactly (\"TaskHub\").\n  Speech recognition uses it from the next utterance. Add one when the user corrects\n  a misheard name or introduces a new person, company or product.\n\nACTIONS:\n- 'add': insert a new entry (provide `content`)\n- 'replace': update existing entry (provide `old_text` to find it, `content` for new value)\n- 'remove': delete an entry (provide `old_text` to find it)\n\nIf you don't remember what's saved, call with action+target only — entries are listed back.",
+  "parameters": {
+   "properties": {
+    "action": {
+     "description": "'add', 'replace', or 'remove'.",
+     "enum": [
+      "add",
+      "replace",
+      "remove"
+     ],
+     "title": "Action",
+     "type": "string"
+    },
+    "target": {
+     "description": "'user', 'memory' or 'vocabulary'.",
+     "enum": [
+      "user",
+      "memory",
+      "vocabulary"
+     ],
+     "title": "Target",
+     "type": "string"
+    },
+    "content": {
+     "default": "",
+     "description": "New entry text. Required for 'add' and 'replace'.",
+     "title": "Content",
+     "type": "string"
+    },
+    "old_text": {
+     "default": "",
+     "description": "Substring identifying an existing entry. Required for 'replace' and 'remove'.",
+     "title": "Old Text",
+     "type": "string"
+    }
+   },
+   "required": [
+    "action",
+    "target"
+   ],
+   "title": "MemoryArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "new_conversation",
+  "description": "Start a new conversation when the user explicitly asks to start over or forget this one.\nThe reset runs after your reply finishes playing: answer with one short phrase.",
+  "parameters": {
+   "properties": {},
+   "title": "NewConversationArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "pdf_comments",
+  "description": "Comments and corrections on a PDF, kept in `<name>.comments.json` next to it and shown\nin the desktop viewer. Never edits the PDF itself.",
+  "parameters": {
+   "properties": {
+    "action": {
+     "description": "\"add\", \"list\", \"reply\", \"set_status\", \"delete\" or \"export\".",
+     "enum": [
+      "add",
+      "list",
+      "reply",
+      "set_status",
+      "delete",
+      "export"
+     ],
+     "title": "Action",
+     "type": "string"
+    },
+    "path": {
+     "description": "Absolute path of the PDF.",
+     "title": "Path",
+     "type": "string"
+    },
+    "page": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Page of the anchor (add); take it from `selection.page` when there is one.",
+     "title": "Page"
+    },
+    "anchor": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "JSON anchor (add): `selection.anchor` from the editor context as given, or\n{\"type\":\"image\",\"index\":N} or {\"type\":\"text\",\"quote\":\"…\"} or\n{\"type\":\"region\",\"text\":\"…\"}.",
+     "title": "Anchor"
+    },
+    "kind": {
+     "default": "comment",
+     "description": "\"comment\", or \"correction\" when there is a proposed change (add).",
+     "enum": [
+      "comment",
+      "correction"
+     ],
+     "title": "Kind",
+     "type": "string"
+    },
+    "text": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "The comment or reply text (add, reply).",
+     "title": "Text"
+    },
+    "proposal": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "What the passage should say, or the change to make (correction).",
+     "title": "Proposal"
+    },
+    "author": {
+     "default": "user",
+     "description": "\"user\" when writing the user's words, \"assistant\" for your own proposals.",
+     "enum": [
+      "user",
+      "assistant"
+     ],
+     "title": "Author",
+     "type": "string"
+    },
+    "id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Comment id such as \"c3\" (reply, set_status, delete).",
+     "title": "Id"
+    },
+    "status": {
+     "anyOf": [
+      {
+       "enum": [
+        "open",
+        "applied",
+        "resolved"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "New status (set_status); filter (list).",
+     "title": "Status"
+    },
+    "to": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Absolute path of the .md report to create (export).",
+     "title": "To"
+    },
+    "overwrite": {
+     "default": false,
+     "description": "Replace an existing destination, only if the user said so (export).",
+     "title": "Overwrite",
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "action",
+    "path"
+   ],
+   "title": "PdfCommentsArgs",
+   "type": "object"
+  },
+  "context": "pdf",
+  "origin": "eurus"
+ },
+ {
+  "name": "project",
+  "description": "Project and personal-goal cards (see <available_projects> and the project guidance).\n\nACTIONS:\n- list: every card, closed ones too.\n- activate: load the card `name` (name or alias) as the active one.\n- deactivate: unload the active card.\n- create: name, field=tipo ('proyecto'|'personal'), value=estado, content=description.\n- patch: name ('general' too) + section (Ritmo, Metas, Contexto, Tareas, Materiales)\n  with content (replaces the whole section), or field + value (frontmatter).",
+  "parameters": {
+   "properties": {
+    "action": {
+     "description": "One of the actions above.",
+     "enum": [
+      "list",
+      "activate",
+      "deactivate",
+      "create",
+      "patch"
+     ],
+     "title": "Action",
+     "type": "string"
+    },
+    "name": {
+     "default": "",
+     "description": "Card name or alias.",
+     "title": "Name",
+     "type": "string"
+    },
+    "section": {
+     "default": "",
+     "description": "Section title for patch.",
+     "title": "Section",
+     "type": "string"
+    },
+    "content": {
+     "default": "",
+     "description": "New section body (patch) or description (create).",
+     "title": "Content",
+     "type": "string"
+    },
+    "field": {
+     "default": "",
+     "description": "Frontmatter field (patch) or tipo (create).",
+     "title": "Field",
+     "type": "string"
+    },
+    "value": {
+     "default": "",
+     "description": "New field value (patch) or estado (create).",
+     "title": "Value",
+     "type": "string"
+    }
+   },
+   "required": [
+    "action"
+   ],
+   "title": "ProjectArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "recall",
+  "description": "Read back a long tool result that was stored under a ref (shown as \"[ref rN: ...]\").\nUse only when the user asks for details the preview lacks. Narrow with `pattern`\n(case-insensitive line filter) or a 1-based line range; output is capped.",
+  "parameters": {
+   "properties": {
+    "ref": {
+     "description": "The ref from the preview, e.g. \"r3\".",
+     "title": "Ref",
+     "type": "string"
+    },
+    "pattern": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Substring to keep only matching lines.",
+     "title": "Pattern"
+    },
+    "start_line": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "First line to include.",
+     "title": "Start Line"
+    },
+    "end_line": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Last line to include.",
+     "title": "End Line"
+    }
+   },
+   "required": [
+    "ref"
+   ],
+   "title": "RecallArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "script_run",
+  "description": "Run a script you write when a task chains 3+ tool calls or needs filtering, crossing\nor summarizing results before you answer. The script calls your tools through the\n`eurus_tools` module (`eurus_tools.web_search(query=\"...\")`, `eurus_tools.list()`);\nonly what it prints comes back to you, so print just the final result. Python runs\nwith `uv run --script` (declare dependencies in a PEP 723 header), bash with bash.\nA new script is reviewed by a safety judge first. Answers needs_approval with a\nreason (deny, judge_unavailable, reserved): fix the script or tell the user the\nreason, and only after their explicit yes in a later turn call again with\napproved=true. The code is shown in the Scripts window: never read it aloud, say in\none sentence what you did.",
+  "parameters": {
+   "properties": {
+    "purpose": {
+     "description": "One short sentence: what the script is for.",
+     "title": "Purpose",
+     "type": "string"
+    },
+    "code": {
+     "description": "The full script.",
+     "title": "Code",
+     "type": "string"
+    },
+    "language": {
+     "default": "python",
+     "description": "'python' or 'bash'.",
+     "enum": [
+      "python",
+      "bash"
+     ],
+     "title": "Language",
+     "type": "string"
+    },
+    "args": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Arguments, passed literally.",
+     "title": "Args"
+    },
+    "timeout": {
+     "default": 120,
+     "description": "Seconds, default 120, max 600.",
+     "title": "Timeout",
+     "type": "integer"
+    },
+    "approved": {
+     "default": false,
+     "description": "True only after the user said yes to a needs_approval.",
+     "title": "Approved",
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "purpose",
+    "code"
+   ],
+   "title": "ScriptRunArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "settings",
+  "description": "List, read or change Eurus's switches (modes and options) by voice. The change applies\nat once and is kept for the next sessions.",
+  "parameters": {
+   "properties": {
+    "action": {
+     "description": "'list' (keys, description, type, value), 'get' (one value) or 'set'.",
+     "enum": [
+      "list",
+      "get",
+      "set"
+     ],
+     "title": "Action",
+     "type": "string"
+    },
+    "key": {
+     "default": "",
+     "description": "The switch key, e.g. 'tool_scripts.enabled'. Required for get and set.",
+     "title": "Key",
+     "type": "string"
+    },
+    "value": {
+     "default": "",
+     "description": "The new value for 'set' ('true', 'false', a number or a listed choice).",
+     "title": "Value",
+     "type": "string"
+    }
+   },
+   "required": [
+    "action"
+   ],
+   "title": "SettingsArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "skill_manage",
+  "description": "Create, edit, patch, or delete a skill, or write/remove its supporting files.\nSkills are your procedural memory — reusable workflows (commands, steps,\npitfalls) that survive across sessions.\n\nWHEN TO CREATE (confirm with user first):\n- A non-trivial multi-step task succeeded and is likely to recur\n- User taught you a specific workflow worth saving\n- You discovered an environment quirk worth capturing\n\nWHEN TO PATCH/EDIT:\n- You used a skill and hit something it didn't cover\n- Instructions are stale or missing steps\n\nACTIONS:\n- create: new skill. Required: name, content (full SKILL.md). Optional: category.\n- edit:   full SKILL.md rewrite. Required: name, content. (skill_view first.)\n- patch:  targeted find/replace. Required: name, old_string, new_string.\n- delete: remove a skill. Required: name.\n- write_file / remove_file: file in scripts/, references/ or assets/ (file_path\n  relative, e.g. scripts/convert.py; write_file also needs content).\n\nScripts: use one instead of instructions for repeatable steps, calculations, file\nformats and APIs. Python scripts declare dependencies in a PEP 723 header\n(`# /// script` + `# dependencies = [\"pypdf\"]` + `# ///`). SKILL.md must say which\nscript to run and with which arguments. Delegate writing scripts to `skill_build`;\nuse write_file only for trivial ones (<30 lines, no dependencies) or when there is\nno code-agent client: first say what it does, show the code with client_content_show\n(type \"code\") and write only after the user's yes. Then test it with `skill_run`.\n\nSKILL.md must start with YAML frontmatter:\n    ---\n    name: skill-name\n    description: One-line summary\n    category: optional\n    ---\n    # Title\n    ## When to use ...\n    ## Steps ...\n\nNaming: lowercase, hyphens/underscores. Confirm with user before create/delete.",
+  "parameters": {
+   "properties": {
+    "action": {
+     "description": "'create', 'edit', 'patch', or 'delete'.",
+     "enum": [
+      "create",
+      "edit",
+      "patch",
+      "delete",
+      "write_file",
+      "remove_file"
+     ],
+     "title": "Action",
+     "type": "string"
+    },
+    "name": {
+     "description": "Skill folder name.",
+     "title": "Name",
+     "type": "string"
+    },
+    "content": {
+     "default": "",
+     "description": "Full SKILL.md text. Required for 'create'/'edit'.",
+     "title": "Content",
+     "type": "string"
+    },
+    "category": {
+     "default": "",
+     "description": "Optional category subdirectory. Only used with 'create'.",
+     "title": "Category",
+     "type": "string"
+    },
+    "old_string": {
+     "default": "",
+     "description": "Text to find. Required for 'patch'.",
+     "title": "Old String",
+     "type": "string"
+    },
+    "new_string": {
+     "default": "",
+     "description": "Replacement text. Required for 'patch' (empty = delete match).",
+     "title": "New String",
+     "type": "string"
+    },
+    "replace_all": {
+     "default": false,
+     "description": "Replace all matches instead of requiring a unique match.",
+     "title": "Replace All",
+     "type": "boolean"
+    },
+    "file_path": {
+     "default": "",
+     "description": "Supporting file path for 'write_file'/'remove_file'.",
+     "title": "File Path",
+     "type": "string"
+    }
+   },
+   "required": [
+    "action",
+    "name"
+   ],
+   "title": "SkillManageArgs",
+   "type": "object"
+  },
+  "context": "admin",
+  "origin": "eurus"
+ },
+ {
+  "name": "skill_run",
+  "description": "Run a script from a skill's scripts/ folder (`.py` via `uv run --script`, `.sh` via\nbash) inside the skill's folder. Returns the exit code and the output.\nIf it answers needs_approval, show the code to the user with client_content_show\n(type \"code\"), explain it in a sentence, ask for their yes, and only after they\nanswer call again with approved=true.",
+  "parameters": {
+   "properties": {
+    "skill": {
+     "description": "The skill folder name.",
+     "title": "Skill",
+     "type": "string"
+    },
+    "script": {
+     "description": "Script name inside scripts/ (e.g. 'convert.py').",
+     "title": "Script",
+     "type": "string"
+    },
+    "args": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Arguments, passed literally.",
+     "title": "Args"
+    },
+    "timeout": {
+     "default": 120,
+     "description": "Seconds, default 120, max 600 (ask for more only for heavy installs).",
+     "title": "Timeout",
+     "type": "integer"
+    },
+    "approved": {
+     "default": false,
+     "description": "True only after the user said yes to a needs_approval.",
+     "title": "Approved",
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "skill",
+    "script"
+   ],
+   "title": "SkillRunArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "skill_view",
+  "description": "Load the full content of a skill, plus the list of its supporting files\n(scripts/, references/, assets/). With `file_path`, read that file instead.",
+  "parameters": {
+   "properties": {
+    "skill_name": {
+     "description": "The exact skill folder name (e.g. 'deploy-nginx').",
+     "title": "Skill Name",
+     "type": "string"
+    },
+    "file_path": {
+     "default": "",
+     "description": "Optional supporting file, e.g. 'references/api.md'.",
+     "title": "File Path",
+     "type": "string"
+    }
+   },
+   "required": [
+    "skill_name"
+   ],
+   "title": "SkillViewArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "skills_list",
+  "description": "List all available skills by name and description.",
+  "parameters": {
+   "properties": {},
+   "title": "SkillsListArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "specs_focus",
+  "description": "What the user is looking at in the desktop Specs window right now (project, tree,\nchange or spec, artifact, progress), or that nothing is in focus. Call it when the user\nsays \"this change\", \"this spec\", \"this task\" or \"what am I looking at\".",
+  "parameters": {
+   "properties": {},
+   "title": "SpecsFocusArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "terminal",
+  "description": "Run a shell command and get its output. It runs in one of your real terminals on the\nserver, which every client can watch: yours (\"eurus\") by default, or any other by id\n(\"eurus:<name>\", \"session:<panelId>\"; see terminal_list). Waits until the command\nfinishes or `wait` seconds pass; a command still running keeps going there.\nThere is no blocklist: judge from the conversation before anything destructive.",
+  "parameters": {
+   "properties": {
+    "command": {
+     "description": "The shell command to execute.",
+     "title": "Command",
+     "type": "string"
+    },
+    "terminal_id": {
+     "default": "eurus",
+     "description": "Which terminal runs it. Default \"eurus\".",
+     "title": "Terminal Id",
+     "type": "string"
+    },
+    "wait": {
+     "default": 30,
+     "description": "Seconds to wait for it to finish (1-120). Default 30.",
+     "title": "Wait",
+     "type": "integer"
+    }
+   },
+   "required": [
+    "command"
+   ],
+   "title": "TerminalArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "terminal_close",
+  "description": "End a terminal: its shell and whatever runs in it stop, and every client's view of it\ncloses. To only hide it on a screen, close that client's window instead.",
+  "parameters": {
+   "properties": {
+    "terminal_id": {
+     "description": "Terminal id from terminal_list.",
+     "title": "Terminal Id",
+     "type": "string"
+    }
+   },
+   "required": [
+    "terminal_id"
+   ],
+   "title": "TerminalCloseArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "terminal_list",
+  "description": "List your terminals on the server: [{id, title, cwd, alive}].",
+  "parameters": {
+   "properties": {},
+   "title": "TerminalListArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "terminal_open",
+  "description": "Open (or reuse) a terminal and optionally start a command in it without waiting:\nservers, `tail -f` of logs, anything long. Returns {id}. To put it on the user's\nscreen, then call client_terminal_show with that id.",
+  "parameters": {
+   "properties": {
+    "name": {
+     "default": "",
+     "description": "Named terminal \"eurus:<name>\" (a-z, 0-9, -), e.g. \"tauri\". Empty = yours.",
+     "title": "Name",
+     "type": "string"
+    },
+    "cwd": {
+     "default": "",
+     "description": "Starting folder of a new terminal (absolute or ~).",
+     "title": "Cwd",
+     "type": "string"
+    },
+    "command": {
+     "default": "",
+     "description": "Command typed into it, e.g. \"pnpm tauri dev\".",
+     "title": "Command",
+     "type": "string"
+    }
+   },
+   "title": "TerminalOpenArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "terminal_read",
+  "description": "Read the latest output of a terminal as plain text (any of them, also the ones the\nuser opened or a session's).",
+  "parameters": {
+   "properties": {
+    "terminal_id": {
+     "description": "Terminal id from terminal_list.",
+     "title": "Terminal Id",
+     "type": "string"
+    },
+    "lines": {
+     "default": 60,
+     "description": "Last N lines (1-200). Default 60.",
+     "title": "Lines",
+     "type": "integer"
+    }
+   },
+   "required": [
+    "terminal_id"
+   ],
+   "title": "TerminalReadArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "tool_context",
+  "description": "Tool contexts: groups of tools that exist only while their context is active.\n`list` shows each context, its state and its tools; `enable` activates one so its\ntools become usable on the next turn, which starts by itself: say at most a few words.",
+  "parameters": {
+   "properties": {
+    "action": {
+     "description": "\"list\" or \"enable\".",
+     "enum": [
+      "list",
+      "enable"
+     ],
+     "title": "Action",
+     "type": "string"
+    },
+    "name": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Context to enable (`code`, `pdf`, `reading`, `admin`).",
+     "title": "Name"
+    }
+   },
+   "required": [
+    "action"
+   ],
+   "title": "ToolContextArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "web_search",
+  "description": "Search the web for up-to-date information.\nSummarize findings in 2-3 spoken sentences. Never read URLs aloud.",
+  "parameters": {
+   "properties": {
+    "query": {
+     "description": "The search query.",
+     "title": "Query",
+     "type": "string"
+    }
+   },
+   "required": [
+    "query"
+   ],
+   "title": "WebSearchArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "sleep",
+  "description": "Go back to sleep: stop attending until the user says your name again. Only when the\nuser explicitly asks you to sleep or says goodbye. Sleep starts after your reply\nfinishes playing: say at most a couple of words.",
+  "parameters": {
+   "properties": {},
+   "title": "SleepArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "stay_silent",
+  "description": "Say nothing this turn and stay awake. Call it alone, with no text, when the user is\nclearly talking to someone else and not to you.",
+  "parameters": {
+   "properties": {},
+   "title": "StaySilentArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "reading",
+  "description": "Read a document aloud, literally, with the reading voice. The text never reaches you:\nevery result is only name, size, progress and state. Text files are read from disk; a\nPDF must be open in the desktop viewer, which follows the reading on screen.",
+  "parameters": {
+   "properties": {
+    "action": {
+     "description": "\"start\" to read `path`; \"pause\" to hold until asked to go on; \"continue\"\nafter a pause; \"stop\" to end the reading; \"status\" for progress.",
+     "enum": [
+      "start",
+      "pause",
+      "continue",
+      "stop",
+      "status"
+     ],
+     "title": "Action",
+     "type": "string"
+    },
+    "path": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Absolute or ~ path of the document (start).",
+     "title": "Path"
+    },
+    "page": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "PDF only: page to start at. Omit to start at the page the user is on.",
+     "title": "Page"
+    }
+   },
+   "required": [
+    "action"
+   ],
+   "title": "ReadingArgs",
+   "type": "object"
+  },
+  "context": "reading",
+  "origin": "eurus"
+ },
+ {
+  "name": "permission_choose",
+  "description": "Resolve a pending code-agent permission.\n\nChoose the allow-once option yourself when the command is trusted (a test or build),\nthe user explicitly ordered it, or it is part of the task and not reserved; otherwise\nask the user in one plain yes/no sentence. \"Yes\" means allow once; allow always only if\nthe user asks for it explicitly. If this returns needs_user, ask the user and call\nagain with their answer.",
+  "parameters": {
+   "properties": {
+    "option_id": {
+     "description": "Id of one of the offered options.",
+     "title": "Option Id",
+     "type": "string"
+    },
+    "request_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "The permission to resolve; omitted means the oldest one.",
+     "title": "Request Id"
+    },
+    "reason": {
+     "default": "task",
+     "description": "Why you approve it: trusted, ordered (the user ordered this action) or task.",
+     "enum": [
+      "trusted",
+      "ordered",
+      "task"
+     ],
+     "title": "Reason",
+     "type": "string"
+    },
+    "note": {
+     "default": "",
+     "description": "One line saying what the command does, for the window of approved commands.",
+     "title": "Note",
+     "type": "string"
+    }
+   },
+   "required": [
+    "option_id"
+   ],
+   "title": "ChooseArgs",
+   "type": "object"
+  },
+  "context": "permission",
+  "origin": "eurus"
+ },
+ {
+  "name": "permission_describe",
+  "description": "Describe what the code agent wants to do for a pending permission.\n",
+  "parameters": {
+   "properties": {
+    "request_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "The permission to describe; omitted means the oldest one.",
+     "title": "Request Id"
+    }
+   },
+   "title": "DescribeArgs",
+   "type": "object"
+  },
+  "context": "permission",
+  "origin": "eurus"
+ },
+ {
+  "name": "bridge",
+  "description": "Talk directly to a code agent session, or stop doing so.\n\nWith \"enter\", everything the user says goes to that session without you in between,\nand the agent's replies are read aloud as they come. The user reaches you again by\nstarting a turn with your name; \"exit\" returns to the normal mode. Use \"enter\" when\nthe user wants a sustained back-and-forth with the agent; use \"exit\" when they ask to\ncome back or the session is done.",
+  "parameters": {
+   "properties": {
+    "action": {
+     "description": "\"enter\" or \"exit\".",
+     "enum": [
+      "enter",
+      "exit"
+     ],
+     "title": "Action",
+     "type": "string"
+    },
+    "session": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Session id to bridge; omitted means the active panel.",
+     "title": "Session"
+    }
+   },
+   "required": [
+    "action"
+   ],
+   "title": "BridgeArgs",
+   "type": "object"
+  },
+  "context": "code",
+  "origin": "eurus"
+ },
+ {
+  "name": "skill_build",
+  "description": "Have a code agent (Claude Code by default) write or change a skill's scripts.\n\nThe session works directly in the skill folder, no worktree. Use it by default\nwhenever a skill needs a script; the skill must already exist (`skill_manage` create).\nWhen its turn ends you are told as usual: test the script with `skill_run`.",
+  "parameters": {
+   "properties": {
+    "skill": {
+     "description": "The skill folder name.",
+     "title": "Skill",
+     "type": "string"
+    },
+    "task": {
+     "description": "What the script must do, with the arguments and output it should have.",
+     "title": "Task",
+     "type": "string"
+    }
+   },
+   "required": [
+    "skill",
+    "task"
+   ],
+   "title": "SkillBuildArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "flow_run",
+  "description": "Launch a flow, only after planning it with the user and their explicit confirmation.\n",
+  "parameters": {
+   "properties": {
+    "flow": {
+     "description": "Flow name, as listed by `flow_list`.",
+     "title": "Flow",
+     "type": "string"
+    },
+    "inputs": {
+     "description": "JSON object with every input of the flow, e.g. {\"objective\": \"...\",\n\"criteria\": [\"...\", \"...\"]}; list inputs take a JSON array.",
+     "title": "Inputs",
+     "type": "string"
+    },
+    "session": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Code agent session for `session: current` stages; omitted means the\nactive panel.",
+     "title": "Session"
+    },
+    "cwd": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Working folder; omitted means the flow's own `cwd`, else the session's or\nthe active panel's folder. Never ask the user for it.",
+     "title": "Cwd"
+    },
+    "stage": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Stage to start at when earlier ones are already done (e.g. \"build\" for a\nspec that exists); omitted means the flow's first stage. Never launch and then\n`goto`: the first stage would start working for nothing.",
+     "title": "Stage"
+    },
+    "note": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "With `stage`, what it needs from the skipped stages (e.g. the spec's name\nand path), sent with its message.",
+     "title": "Note"
+    }
+   },
+   "required": [
+    "flow",
+    "inputs"
+   ],
+   "title": "ToolRunArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "flow",
+  "description": "Check or control a flow run.\n",
+  "parameters": {
+   "properties": {
+    "action": {
+     "description": "\"status\" (stage, turns and each criterion with the judge's reason), \"add\"\n(a criterion for the current stage), \"pause\", \"resume\" (same stage: reads the\nagent's answer if the user talked to it directly, else sends the\ncontinuation), \"goto\" (straight to `stage`, stopping what is in flight) or\n\"cancel\". When the user wants another phase (\"continue with the\nimplementation\", \"pass it to review\"), use \"goto\" to that stage: never\n\"resume\" with that text, which sends it to the current stage. \"adopt\" ties a\nstage (`stage`, default the current one) to a session the user opened outside\nthe flow (`session`, default the active one); then \"resume\" to go on there.",
+     "enum": [
+      "status",
+      "add",
+      "pause",
+      "resume",
+      "goto",
+      "cancel",
+      "adopt"
+     ],
+     "title": "Action",
+     "type": "string"
+    },
+    "run": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Run id; omitted means the only unfinished run or the active session's.",
+     "title": "Run"
+    },
+    "criterion": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Text of the new criterion for \"add\"; for \"resume\" or \"goto\", what the\nuser decided, sent to the stage (and put above the criteria for the judge).",
+     "title": "Criterion"
+    },
+    "stage": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Target stage id for \"goto\" or \"adopt\" (as in the flow's `stages`).",
+     "title": "Stage"
+    },
+    "session": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Session id for \"adopt\".",
+     "title": "Session"
+    },
+    "fresh": {
+     "default": false,
+     "description": "For \"resume\" or \"goto\": the stage starts in a new session instead of the\none it had (it cannot use a tool authorized after it opened, or it went wrong).",
+     "title": "Fresh",
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "action"
+   ],
+   "title": "ToolFlowArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "flow_list",
+  "description": "List the flows: name, description, inputs, stages and planning guide; invalid ones\nwith their errors (file and field).",
+  "parameters": {
+   "properties": {},
+   "title": "ToolListArgs",
+   "type": "object"
+  },
+  "context": null,
+  "origin": "eurus"
+ },
+ {
+  "name": "flow_manage",
+  "description": "Create, update, delete or view a flow (its full FLOW.md). Writes are validated: an\ninvalid flow is rejected with its errors and the file does not change.\n\nBefore saving a flow that runs commands (`run: shell`, `checks`) or enables the\n`terminal` tool, read those commands to the user and wait for their yes; the first\ncall answers `needs_confirmation` with the list, and after the user's yes call again\nwith confirmed=true. `goal` can be updated but not deleted.",
+  "parameters": {
+   "properties": {
+    "action": {
+     "description": "\"create\", \"update\" (full rewrite; \"view\" first), \"delete\" or \"view\".",
+     "enum": [
+      "create",
+      "update",
+      "delete",
+      "view"
+     ],
+     "title": "Action",
+     "type": "string"
+    },
+    "name": {
+     "description": "Flow folder name, equal to the `name` in its frontmatter.",
+     "title": "Name",
+     "type": "string"
+    },
+    "content": {
+     "default": "",
+     "description": "The full FLOW.md (YAML frontmatter + planning guide) for create/update.",
+     "title": "Content",
+     "type": "string"
+    },
+    "confirmed": {
+     "default": false,
+     "description": "True only after the user said yes to the commands just read to them.",
+     "title": "Confirmed",
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "action",
+    "name"
+   ],
+   "title": "ToolManageArgs",
+   "type": "object"
+  },
+  "context": "admin",
+  "origin": "eurus"
+ },
+ {
+  "name": "client_window_show",
+  "description": "Open (or bring to front) an app window by id: flows, context, conversations (the history: the main window with its sidebar open, to look at a saved conversation or go back to it), settings or setup (the first-run guide: requirements and the voice pipeline block by block). Returns {ok, code}.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "windowId": {
+     "type": "string",
+     "enum": [
+      "flows",
+      "context",
+      "conversations",
+      "settings",
+      "setup"
+     ],
+     "description": "Which app window."
+    }
+   },
+   "required": [
+    "windowId"
+   ]
+  },
+  "context": null,
+  "origin": "client"
+ },
+ {
+  "name": "client_context_show",
+  "description": "Open (or bring to front) the «Contexto en vivo» window: the tools and skills of the session with their switch, the real prompt by layers, the conversation attachments and a log of each context change. Use when the user asks to see the conversation context or to debug what Eurus knows. Do not read its content aloud. Returns {ok, code}.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "context": null,
+  "origin": "client"
+ },
+ {
+  "name": "client_flows_show",
+  "description": "Open (or bring to front) the Flujos window on the user desktop: the flows as an editable graph and their runs with stage, checklist and controls. Optional `flow` opens that flow, `run` that run. Use when the user asks to see or edit a flow, or how a run is going on screen. Returns {ok, code}.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "flow": {
+     "type": "string",
+     "description": "Flow name to open. Omit to just show the window."
+    },
+    "run": {
+     "type": "string",
+     "description": "Run id to open in the runs tab."
+    }
+   },
+   "additionalProperties": false
+  },
+  "context": null,
+  "origin": "client"
+ },
+ {
+  "name": "client_content_show",
+  "description": "Open a new content window on the user desktop to display text, code, markdown, a diff, an image, audio, video, a URL preview, a 3D model, or a gallery of several images (type \"gallery\" + absolute `paths`). Windows follow their file: inline text/markdown is saved to a temp file (in the project's .eurus/tmp, else ~/.eurus/tmp) and its `path` is returned; to change what the window shows, edit that file (filesystem tools), never reopen it. To keep it elsewhere use content.save_as.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "type": {
+     "type": "string",
+     "enum": [
+      "text",
+      "diff",
+      "image",
+      "audio",
+      "video",
+      "markdown",
+      "stream",
+      "url",
+      "3d",
+      "gallery"
+     ],
+     "description": "Kind of content surface to render."
+    },
+    "title": {
+     "type": "string",
+     "description": "Window title shown to the user."
+    },
+    "content": {
+     "type": "string",
+     "description": "Inline content (text/markdown/url/base64 audio); text and markdown land in a temp file. Omit to show the file at `path`."
+    },
+    "path": {
+     "type": "string",
+     "description": "Absolute path of the file to show (text, markdown, image, diff, 3D model). With inline `content` it only lends its extension (language)."
+    },
+    "paths": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Absolute image paths for `type:\"gallery\"` windows, shown as a grid."
+    },
+    "oldText": {
+     "type": "string",
+     "description": "Original text for `type:\"diff\"` windows."
+    },
+    "newText": {
+     "type": "string",
+     "description": "Updated text for `type:\"diff\"` windows."
+    },
+    "mimeType": {
+     "type": "string",
+     "description": "MIME type for image/audio/video/base64 content when not inferable from `path`."
+    }
+   },
+   "required": [
+    "type",
+    "title"
+   ],
+   "additionalProperties": false
+  },
+  "context": null,
+  "origin": "client"
+ },
+ {
+  "name": "client_content_update",
+  "description": "Retitle a content window. Never for changing what a window shows: edit its file instead (the window follows it).",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "windowId": {
+     "type": "string",
+     "description": "Window id (from window.list or content.show). Omit for the active content window."
+    },
+    "title": {
+     "type": "string",
+     "description": "New title; omit to keep existing."
+    }
+   },
+   "additionalProperties": false
+  },
+  "context": "content",
+  "origin": "client"
+ },
+ {
+  "name": "client_content_save_as",
+  "description": "Save what a text or markdown window shows to `path` (e.g. a temp window the user wants to keep). Its temp file is removed and the window follows the new file from then on. Returns {path}. Ask before overwriting an existing file.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "windowId": {
+     "type": "string",
+     "description": "Window id (from window.list or content.show). Omit for the active content window."
+    },
+    "path": {
+     "type": "string",
+     "description": "Absolute destination path; its folder must exist."
+    }
+   },
+   "required": [
+    "path"
+   ],
+   "additionalProperties": false
+  },
+  "context": "content",
+  "origin": "client"
+ },
+ {
+  "name": "client_content_close_by_source",
+  "description": "Close every content window that was opened from a given source (e.g. a specific ACP session id or the `voice-agent` source).",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "sourceId": {
+     "type": "string",
+     "description": "Source identifier as set when the window was opened."
+    }
+   },
+   "required": [
+    "sourceId"
+   ],
+   "additionalProperties": false
+  },
+  "context": null,
+  "origin": "client"
+ },
+ {
+  "name": "client_acp_show",
+  "description": "Show a code agent (ACP) session on this screen: its box in the agents window or its own panel. Sessions belong to Eurus' core (list them with acp_list_sessions); use this when the user wants to see one here. Returns {success, session}; error session_not_found.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "session": {
+     "type": "string",
+     "description": "Session id as returned by acp_list_sessions."
+    }
+   },
+   "required": [
+    "session"
+   ],
+   "additionalProperties": false
+  },
+  "context": null,
+  "origin": "client"
+ },
+ {
+  "name": "client_acp_close_panel_content",
+  "description": "Close every content window opened by the given ACP session (uses the session id as source). Useful for tearing down windows produced by a single panel.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "sourceId": {
+     "type": "string",
+     "description": "ACP session id whose spawned content windows should be closed."
+    }
+   },
+   "required": [
+    "sourceId"
+   ],
+   "additionalProperties": false
+  },
+  "context": null,
+  "origin": "client"
+ },
+ {
+  "name": "client_presentation_set",
+  "description": "Switch how Eurus is shown on the desktop: \"orb\" (the floating orb, default) or \"immersive\" (a thin glowing halo around every screen edge that mirrors your state while the orb is tucked away). Use when the user asks for immersive mode, the halo, or to bring the orb back. Returns {ok, code}.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "mode": {
+     "type": "string",
+     "enum": [
+      "orb",
+      "immersive"
+     ],
+     "description": "Presentation to apply."
+    }
+   },
+   "required": [
+    "mode"
+   ],
+   "additionalProperties": false
+  },
+  "context": null,
+  "origin": "client"
+ },
+ {
+  "name": "client_mcp_list",
+  "description": "List MCP servers: the app ones (active for Eurus or not) and, added by Eurus, the read-only ones from its config.yaml, with origin, session status and tool count. Secret values are never shown.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "context": "admin",
+  "origin": "client"
+ },
+ {
+  "name": "client_mcp_add",
+  "description": "Register an MCP server in the app settings, NOT active yet. stdio: command + args; http: url. Never pass secrets: the user adds tokens, headers and env values in Settings → MCP.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "description": "New id: lowercase letters, digits, - or _, starting with a letter."
+    },
+    "type": {
+     "type": "string",
+     "enum": [
+      "stdio",
+      "http"
+     ]
+    },
+    "command": {
+     "type": "string",
+     "description": "stdio: executable to run."
+    },
+    "args": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "stdio: arguments."
+    },
+    "url": {
+     "type": "string",
+     "description": "http: server URL, without credentials."
+    }
+   },
+   "required": [
+    "id",
+    "type"
+   ],
+   "additionalProperties": false
+  },
+  "context": "admin",
+  "origin": "client"
+ },
+ {
+  "name": "client_mcp_test",
+  "description": "Connect to an app MCP server and list its tools without calling any. Run before enable and name the tools to the user.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "description": "Server id in the app settings."
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "additionalProperties": false
+  },
+  "context": "admin",
+  "origin": "client"
+ },
+ {
+  "name": "client_mcp_enable",
+  "description": "Activate an app MCP server for Eurus (only after test and the user confirms); its tools become usable in this conversation.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "description": "Server id in the app settings."
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "additionalProperties": false
+  },
+  "context": "admin",
+  "origin": "client"
+ },
+ {
+  "name": "client_mcp_disable",
+  "description": "Deactivate an app MCP server for Eurus, keeping it registered; its tools leave now.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "description": "Server id in the app settings."
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "additionalProperties": false
+  },
+  "context": "admin",
+  "origin": "client"
+ },
+ {
+  "name": "client_mcp_remove",
+  "description": "Delete an app MCP server from the settings (only when the user asks); its tools leave now.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "description": "Server id in the app settings."
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "additionalProperties": false
+  },
+  "context": "admin",
+  "origin": "client"
+ },
+ {
+  "name": "client_app_restart",
+  "description": "Restart the desktop client itself (all its windows and code agent panels; the voice connection drops and comes back in a few seconds). Use only when the user explicitly asks to restart or relaunch the app, typically after changing its settings or code. Tell the user you will be back shortly before calling it.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "context": "admin",
+  "origin": "client"
+ },
+ {
+  "name": "client_editor_get_context",
+  "description": "Return the active editor context (focused content window): file path, language, cursor position, selection text, and candidate sessions. Returns null when no editor surface is focused.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "context": null,
+  "origin": "client"
+ },
+ {
+  "name": "client_canvas_show",
+  "description": "Open (or create) an architecture design (an Excalidraw diagram) in a «Diseño» window. With `name` it lives in the docs/diagramas folder of the repo the code session works in, or in ~/Documents/Eurus/lienzos without a repo; `path` opens a given .excalidraw file. Returns {ok, id, path}.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string",
+     "description": "Diagram name, e.g. \"pagos\"."
+    },
+    "path": {
+     "type": "string",
+     "description": "Absolute .excalidraw path. Omit to use `name`."
+    }
+   },
+   "additionalProperties": false
+  },
+  "context": null,
+  "origin": "client"
+ },
+ {
+  "name": "client_canvas_get_context",
+  "description": "Read the design: {summary (short Mermaid-like syntax, ids, :::kind, %% ref lines), selection, pointer (what the cursor is on), refs (element → file:/dir:/sim:/URL it represents), diff (changes since your last edit), rev}. Read a ref with your file tools when the question is about what the element is.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "windowId": {
+     "type": "string",
+     "description": "Design window id. Omit for the active design window."
+    }
+   },
+   "additionalProperties": false
+  },
+  "context": "canvas",
+  "origin": "client"
+ },
+ {
+  "name": "client_canvas_write",
+  "description": "Add or update elements with the short syntax: `flowchart LR`, nodes `id[Label]:::kind` (shapes [ ], ( ), (( )), { }, [( )]), edges `a -->|label| b` or dashed `a -.-> b`, `%% ref id file:src/x.py#L1-80` (also dir:, sim:<scene>#<object>, canvas:<id>, https:), `-id` deletes. Existing ids are updated in place; new ones are laid out as a block. Kinds are open (servicio, base_de_datos, cola, cliente, externo, nota, grupo, cache, almacenamiento…). One undo step. Errors: {ok:false, code: not_found | ambiguous (with candidates: ask the user which) | bad_args | not_a_canvas_window}.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "windowId": {
+     "type": "string",
+     "description": "Design window id. Omit for the active design window."
+    },
+    "text": {
+     "type": "string",
+     "description": "Lines in the short syntax."
+    }
+   },
+   "required": [
+    "text"
+   ],
+   "additionalProperties": false
+  },
+  "context": "canvas",
+  "origin": "client"
+ },
+ {
+  "name": "client_canvas_edit",
+  "description": "Change text, kind, ref (what the element represents: file:, dir:, sim:, canvas:, URL; null unlinks) or colors of elements; omit ids for the selection. Errors: {ok:false, code: not_found | ambiguous (with candidates: ask the user which) | bad_args | not_a_canvas_window}.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "windowId": {
+     "type": "string",
+     "description": "Design window id. Omit for the active design window."
+    },
+    "ids": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Elements: Eurus ids, Excalidraw ids or visible texts."
+    },
+    "text": {
+     "type": "string"
+    },
+    "kind": {
+     "type": "string"
+    },
+    "ref": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "strokeColor": {
+     "type": "string",
+     "description": "CSS color."
+    },
+    "backgroundColor": {
+     "type": "string",
+     "description": "CSS color."
+    }
+   },
+   "additionalProperties": false
+  },
+  "context": "canvas",
+  "origin": "client"
+ },
+ {
+  "name": "client_canvas_select",
+  "description": "Select elements in the design. mode: replace (default), add, remove, clear. Returns the selection. Errors: {ok:false, code: not_found | ambiguous (with candidates: ask the user which) | bad_args | not_a_canvas_window}.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "windowId": {
+     "type": "string",
+     "description": "Design window id. Omit for the active design window."
+    },
+    "ids": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Elements: Eurus ids, Excalidraw ids or visible texts."
+    },
+    "mode": {
+     "type": "string",
+     "enum": [
+      "replace",
+      "add",
+      "remove",
+      "clear"
+     ]
+    }
+   },
+   "additionalProperties": false
+  },
+  "context": "canvas",
+  "origin": "client"
+ },
+ {
+  "name": "client_canvas_move",
+  "description": "Move several elements at once (omit ids for the selection): relative `dx`/`dy` in px, absolute `to` for the first keeping the layout, or `align` (left, right, top, bottom, row, column). Bound labels and arrows follow. Errors: {ok:false, code: not_found | ambiguous (with candidates: ask the user which) | bad_args | not_a_canvas_window}.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "windowId": {
+     "type": "string",
+     "description": "Design window id. Omit for the active design window."
+    },
+    "ids": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Elements: Eurus ids, Excalidraw ids or visible texts."
+    },
+    "dx": {
+     "type": "number"
+    },
+    "dy": {
+     "type": "number"
+    },
+    "to": {
+     "type": "object",
+     "properties": {
+      "x": {
+       "type": "number"
+      },
+      "y": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "x",
+      "y"
+     ],
+     "additionalProperties": false
+    },
+    "align": {
+     "type": "string",
+     "enum": [
+      "left",
+      "right",
+      "top",
+      "bottom",
+      "row",
+      "column"
+     ]
+    }
+   },
+   "additionalProperties": false
+  },
+  "context": "canvas",
+  "origin": "client"
+ },
+ {
+  "name": "client_canvas_connect",
+  "description": "Connect every `from` to every `to` with bound arrows (an identical one is not duplicated), optional `label` and `style`. With `reconnect` (an arrow id) and a new `from` or `to`, move that end of the existing arrow. Errors: {ok:false, code: not_found | ambiguous (with candidates: ask the user which) | bad_args | not_a_canvas_window}.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "windowId": {
+     "type": "string",
+     "description": "Design window id. Omit for the active design window."
+    },
+    "from": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Sources: Eurus ids, Excalidraw ids or visible texts."
+    },
+    "to": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Targets: Eurus ids, Excalidraw ids or visible texts."
+    },
+    "label": {
+     "type": "string"
+    },
+    "style": {
+     "type": "string",
+     "enum": [
+      "solid",
+      "dashed"
+     ]
+    },
+    "reconnect": {
+     "type": "string",
+     "description": "Arrow to re-attach."
+    }
+   },
+   "additionalProperties": false
+  },
+  "context": "canvas",
+  "origin": "client"
+ },
+ {
+  "name": "client_canvas_disconnect",
+  "description": "Delete existing arrows by `ids`, by `pairs` [[from, to]] (either direction), or every arrow of `nodes`. Returns the removed ones. Errors: {ok:false, code: not_found | ambiguous (with candidates: ask the user which) | bad_args | not_a_canvas_window}.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "windowId": {
+     "type": "string",
+     "description": "Design window id. Omit for the active design window."
+    },
+    "ids": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Arrows: Eurus ids, Excalidraw ids or visible texts."
+    },
+    "pairs": {
+     "type": "array",
+     "items": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "minItems": 2,
+      "maxItems": 2
+     }
+    },
+    "nodes": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Elements whose arrows all go: Eurus ids, Excalidraw ids or visible texts."
+    }
+   },
+   "additionalProperties": false
+  },
+  "context": "canvas",
+  "origin": "client"
+ },
+ {
+  "name": "client_canvas_remove",
+  "description": "Delete elements with their labels and arrows (omit ids for the selection). Errors: {ok:false, code: not_found | ambiguous (with candidates: ask the user which) | bad_args | not_a_canvas_window}.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "windowId": {
+     "type": "string",
+     "description": "Design window id. Omit for the active design window."
+    },
+    "ids": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Elements: Eurus ids, Excalidraw ids or visible texts."
+    }
+   },
+   "additionalProperties": false
+  },
+  "context": "canvas",
+  "origin": "client"
+ },
+ {
+  "name": "client_canvas_undo",
+  "description": "Undo the last `steps` changes of the design (the native Excalidraw history, the same as Cmd+Z).",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "windowId": {
+     "type": "string",
+     "description": "Design window id. Omit for the active design window."
+    },
+    "steps": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 50
+    }
+   },
+   "additionalProperties": false
+  },
+  "context": "canvas",
+  "origin": "client"
+ },
+ {
+  "name": "client_canvas_redo",
+  "description": "Redo `steps` undone changes of the design.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "windowId": {
+     "type": "string",
+     "description": "Design window id. Omit for the active design window."
+    },
+    "steps": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 50
+    }
+   },
+   "additionalProperties": false
+  },
+  "context": "canvas",
+  "origin": "client"
+ },
+ {
+  "name": "client_window_list",
+  "description": "List the open windows: {active, windows: [{id, type, title, actions, pinned, maximized}]}. Call it when you need to know what is open, which window is active or a window id.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "type": {
+     "type": "string",
+     "description": "Only windows of this type (content, canvas, acp, flows, settings)."
+    }
+   },
+   "additionalProperties": false
+  },
+  "context": null,
+  "origin": "client"
+ },
+ {
+  "name": "client_window_close",
+  "description": "Close a window by id, as if the user closed it: closing a code-agent panel only hides it (the session keeps working and stays in acp_list_sessions; end it with acp_end_session) and closes its content windows.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "windowId": {
+     "type": "string",
+     "description": "Window id from window.list. Omit for the active window."
+    }
+   },
+   "additionalProperties": false
+  },
+  "context": null,
+  "origin": "client"
+ },
+ {
+  "name": "client_window_focus",
+  "description": "Bring a window to the front and make it the active one.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "windowId": {
+     "type": "string",
+     "description": "Window id from window.list. Omit for the active window."
+    }
+   },
+   "additionalProperties": false
+  },
+  "context": null,
+  "origin": "client"
+ },
+ {
+  "name": "client_window_resize",
+  "description": "Resize a window to a fraction of the screen work area (0.2 to 1), keeping its centre.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "windowId": {
+     "type": "string",
+     "description": "Window id from window.list. Omit for the active window."
+    },
+    "width": {
+     "type": "number",
+     "minimum": 0.2,
+     "maximum": 1,
+     "description": "Fraction of the work area width; omit to keep it."
+    },
+    "height": {
+     "type": "number",
+     "minimum": 0.2,
+     "maximum": 1,
+     "description": "Fraction of the work area height; omit to keep it."
+    }
+   },
+   "additionalProperties": false
+  },
+  "context": null,
+  "origin": "client"
+ },
+ {
+  "name": "client_window_move",
+  "description": "Move a window to an edge, corner or the centre of its screen.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "windowId": {
+     "type": "string",
+     "description": "Window id from window.list. Omit for the active window."
+    },
+    "position": {
+     "type": "string",
+     "enum": [
+      "center",
+      "left",
+      "right",
+      "top",
+      "bottom",
+      "top-left",
+      "top-right",
+      "bottom-left",
+      "bottom-right"
+     ]
+    }
+   },
+   "required": [
+    "position"
+   ],
+   "additionalProperties": false
+  },
+  "context": null,
+  "origin": "client"
+ },
+ {
+  "name": "client_window_pin",
+  "description": "Pin a window to every desktop (Space), or unpin it so it stays on the current one.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "windowId": {
+     "type": "string",
+     "description": "Window id from window.list. Omit for the active window."
+    },
+    "on": {
+     "type": "boolean",
+     "description": "true pins, false unpins."
+    }
+   },
+   "required": [
+    "on"
+   ],
+   "additionalProperties": false
+  },
+  "context": null,
+  "origin": "client"
+ },
+ {
+  "name": "client_window_maximize",
+  "description": "Make a window fill the screen work area (on: true) or restore its previous size and place (on: false).",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "windowId": {
+     "type": "string",
+     "description": "Window id from window.list. Omit for the active window."
+    },
+    "on": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "on"
+   ],
+   "additionalProperties": false
+  },
+  "context": null,
+  "origin": "client"
+ }
+]

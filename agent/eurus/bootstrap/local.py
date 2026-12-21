@@ -79,6 +79,7 @@ async def open_runtime(settings, *, state=None, audio_factory=None, stopped=None
                 reader=runtime.reader,
                 exclude=tool_context_options(settings.data.get("tool_contexts", {}))["exclude"],
                 tool_scripts=settings.tool_scripts,
+                tool_search=settings.tool_search,
                 projects_dir=settings.projects_dir,
                 only_tools=_only_tools(settings.data.get("pipeline", {})),
             )

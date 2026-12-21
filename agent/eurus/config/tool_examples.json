@@ -1,0 +1,1158 @@
+{
+ "acp_cancel": {
+  "examples": [
+   "para al agente, ya no lo quiero",
+   "frena lo que está haciendo el agente",
+   "detén la sesión de código",
+   "cancela eso que está corriendo el agente"
+  ],
+  "keywords": [
+   "parar agente",
+   "cancelar",
+   "frenar",
+   "detener"
+  ]
+ },
+ "acp_create_session": {
+  "examples": [
+   "abre un agente nuevo en este proyecto",
+   "crea una sesión de código en esta carpeta",
+   "inicia un agente para que revise el repo",
+   "arranca otro agente con claude"
+  ],
+  "keywords": [
+   "nuevo agente",
+   "crear sesión",
+   "abrir agente",
+   "iniciar agente"
+  ]
+ },
+ "acp_end_session": {
+  "examples": [
+   "cierra esa sesión del agente de una vez",
+   "termina el agente de código",
+   "mata la sesión del agente",
+   "ya no lo necesito, bótalo"
+  ],
+  "keywords": [
+   "cerrar sesión",
+   "terminar agente",
+   "matar sesión",
+   "borrar sesión"
+  ]
+ },
+ "acp_get_options": {
+  "examples": [
+   "qué modelo está usando el agente",
+   "qué opciones tiene la sesión de código",
+   "cómo está configurado el agente",
+   "a qué nivel de esfuerzo está el agente"
+  ],
+  "keywords": [
+   "opciones del agente",
+   "configuración",
+   "modelo del agente",
+   "ver ajustes"
+  ]
+ },
+ "acp_list_history": {
+  "examples": [
+   "qué conversaciones guardadas tengo del agente",
+   "muéstrame el historial de agentes",
+   "qué sesiones viejas hay en esta carpeta",
+   "busca charlas anteriores con el agente"
+  ],
+  "keywords": [
+   "historial",
+   "conversaciones guardadas",
+   "sesiones viejas",
+   "charlas pasadas"
+  ]
+ },
+ "acp_list_sessions": {
+  "examples": [
+   "qué sesiones de código tengo abiertas",
+   "dime qué agentes están trabajando",
+   "muéstrame los agentes activos",
+   "qué está haciendo el agente"
+  ],
+  "keywords": [
+   "sesiones abiertas",
+   "agentes activos",
+   "qué agentes hay",
+   "estado de agentes"
+  ]
+ },
+ "acp_load_session": {
+  "examples": [
+   "retoma esa conversación con el agente",
+   "abre de nuevo la sesión guardada",
+   "carga la charla anterior del agente",
+   "sigue donde lo dejaste en el agente"
+  ],
+  "keywords": [
+   "retomar",
+   "cargar sesión",
+   "continuar conversación",
+   "restaurar"
+  ]
+ },
+ "acp_read_last_turns": {
+  "examples": [
+   "qué respondió el agente la última vez",
+   "léeme la última respuesta de esa sesión",
+   "qué terminó el agente en la sesión guardada",
+   "dime lo último que dijo el agente"
+  ],
+  "keywords": [
+   "última respuesta",
+   "leer agente",
+   "qué dijo el agente",
+   "resultado"
+  ]
+ },
+ "acp_restart_host": {
+  "examples": [
+   "reinicia a los agentes de código",
+   "refresca los agentes, cambié la config",
+   "resetea el host de los agentes",
+   "reinicia los agentes porfa"
+  ],
+  "keywords": [
+   "reiniciar agentes",
+   "refrescar agentes",
+   "host de agentes",
+   "recargar agentes"
+  ]
+ },
+ "acp_send": {
+  "examples": [
+   "dile al agente que siga con lo del login",
+   "mándale un mensaje a la sesión de código: revisa los tests",
+   "pásale esta instrucción al agente",
+   "oye, dile al de código que haga el refactor"
+  ],
+  "keywords": [
+   "agente",
+   "mandar instrucción",
+   "sesión de código",
+   "enviar al agente"
+  ]
+ },
+ "acp_set_option": {
+  "examples": [
+   "cambia el modelo del agente a opus",
+   "pon el agente en modo plan",
+   "sube el esfuerzo del agente a alto",
+   "usa el modo automático en el agente"
+  ],
+  "keywords": [
+   "cambiar modelo",
+   "esfuerzo",
+   "modo del agente",
+   "ajustar agente"
+  ]
+ },
+ "bridge": {
+  "examples": [
+   "pásame directo con el agente",
+   "quiero hablar con la sesión de código",
+   "conéctame con el agente",
+   "ya, regrésame, terminé con el agente"
+  ],
+  "keywords": [
+   "conectar agente",
+   "hablar con agente",
+   "modo directo",
+   "salir del agente"
+  ]
+ },
+ "client_acp_close_panel_content": {
+  "examples": [
+   "cierra lo que sacó ese agente",
+   "limpia las ventanas del panel del agente",
+   "quita el contenido del agente",
+   "cierra las cosas que abrió la sesión"
+  ],
+  "keywords": [
+   "cerrar panel",
+   "limpiar agente",
+   "quitar contenido"
+  ]
+ },
+ "client_acp_show": {
+  "examples": [
+   "enséñame el agente en pantalla",
+   "muéstrame la sesión de código aquí",
+   "abre el panel del agente",
+   "pon al agente en la ventana"
+  ],
+  "keywords": [
+   "mostrar agente",
+   "panel",
+   "ver agente"
+  ]
+ },
+ "client_app_restart": {
+  "examples": [
+   "reinicia la app",
+   "reinicia Eurus, se trabó",
+   "relanza la aplicación",
+   "reinicia todo el programa"
+  ],
+  "keywords": [
+   "reiniciar app",
+   "relanzar",
+   "reiniciar Eurus"
+  ]
+ },
+ "client_canvas_connect": {
+  "examples": [
+   "conecta esa caja con la otra",
+   "une A con B con una flecha",
+   "pon una flecha de la base a la API",
+   "enlaza estos nodos"
+  ],
+  "keywords": [
+   "conectar",
+   "flecha",
+   "unir",
+   "enlazar"
+  ]
+ },
+ "client_canvas_disconnect": {
+  "examples": [
+   "quita esa flecha",
+   "desconecta esos dos nodos",
+   "borra las conexiones de esa caja",
+   "suelta las flechas"
+  ],
+  "keywords": [
+   "desconectar",
+   "quitar flecha",
+   "borrar conexión"
+  ]
+ },
+ "client_canvas_edit": {
+  "examples": [
+   "cambia el texto de esa caja",
+   "pinta ese nodo de rojo",
+   "cambia el color del elemento",
+   "renombra el bloque del diagrama"
+  ],
+  "keywords": [
+   "editar",
+   "color",
+   "renombrar",
+   "nodo"
+  ]
+ },
+ "client_canvas_get_context": {
+  "examples": [
+   "qué hay en el diagrama",
+   "qué tengo seleccionado en el lienzo",
+   "lee el diseño que tengo abierto",
+   "qué cambió en el diagrama"
+  ],
+  "keywords": [
+   "leer diagrama",
+   "lienzo",
+   "qué hay dibujado"
+  ]
+ },
+ "client_canvas_move": {
+  "examples": [
+   "mueve esas cajas a la derecha",
+   "alinea los nodos en fila",
+   "pon los elementos en columna",
+   "acomoda las cajas en el diagrama"
+  ],
+  "keywords": [
+   "mover",
+   "alinear",
+   "acomodar",
+   "fila",
+   "columna"
+  ]
+ },
+ "client_canvas_redo": {
+  "examples": [
+   "rehaz lo que deshiciste",
+   "vuelve a poner el cambio",
+   "adelanta un paso en el lienzo",
+   "rehacer"
+  ],
+  "keywords": [
+   "rehacer",
+   "volver",
+   "adelantar"
+  ]
+ },
+ "client_canvas_remove": {
+  "examples": [
+   "borra esa caja del diagrama",
+   "quita el nodo seleccionado",
+   "elimina esos elementos del lienzo",
+   "bota ese bloque"
+  ],
+  "keywords": [
+   "borrar",
+   "eliminar",
+   "quitar nodo"
+  ]
+ },
+ "client_canvas_select": {
+  "examples": [
+   "selecciona las cajas de backend",
+   "marca los elementos del diagrama",
+   "agarra los nodos de la izquierda",
+   "quita la selección"
+  ],
+  "keywords": [
+   "seleccionar",
+   "elegir nodos",
+   "selección"
+  ]
+ },
+ "client_canvas_show": {
+  "examples": [
+   "abre un diagrama de arquitectura",
+   "crea un lienzo nuevo",
+   "muéstrame el diseño del sistema",
+   "abre el diagrama del proyecto"
+  ],
+  "keywords": [
+   "diagrama",
+   "lienzo",
+   "diseño",
+   "arquitectura"
+  ]
+ },
+ "client_canvas_undo": {
+  "examples": [
+   "deshaz lo último del diagrama",
+   "regresa un paso en el lienzo",
+   "ups, devuélveme lo que borré",
+   "undo al diseño"
+  ],
+  "keywords": [
+   "deshacer",
+   "regresar",
+   "ctrl z"
+  ]
+ },
+ "client_canvas_write": {
+  "examples": [
+   "agrégale al diagrama una base de datos",
+   "dibuja una caja que diga API",
+   "mete un nodo nuevo en el lienzo",
+   "haz un flujo de A a B en el diagrama"
+  ],
+  "keywords": [
+   "dibujar",
+   "agregar nodo",
+   "diagrama",
+   "flechas"
+  ]
+ },
+ "client_content_close_by_source": {
+  "examples": [
+   "cierra las ventanas de esa sesión",
+   "quita lo que abrió el agente",
+   "cierra todo lo de la voz",
+   "borra las ventanas de ese agente"
+  ],
+  "keywords": [
+   "cerrar ventanas",
+   "limpiar",
+   "cerrar por origen"
+  ]
+ },
+ "client_content_save_as": {
+  "examples": [
+   "guarda esa ventana en mi carpeta",
+   "conserva ese texto como archivo",
+   "guárdalo en el escritorio",
+   "pásalo a un archivo fijo"
+  ],
+  "keywords": [
+   "guardar como",
+   "guardar archivo",
+   "conservar"
+  ]
+ },
+ "client_content_show": {
+  "examples": [
+   "muéstrame ese texto en una ventana",
+   "abre el código en pantalla",
+   "enséñame la imagen",
+   "pon el diff en una ventana"
+  ],
+  "keywords": [
+   "mostrar",
+   "ventana de contenido",
+   "abrir texto",
+   "ver código"
+  ]
+ },
+ "client_content_update": {
+  "examples": [
+   "ponle otro título a esa ventana",
+   "renombra la ventana",
+   "cambia el nombre de la ventana",
+   "titula esa ventanita distinto"
+  ],
+  "keywords": [
+   "renombrar",
+   "título",
+   "ventana"
+  ]
+ },
+ "client_context_show": {
+  "examples": [
+   "muéstrame el contexto en vivo",
+   "qué sabe Eurus ahorita",
+   "abre la ventana de contexto",
+   "quiero ver qué tienes cargado"
+  ],
+  "keywords": [
+   "contexto",
+   "ver contexto",
+   "depurar",
+   "contexto en vivo"
+  ]
+ },
+ "client_editor_get_context": {
+  "examples": [
+   "qué archivo tengo abierto",
+   "en qué línea estoy",
+   "qué tengo seleccionado en el editor",
+   "dime el código que marqué"
+  ],
+  "keywords": [
+   "editor",
+   "archivo abierto",
+   "selección",
+   "cursor"
+  ]
+ },
+ "client_flows_show": {
+  "examples": [
+   "enséñame el flujo en pantalla",
+   "abre los flujos en la ventana",
+   "muéstrame cómo va la corrida",
+   "edítame ese flujo en la ventana"
+  ],
+  "keywords": [
+   "ver flujos",
+   "ventana de flujos",
+   "mostrar flujo"
+  ]
+ },
+ "client_mcp_add": {
+  "examples": [
+   "agrega un servidor MCP nuevo",
+   "conecta esta integración",
+   "registra el servidor nuevo",
+   "mete un conector nuevo"
+  ],
+  "keywords": [
+   "agregar MCP",
+   "nuevo servidor",
+   "conectar",
+   "integración"
+  ]
+ },
+ "client_mcp_disable": {
+  "examples": [
+   "apaga ese servidor MCP",
+   "desactiva la integración",
+   "ya no uses ese conector",
+   "pausa el MCP"
+  ],
+  "keywords": [
+   "desactivar MCP",
+   "apagar",
+   "pausar conector"
+  ]
+ },
+ "client_mcp_enable": {
+  "examples": [
+   "activa ese servidor MCP",
+   "prende la integración",
+   "ya, déjalo activo",
+   "enciende el conector"
+  ],
+  "keywords": [
+   "activar MCP",
+   "encender",
+   "habilitar conector"
+  ]
+ },
+ "client_mcp_list": {
+  "examples": [
+   "qué servidores MCP tengo",
+   "lista las integraciones",
+   "qué conectores están activos",
+   "cuántas herramientas tengo conectadas"
+  ],
+  "keywords": [
+   "servidores MCP",
+   "integraciones",
+   "conectores",
+   "listar MCP"
+  ]
+ },
+ "client_mcp_remove": {
+  "examples": [
+   "borra ese servidor MCP",
+   "quita la integración de tus ajustes",
+   "elimina ese conector",
+   "ya no lo quiero, quítalo"
+  ],
+  "keywords": [
+   "eliminar MCP",
+   "quitar",
+   "borrar conector"
+  ]
+ },
+ "client_mcp_test": {
+  "examples": [
+   "prueba el servidor MCP antes de activarlo",
+   "revisa qué herramientas trae ese conector",
+   "haz una prueba de la integración",
+   "checa si conecta el servidor"
+  ],
+  "keywords": [
+   "probar MCP",
+   "test",
+   "revisar conector"
+  ]
+ },
+ "client_presentation_set": {
+  "examples": [
+   "ponte en modo inmersivo",
+   "quiero el halo en la pantalla",
+   "vuelve el orbe",
+   "cambia a la vista de orbe"
+  ],
+  "keywords": [
+   "modo inmersivo",
+   "halo",
+   "orbe",
+   "presentación"
+  ]
+ },
+ "client_window_close": {
+  "examples": [
+   "cierra esa ventana",
+   "quita la ventana de ese agente",
+   "ciérrame la ventanita",
+   "cierra lo que está al frente"
+  ],
+  "keywords": [
+   "cerrar ventana",
+   "quitar ventana",
+   "cerrar",
+   "ocultar ventana"
+  ]
+ },
+ "client_window_focus": {
+  "examples": [
+   "tráeme esa ventana al frente",
+   "enfoca la ventana de flujos",
+   "pon la ventana activa",
+   "ve a la ventana del agente"
+  ],
+  "keywords": [
+   "enfocar",
+   "al frente",
+   "activar ventana"
+  ]
+ },
+ "client_window_list": {
+  "examples": [
+   "qué ventanas tengo abiertas",
+   "cuál es la ventana activa",
+   "dime las ventanas que hay",
+   "lista lo que está abierto"
+  ],
+  "keywords": [
+   "ventanas",
+   "listar ventanas",
+   "ventana activa",
+   "abiertas"
+  ]
+ },
+ "client_window_maximize": {
+  "examples": [
+   "maximiza esa ventana",
+   "pon la ventana a pantalla completa",
+   "regresa la ventana a su tamaño",
+   "restaura el tamaño de la ventana"
+  ],
+  "keywords": [
+   "maximizar",
+   "pantalla completa",
+   "restaurar"
+  ]
+ },
+ "client_window_move": {
+  "examples": [
+   "mueve la ventana a la esquina",
+   "pon la ventana a la izquierda",
+   "llévala al centro",
+   "acomoda la ventana arriba"
+  ],
+  "keywords": [
+   "mover ventana",
+   "esquina",
+   "centrar",
+   "lado"
+  ]
+ },
+ "client_window_pin": {
+  "examples": [
+   "fija esa ventana en todos los escritorios",
+   "pínchala para que no se vaya",
+   "quita el pin de la ventana",
+   "que se vea en todos los espacios"
+  ],
+  "keywords": [
+   "fijar",
+   "pin",
+   "todos los escritorios"
+  ]
+ },
+ "client_window_resize": {
+  "examples": [
+   "haz la ventana más grande",
+   "achica la ventana a la mitad",
+   "ponla al 60 por ciento",
+   "amplía esa ventana"
+  ],
+  "keywords": [
+   "tamaño",
+   "agrandar",
+   "achicar",
+   "redimensionar"
+  ]
+ },
+ "client_window_show": {
+  "examples": [
+   "abre el historial de conversaciones",
+   "muéstrame la configuración",
+   "abre la ventana de ajustes",
+   "pon la ventana de flujos al frente"
+  ],
+  "keywords": [
+   "abrir ventana",
+   "mostrar ventana",
+   "historial",
+   "configuración"
+  ]
+ },
+ "flow": {
+  "examples": [
+   "cómo va el flujo",
+   "pausa el flujo",
+   "sigue con la siguiente etapa del flujo",
+   "reinicia el flujo desde cero"
+  ],
+  "keywords": [
+   "estado flujo",
+   "etapa",
+   "controlar flujo",
+   "avanzar"
+  ]
+ },
+ "flow_list": {
+  "examples": [
+   "qué flujos tengo",
+   "lista las automatizaciones",
+   "qué flujos hay disponibles",
+   "muéstrame los flujos"
+  ],
+  "keywords": [
+   "listar flujos",
+   "flujos",
+   "automatizaciones"
+  ]
+ },
+ "flow_manage": {
+  "examples": [
+   "crea un flujo nuevo",
+   "edita el flujo de publicar",
+   "borra ese flujo",
+   "muéstrame el archivo del flujo"
+  ],
+  "keywords": [
+   "crear flujo",
+   "editar flujo",
+   "borrar flujo",
+   "automatización"
+  ]
+ },
+ "flow_run": {
+  "examples": [
+   "corre el flujo de deploy",
+   "lanza el flujo que armamos",
+   "ejecuta la automatización",
+   "arranca el flujo de la semana"
+  ],
+  "keywords": [
+   "flujo",
+   "ejecutar flujo",
+   "lanzar",
+   "automatización"
+  ]
+ },
+ "get_time": {
+  "examples": [
+   "qué hora es",
+   "¿qué día es hoy?",
+   "dime la hora porfa",
+   "¿a qué hora estamos?"
+  ],
+  "keywords": [
+   "hora",
+   "fecha",
+   "qué hora",
+   "día de hoy"
+  ]
+ },
+ "look_at_screen": {
+  "examples": [
+   "mira mi pantalla y dime qué ves",
+   "fíjate en lo que tengo en pantalla",
+   "qué dice ahí en mi pantalla",
+   "échale un ojo a esta imagen"
+  ],
+  "keywords": [
+   "pantalla",
+   "ver pantalla",
+   "mirar imagen",
+   "captura"
+  ]
+ },
+ "memory": {
+  "examples": [
+   "recuerda que me llamo como te dije",
+   "guárdate esto para la próxima",
+   "anota que prefiero las respuestas cortas",
+   "olvídate de eso, ya no es cierto"
+  ],
+  "keywords": [
+   "recordar",
+   "guardar",
+   "memoria",
+   "anotar"
+  ]
+ },
+ "new_conversation": {
+  "examples": [
+   "empecemos de cero",
+   "olvida lo que hablamos",
+   "borra la conversación y empieza otra",
+   "resetea el chat, nuevo tema"
+  ],
+  "keywords": [
+   "nueva conversación",
+   "empezar de cero",
+   "resetear",
+   "olvidar"
+  ]
+ },
+ "pdf_comments": {
+  "examples": [
+   "anota una corrección en el PDF",
+   "pon un comentario en la página tres del PDF",
+   "marca este error en el documento",
+   "agrega una nota al PDF"
+  ],
+  "keywords": [
+   "comentar PDF",
+   "corrección",
+   "anotar PDF",
+   "nota en PDF"
+  ]
+ },
+ "permission_choose": {
+  "examples": [
+   "sí, déjalo correr",
+   "dale permiso una vez",
+   "acepta lo que pide el agente",
+   "no, no le des permiso"
+  ],
+  "keywords": [
+   "permiso",
+   "aprobar",
+   "autorizar",
+   "rechazar"
+  ]
+ },
+ "permission_describe": {
+  "examples": [
+   "qué quiere hacer el agente",
+   "explícame el permiso que pide",
+   "por qué pide permiso",
+   "qué va a correr el agente"
+  ],
+  "keywords": [
+   "permiso",
+   "qué pide",
+   "describir permiso",
+   "explicar"
+  ]
+ },
+ "project": {
+  "examples": [
+   "activa el proyecto de la tesis",
+   "crea un proyecto nuevo",
+   "qué proyectos tengo",
+   "actualiza la sección de metas del proyecto"
+  ],
+  "keywords": [
+   "proyecto",
+   "tarjeta",
+   "metas",
+   "activar proyecto"
+  ]
+ },
+ "reading": {
+  "examples": [
+   "léeme el documento en voz alta",
+   "lee el PDF que tengo abierto",
+   "lee ese archivo de texto",
+   "échame la lectura de la página cinco"
+  ],
+  "keywords": [
+   "leer en voz alta",
+   "lectura",
+   "leer archivo",
+   "leer PDF"
+  ]
+ },
+ "recall": {
+  "examples": [
+   "dame el detalle que quedó guardado",
+   "busca en el resultado largo lo de los precios",
+   "muéstrame la parte que falta de esa respuesta",
+   "lee otra vez lo que guardaste"
+  ],
+  "keywords": [
+   "detalle",
+   "resultado guardado",
+   "buscar en resultado",
+   "recuperar"
+  ]
+ },
+ "script_run": {
+  "examples": [
+   "haz un script que sume todo eso",
+   "procesa estos datos con un script",
+   "escribe un script para filtrar",
+   "corre un código que cruce las dos listas"
+  ],
+  "keywords": [
+   "script",
+   "programa",
+   "procesar datos",
+   "calcular"
+  ]
+ },
+ "settings": {
+  "examples": [
+   "pon el modo silencioso",
+   "cambia el ajuste de voz",
+   "qué switches tengo activados",
+   "activa la opción de modo nocturno"
+  ],
+  "keywords": [
+   "ajustes",
+   "configuración",
+   "opciones",
+   "interruptor"
+  ]
+ },
+ "skill:deploy-nginx": {
+  "examples": [
+   "instala nginx en el servidor",
+   "configura nginx en ubuntu",
+   "monta nginx",
+   "pon nginx a correr"
+  ],
+  "keywords": [
+   "nginx",
+   "servidor",
+   "ubuntu",
+   "deploy",
+   "web"
+  ]
+ },
+ "skill:diagnostico_espacio": {
+  "examples": [
+   "cuánto espacio me queda en la mac",
+   "qué está ocupando el disco",
+   "la mac anda llena, qué borro",
+   "revisa qué carpetas pesan más"
+  ],
+  "keywords": [
+   "disco",
+   "espacio",
+   "mac",
+   "liberar espacio",
+   "carpetas pesadas"
+  ]
+ },
+ "skill:exponer-puerto-ngrok": {
+  "examples": [
+   "expón mi puerto con ngrok",
+   "saca mi servidor local a internet",
+   "dame una liga pública de mi localhost",
+   "túnel ngrok al puerto de mi app"
+  ],
+  "keywords": [
+   "ngrok",
+   "túnel",
+   "puerto",
+   "localhost",
+   "url pública"
+  ]
+ },
+ "skill:git-commit-conventional": {
+  "examples": [
+   "haz el commit con formato convencional",
+   "escribe el mensaje del commit",
+   "commitea los cambios bonito",
+   "guarda el commit con su prefijo"
+  ],
+  "keywords": [
+   "commit",
+   "git",
+   "mensaje de commit",
+   "conventional"
+  ]
+ },
+ "skill:python-uv-setup": {
+  "examples": [
+   "arma un proyecto de python con uv",
+   "configura python con uv",
+   "inicia el entorno de python",
+   "prepara el proyecto python"
+  ],
+  "keywords": [
+   "python",
+   "uv",
+   "proyecto python",
+   "dependencias"
+  ]
+ },
+ "skill_build": {
+  "examples": [
+   "haz que el skill tenga un script",
+   "programa el script de esa habilidad",
+   "que el agente arme el script del skill",
+   "mejora el código del skill"
+  ],
+  "keywords": [
+   "construir skill",
+   "script",
+   "programar skill",
+   "escribir script"
+  ]
+ },
+ "skill_manage": {
+  "examples": [
+   "crea una habilidad para lo de deploy",
+   "guarda este procedimiento como skill",
+   "borra esa habilidad vieja",
+   "edita el skill de commits"
+  ],
+  "keywords": [
+   "habilidad",
+   "skill",
+   "procedimiento",
+   "guardar flujo"
+  ]
+ },
+ "skill_run": {
+  "examples": [
+   "corre el script de esa habilidad",
+   "ejecuta el diagnóstico del skill",
+   "lanza el script del skill",
+   "dale play al skill"
+  ],
+  "keywords": [
+   "ejecutar skill",
+   "correr script",
+   "lanzar habilidad"
+  ]
+ },
+ "skill_view": {
+  "examples": [
+   "muéstrame cómo funciona ese skill",
+   "qué dice la habilidad de nginx",
+   "ábreme el procedimiento de ngrok",
+   "qué archivos tiene el skill"
+  ],
+  "keywords": [
+   "ver skill",
+   "leer habilidad",
+   "procedimiento",
+   "detalles del skill"
+  ]
+ },
+ "skills_list": {
+  "examples": [
+   "qué skills tengo",
+   "lista mis habilidades",
+   "qué sabes hacer",
+   "cuáles procedimientos tienes guardados"
+  ],
+  "keywords": [
+   "listar skills",
+   "habilidades",
+   "qué sabes hacer",
+   "procedimientos"
+  ]
+ },
+ "sleep": {
+  "examples": [
+   "duérmete",
+   "ya me voy, descansa",
+   "nos vemos, apágate",
+   "silencio, ya no me escuches"
+  ],
+  "keywords": [
+   "dormir",
+   "descansar",
+   "apagar voz",
+   "despedida"
+  ]
+ },
+ "specs_focus": {
+  "examples": [
+   "qué estoy viendo en la ventana de specs",
+   "este cambio, ¿qué es?",
+   "en qué estoy parado ahorita",
+   "qué tarea tengo abierta"
+  ],
+  "keywords": [
+   "specs",
+   "esta tarea",
+   "qué estoy viendo",
+   "enfoque"
+  ]
+ },
+ "stay_silent": {
+  "examples": [
+   "no me hables, es con otra persona",
+   "quédate callado",
+   "no contestes, le hablo a mi mamá",
+   "estate quieto un rato"
+  ],
+  "keywords": [
+   "silencio",
+   "callar",
+   "no responder",
+   "quieto"
+  ]
+ },
+ "terminal": {
+  "examples": [
+   "corre el comando ls en la terminal",
+   "ejecuta esto en la consola",
+   "tira este comando de shell",
+   "fíjate qué sale si corro npm test"
+  ],
+  "keywords": [
+   "terminal",
+   "comando",
+   "consola",
+   "shell"
+  ]
+ },
+ "terminal_close": {
+  "examples": [
+   "cierra esa terminal",
+   "mata la consola que abriste",
+   "quita la terminal",
+   "termina esa sesión de shell"
+  ],
+  "keywords": [
+   "cerrar terminal",
+   "matar consola",
+   "quitar terminal"
+  ]
+ },
+ "terminal_list": {
+  "examples": [
+   "qué terminales tengo abiertas",
+   "lista las consolas",
+   "cuántas terminales hay corriendo",
+   "muéstrame las terminales"
+  ],
+  "keywords": [
+   "terminales",
+   "consolas abiertas",
+   "listar terminales"
+  ]
+ },
+ "terminal_open": {
+  "examples": [
+   "abre una terminal en el proyecto",
+   "levanta el servidor en otra consola",
+   "abre una consola y pon tail al log",
+   "prende una terminal con npm run dev"
+  ],
+  "keywords": [
+   "abrir terminal",
+   "nueva consola",
+   "servidor",
+   "levantar"
+  ]
+ },
+ "terminal_read": {
+  "examples": [
+   "qué salió en la terminal",
+   "lee lo último de la consola",
+   "dime cómo va el servidor",
+   "qué dice la terminal ahorita"
+  ],
+  "keywords": [
+   "leer terminal",
+   "salida",
+   "output",
+   "log"
+  ]
+ },
+ "tool_context": {
+  "examples": [
+   "activa las herramientas de la carpeta",
+   "qué contextos de herramientas hay",
+   "prende el contexto de correo",
+   "enciende el grupo de herramientas"
+  ],
+  "keywords": [
+   "contexto",
+   "herramientas",
+   "activar grupo",
+   "listar contextos"
+  ]
+ },
+ "web_search": {
+  "examples": [
+   "busca en internet cuánto cuesta eso",
+   "averigua en la web sobre eso",
+   "googlea esto para mí",
+   "qué dice internet de eso"
+  ],
+  "keywords": [
+   "buscar",
+   "internet",
+   "web",
+   "googlear"
+  ]
+ }
+}

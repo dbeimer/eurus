@@ -11,12 +11,13 @@ from eurus.adapters.observability.logging import logger
 from eurus.agent import dataset
 from eurus.agent.contexts import DEFAULT_EXCLUDE, ENABLEABLE, ContextRegistry, default_contexts
 from eurus.agent.prompts import build_instructions, build_prompt
+from eurus.agent.tool_search import BLOCK_TAG, META_TOOLS, ToolSearch, strip_old_tool_calls
 from eurus.agent.windows import WindowState
 from eurus.application import event_types as ET
 from eurus.application import settings_registry
 from eurus.application.events import emit
 from eurus.config import paths
-from eurus.config.settings import files_options, tool_scripts_options
+from eurus.config.settings import files_options, tool_scripts_options, tool_search_options
 from eurus.tools import projects_tool
 from eurus.tools import terminal_tool as terminal_tools
 from eurus.tools.acp_tool import acp_tools
@@ -153,8 +154,14 @@ class EurusVoiceAgent(Agent):
         tool_scripts=None,
         projects_dir=None,
         only_tools=None,
+        tool_search=None,
+        embedder_factory=None,
     ):
         self.event_context = event_context
+        # Tool search (docs/tool-search.md): core tools published, the rest found per request.
+        self.search = ToolSearch(
+            tool_search or tool_search_options({}), embedder_factory=embedder_factory
+        )
         # Only these tools, whatever the contexts say (`pipeline.<llm_provider>.tools`): a small
         # local model trained on a few tools gets those and their guidance, not all ~100.
         self.only_tools = frozenset(only_tools) if only_tools else None
@@ -219,8 +226,9 @@ class EurusVoiceAgent(Agent):
         self._instructions = build_instructions(
             compact=self.only_tools is not None,
             tts_provider=tts_provider,
-            tool_names=names,
+            tool_names=names | {t.id for t in base},
             tool_scripts=self.tool_scripts["enabled"],
+            tool_search=self.search.enabled,
             projects_dir=self.projects_dir,
             **self.prompt_flags,
         )
@@ -237,18 +245,35 @@ class EurusVoiceAgent(Agent):
         self.conversation = None  # ConversationState, set by SessionRuntime.start
 
     def _gated(self, tool) -> bool:
-        """`script_run` exists only with the code mode on."""
+        """`script_run` exists only with the code mode on; `tool_call` and `tool_find` only
+        with tool search on."""
+        if tool.id in META_TOOLS:
+            return self.search.enabled
         return tool.id != "script_run" or self.tool_scripts["enabled"]
 
     def published(self) -> dict[str, object]:
-        """The tools the model sees now, by name: what the scripts' API exposes (D3)."""
+        """The tools the model can reach now, by name: what the scripts' API exposes (D3).
+        With tool search, the discoverable ones count too: `tool_call` reaches them."""
         candidates = self.candidates()
-        return {n: candidates[n] for n in self._resolve(candidates)}
+        names = self._resolve(candidates)
+        out = {n: candidates[n] for n in names}
+        if self.search.enabled:
+            out |= self._discoverable(candidates, names)
+        return out
 
     def _resolve(self, candidates) -> set[str]:
-        """The context registry's choice, narrowed to `only_tools` when set."""
+        """The context registry's choice, narrowed to `only_tools` when set, and to the core
+        and live-context tools when tool search is on."""
         names = self.registry.resolve(candidates) - self.tools_off
+        if self.search.enabled:
+            names = self.search.published(names, self.registry.contexts, self.registry.active)
         return names & self.only_tools if self.only_tools is not None else names
+
+    def _discoverable(self, candidates, names) -> dict[str, object]:
+        registry = self.registry
+        return self.search.discoverable(
+            candidates, names, self.tools_off, registry.contexts, registry.active
+        )
 
     async def set_tool(self, name: str, enabled: bool) -> bool:
         """The client's switch of one tool: saved, and published or withdrawn at once. False
@@ -316,11 +341,17 @@ class EurusVoiceAgent(Agent):
             excluded = set().union(
                 *(registry.contexts[n].exclude for n in active if n in registry.contexts)
             )
+            found = {}
+            if self.search.enabled:  # the index follows the discoverable set
+                found = self._discoverable(candidates, names)
+                self.search.refresh(found, registry.contexts)
+                self.search.learn(self._voice_llm())
             instructions, blocks = build_prompt(
                 compact=self.only_tools is not None,
                 tts_provider=self.tts_provider,
-                tool_names=names,
+                tool_names=names | set(found),  # guidance keeps following every reachable tool
                 tool_scripts=self.tool_scripts["enabled"],
+                tool_search=self.search.enabled,
                 projects_dir=self.projects_dir,
                 active_project=self.active_project,
                 contexts=active,
@@ -519,6 +550,8 @@ class EurusVoiceAgent(Agent):
             if self._preflight is None or self._preflight[0] != msg.id:
                 self._preflight = (msg.id, text, time.monotonic())
         chat_ctx = end_with_user_turn(chat_ctx)
+        if self.search.enabled:
+            chat_ctx = self._with_found_tools(strip_old_tool_calls(chat_ctx))
         text, calls, done = [], [], False
         try:
             async for chunk in Agent.default.llm_node(self, chat_ctx, tools, model_settings):
@@ -533,6 +566,65 @@ class EurusVoiceAgent(Agent):
         finally:  # also when the reply is interrupted: the generator is closed mid-stream
             if text or calls:
                 dataset.record(chat_ctx, tools, "".join(text), calls, interrupted=not done)
+
+    def _voice_llm(self):
+        try:
+            return self.session.llm
+        except RuntimeError:  # not started (console before `start`, tests)
+            return None
+
+    def _with_found_tools(self, chat_ctx):
+        """A copy whose last user message ends with the tools that request needs (this LLM
+        call only: the history keeps the message as the user said it)."""
+        index = next(
+            (
+                i
+                for i in range(len(chat_ctx.items) - 1, -1, -1)
+                if chat_ctx.items[i].type == "message" and chat_ctx.items[i].role == "user"
+            ),
+            None,
+        )
+        if index is None:
+            return chat_ctx
+        message = chat_ctx.items[index]
+        text = message.text_content or ""
+        if f"<{BLOCK_TAG}>" in text:
+            return chat_ctx
+        block = self.search.block(text, self.registry.active)
+        if not block:
+            return chat_ctx
+        chat_ctx = chat_ctx.copy()
+        chat_ctx.items[index] = message.model_copy(
+            update={"content": [*message.content, "\n\n" + block]}
+        )
+        return chat_ctx
+
+    @function_tool()
+    async def tool_call(self, context: RunContext, name: str, arguments: dict | None = None) -> str:
+        """
+        Run a tool listed in <tools_for_this_request> (or returned by tool_find) with its
+        arguments. Same result as calling the tool directly.
+
+        Args:
+            name: The tool name exactly as listed, e.g. 'client_canvas_write'.
+            arguments: The tool's arguments as a JSON object; {} when it takes none.
+        """
+        with self._bind_events():
+            return await self.search.call(
+                name, arguments or {}, session=self._live_session, bind=self._bind_events
+            )
+
+    @function_tool()
+    async def tool_find(self, context: RunContext, query: str) -> str:
+        """
+        Search every tool, skill and flow you can use when <tools_for_this_request> has none
+        that fits. Describe the action in a few words; returns the best matches with their
+        arguments, to run with tool_call.
+
+        Args:
+            query: What you need to do, e.g. 'mover una ventana a la esquina'.
+        """
+        return self.search.find(query, self.registry.active)
 
     async def _reading(self, action: str, path: str | None, page: int | None) -> str:
         reader = self.reader

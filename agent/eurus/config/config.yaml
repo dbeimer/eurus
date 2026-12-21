@@ -133,6 +133,18 @@ tool_scripts:
   # Tools que, si el script las llama, pasan al usuario aunque el juez diga `allow` (patrones glob).
   reserved_tools: ["*send*", "*mail*", "*pay*", "*publish*"]
 
+# Búsqueda de tools (docs/tool-search.md): el modelo ve solo las tools base, las de los
+# contextos activos y `tool_call`/`tool_find`; antes de cada llamada al LLM, el índice (sin LLM)
+# añade al mensaje del usuario las `top_k` tools, skills y flujos que esa petición necesita.
+tool_search:
+  enabled: false
+  top_k: 8 # Firmas por turno (~25 tokens cada una).
+  # core: [get_time, web_search, …] # Siempre publicadas; ver settings.TOOL_SEARCH_CORE.
+  locked: [admin] # Contextos cuyas tools solo se descubren con el contexto activo.
+  skills: true # Las skills entran al índice y salen del system prompt.
+  learn_examples: true # Pide al modelo de voz frases de ejemplo para tools nuevas (una vez).
+  # ranking: {seeds: 2, spread: 0.5, boost: 1.5, penalty: 0.5, lexical_weight: 1.0}
+
 # Active transcript on disk; restored only when the client reconnects with `resume: true`
 # (after restarting itself). See docs/conversation-resume.md.
 conversation:
