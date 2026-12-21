@@ -40,6 +40,24 @@ jobs:
             echo 'Download the `.dmg`, drag Eurus to Applications, then set up the agent: see the README.'
             echo 'EUR_NOTES'
           } >> "$GITHUB_OUTPUT"
+      # La extensión «Compartir» (src-tauri/share/build.sh) se firma antes que la app, con el
+      # mismo certificado: va en un llavero propio porque tauri-action solo lo importa al firmar.
+      # build.sh lo borra al terminar, para que tauri no vea el certificado dos veces.
+      - name: Certificado Developer ID en un llavero
+        env:
+          P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          kc="$RUNNER_TEMP/share.keychain-db"; pw=$(uuidgen)
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$pw" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$pw" "$kc"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pw" "$kc"
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+          echo "SHARE_KEYCHAIN=$kc" >> "$GITHUB_ENV"
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

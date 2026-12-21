@@ -985,7 +985,10 @@ const InputWindow: React.FC = () => {
   // Finder's «Enviar a Eurus»: same as attaching them with the clip button.
   const attachRef = useRef(attachPaths)
   attachRef.current = attachPaths
-  useEffect(() => window.eurus?.onFilesSend((paths) => attachRef.current(paths)), [])
+  useEffect(() => window.eurus?.onFilesSend((paths, text) => {
+    if (paths.length) attachRef.current(paths)
+    if (text) setDraft(EURUS_DRAFT, [getDraft(EURUS_DRAFT).trimEnd(), text].filter(Boolean).join('\n'))
+  }), [])
 
   const clearConversationLocal = () => {
     setVoiceUserMessages([])
