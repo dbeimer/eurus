@@ -245,3 +245,21 @@ def test_own_turn_writes_are_not_another_client(core, monkeypatch, tmp_path):
     core.sessions["a"].busy = False
     S.watch_tick(2)  # within the grace after our own turn
     assert core.sessions["a"].external is False
+
+
+def test_unsigned_commits_and_force_pushes_are_caught():
+    def cmd(c):
+        return S.command_of({"toolCall": {"rawInput": {"command": c}}})
+
+    for c in ("git commit --no-gpg-sign -m x", "git -c commit.gpgsign=false commit -m x"):
+        assert S.UNSIGNED_COMMIT.search(cmd(c)), c
+    assert not S.UNSIGNED_COMMIT.search(cmd("git commit -S -m x"))
+    for c in (
+        "git push --force",
+        "git push -f origin main",
+        "git push --force-with-lease",
+        "git -C repo push origin +main",
+    ):
+        assert S.FORCE_PUSH.search(cmd(c)), c
+    for c in ("git push origin main", "git push -u origin feat-x", "git fetch -f"):
+        assert not S.FORCE_PUSH.search(cmd(c)), c
