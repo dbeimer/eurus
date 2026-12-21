@@ -182,3 +182,9 @@ a herramientas).
 
 `mcp.servers.<id>.context` asigna las herramientas de un servidor a un contexto; sin la clave
 son generales. Ver [MCP](mcp.md).
+
+## Búsqueda de tools
+
+Con `tool_search.enabled` los contextos siguen decidiendo qué se publica: las tools de un
+contexto activo se publican directamente, y el resto pasa a descubrirse por turno. El estado
+de los contextos también ordena los resultados de la búsqueda. Ver [tool-search](tool-search.md).

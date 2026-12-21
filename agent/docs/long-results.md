@@ -31,6 +31,7 @@ return offload(output, limit=800)  # corto: tal cual; largo: preview + "[ref r3:
 | Salida de un script (`script_run`, y `skill_run`) | `eurus/tools/skills_tool.py` `run_script` | por defecto (`LIMIT`), con `tail=True`; la API de tools devuelve al script la salida completa (`restore`) |
 | Lista de flujos con su guía (`flow_list`) | `eurus/adapters/livekit/flow_rpc.py` `_tool_list` | por defecto (`LIMIT`) |
 | Texto de un aviso del RPC `notify` | `eurus/adapters/livekit/notify_rpc.py` | 1000 |
+| Resultado de una tool descubierta (`tool_call`, docs/tool-search.md) | `eurus/agent/tool_search.py` `ToolSearch.call` | por defecto (`LIMIT`), salvo que la tool ya haya aplicado el suyo |
 | Respuesta de la sesión puenteada (se lee tal cual) | `eurus/adapters/livekit/acp_rpc.py` | `bridge.spoken_cap` (600), con `preview` igual al límite |
 
 ## Momentos que deben usarlo cuando se implementen
@@ -48,6 +49,8 @@ return offload(output, limit=800)  # corto: tal cual; largo: preview + "[ref r3:
 - Texto sobre el que el modelo debe actuar entero en ese turno: opciones de un permiso,
   argumentos que debe reenviar, instrucciones de un `generate_reply`.
 - Salida de `recall`: ya está capada a 1500; no se vuelve a almacenar.
+- Bloque `<tools_for_this_request>` y salida de `tool_find`: unas pocas firmas (`top_k`,
+  ~300 tokens) que el modelo necesita enteras para elegir; ver [tool-search.md](tool-search.md).
 - Texto del modo lectura (`reading`): nunca llega al modelo ni a la transcripción; va del
   archivo o del visor al sintetizador. La herramienta solo devuelve nombre, tamaño, progreso
   y estado. Ver [reading.md](reading.md).

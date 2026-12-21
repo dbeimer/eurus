@@ -36,6 +36,12 @@ Issues = "https://github.com/dbeimer/eurus/issues"
 [project.scripts]
 eurus = "eurus.cli:main"
 
+[project.optional-dependencies]
+embeddings = [
+    "safetensors>=0.8.0",
+    "tokenizers>=0.21,<1",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=8.3",

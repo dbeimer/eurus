@@ -1,6 +1,6 @@
 """What the model receives every turn, with tool search off and on, in the real agent.
 
-    uv run python evals/tool_search/agent_tokens.py
+    uv run python evals/tool_search/agent_tokens.py [ONNX_DIR]
 
 Client and synthetic MCP tools are published as raw tools from the catalog; tokens are
 characters / 4 (the same proxy as bench.py)."""
@@ -43,12 +43,23 @@ def tokens(text: str) -> int:
     return len(text) // 4
 
 
-async def measure(enabled: bool) -> dict:
-    agent = EurusVoiceAgent(tool_search=tool_search_options({"enabled": enabled}))
+async def measure(enabled: bool, onnx: str | None = None) -> dict:
+    options = {"enabled": enabled}
+    factory = None
+    if onnx:
+        from eurus.adapters import embeddings
+
+        options["embeddings"] = {"kind": "onnx", "path": onnx}
+        factory = lambda: embeddings.build({"kind": "onnx", "path": onnx}, HERE)  # noqa: E731
+    agent = EurusVoiceAgent(tool_search=tool_search_options(options), embedder_factory=factory)
     catalog = json.loads((HERE / "catalog_eurus.json").read_text())
     agent.client_tools = [raw_tool(t) for t in catalog if t.get("origin") == "client"]
     agent.mcp_tools = [raw_tool(t) for t in catalog_mcp.tools()]
     await agent.rebuild()
+    if factory is not None:
+        t = time.perf_counter()
+        await agent.search._dense
+        print(f"hybrid index ready in {time.perf_counter() - t:.1f} s")
     schemas = json.dumps([schema_of(t) for t in agent.tools], ensure_ascii=False)
     out = {
         "published_tools": len(agent.tools),
@@ -62,7 +73,8 @@ async def measure(enabled: bool) -> dict:
             ctx.add_message(role="user", content=q["q"])
             agent.search._cache.clear()
             t = time.perf_counter()
-            found = agent._with_found_tools(ctx)
+            found = await agent._with_found_tools(ctx)
+            agent.search._cache.clear()
             lat.append((time.perf_counter() - t) * 1000)
             block.append(tokens(found.items[-1].text_content) - tokens(q["q"]))
         out["block_tokens_mean"] = round(statistics.mean(block))
@@ -72,7 +84,8 @@ async def measure(enabled: bool) -> dict:
 
 
 async def main() -> None:
-    off, on = await measure(False), await measure(True)
+    onnx = sys.argv[1] if len(sys.argv) > 1 else None  # an ONNX encoder folder: hybrid
+    off, on = await measure(False), await measure(True, onnx)
     per_turn_off = off["schema_tokens"] + off["instruction_tokens"]
     per_turn_on = on["schema_tokens"] + on["instruction_tokens"] + on["block_tokens_mean"]
     print("off:", off)

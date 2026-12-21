@@ -30,6 +30,7 @@ from eurus.config import paths
 
 EXAMPLES_PATH = paths.PACKAGE_DIR / "config/tool_examples.json"  # shipped, own tools
 LEARNED_PATH = paths.PROJECT_DIR / "storage/tool_examples.json"  # generated at runtime
+VECTORS_DIR = paths.PROJECT_DIR / "storage/tool_vectors"  # embeddings cache, per model
 META_TOOLS = frozenset({"tool_call", "tool_find"})
 BLOCK_TAG = "tools_for_this_request"
 
@@ -183,6 +184,7 @@ class ToolSearch:
         self.tools: dict[str, Any] = {}
         self._cache: dict[tuple[str, frozenset], list[Capability]] = {}
         self._learning: asyncio.Task | None = None
+        self._dense: asyncio.Task | None = None
 
     @property
     def enabled(self) -> bool:
@@ -234,36 +236,61 @@ class ToolSearch:
             caps += skill_capabilities(examples)
         self.tools = dict(tools)
         self.schemas = {n: schema_of(t) for n, t in tools.items()}
-        preset = self.options["ranking"]
-        embedder = self._embedder_lazy()
+        # Lexical at once; with an embedder the hybrid index replaces it when it is ready
+        # (vectors are computed in a thread and cached on disk, so later starts are quick).
+        self.index = self._build(caps, None)
+        self._cache.clear()
+        missing = [c for c in caps if not c.examples and c.kind == "tool"]
+        logger.info("tool search | indexed={} missing_examples={}", len(caps), len(missing))
+        if self._embedder_factory is not None:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                return
+            if self._dense is not None and not self._dense.done():
+                self._dense.cancel()
+            self._dense = loop.create_task(self._densify(caps, key))
+
+    def _build(self, caps, embedder, vectors=None) -> CapabilityIndex:
+        preset = self.options["ranking"] if embedder is None else self.options["dense_ranking"]
         graph = ToolGraph.build(caps, follows=FOLLOWS)
         expand = graph.expand
-        graph.expand = lambda r: expand(r, seeds=preset["seeds"], spread=preset["spread"])
-        self.index = CapabilityIndex(
+        graph.expand = lambda r: expand(r, seeds=int(preset["seeds"]), spread=preset["spread"])
+        index = CapabilityIndex(
             caps,
             embedder=embedder,
             graph=graph if preset["spread"] else None,
             weights=None if embedder is None else [preset["lexical_weight"], 1.0],
+            vectors=vectors,
         )
-        if self.index.gate is not None:
-            self.index.gate.boost, self.index.gate.penalty = preset["boost"], preset["penalty"]
-        self._cache.clear()
-        missing = [c for c in caps if not c.examples and c.kind == "tool"]
-        logger.info(
-            "tool search | indexed={} missing_examples={} dense={}",
-            len(caps),
-            len(missing),
-            embedder is not None,
-        )
+        if index.gate is not None:
+            index.gate.boost, index.gate.penalty = preset["boost"], preset["penalty"]
+        return index
 
-    def _embedder_lazy(self):
-        if self._embedder is None and self._embedder_factory is not None:
+    async def _densify(self, caps, key) -> None:
+        try:
+            if self._embedder is None:
+                self._embedder = await asyncio.to_thread(self._embedder_factory)
+            cache = VECTORS_DIR / f"{self.options['embeddings_id']}.json"
+            vectors = _load(cache)
+            index = await asyncio.to_thread(self._build, caps, self._embedder, vectors)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a missing model leaves the lexical index
+            logger.warning("tool search | embeddings unavailable, lexical only: {}", exc)
+            self._embedder_factory = None
+            return
+        if index.dense is not None and len(index.dense.cache) != len(vectors):
+            fresh = {t: [round(float(x), 5) for x in v] for t, v in index.dense.cache.items()}
             try:
-                self._embedder = self._embedder_factory()
-            except Exception as exc:  # noqa: BLE001 - a missing model falls back to lexical
-                logger.warning("tool search | embeddings unavailable, lexical only: {}", exc)
-                self._embedder_factory = None
-        return self._embedder
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                cache.write_text(json.dumps(fresh), "utf-8")
+            except OSError as exc:
+                logger.info("tool search | vector cache not saved: {}", exc)
+        if self._key == key:  # still the same catalog
+            self.index = index
+            self._cache.clear()
+            logger.info("tool search | hybrid index ready ({} vectors)", len(index.dense.cache))
 
     @staticmethod
     def _skills_stamp() -> tuple:
@@ -289,6 +316,13 @@ class ToolSearch:
     def block(self, query: str, active) -> str:
         hits = self.search(query, active)
         return render(hits, self.schemas) if hits else ""
+
+    async def block_async(self, query: str, active) -> str:
+        """`block`, off the event loop when the query needs an embedding (~40 ms)."""
+        index = self.index
+        if index is None or index.dense is None:
+            return self.block(query, active)
+        return await asyncio.to_thread(self.block, query, active)
 
     # ── example generation (once per tool, with the voice model) ──────────────────────
 
@@ -358,6 +392,6 @@ class ToolSearch:
 
         return offload(await invoke_tool(tool, name, arguments, session, bind))
 
-    def find(self, query: str, active) -> str:
-        hits = self.search(query, active, k=self.options["top_k"])
-        return render(hits, self.schemas) if hits else "no matching tool"
+    async def find(self, query: str, active) -> str:
+        """The matches for the model's own words; a short list, so never offloaded."""
+        return await self.block_async(query, active) or "no matching tool"

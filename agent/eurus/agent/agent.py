@@ -551,7 +551,7 @@ class EurusVoiceAgent(Agent):
                 self._preflight = (msg.id, text, time.monotonic())
         chat_ctx = end_with_user_turn(chat_ctx)
         if self.search.enabled:
-            chat_ctx = self._with_found_tools(strip_old_tool_calls(chat_ctx))
+            chat_ctx = await self._with_found_tools(strip_old_tool_calls(chat_ctx))
         text, calls, done = [], [], False
         try:
             async for chunk in Agent.default.llm_node(self, chat_ctx, tools, model_settings):
@@ -573,7 +573,7 @@ class EurusVoiceAgent(Agent):
         except RuntimeError:  # not started (console before `start`, tests)
             return None
 
-    def _with_found_tools(self, chat_ctx):
+    async def _with_found_tools(self, chat_ctx):
         """A copy whose last user message ends with the tools that request needs (this LLM
         call only: the history keeps the message as the user said it)."""
         index = next(
@@ -590,7 +590,7 @@ class EurusVoiceAgent(Agent):
         text = message.text_content or ""
         if f"<{BLOCK_TAG}>" in text:
             return chat_ctx
-        block = self.search.block(text, self.registry.active)
+        block = await self.search.block_async(text, self.registry.active)
         if not block:
             return chat_ctx
         chat_ctx = chat_ctx.copy()
@@ -624,7 +624,7 @@ class EurusVoiceAgent(Agent):
         Args:
             query: What you need to do, e.g. 'mover una ventana a la esquina'.
         """
-        return self.search.find(query, self.registry.active)
+        return await self.search.find(query, self.registry.active)
 
     async def _reading(self, action: str, path: str | None, page: int | None) -> str:
         reader = self.reader

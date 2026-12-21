@@ -70,11 +70,11 @@ async def test_each_llm_call_gets_the_found_tools_without_touching_the_history()
     await agent.rebuild()
     ctx = llm.ChatContext.empty()
     ctx.add_message(role="user", content="qué terminales tengo abiertas")
-    out = agent._with_found_tools(ctx)
+    out = await agent._with_found_tools(ctx)
     text = out.items[-1].text_content
     assert f"<{BLOCK_TAG}>" in text and "terminal_list" in text
     assert ctx.items[-1].text_content == "qué terminales tengo abiertas"
-    assert agent._with_found_tools(out) is out  # never twice
+    assert await agent._with_found_tools(out) is out  # never twice
 
 
 def test_old_tool_calls_leave_the_request_but_the_current_turn_keeps_its_own():

@@ -545,6 +545,15 @@ TOOL_SEARCH_RANKING = {
     "penalty": 0.5,
     "lexical_weight": 1.0,
 }
+# With embeddings (evals/tool_search/sweep.py with bge-m3, chosen on half the queries).
+TOOL_SEARCH_DENSE_RANKING = {
+    "seeds": 2,
+    "spread": 0.25,
+    "boost": 1.0,
+    "penalty": 0.75,
+    "lexical_weight": 0.5,
+}
+EMBEDDING_KINDS = ("onnx", "bert")
 
 
 def tool_search_options(value: Any) -> dict:
@@ -557,11 +566,13 @@ def tool_search_options(value: Any) -> dict:
         "skills": True,
         "learn_examples": True,
         "ranking": dict(TOOL_SEARCH_RANKING),
+        "dense_ranking": dict(TOOL_SEARCH_DENSE_RANKING),
+        "embeddings": None,
     }
     supplied = _mapping(value, "tool_search")
     if supplied.keys() - options.keys():
         raise ConfigurationError("tool_search: clave desconocida")
-    options.update({k: v for k, v in supplied.items() if k != "ranking"})
+    options.update({k: v for k, v in supplied.items() if k not in ("ranking", "dense_ranking")})
     for key in ("enabled", "skills", "learn_examples"):
         if type(options[key]) is not bool:
             raise ConfigurationError(f"tool_search.{key}: usa true o false")
@@ -571,14 +582,36 @@ def tool_search_options(value: Any) -> dict:
         names = options[key]
         if not isinstance(names, list) or any(not isinstance(n, str) or not n for n in names):
             raise ConfigurationError(f"tool_search.{key}: usa una lista de nombres")
-    ranking = _mapping(supplied.get("ranking", {}), "tool_search.ranking")
-    if ranking.keys() - TOOL_SEARCH_RANKING.keys():
-        raise ConfigurationError("tool_search.ranking: clave desconocida")
-    for key, number in ranking.items():
-        if isinstance(number, bool) or not isinstance(number, int | float) or number < 0:
-            raise ConfigurationError(f"tool_search.ranking.{key}: usa un número no negativo")
-        options["ranking"][key] = number
-    options["ranking"]["seeds"] = int(options["ranking"]["seeds"])
+    for section in ("ranking", "dense_ranking"):
+        ranking = _mapping(supplied.get(section, {}), f"tool_search.{section}")
+        if ranking.keys() - TOOL_SEARCH_RANKING.keys():
+            raise ConfigurationError(f"tool_search.{section}: clave desconocida")
+        for key, number in ranking.items():
+            if isinstance(number, bool) or not isinstance(number, int | float) or number < 0:
+                raise ConfigurationError(f"tool_search.{section}.{key}: usa un número no negativo")
+            options[section][key] = number
+        options[section]["seeds"] = int(options[section]["seeds"])
+    embeddings = options["embeddings"]
+    if embeddings is not None:
+        embeddings = _mapping(embeddings, "tool_search.embeddings")
+        if embeddings.keys() - {"kind", "path", "file", "pooling"}:
+            raise ConfigurationError("tool_search.embeddings: clave desconocida")
+        _choice(embeddings.get("kind", "onnx"), "tool_search.embeddings.kind", EMBEDDING_KINDS)
+        if not isinstance(embeddings.get("path"), str) or not embeddings["path"].strip():
+            raise ConfigurationError("tool_search.embeddings.path: se requiere una carpeta")
+        _choice(embeddings.get("pooling", "cls"), "tool_search.embeddings.pooling", ("cls", "mean"))
+        embeddings = {"kind": "onnx", "pooling": "cls", "file": None, **embeddings}
+    options["embeddings"] = embeddings
+    # Names the vector cache: a different model or file never reuses another's vectors.
+    options["embeddings_id"] = (
+        re.sub(
+            r"[^A-Za-z0-9]+",
+            "-",
+            f"{embeddings['kind']}-{embeddings['path']}-{embeddings['file'] or ''}",
+        ).strip("-")[-80:]
+        if embeddings
+        else ""
+    )
     return options
 
 
