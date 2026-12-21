@@ -188,6 +188,7 @@ class PendingPermission:
     auto: bool = False  # approved without a user turn since it was asked
     future: asyncio.Future = field(default_factory=lambda: asyncio.get_event_loop().create_future())
     spoken: bool = False  # permissionQuestionReady already sent to the client
+    user_only: bool = False  # the host marked it (force push): never approved without the user
 
     @property
     def deny_id(self) -> str | None:
@@ -606,6 +607,7 @@ class AcpVoice(Source):
             "question": tool_call.get("title") or "",
             "options": request.get("options") or [],
             "toolCall": tool_call,
+            "userOnly": request.get("userOnly") is True,
         }
         self._track(asyncio.create_task(self._permission_rounds(payload)))
 
@@ -1383,6 +1385,7 @@ class AcpVoice(Source):
                 task=str(payload.get("task") or ""),
                 cwd=str(target.get("cwd") or "") or None if target else None,
                 asked_at_turn=self._user_turns,
+                user_only=payload.get("userOnly") is True,
             )
             self.pending[request_id] = pending
             question = Entry(
@@ -1492,7 +1495,7 @@ class AcpVoice(Source):
     def _reserved(self, pending: PendingPermission, option: dict, ordered: bool = False) -> bool:
         """Approvals only the user may give: allow always, paths outside the project, and
         (unless the user ordered it) push, recursive rm and branch-changing git."""
-        if option.get("kind") == "allow_always" or not pending.session:
+        if option.get("kind") == "allow_always" or not pending.session or pending.user_only:
             return True
         if not ordered and RESERVED_COMMAND.search(self._command(pending)):
             return True

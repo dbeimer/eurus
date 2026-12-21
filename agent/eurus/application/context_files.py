@@ -181,6 +181,12 @@ def last() -> tuple[str, float] | None:
         return None
 
 
+def forget(conversation_id: str) -> None:
+    """Deletes a saved conversation: its summary and its messages."""
+    (DIR / f"{conversation_id}.md").unlink(missing_ok=True)
+    _log(conversation_id).unlink(missing_ok=True)
+
+
 def prune() -> None:
     files = sorted(DIR.glob("*.md"), key=lambda p: p.stat().st_mtime)
     for path in files[: max(len(files) - KEEP, 0)]:

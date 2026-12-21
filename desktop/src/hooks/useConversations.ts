@@ -43,6 +43,9 @@ export async function readConversation(id: string): Promise<Saved[] | null> {
   try { return JSON.parse(doc).messages ?? [] } catch { return null }
 }
 
+/** Deletes a saved conversation (never the current one); true once gone. */
+export const deleteConversation = (id: string) => rpc('conversationDelete', { id }).then((r) => !!r?.ok)
+
 export function useConversations() {
   const [items, setItems] = useState<Item[] | null>(null) // null: Eurus has not answered yet
 

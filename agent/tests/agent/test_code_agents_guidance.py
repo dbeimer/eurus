@@ -69,7 +69,8 @@ def test_status_comes_from_the_session_list_not_the_history():
     with_acp = build_instructions(contexts={"code"})
     rule = with_acp[with_acp.index("Before saying how one session or all") :]
     assert "`acp_list_sessions`" in rule and "the list" in rule and "wins" in rule
-    assert "could not check" in rule and "out of" in rule
+    assert "could not check" in rule and "last reading" in rule
+    assert "Never repeat a state you read earlier" in rule
     assert "Before saying how one session" not in build_instructions()
 
 

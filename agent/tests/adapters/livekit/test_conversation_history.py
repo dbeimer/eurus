@@ -71,3 +71,18 @@ async def test_parts_come_from_one_document_while_the_conversation_grows(monkeyp
         reply = await call("conversationRead", id="20260101-100000", offset=offset)
         doc, offset = doc + reply["part"], reply["next"]
     assert len(json.loads(doc)["messages"]) == 6
+
+
+@pytest.mark.asyncio
+async def test_delete_a_saved_conversation_but_never_the_current(monkeypatch, tmp_path):
+    call = rpc(monkeypatch, tmp_path)
+    cf.start("20260101-100000")
+    cf.message("user", "vieja")
+    cf.start("20260102-100000")
+    cf.message("user", "actual")
+    assert (await call("conversationDelete", id="20260102-100000"))["code"] == "current"
+    assert (await call("conversationDelete", id="20260101-100000"))["code"] == "deleted"
+    assert not list(cf.DIR.glob("20260101-100000.*"))
+    listed = (await call("conversationList"))["conversations"]
+    assert [c["id"] for c in listed] == ["20260102-100000"]
+    assert (await call("conversationDelete", id="../last"))["code"] == "not_found"

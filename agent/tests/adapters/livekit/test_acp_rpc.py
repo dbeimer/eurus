@@ -1770,7 +1770,9 @@ def command_permission(command, request_id="r1", kind="execute"):
 
 
 def reserved(voice, command):
-    pending = Mock(session="acp-1", tool_call={"rawInput": {"cmd": command}}, cwd=None)
+    pending = Mock(
+        session="acp-1", tool_call={"rawInput": {"cmd": command}}, cwd=None, user_only=False
+    )
     return voice._reserved(pending, {"kind": "allow_once"})
 
 

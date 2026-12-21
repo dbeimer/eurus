@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { Mic, Plus } from 'lucide-react'
 import { createApi } from '../api'
@@ -10,15 +10,14 @@ import { visibleSlice } from '../lib/turnWindow'
 import type { Attachment } from '../types/acp'
 import type { PanelInfo } from '../types/api'
 import { fileToAttachment } from '../utils/files'
-import { AgentEditOverlay, PanelComposer, PlanBlock } from '../windows/PanelWindow'
+import { AgentEditOverlay, DraftComposer, PlanBlock } from '../windows/PanelWindow'
+import { getDraft, setDraft } from '../lib/drafts'
 import AttachmentTray from './AttachmentTray'
 import { AgentInfo } from './InfoBar'
-import MessageBubble from './MessageBubble'
+import MessageBubble, { MediaOwners, mediaOwners } from './MessageBubble'
 
 interface AgentViewProps {
   agent: PanelInfo
-  draft: string
-  setDraft: (text: string) => void
   /** Writing by voice: Eurus transcribes into the draft, the agent only gets it when sent. */
   dictation: { on: boolean; available: boolean; interim: string; controls: ReactNode; start: () => void; finish: () => void; cancel: () => void }
   /** Files dropped on the window go to whoever is in view. */
@@ -37,13 +36,15 @@ export default function AgentView(props: AgentViewProps) {
   return <PanelApiProvider value={{ api, boxed: true }}>{ready && <Conversation {...props} />}</PanelApiProvider>
 }
 
-function Conversation({ agent, draft, setDraft, dictation, attachRef, onBack, infoSlot }: AgentViewProps) {
+function Conversation({ agent, dictation, attachRef, onBack, infoSlot }: AgentViewProps) {
   const info = !!infoSlot
   const api = usePanelApi()
   const acp = useAcp()
   const edits = useAgentEditQueue()
   const scrollRef = useRef<HTMLDivElement>(null)
   const { shown, showMore, hasMore } = useTurnWindow(acp.messages.length, scrollRef)
+  const visible = useMemo(() => visibleSlice(acp.messages, shown), [acp.messages, shown])
+  const owners = useMemo(() => mediaOwners(visible), [visible])
   // A turn started elsewhere (Eurus, the iPhone) only shows in the session's own state.
   const busy = agent.busy || acp.sending
 
@@ -72,9 +73,11 @@ function Conversation({ agent, draft, setDraft, dictation, attachRef, onBack, in
         ) : (
           <div ref={scrollRef} className="eu-thread">
             {hasMore && <button className="eu-side-resume" style={{ alignSelf: 'center', margin: 0, flexShrink: 0 }} onClick={showMore}>Mostrar anteriores</button>}
-            {visibleSlice(acp.messages, shown).map((msg) => (
+            <MediaOwners.Provider value={owners}>
+{visible.map((msg) => (
               <MessageBubble key={msg.id} message={msg} agentName={acp.agentName} panelId={agent.session} quiet raw />
             ))}
+</MediaOwners.Provider>
             {busy && (
               <span className="eu-thinking" role="status" aria-label="Trabajando" style={{ alignItems: 'center', flexShrink: 0 }}>
                 <span className="thinking-dot" />
@@ -97,9 +100,9 @@ function Conversation({ agent, draft, setDraft, dictation, attachRef, onBack, in
             <div className="eu-pill-row" data-dictating={dictation.on}>
               {!dictation.on && <button className="eu-ghost" onClick={() => attach()} title="Adjuntar archivos (o arrástralos aquí)"><Plus size={18} strokeWidth={1.5} /></button>}
               <div className="eu-text">
-                <PanelComposer value={draft} onChange={setDraft} commands={acp.availableCommands} disabled={!acp.connected || busy}
+                <DraftComposer draftKey={agent.session} commands={acp.availableCommands} disabled={!acp.connected || busy}
                   placeholder={`Escribe a ${agent.profileName || 'la sesión'}…`} rows={1} onStop={busy && !dictation.on ? acp.cancel : undefined}
-                  onClose={() => { if (dictation.on) dictation.cancel(); else if (!draft) onBack() }} onPasteFiles={pasteFiles}
+                  onClose={() => { if (dictation.on) dictation.cancel(); else if (!getDraft(agent.session)) onBack() }} onPasteFiles={pasteFiles}
                   onSend={(text) => {
                     if (dictation.on) dictation.finish()
                     const { images, blocks } = acp.takeAttachments()
@@ -111,7 +114,7 @@ function Conversation({ agent, draft, setDraft, dictation, attachRef, onBack, in
                       <Mic size={16} strokeWidth={1.5} />
                     </button>
                   )}
-                </PanelComposer>
+                </DraftComposer>
                 {dictation.on && dictation.interim && <span className="eu-agent-interim">{dictation.interim}</span>}
               </div>
               {dictation.on && dictation.controls}
@@ -119,7 +122,7 @@ function Conversation({ agent, draft, setDraft, dictation, attachRef, onBack, in
           </div>
       </div>
     </div>
-    {infoSlot && createPortal(<AgentInfo acp={acp} agent={agent} busy={busy} onCommand={(name) => setDraft(`/${name} `)} />, infoSlot)}
+    {infoSlot && createPortal(<AgentInfo acp={acp} agent={agent} busy={busy} onCommand={(name) => setDraft(agent.session, `/${name} `)} />, infoSlot)}
     </div>
   )
 }

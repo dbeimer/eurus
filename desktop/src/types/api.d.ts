@@ -15,6 +15,8 @@ export interface PanelData {
   isChat?: boolean
   /** The default assistant: never moves to the `agents` window. */
   isDefaultAssistant?: boolean
+  /** Opened with the «+» of `agents`: its box takes the keyboard. */
+  fromAgents?: boolean
   cwd?: string
   initialMessage?: string
   turnId?: string
@@ -64,6 +66,8 @@ export interface AgentBox {
   branch?: string
   profileName?: string | null
   state: 'idle' | 'working' | 'needs_permission' | 'error'
+  /** A turn is running, whoever started it (this app, Eurus, the iPhone, a terminal outside). */
+  busy?: boolean
 }
 // The orb's LiveKit room as Settings sees it; `error` = why the last attempt failed.
 export interface LiveKitState { status: 'disconnected' | 'connecting' | 'connected' | 'error'; error: string | null }
@@ -379,7 +383,8 @@ export interface EurusAPI {
   onActiveWindowUpdated: (callback: (bounds: { x: number; y: number; w: number; h: number } | null) => void) => () => void
   onActivePanelChanged: (callback: (info: ActivePanelInfo | null) => void) => () => void
   sendMessage: (message: string, opts?: { fromVoice?: boolean; waitForResponse?: boolean; context?: ClipboardData[] }) => void
-  chatNew: () => void
+  /** A new code-agent session; `cwd`: its project (the default one otherwise). */
+  chatNew: (cwd?: string) => void
 
   // ACP
   acpCancel: () => Promise<void>
@@ -421,6 +426,8 @@ export interface EurusAPI {
   onAcpPermission: (callback: (data: PermissionRequest) => void) => () => void
   onAcpError: (callback: (msg: string) => void) => () => void
   closePanel: (sessionId: string) => void
+  /** Ends a code-agent session in the ACP host (deleted from the sidebar's list). */
+  endSession: (sessionId: string) => void
   closeContentBySource: (sourceId: string) => Promise<{ closedCount: number }>
   contentSaveFile: (filePath: string, content: string) => Promise<{ success: boolean }>
   /** Moves the window's text to `dest` (no dest: save dialog); the window follows the new file. */

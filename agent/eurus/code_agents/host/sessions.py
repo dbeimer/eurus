@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import string
 import sys
 import time
@@ -488,6 +489,21 @@ def llm_permission(mcp: list, params: dict) -> str | None:
     return None
 
 
+# ponytail: substring heuristic over the command, like Eurus' RESERVED_COMMAND; `sh -c`,
+# aliases or scripts slip through. Extend the patterns when one gets past them.
+_GIT = r"\bgit(?:\s+(?:-[Cc]\s+\S+|-\S+))*\s+"
+UNSIGNED_COMMIT = re.compile(r"--no-gpg-sign\b|\bcommit\.gpgsign\s*=\s*false\b", re.I)
+FORCE_PUSH = re.compile(rf"{_GIT}push\b[^;&|\n]*\s(--force\S*|-\w*f\w*|\+\S+)")
+
+
+def command_of(params: dict) -> str:
+    raw = dig(params, "toolCall", "rawInput")
+    command = raw.get("command") or raw.get("cmd") if isinstance(raw, dict) else None
+    if isinstance(command, list):
+        command = " ".join(map(str, command))
+    return str(command or "")
+
+
 # ── What the agent sends ────────────────────────────────────────────────────
 
 
@@ -506,11 +522,17 @@ class _Inbound(acp.Inbound):
         if s.llm:
             reply.set_result(llm_permission(s.llm_mcp, params))  # nobody is asked
             return
+        command = command_of(params)
+        if UNSIGNED_COMMIT.search(command):  # never allowed: a failed signature stops the work
+            reply.set_result(None)
+            return
         rid = f"perm-{now_ms()}-{rand36(6)}"
         request = {
             "id": rid, "session": self.sid, "kind": "permission", "task": s.last_task,
             "toolCall": params.get("toolCall"), "options": params.get("options"),
         }  # fmt: skip
+        if FORCE_PUSH.search(command):
+            request["userOnly"] = True  # only the user's explicit yes, never allow always
         add_request(rid, request, None, reply)
 
     def write(self, path: str, old: str, is_new: bool, new: str, reply: asyncio.Future) -> None:
@@ -627,6 +649,13 @@ def _answer(fut: asyncio.Future, value) -> None:
         fut.set_result(value)
 
 
+def _kind_of(request: dict, option_id) -> str | None:
+    for o in request.get("options") or []:
+        if dig(o, "optionId") == option_id:
+            return dig(o, "kind")
+    return None
+
+
 def respond(rid: str, m: dict) -> bool:
     """`respond`: the first answer wins; the rest of the clients close their card."""
     p = CORE.pending.pop(rid, None)
@@ -639,6 +668,8 @@ def respond(rid: str, m: dict) -> bool:
             answer = content if isinstance(content, str) else (p.proposed or "")
     else:
         answer = text(m.get("option"))
+        if p.request.get("userOnly") and _kind_of(p.request, answer) == "allow_always":
+            answer = None  # a force push is allowed once at a time
     option = m.get("option") if answer is not None else None
     _answer(p.reply, answer)
     CORE.broadcast(

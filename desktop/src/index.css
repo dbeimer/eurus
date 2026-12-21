@@ -364,9 +364,14 @@ svg.lucide { stroke-width: 1.25; }
   opacity: 0;
 }
 .eu-card:hover::after, .eu-card:hover :is(.eu-card, .eu-well, .eu-btn, .eu-kbd)::after { opacity: 1; }
+/* A lone box in `agents` is the window's content, not a card: cards only when there are several. */
+[data-solo] > .eu-card { background: none; border-radius: 0; }
+[data-solo] > .eu-card::before, [data-solo] > .eu-card::after { display: none; }
 .eu-btn:disabled::before, .eu-btn:disabled::after { display: none; }
-/* Working agent box: the cursor light (same size and strength) travels the 1px ring by itself,
-   in the box's own coordinates. Idle or finished: nothing, only the hover light. */
+/* Working agent box: the cursor light (same gradient, size, strength and glow as .eu-card::after)
+   travels the 1px ring by itself, in the box's own coordinates, whatever started the turn.
+   Idle or finished: nothing, only the hover light. Reduce Motion (on in this Mac) still moves it,
+   slower: it is how a box says it works. */
 .eu-working-rim {
   position: absolute;
   inset: 0;
@@ -380,16 +385,16 @@ svg.lucide { stroke-width: 1.25; }
   animation: eu-orbit 4s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .eu-working-rim { animation: none; --lx: 50%; --ly: 0%; }
+  .eu-working-rim { animation-duration: 6s; }
 }
 /* :where keeps it a default: a button class (.eu-tab, .eu-primary…) sets its own font. */
 :where(.eu-card) button { font: inherit; cursor: pointer; }
 :where(.eu-card) button:disabled { cursor: default; }
 
-/* Design rule: window controls (pin, close) stay hidden until the cursor is right over each
-   one. Keyboard focus shows them too. */
+/* Design rule: window controls (a box's close) stay hidden until the cursor is right over each
+   one. Keyboard focus shows them too. The pin (aria-pressed) is always in view. */
 /* Doubled class: beats .eu-ghost's own transition further down. */
-.eu-winctl.eu-winctl { opacity: 0; transition: opacity 0.2s ease, background 0.15s, color 0.15s; }
+.eu-winctl.eu-winctl:not([aria-pressed]) { opacity: 0; transition: opacity 0.2s ease, background 0.15s, color 0.15s; }
 .eu-winctl.eu-winctl:is(:hover, :focus-visible) { opacity: 1; }
 /* Icon only, no box behind it: !important beats .eu-ghost's hover/pinned fill and the inline
    fills of the content window's buttons. */
@@ -405,7 +410,10 @@ svg.lucide { stroke-width: 1.25; }
 /* Windows under the native titlebar (every common header): taller band, room for the lights. */
 .eu-header.eu-lights { height: var(--eu-titlebar); padding-left: var(--eu-lights); }
 /* The mark's icon sits centred in a 32 px box: pull the box back so the icon, not the box, starts at --eu-lights. */
-.eu-header.eu-lights > .eu-mark:first-child { margin-left: -8px; }
+.eu-header.eu-lights > .eu-head-start > .eu-mark:first-child { margin-left: -8px; }
+/* The header's outer groups: equal shares of the free width, so the tabs between them are centred. */
+.eu-head-start, .eu-head-end { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: inherit; }
+.eu-head-end { justify-content: flex-end; }
 .eu-mark {
   width: 32px;
   height: 32px;
@@ -532,7 +540,8 @@ svg.lucide { stroke-width: 1.25; }
   display: flex; flex-direction: column; gap: 14px; padding: 20px var(--eu-column) 32px;
   mask-image: linear-gradient(transparent, #000 20px, #000 calc(100% - 32px), transparent);
 }
-.eu-thread .eu-msg { flex-shrink: 0; align-self: flex-start; max-width: 84% !important; }
+.eu-thread .eu-msg { flex-shrink: 0; align-self: stretch; max-width: 100% !important; }
+.eu-thread .eu-msg-user { max-width: 84% !important; }
 .eu-thread .eu-msg-who { display: none; }
 .eu-thread .eu-msg-user { align-self: flex-end; }
 /* No bubbles: plain text, Eurus bright with a thin line on its left, the user dimmer with it on the right. */
@@ -567,6 +576,7 @@ svg.lucide { stroke-width: 1.25; }
 /* The raw-data button goes on the inner side, away from the line. */
 .eu-thread .eu-msg-user .eu-part-text { flex-direction: row-reverse; }
 .eu-thread .eu-msg-user { --color-fg: rgba(255, 255, 255, 0.6); }
+.eu-thread .eu-msg-user .eu-part-text { font-style: italic; } /* the user's words, apart from the replies */
 .eu-thread .eu-msg :is(details, .eu-tool-line) + div { padding-left: 15px !important; }
 .eu-thread .eu-msg details { border-left: 0 !important; padding-left: 15px !important; }
 /* The same messages in a session's own panel: narrower, so the column is the panel. */
@@ -660,6 +670,16 @@ svg.lucide { stroke-width: 1.25; }
 .eu-side-lists h5::first-letter { text-transform: uppercase; }
 .eu-side-foot { margin-top: 8px; }
 .eu-side-row:disabled { cursor: default; }
+/* A row with its bin, shown on hover; armed (first click) it turns red. */
+.eu-side-item { position: relative; }
+.eu-side-del {
+  position: absolute; top: 50%; right: 4px; transform: translateY(-50%); display: none;
+  width: 22px; height: 22px; align-items: center; justify-content: center;
+  border: 0; border-radius: 6px; background: rgba(30, 30, 30, 0.9); color: rgba(255, 255, 255, 0.55); cursor: pointer;
+}
+.eu-side-item:hover .eu-side-del, .eu-side-del[data-armed] { display: inline-flex; }
+.eu-side-del:hover { color: #fff; }
+.eu-side-del[data-armed] { color: var(--color-danger); }
 .eu-side-row[aria-busy="true"] { animation: eu-breathe 1.2s ease-in-out infinite; }
 @keyframes eu-breathe { 50% { opacity: 0.45; } }
 /* An agent's state without colour: working turns, waiting for the user shines, the rest is a dim dot. */
@@ -841,9 +861,43 @@ svg.lucide { stroke-width: 1.25; }
 }
 .eu-select:hover { background-color: rgba(255, 255, 255, 0.08); color: #fff; }
 .eu-select option { background: #1e1e1e; color: #fff; }
-/* Tab strip in the header, after the title; scrolls sideways when full. */
-.eu-tabs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+/* Tab strip in the header, in the middle: one set with the model combo's border and fill
+   (.eu-select), read as a segmented control: the chosen tab is a raised thumb (brighter fill,
+   a hairline of light on its top edge, a soft shadow under it); the others are text only.
+   Scrolls sideways when full. */
+.eu-tabs {
+  display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none;
+  padding: 2px; border-radius: 999px; border: 0.5px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.04);
+}
 .eu-tabs > * { flex-shrink: 0; }
+.eu-tabs > .eu-tab {
+  height: 22px; padding: 0 11px; gap: 5px; font-size: 11.5px; font-weight: 450; letter-spacing: 0.01em;
+  color: rgba(255, 255, 255, 0.5);
+  transition: background 0.22s cubic-bezier(0.16, 1, 0.3, 1), color 0.22s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.eu-tabs > .eu-tab:hover:not(:disabled) { background: rgba(255, 255, 255, 0.05); color: rgba(255, 255, 255, 0.85); }
+.eu-tabs > .eu-tab[data-active="true"] {
+  background: rgba(255, 255, 255, 0.13); color: #fff; font-weight: 500;
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.22), 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+.eu-tabs > .eu-tab:disabled { opacity: 0.35; cursor: default; }
+.eu-tabs > .eu-tab:focus-visible { outline: 1.5px solid rgba(255, 255, 255, 0.6); outline-offset: -1.5px; }
+.eu-tabs > .eu-tab .eu-pane-num { opacity: 0.45; font-size: 10.5px; }
+.eu-tabs > .eu-tab[data-active="true"] .eu-pane-num { opacity: 0.7; }
+
+/* Header icons: the same 28 px circle in every window, level with the tab set (26 px + border).
+   Quiet at rest, full white on hover, a short press, a focus ring for the keyboard. */
+.eu-header .eu-ghost { width: 28px; height: 28px; color: rgba(255, 255, 255, 0.55); }
+.eu-header .eu-ghost:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); color: #fff; }
+.eu-header .eu-ghost:active:not(:disabled) { transform: scale(0.92); }
+.eu-header .eu-ghost:focus-visible { outline: 1.5px solid rgba(255, 255, 255, 0.6); outline-offset: -1.5px; }
+.eu-header .eu-ghost { transition: background 0.18s cubic-bezier(0.16, 1, 0.3, 1), color 0.18s cubic-bezier(0.16, 1, 0.3, 1), transform 0.12s ease-out, opacity 0.2s ease; }
+.eu-header .eu-menu { gap: 4px; }
+/* The pin tells its state by brightness: pinned white, loose dim. */
+.eu-header .eu-winctl[aria-pressed="false"]:not(:hover) { color: rgba(255, 255, 255, 0.4); }
+.eu-header .eu-winctl[aria-pressed="true"] { color: #fff; }
+/* A box's bin (agents): always in view; armed by the first click it turns red. */
+.eu-header .eu-del[data-armed] { color: var(--color-danger); background: rgba(255, 255, 255, 0.06); }
 /* Agents window: the line between two boxes, visible on hover or while dragged. */
 .eu-grid-line { border-radius: 4px; transition: background 0.12s; touch-action: none; }
 .eu-grid-line:hover, .eu-grid-line:active { background: rgba(255, 255, 255, 0.14); }
@@ -920,7 +974,7 @@ svg.lucide { stroke-width: 1.25; }
 }
 /* Increase Contrast: real 1px borders, brighter secondary text, no glow. */
 @media (prefers-contrast: more) {
-  .eu-well, .eu-btn, .eu-kbd, .eu-badge, .eu-select, .eu-option, .eu-pop { border-width: 1px; border-color: rgba(255, 255, 255, 0.45); }
+  .eu-well, .eu-btn, .eu-kbd, .eu-badge, .eu-select, .eu-tabs, .eu-option, .eu-pop { border-width: 1px; border-color: rgba(255, 255, 255, 0.45); }
   .eu-card::before, .eu-card::after, .eu-card *::before, .eu-card *::after { display: none; }
   .eu-input::placeholder, .eu-hint, .eu-status, .eu-ghost { color: rgba(255, 255, 255, 0.8); }
 }
@@ -1059,20 +1113,19 @@ svg.lucide { stroke-width: 1.25; }
 /* ── Title row of every window (one line: mark, title, state · tabs … actions) ──
    The row reads left to right as one sentence; no phantom separators, no stacked subtitle. */
 .eu-header.eu-lights, :is(.eu-split-main, .eu-confirm) > .eu-header { gap: 8px; }
-.eu-header.eu-lights > .eu-sep, :is(.eu-split-main, .eu-confirm) > .eu-header > .eu-sep { display: none; }
-.eu-header.eu-lights > .eu-mark, :is(.eu-split-main, .eu-confirm) > .eu-header > .eu-mark {
+.eu-header.eu-lights .eu-sep, :is(.eu-split-main, .eu-confirm) > .eu-header .eu-sep { display: none; }
+.eu-header.eu-lights .eu-mark, :is(.eu-split-main, .eu-confirm) > .eu-header .eu-mark {
   width: auto;
   height: auto;
   overflow: visible;
   color: rgba(255, 255, 255, 0.7);
 }
-.eu-header.eu-lights > .eu-mark:first-child { margin-left: 0; }
+.eu-header.eu-lights > .eu-head-start > .eu-mark:first-child { margin-left: 0; }
 /* A mark that is a button (Agents) keeps its 32 px target; pull it back so its icon aligns. */
-.eu-header > .eu-mark > .eu-ghost { margin: 0 -8px; }
+.eu-header .eu-mark > .eu-ghost { margin: 0 -6px; }
 .eu-header.eu-lights .eu-title, :is(.eu-split-main, .eu-confirm) > .eu-header .eu-title { font-weight: 600; letter-spacing: 0; }
 .eu-header.eu-lights .eu-titles, :is(.eu-split-main, .eu-confirm) > .eu-header .eu-titles { flex-direction: row; align-items: baseline; gap: 8px; }
-.eu-header.eu-lights .eu-tabs, :is(.eu-split-main, .eu-confirm) > .eu-header .eu-tabs { margin-left: 8px; }
-.eu-header .eu-menu + .eu-ghost, .eu-header > .eu-ghost:last-child { margin-left: 0; }
+.eu-header .eu-menu + .eu-ghost, :is(.eu-header, .eu-head-end) > .eu-ghost:last-child { margin-left: 0; }
 
 /* ── Window with a sidebar (EuSplit): the lights sit over the sidebar, the pane has the title ── */
 .eu-split { flex: 1; min-height: 0; display: flex; }
@@ -1092,7 +1145,7 @@ svg.lucide { stroke-width: 1.25; }
 /* Sidebar hidden: the pane reaches the window's edge and the lights sit over its header. */
 .eu-split-main > .eu-header.eu-lights { padding-left: var(--eu-lights); }
 /* The pane's own controls (search, main button) close the row, flush with the content's edge; the pin goes before them. */
-.eu-split-main > .eu-header > .eu-menu { order: 1; margin-right: 8px; }
+.eu-split-main > .eu-header .eu-head-end > .eu-menu { order: 1; margin-right: 8px; }
 /* Sidebar rows (a settings section, a saved session…): full width, left aligned. */
 .eu-split-scroll > .eu-tab { width: 100%; height: 28px; justify-content: flex-start; border-radius: 8px; padding: 0 8px; font-weight: 500; flex-shrink: 0; }
 .eu-split-rule { height: 0.5px; margin: 8px; background: var(--color-edge-soft); flex-shrink: 0; }

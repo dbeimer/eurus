@@ -2,7 +2,7 @@
   "name": "eurus-desktop",
   "private": true,
   "license": "MIT",
-  "version": "0.2.1",
+  "version": "0.2.3",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

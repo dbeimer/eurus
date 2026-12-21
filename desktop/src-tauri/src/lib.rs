@@ -107,6 +107,9 @@ fn login_shell_path() -> Option<String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // reqwest comes with `rustls-no-provider` (through the updater plugin): without a provider
+    // installed, building any HTTP client panics — the `--eurus-mcp` server died at start.
+    let _ = rustls::crypto::ring::default_provider().install_default();
     if std::env::args().any(|a| a == "--eurus-mcp") {
         mcp::run_server();
         return;

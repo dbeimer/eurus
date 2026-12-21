@@ -18,6 +18,7 @@ su contexto. Es historia, no el contexto en vivo: lo que la conversación actual
 | `conversationList` | `{}` | `{"ok": true, "conversations": [{id, at, title, summary, events, current}]}`, de la más reciente a la más antigua; `at` en segundos epoch, `title` las primeras palabras del usuario (vacío en las antiguas sin título), `summary` recortado a 200 caracteres, `events` el número de líneas. |
 | `conversationRead` | `{id, offset?}` | Por partes, porque una respuesta RPC no pasa de 15 KiB: `{"ok": true, part, next}`. Se concatenan las `part` hasta `next: null` y el texto es un JSON `{id, at, title, summary, events[], current, messages[{role, text, at}]}`. `role` es `user`, `assistant` o `summary` (ahí se compactó). `not_found` si no existe. |
 | `conversationResume` | `{id}` | `{"ok", "code"}`: `resumed`, `unchanged` (ya es la actual), `not_found` o el código del reinicio que falló. Puede tardar: el cliente espera hasta 60 s. |
+| `conversationDelete` | `{id}` | `{"ok", "code"}`: `deleted` (borra su `.md` y su `.jsonl`), `not_found` o `current` (la actual no se borra). |
 | `conversationCompact` | `{}` | `{"ok", "code"}`: `compacted`, `empty` (nada que resumir), `busy` (Eurus está hablando o en un turno), `unsupported` (modelo realtime: no hay con qué resumir) o `failed`. |
 
 ## Volver a una conversación

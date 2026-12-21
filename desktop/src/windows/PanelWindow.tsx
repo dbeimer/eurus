@@ -1,5 +1,6 @@
-import React, { useState, useRef, useEffect } from 'react'
-import { X, Square, History, Paperclip, GitBranch, Eraser, MoreHorizontal, LayoutGrid, MessageSquare, SendHorizontal, Minus } from 'lucide-react'
+import React, { useState, useRef, useEffect, useMemo } from 'react'
+import { useDraft } from '../lib/drafts'
+import { Square, History, Plus, Trash2, GitBranch, Eraser, MoreHorizontal, LayoutGrid, SendHorizontal, Minus } from 'lucide-react'
 import CodeReviewPanel from '../components/CodeReviewPanel'
 import AgentEditCard from '../components/AgentEditCard'
 import { useAgentEditQueue } from '../hooks/useAgentEditQueue'
@@ -15,7 +16,7 @@ import { usePanelApi, usePanelBoxed } from '../hooks/usePanelApi'
 import { useTheme } from '../hooks/useTheme'
 import { visibleSlice } from '../lib/turnWindow'
 import { useTurnWindow } from '../hooks/useTurnWindow'
-import MessageBubble from '../components/MessageBubble'
+import MessageBubble, { MediaOwners, mediaOwners } from '../components/MessageBubble'
 import PinButton from '../components/PinButton'
 import { useAgentColor } from '../lib/agentColor'
 import { EuCard, EuHeader } from '../components/EuWindow'
@@ -82,13 +83,12 @@ const PanelWindow: React.FC<PanelWindowProps> = ({ panelId }) => {
 export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorking?: (working: boolean) => void; hideTitle?: boolean; onMinimize?: () => void; onGrab?: (e: React.PointerEvent) => void; onTitle?: (title: string | null) => void }> = ({ panel, panelId, onWorking, hideTitle, onMinimize, onGrab, onTitle }) => {
   const eurus = usePanelApi()
   const boxed = usePanelBoxed()
+  const [armDelete, setArmDelete] = useState(false) // the bin's first click arms it
   const [historyOpen, setHistoryOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
   const agentEdits = useAgentEditQueue()
   const cardRef = useRef<HTMLDivElement>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
-  const [composerOpen, setComposerOpen] = useState(false)
-  const [draft, setDraft] = useState('')
   const menuRef = useRef<HTMLDetailsElement>(null)
   const closeMenu = () => menuRef.current?.removeAttribute('open')
   const messagesScrollRef = useRef<HTMLDivElement>(null)
@@ -116,6 +116,8 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
   const color = useAgentColor()(acp.agentName)
 
   const { shown, showMore, hasMore } = useTurnWindow(acp.messages.length, messagesScrollRef)
+  const visible = useMemo(() => visibleSlice(acp.messages, shown), [acp.messages, shown])
+  const owners = useMemo(() => mediaOwners(visible), [visible])
 
   // Auto-scroll on new messages
   useEffect(() => {
@@ -273,9 +275,12 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
             <Minus size={15} strokeWidth={1.5} />
           </button>
         )}
-        {boxed && ( // a box inside `agents` has no native lights of its own
-          <button className="eu-ghost eu-winctl" onClick={() => eurus.windowClose()} title="Cerrar">
-            <X size={15} strokeWidth={1.5} />
+        {boxed && ( // a box inside `agents`: delete the session, like the sidebar's bin (two clicks)
+          <button className="eu-ghost eu-del" data-armed={armDelete || undefined}
+            onClick={() => { if (armDelete) eurus.endSession(panelId); else setArmDelete(true) }}
+            onBlur={() => setArmDelete(false)}
+            title={armDelete ? 'Pulsa otra vez para borrar la sesión' : 'Borrar sesión'}>
+            <Trash2 size={15} strokeWidth={1.5} />
           </button>
         )}
       </div>
@@ -406,9 +411,11 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
           </button>
         )}
 
-        {visibleSlice(acp.messages, shown).map((msg) => (
+        <MediaOwners.Provider value={owners}>
+{visible.map((msg) => (
           <MessageBubble key={msg.id} message={msg} agentName={acp.agentName} panelId={panelId} quiet raw />
         ))}
+</MediaOwners.Provider>
 
         {acp.isAgentTyping && (
           <span className="eu-thinking" role="status" aria-label="Trabajando" style={{ alignItems: 'center', flexShrink: 0 }}>
@@ -447,54 +454,42 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
       )}
       </div>
 
-      {/* The only way to write straight to the agent: Eurus is not involved, the reply stays here. */}
-      {composerOpen && (
-        <PanelComposer
-          value={draft}
-          onChange={setDraft}
-          onStop={acp.sending ? acp.cancel : undefined}
-          commands={acp.availableCommands}
-          disabled={!acp.connected || acp.sending}
-          onClose={() => setComposerOpen(false)}
-          onPasteFiles={pasteFiles}
-          onSend={(text) => {
-            const { images, blocks } = acp.takeAttachments()
-            acp.sendMessage(text, images.length ? images : undefined, blocks.length ? blocks : undefined).catch(() => {})
-          }}
-        />
-      )}
-
-      <AttachmentTray items={acp.attachments} onRemove={acp.removeAttachment} onClear={acp.clearAttachments} />
-
-      {/* Bottom bar, one row: composer toggle and attach on the left; context used
-          and, while the agent works with the text box closed, stop on the right. */}
-      <div className="eu-panel-bar">
-        <button className="eu-ghost" data-active={composerOpen} onClick={() => setComposerOpen((o) => !o)}
-          title={composerOpen ? 'Ocultar la caja de texto' : 'Escribir directamente al agente'} aria-expanded={composerOpen}>
-          <MessageSquare size={16} strokeWidth={1.5} />
-        </button>
-        {!acp.sending && (
-          <button className="eu-ghost" data-active={acp.attachments.length > 0} onClick={() => attachPaths()} title="Adjuntar archivos (o arrástralos aquí)">
-            <Paperclip size={16} strokeWidth={1.5} />
-          </button>
-        )}
-        <div style={{ flex: 1 }} />
-        {acp.usage && acp.usage.size > 0 && (
-          <span
-            title={`${acp.usage.used.toLocaleString()} / ${acp.usage.size.toLocaleString()} tokens${
-              acp.usage.cost ? ` · ${acp.usage.cost.amount.toFixed(2)} ${acp.usage.cost.currency}` : ''
-            }`}
-            style={{ fontSize: 11, color: 'var(--color-fg-tertiary)' }}
-          >
-            {Math.round((acp.usage.used / acp.usage.size) * 100)} %
-          </span>
-        )}
-        {/* With the text box open, its round button stops the turn. */}
-        {acp.sending && !composerOpen && (
-          <button className="eu-ghost" onClick={acp.cancel} title="Detener el turno del agente">
-            <Square size={11} strokeWidth={0} fill="currentColor" />
-          </button>
-        )}
+      {/* Same text box as the main window's (AgentView): a pill with attach, text, usage and send.
+          The only way to write straight to the agent: Eurus is not involved, the reply stays here. */}
+      <div className="eu-dock">
+        <div className="eu-well eu-pill eu-agent-box">
+          <AttachmentTray items={acp.attachments} onRemove={acp.removeAttachment} onClear={acp.clearAttachments} />
+          <div className="eu-pill-row">
+            <button className="eu-ghost" onClick={() => attachPaths()} title="Adjuntar archivos (o arrástralos aquí)"><Plus size={18} strokeWidth={1.5} /></button>
+            <div className="eu-text">
+              <DraftComposer
+                draftKey={panelId}
+                onStop={acp.sending ? acp.cancel : undefined}
+                commands={acp.availableCommands}
+                disabled={!acp.connected || acp.sending}
+                onClose={() => (document.activeElement as HTMLElement | null)?.blur()}
+                onPasteFiles={pasteFiles}
+                rows={1}
+                autoFocus={!boxed || panel.fromAgents === true}
+                onSend={(text) => {
+                  const { images, blocks } = acp.takeAttachments()
+                  acp.sendMessage(text, images.length ? images : undefined, blocks.length ? blocks : undefined).catch(() => {})
+                }}
+              >
+                {acp.usage && acp.usage.size > 0 && (
+                  <span
+                    title={`${acp.usage.used.toLocaleString()} / ${acp.usage.size.toLocaleString()} tokens${
+                      acp.usage.cost ? ` · ${acp.usage.cost.amount.toFixed(2)} ${acp.usage.cost.currency}` : ''
+                    }`}
+                    style={{ alignSelf: 'center', fontSize: 11, color: 'var(--color-fg-tertiary)' }}
+                  >
+                    {Math.round((acp.usage.used / acp.usage.size) * 100)} %
+                  </span>
+                )}
+              </DraftComposer>
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Drag overlay */}
@@ -526,6 +521,12 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
 // Collapsible box under the chat: Enter sends, Shift+Enter breaks the line, Esc hides it.
 // The text stays while the agent works; sending waits for its turn to end.
 // A "/" at the start lists the agent's commands above the box (a first Esc only hides them).
+/** PanelComposer over a draft of `lib/drafts`: typing re-renders only this box. */
+export const DraftComposer: React.FC<Omit<React.ComponentProps<typeof PanelComposer>, 'value' | 'onChange'> & { draftKey: string }> = ({ draftKey, ...props }) => {
+  const [value, setValue] = useDraft(draftKey)
+  return <PanelComposer value={value} onChange={setValue} {...props} />
+}
+
 export const PanelComposer: React.FC<{
   value: string
   onChange: (value: string) => void
@@ -536,14 +537,17 @@ export const PanelComposer: React.FC<{
   onClose: () => void
   placeholder?: string
   rows?: number
+  /** Takes the keyboard when it appears (off for the boxes in `agents`: several at once). */
+  autoFocus?: boolean
   /** Buttons before the send one. */
   children?: React.ReactNode
   /** While the agent works: the send button stops its turn instead. */
   onStop?: () => void
-}> = ({ value, onChange: setValue, disabled, commands, onSend, onPasteFiles, onClose, placeholder = 'Escribe al agente…', rows = 2, children, onStop }) => {
+}> = ({ value, onChange: setValue, disabled, commands, onSend, onPasteFiles, onClose, placeholder = 'Escribe al agente…', rows = 2, autoFocus = true, children, onStop }) => {
   const ref = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     const el = ref.current
+    if (!autoFocus) return
     el?.focus()
     el?.setSelectionRange(el.value.length, el.value.length)
   }, [])

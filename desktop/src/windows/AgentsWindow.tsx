@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { LayoutGrid } from 'lucide-react'
+import { LayoutGrid, Plus } from 'lucide-react'
 import { EuCard, EuHeader } from '../components/EuWindow'
 import { PanelContent } from './PanelWindow'
 import { createApi } from '../api'
@@ -66,7 +66,7 @@ const Line: React.FC<{ axis: 'cols' | 'rows'; at: string; from: string; tracks: 
 // `place`: its slot in the grid (CSS `order`: moving it never moves the DOM node, so the panel
 // keeps its scroll). `drag`: 'from' while it is carried (`lift`: how far it moved), 'over' while
 // another one hovers it.
-const Box: React.FC<{ session: string; place: number; wide: boolean; worktree: boolean; hidden: boolean; drag?: 'from' | 'over'; lift?: { x: number; y: number }; onFinished: () => void; onMinimize: () => void; onGrab: (e: React.PointerEvent) => void; onTitle: (title: string | null) => void }> = ({ session, place, wide, worktree, hidden, drag, lift, onFinished, onMinimize, onGrab, onTitle }) => {
+const Box: React.FC<{ session: string; place: number; wide: boolean; solo: boolean; busy: boolean; worktree: boolean; hidden: boolean; drag?: 'from' | 'over'; lift?: { x: number; y: number }; onFinished: () => void; onMinimize: () => void; onGrab: (e: React.PointerEvent) => void; onTitle: (title: string | null) => void }> = ({ session, place, wide, solo, busy, worktree, hidden, drag, lift, onFinished, onMinimize, onGrab, onTitle }) => {
   const [{ api, connect }] = useState(() => createApi(`panel-${session}`))
   const [panel, setPanel] = useState<PanelData | null>(null)
   const [working, setWorking] = useState(false)
@@ -87,6 +87,7 @@ const Box: React.FC<{ session: string; place: number; wide: boolean; worktree: b
     <PanelApiProvider value={{ api, boxed: true }}>
       <div
         data-box={session}
+        data-solo={solo || undefined}
         onPointerDown={() => api.panelFocused()}
         style={{
           display: hidden ? 'none' : undefined, order: place,
@@ -100,7 +101,7 @@ const Box: React.FC<{ session: string; place: number; wide: boolean; worktree: b
           ...(drag === 'over' ? { transform: 'scale(0.985)', transition: 'transform 0.15s' } : {}),
         }}
       >
-        {working && (
+        {(working || busy) && (
           // Inner ring, on top of the panel: an outer one merges with the neighbours' in the grid.
           <div className="eu-working-rim" />
         )}
@@ -257,11 +258,6 @@ const AgentsWindow: React.FC = () => {
   return (
     <EuCard>
       <EuHeader
-        mark={
-          <button className="eu-ghost" onClick={() => void window.eurus!.sessionsViewSet('floating')} title="Separar en ventanas">
-            <LayoutGrid size={16} strokeWidth={1.5} />
-          </button>
-        }
         title="Agentes"
         tabs={tabs.length > 0 && tabs.map((project) => (
           <button key={project} className="eu-tab" data-active={project === active} onClick={() => select(project)} title={project}>
@@ -269,7 +265,15 @@ const AgentsWindow: React.FC = () => {
             {dots.has(project) && <span style={{ width: 6, height: 6, borderRadius: 3, background: '#fff' }} />}
           </button>
         ))}
-      />
+      >
+        {/* Lights · title · tabs · actions: the actions go on the right, together. */}
+        <button className="eu-ghost" onClick={() => window.eurus!.chatNew(active ?? undefined)} title={active ? `Nueva sesión en ${baseName(active)}` : 'Nueva sesión'}>
+          <Plus size={15} strokeWidth={1.5} />
+        </button>
+        <button className="eu-ghost" onClick={() => void window.eurus!.sessionsViewSet('floating')} title="Separar en ventanas">
+          <LayoutGrid size={15} strokeWidth={1.5} />
+        </button>
+      </EuHeader>
       <div className="eu-well eu-bare eu-fill" style={{ padding: 0 }}>
         {tabs.length === 0 && (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--color-fg-muted)', fontSize: 13 }}>
@@ -306,7 +310,7 @@ const AgentsWindow: React.FC = () => {
                   const i = mine.indexOf(b)
                   return (
                     <Box
-                      key={b.session} session={b.session} place={i} wide={wideFirst && i === 0} worktree={!!b.repo} hidden={i < 0}
+                      key={b.session} session={b.session} place={i} wide={wideFirst && i === 0} solo={mine.length === 1} busy={b.busy === true || b.state === 'working'} worktree={!!b.repo} hidden={i < 0}
                       drag={drag?.from === b.session ? 'from' : drag?.over === b.session ? 'over' : undefined}
                       lift={drag?.from === b.session ? drag : undefined}
                       onGrab={grab(project, b.session)}

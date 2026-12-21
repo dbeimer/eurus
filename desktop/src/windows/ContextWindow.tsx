@@ -138,7 +138,6 @@ const ContextWindow: React.FC = () => {
             lights={false}
             title={SECTIONS.find(([key]) => key === tab)?.[1]}
             subtitle={tools ? 'Contexto en vivo' : 'Contexto en vivo · esperando a Eurus'}
-            centerTabs
             tabs={listed && FILTERS.map(([key, label]) => (
               <button key={key} className="eu-tab" data-active={filter === key} onClick={() => setFilter(key)}>
                 {tab === 'skills' && key === 'on' ? 'Cargadas' : label}

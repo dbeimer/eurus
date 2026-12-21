@@ -7,7 +7,8 @@ interface GalleryContentProps {
 }
 
 /** Grid of images; a click opens one with ImageContent's zoom and pan, Esc or ← → navigate. */
-export default function GalleryContent({ images }: GalleryContentProps) {
+export default function GalleryContent({ images: all }: GalleryContentProps) {
+  const images = [...new Set(all)] // the same image twice is shown once
   const [open, setOpen] = useState<number | null>(null)
 
   useEffect(() => {

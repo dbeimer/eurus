@@ -134,7 +134,14 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
         "brain:event" => emit(app, "input", "brain:event", vec![a(0)]),
         "chat:new" => {
             let id = sessions::generate_chat_id(st);
-            sessions::create_panel_window(app, st, &id, json!({ "id": id, "isChat": true }), true);
+            let mut data = json!({ "id": id, "isChat": true });
+            if let Some(cwd) = s(&a(0)) {
+                data["cwd"] = json!(cwd); // the project in view in `agents`
+            }
+            if label == "agents" {
+                data["fromAgents"] = json!(true); // stays there: its box takes the keyboard, the main window stays put
+            }
+            sessions::create_panel_window(app, st, &id, data, true);
         }
         "acp:edit-respond" => {
             let p = a(0);
@@ -146,6 +153,15 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
         "panel:close" => {
             if let Some(id) = s(&a(0)) {
                 sessions::close_panel(app, st, &id);
+            }
+        }
+        // Deleting a session from the sidebar: closing its panel only hides it, this ends it.
+        "panel:end" => {
+            if let Some(id) = s(&a(0)) {
+                if panel_open(app, st, &id) {
+                    sessions::close_panel(app, st, &id);
+                }
+                core_link::send("end", json!({ "id": id }));
             }
         }
         // A box in the `agents` window was focused: it is now the session the user is using.
@@ -252,8 +268,17 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
         "presentation:get" => ok(json!(store::presentation())),
         "presentation:set" => ok(windows::apply_presentation(app, st, a(0).as_str().unwrap_or(""))),
         "agents:list" => {
-            let hosted: Vec<Value> = sessions::sessions_list(app, st, false).into_iter()
+            let mut hosted: Vec<Value> = sessions::sessions_list(app, st, false).into_iter()
                 .filter(|x| x["session"].as_str().map_or(false, |id| st.hosted.contains(id))).collect();
+            // A new box (`chat:new`) is not in the ACP host's list yet: it only opens its session once
+            // mounted, so it is listed from its panel data meanwhile (its project = the asked cwd).
+            for id in &st.hosted {
+                if !hosted.iter().any(|x| x["session"].as_str() == Some(id.as_str())) {
+                    if let Some(p) = st.panels.get(id) {
+                        hosted.push(json!({ "session": id, "cwd": p.data["cwd"], "state": "idle" }));
+                    }
+                }
+            }
             ok(json!({ "panels": hosted, "bridge": st.bridge_session }))
         }
         "sessions-view:get" => ok(json!(store::sessions_view())),
