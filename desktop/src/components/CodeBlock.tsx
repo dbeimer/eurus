@@ -43,8 +43,7 @@ export default function CodeBlock({ code, lang, bare }: CodeBlockProps) {
         alignItems: 'center',
         justifyContent: 'space-between',
         padding: '4px 10px',
-        background: 'var(--color-surface-alt)',
-        borderBottom: '1px solid var(--color-edge-soft)',
+        borderBottom: '1px solid var(--color-edge-faint)',
         fontSize: '11px',
         color: 'var(--color-fg-muted)',
       }}
@@ -76,7 +75,7 @@ export default function CodeBlock({ code, lang, bare }: CodeBlockProps) {
 
   const wrapStyle = bare
     ? {}
-    : { margin: '8px 0', borderRadius: '8px', overflow: 'hidden' as const, border: '1px solid var(--color-edge-soft)' }
+    : { margin: '8px 0', borderRadius: '10px', overflow: 'hidden' as const, border: '1px solid var(--color-edge-soft)', background: 'var(--color-surface-dim)' }
 
   const preStyle = {
     margin: 0,
@@ -91,7 +90,7 @@ export default function CodeBlock({ code, lang, bare }: CodeBlockProps) {
 
   if (!html) {
     return (
-      <div style={{ ...wrapStyle, background: bare ? undefined : 'var(--color-surface-dim)' }}>
+      <div style={wrapStyle}>
         {header}
         <pre style={preStyle}>
           <code>{code}</code>

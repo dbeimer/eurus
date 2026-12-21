@@ -273,6 +273,7 @@ html, body {
 
 /* ── Shiki code block overrides ──────────────────────────────── */
 .shiki-block pre {
+  background: transparent !important; /* shiki paints the theme's background inline */
   margin: 0;
   padding: 12px 14px;
   overflow: auto;
