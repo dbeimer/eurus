@@ -3,10 +3,13 @@
 //! the «Enviar a Eurus» service attaches them to the conversation in the main window. Both
 //! services are declared in `Info.plist` (`NSServices`) and served here: macOS lists them in
 //! Finder's right-click menu (Servicios) and starts the app when it is not running.
+//! «Compartir › Eurus» is an app extension (`share/`): it leaves what it got in the app group's
+//! inbox and opens `eurus://share/<id>` (`receive_share`).
 
 use super::{content, on_main, windows};
-use serde_json::json;
-use std::path::Path;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 use tauri::{async_runtime::spawn, AppHandle};
 
 /// The content window a file opens in (same table as `contentTypeForPath` in MarkdownRenderer).
@@ -29,12 +32,7 @@ pub fn open_paths(app: &AppHandle, paths: Vec<String>, send: bool) {
         return;
     }
     if send {
-        // Waits in the window's outbox if it has not connected yet (cold start).
-        on_main(app, move |app, st| {
-            windows::show_input(app, st);
-            super::emit(app, "input", "files:send", vec![json!(paths)]);
-        });
-        return;
+        return send_to_chat(app, paths, None);
     }
     for path in paths {
         let app = app.clone();
@@ -46,6 +44,46 @@ pub fn open_paths(app: &AppHandle, paths: Vec<String>, send: bool) {
             }
         });
     }
+}
+
+/// Attaches `paths` to Eurus' conversation and adds `text` to its box (the main window comes
+/// forward). Waits in the window's outbox if it has not connected yet (cold start).
+fn send_to_chat(app: &AppHandle, paths: Vec<String>, text: Option<String>) {
+    on_main(app, move |app, st| {
+        windows::show_input(app, st);
+        super::emit(app, "input", "files:send", vec![json!(paths), json!(text)]);
+    });
+}
+
+/// The Share extension's inbox (`share/Entitlements.plist`, same app group in ours).
+fn inbox() -> PathBuf {
+    PathBuf::from(super::home()).join("Library/Group Containers/49FP6NDY4Y.io.github.dbeimer.eurus/inbox")
+}
+/// Images the extension saved (from Photos, a page) are kept this long, then deleted.
+const INBOX_KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
+
+/// `eurus://share/<id>`: reads and deletes `<inbox>/<id>.json` (`{paths, text}`). Only the
+/// extension writes there, so a web page opening such a link cannot attach anything.
+pub fn receive_share(app: &AppHandle, url: &tauri::Url) {
+    let id = url.path().trim_start_matches('/');
+    if url.host_str() != Some("share") || id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return;
+    }
+    let dir = inbox();
+    let file = dir.join(format!("{id}.json"));
+    let Ok(raw) = std::fs::read_to_string(&file) else { return };
+    let _ = std::fs::remove_file(&file);
+    for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let old = e.metadata().and_then(|m| m.modified()).ok()
+            .and_then(|t| SystemTime::now().duration_since(t).ok()).is_some_and(|age| age > INBOX_KEEP);
+        if old {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    let v: Value = serde_json::from_str(&raw).unwrap_or_default();
+    let paths = v["paths"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(String::from)).collect();
+    let text = v["text"].as_str().filter(|t| !t.trim().is_empty()).map(String::from);
+    send_to_chat(app, paths, text);
 }
 
 #[cfg(target_os = "macos")]

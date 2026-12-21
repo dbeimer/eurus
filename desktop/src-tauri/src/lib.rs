@@ -137,6 +137,9 @@ pub fn run() {
             // «Abrir con › Eurus» / double click on an associated file (`bundle.fileAssociations`).
             #[cfg(target_os = "macos")]
             RunEvent::Opened { urls } => {
+                for url in urls.iter().filter(|u| u.scheme() == "eurus") {
+                    app::finder::receive_share(handle, url);
+                }
                 let paths = urls.iter().filter_map(|u| u.to_file_path().ok()).map(|p| p.to_string_lossy().into_owned()).collect();
                 app::finder::open_paths(handle, paths, false);
             }

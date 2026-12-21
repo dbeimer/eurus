@@ -4,6 +4,18 @@
 <dict>
   <key>NSMicrophoneUsageDescription</key>
   <string>Eurus usa el micrófono para el modo de voz.</string>
+  <!-- eurus://share/<id>: the Share extension (share/) hands what it got over (app/finder.rs). -->
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>io.github.dbeimer.eurus</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>eurus</string>
+      </array>
+    </dict>
+  </array>
   <!-- Finder's right-click services, served by app/finder.rs (NSMessage = its selectors). -->
   <key>NSServices</key>
   <array>
