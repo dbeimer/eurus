@@ -114,9 +114,8 @@ const components: Components = {
       style={{
         margin: '8px 0',
         paddingLeft: '12px',
-        borderLeft: '3px solid var(--color-accent)',
+        borderLeft: '2px solid var(--color-edge)',
         color: 'var(--color-fg-secondary)',
-        fontStyle: 'italic',
       }}
     >
       {children}
@@ -138,9 +137,9 @@ const components: Components = {
         style={{
           margin: '8px 0',
           padding: '12px 14px',
-          background: '#101010',
+          background: 'var(--color-surface-dim)',
           border: '1px solid var(--color-edge-soft)',
-          borderRadius: '8px',
+          borderRadius: '10px',
           overflow: 'auto',
           scrollbarWidth: 'thin',
           fontSize: '12px',
@@ -165,9 +164,9 @@ const components: Components = {
           style={{
             fontFamily: 'ui-monospace, "SF Mono", Monaco, "Cascadia Code", Menlo, monospace',
             fontSize: '0.9em',
-            background: 'rgba(255,255,255,0.08)',
-            padding: '2px 6px',
-            borderRadius: '4px',
+            background: 'var(--color-accent-bg)',
+            padding: '1px 5px',
+            borderRadius: '5px',
             color: 'var(--color-accent)',
             cursor: 'pointer',
             textDecoration: 'underline',
@@ -183,9 +182,9 @@ const components: Components = {
         style={{
           fontFamily: 'ui-monospace, "SF Mono", Monaco, "Cascadia Code", Menlo, monospace',
           fontSize: '0.9em',
-          background: 'rgba(255,255,255,0.08)',
-          padding: '2px 6px',
-          borderRadius: '4px',
+          background: 'var(--color-accent-bg)',
+          padding: '1px 5px',
+          borderRadius: '5px',
           color: 'var(--color-fg)',
         }}
       >
@@ -238,7 +237,7 @@ const components: Components = {
       style={{
         textAlign: 'left',
         padding: '6px 10px',
-        borderBottom: '2px solid var(--color-edge-secondary)',
+        borderBottom: '1px solid var(--color-edge)',
         fontWeight: 600,
         color: 'var(--color-fg)',
         fontSize: '11px',
