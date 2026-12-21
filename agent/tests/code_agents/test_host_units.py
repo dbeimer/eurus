@@ -321,3 +321,8 @@ async def test_prompt_to_a_dead_panel_reopens_it_first(core, monkeypatch):
     monkeypatch.setattr(S, "respawn", respawn)
     out = await S.prompt("acp-3", "hola", "t1", None, None)
     assert "error" not in out
+
+
+def test_last_turns_of_a_starting_session_is_not_another_one(core):
+    add(core, ("s1", {"cwd": "/tmp/repo"}))  # no agent session yet
+    assert asyncio.run(S.last_turns({"id": "s1"})) == {"success": False, "error": "not_found"}

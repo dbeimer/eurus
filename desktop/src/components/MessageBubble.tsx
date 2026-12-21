@@ -9,6 +9,7 @@ import RawDebug from './RawDebug'
 import DiffView from './DiffView'
 import Collapsible from './Collapsible'
 import SubagentCard from './SubagentCard'
+import { fileIcon, withMentions } from './SlashMenu'
 import type { ToolCallPart } from '../types/acp'
 
 interface MessageBubbleProps {
@@ -159,7 +160,7 @@ function MessageBubble({ message, agentName, panelId, quiet, raw = !quiet }: Mes
     if (part.type === 'text') {
       content = isUser ? (
         <p style={{ margin: 0, whiteSpace: 'pre-wrap', lineHeight: 1.6, color: 'var(--color-fg)', fontSize: '13px' }}>
-          {part.text}
+          {withMentions(part.text, [...(message.files ?? []), ...(message.images ?? []).flatMap((img) => img.name ? [img.name] : [])])}
         </p>
       ) : (
         <MarkdownRenderer content={part.text} />
@@ -329,7 +330,7 @@ function MessageBubble({ message, agentName, panelId, quiet, raw = !quiet }: Mes
         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
           {message.files.map((name, i) => (
             <span key={i} title={name} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: 200, padding: '3px 8px', borderRadius: 6, border: '1px solid var(--color-edge-soft)', fontSize: 12, color: 'var(--color-fg-2)' }}>
-              <FileText size={12} strokeWidth={1.5} style={{ flexShrink: 0 }} />
+              {fileIcon(name)}
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
             </span>
           ))}

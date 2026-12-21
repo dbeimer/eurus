@@ -8,7 +8,7 @@ import type { AcpCommand, PanelData } from '../types/api'
 import type { Attachment, PlanEntry } from '../types/acp'
 import { fileToAttachment } from '../utils/files'
 import { useFileDrop } from '../hooks/useFileDrop'
-import { useSlashMenu } from '../components/SlashMenu'
+import { useSlashMenu, useMentions, withMentions } from '../components/SlashMenu'
 import AttachmentTray from '../components/AttachmentTray'
 import { useNativeDrag } from '../hooks/useNativeDrag'
 import { useAcp } from '../hooks/useAcp'
@@ -469,6 +469,8 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
                 disabled={!acp.connected || acp.sending}
                 onClose={() => (document.activeElement as HTMLElement | null)?.blur()}
                 onPasteFiles={pasteFiles}
+                onAttachPaths={attachPaths} attached={acp.attachments} cwd={acp.cwd} self={panelId}
+                onDetachPath={(path) => { const i = acp.attachments.findIndex((a) => a.path === path); if (i >= 0) acp.removeAttachment(i) }}
                 rows={1}
                 autoFocus={!boxed || panel.fromAgents === true}
                 onSend={(text) => {
@@ -534,6 +536,12 @@ export const PanelComposer: React.FC<{
   commands: AcpCommand[]
   onSend: (text: string) => void
   onPasteFiles: (files: FileList) => void
+  /** `@` attaches the file of an open content window. */
+  onAttachPaths?: (paths: string[]) => void
+  attached?: { name: string; path?: string }[]
+  cwd?: string | null
+  self?: string
+  onDetachPath?: (path: string) => void
   onClose: () => void
   placeholder?: string
   rows?: number
@@ -543,8 +551,9 @@ export const PanelComposer: React.FC<{
   children?: React.ReactNode
   /** While the agent works: the send button stops its turn instead. */
   onStop?: () => void
-}> = ({ value, onChange: setValue, disabled, commands, onSend, onPasteFiles, onClose, placeholder = 'Escribe al agente…', rows = 2, autoFocus = true, children, onStop }) => {
+}> = ({ value, onChange: setValue, disabled, commands, onSend, onPasteFiles, onAttachPaths, attached = [], cwd, self, onDetachPath, onClose, placeholder = 'Escribe al agente…', rows = 2, autoFocus = true, children, onStop }) => {
   const ref = useRef<HTMLTextAreaElement>(null)
+  const mirrorRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = ref.current
     if (!autoFocus) return
@@ -555,6 +564,7 @@ export const PanelComposer: React.FC<{
     setValue(`/${c.name} `)
     ref.current?.focus()
   })
+  const mention = useMentions(value, setValue, { attached, attach: (paths) => onAttachPaths?.(paths), detach: onDetachPath, cwd, self })
   const send = () => {
     if (disabled || !value.trim()) return
     onSend(value.trim())
@@ -563,6 +573,12 @@ export const PanelComposer: React.FC<{
   return (
     <div style={{ flexShrink: 0, position: 'relative', display: 'flex', alignItems: 'flex-end', gap: 6, padding: '6px 12px 0' }}>
       {slash.menu}
+      {onAttachPaths && mention.menu}
+      <div className="eu-mirror">
+      {/* Same box as the textarea, its text invisible: paints the `@` marks under it. */}
+      <div ref={mirrorRef} aria-hidden style={{ fontSize: 13, lineHeight: 1.45, padding: '7px 10px', border: '0.5px solid transparent', maxHeight: 160 }}>
+        {withMentions(value, attached.map((a) => a.name), true)}{'\u200b'}
+      </div>
       <textarea
         ref={ref}
         value={value}
@@ -570,9 +586,10 @@ export const PanelComposer: React.FC<{
         placeholder={commands.length ? `${placeholder} (/ para comandos)` : placeholder}
         aria-label="Mensaje directo al agente"
         onChange={(e) => setValue(e.target.value)}
+        onScroll={(e) => { if (mirrorRef.current) mirrorRef.current.scrollTop = e.currentTarget.scrollTop }}
         onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); onPasteFiles(e.clipboardData.files) } }}
         onKeyDown={(e) => {
-          if (slash.onKeyDown(e)) return
+          if (slash.onKeyDown(e) || (onAttachPaths && mention.onKeyDown(e))) return
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault()
             send()
@@ -582,7 +599,8 @@ export const PanelComposer: React.FC<{
           }
         }}
         style={{
-          flex: 1,
+          width: '100%',
+          minWidth: 0,
           resize: 'none',
           maxHeight: 160,
           fontSize: 13,
@@ -596,6 +614,7 @@ export const PanelComposer: React.FC<{
           fontFamily: 'inherit',
         }}
       />
+      </div>
       {children}
       {onStop ? (
         <button className="eu-send" onClick={onStop} title="Detener el turno del agente">

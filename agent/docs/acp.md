@@ -42,7 +42,7 @@ Una línea JSON por mensaje. Petición `{"req": n, "op": "...", ...}` → respue
 | `restart` | `force?` | `{ok, sessions}`: el host guarda las sesiones, para sus agentes y sale; el siguiente cliente que se reconecta (Eurus, la app) arranca uno nuevo, que las carga otra vez con `session/load`. Para aplicar código nuevo del host o cambios de MCP, skills o ajustes. Error `busy: <ids>` si alguna está a mitad de turno, salvo `force` (esos turnos se pierden). Eurus lo usa con `acp_restart_host` |
 | `agent_sessions` | `id`, `cwd?` | `{sessions}` (`session/list` del agente de esa sesión) |
 | `history` | `id?`, `cwd?` | `{success, sessions}` (con los worktrees del repo) o `{success: false, error: no_agent\|unsupported}` |
-| `last_turns` | `sessionId?`, `cwd?`, `count?` (1–5), `profile?` | igual que `acp.read_last_turns` |
+| `last_turns` | `id?` (una sesión viva: toma su sesión del agente, carpeta y perfil), `sessionId?`, `cwd?`, `count?` (1–5), `profile?` | igual que `acp.read_last_turns` |
 | `load` | `sessionId`, `cwd?`, `profile?`, `model?`; o `id` + `sessionId` (cargar en esa sesión) | `{success, session, cwd, branch?, model?}` o `{success: false, error, detail?}` |
 | `reset` | `id` | sesión nueva en el mismo agente: `{sessionId, models, …opciones}` |
 | `hide` | `id`, `hidden?` (por defecto `true`) | `{ok}`: oculta o vuelve a mostrar la sesión; sigue viva, en `list` y en `code-agents.json` |

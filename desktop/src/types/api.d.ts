@@ -425,6 +425,12 @@ export interface EurusAPI {
   /** Dropped paths as attachments; without paths, the file picker first. */
   filesAttach: (paths?: string[]) => Promise<import('./acp').Attachment[]>
   acpListDir: (dirPath: string) => Promise<{ name: string; isDirectory: boolean }[]>
+  /** The user's home folder (`~` in `@` paths, written out as attachments have it). */
+  homeDir: () => Promise<string>
+  /** A session as a file to attach (`@`): what it is and its last replies. Returns its path. */
+  sessionReference: (id: string) => Promise<string>
+  /** Fuzzy search over the files and folders below `root` (`~` allowed): the best 30, with the matched letters. */
+  filesSearch: (root: string, query: string) => Promise<{ path: string; dir: boolean; marks: number[] }[]>
   acpListAgentSessions: (cwd?: string) => Promise<AgentSessionInfo[]>
   acpLoadAgentSession: (sessionId: string) => Promise<void>
   acpResetSession: () => Promise<{ sessionId: string; models: { availableModels: { modelId: string; name: string; description?: string }[]; currentModelId: string } | null; effort?: EffortState | null; agent?: EffortState | null }>

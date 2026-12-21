@@ -770,3 +770,38 @@ mod tests {
         assert!(!listed(&json!({ "default": true, "hidden": true, "busy": false }))); // only warmed up
     }
 }
+
+/// `@` a session in a text box: a small Markdown file with what it is and its last replies
+/// (host `last_turns`, Claude Code only), attached like any file. Eurus also gets its host id,
+/// to read more with its `acp_*` tools. Written as `~/.eurus/refs/<session>/<title>.md`.
+pub async fn reference(summary: Value) -> Result<String, String> {
+    let id = summary["session"].as_str().ok_or("session not found")?.to_string();
+    let title = summary["title"].as_str().filter(|t| !t.is_empty()).unwrap_or("Sesión sin título").to_string();
+    let field = |k: &str| summary[k].as_str().unwrap_or("").to_string();
+    let mut md = format!("# Sesión: {title}\n\n");
+    for (label, v) in [("Agente", field("profileName")), ("Carpeta", field("cwd")), ("Rama", field("branch")), ("Estado", field("state"))] {
+        if !v.is_empty() {
+            md += &format!("- {label}: {v}\n");
+        }
+    }
+    md += &format!("- Id en el host ACP: `{id}` (Eurus lee más con sus tools `acp_*`)\n\n");
+    let r = core_link::call("last_turns", json!({ "id": id, "count": 3 })).await.unwrap_or(Value::Null);
+    match r["turns"].as_array().filter(|t| !t.is_empty()) {
+        Some(turns) => {
+            md += "## Últimas respuestas (de la más reciente a la más antigua)\n";
+            for t in turns {
+                md += &format!("\n### {}\n\n{}\n", t["at"].as_str().unwrap_or(""), t["text"].as_str().unwrap_or(""));
+            }
+        }
+        None => md += "_Sin respuestas legibles de esta sesión._\n",
+    }
+    let name: String = title.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { ' ' }).take(48).collect();
+    // One folder per session: two with the same title (or none) never share a card.
+    let safe_id: String = id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+    let dir = std::path::PathBuf::from(super::home()).join(".eurus").join("refs").join(safe_id);
+    tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
+    // `@<name>` in the text box is the same slug (`sessionSlug` in SlashMenu.tsx).
+    let path = dir.join(format!("{}.md", name.split_whitespace().collect::<Vec<_>>().join("-")));
+    tokio::fs::write(&path, md).await.map_err(|e| e.to_string())?;
+    Ok(path.display().to_string())
+}
