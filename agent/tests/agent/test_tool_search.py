@@ -7,7 +7,7 @@ from livekit.agents import llm
 
 from eurus.agent import prompts
 from eurus.agent.agent import EurusVoiceAgent
-from eurus.agent.tool_search import BLOCK_TAG, render, strip_old_tool_calls
+from eurus.agent.tool_search import BLOCK_TAG, render, strip_old_tool_calls, unwrap
 from eurus.config.settings import ConfigurationError, tool_search_options
 
 
@@ -135,3 +135,14 @@ async def test_settings_switch_it_on_and_off_live_and_keep_the_loaded_model():
     assert agent.search._embedder is model and agent.search.options["top_k"] == 3
     await agent.configure_tool_search(tool_search_options({}))
     assert "tool_call" not in _names(agent) and "skills_list" in _names(agent)
+
+
+def test_context_rules_see_the_tool_a_tool_call_ran():
+    agent = _agent()
+    call = {"name": "acp_load_session", "arguments": {"sessionId": "s1"}}
+    name, arguments = unwrap("tool_call", call)
+    assert agent.registry.evaluate(name, arguments, '{"ok": true}', False)
+    assert "code" in agent.registry.active  # as if the model had called it directly
+    assert unwrap("tool_call", {"name": "skill:demo"}) == ("skill_view", {"skill_name": "demo"})
+    assert unwrap("tool_call", {"name": 3}) == ("tool_call", {"name": 3})
+    assert unwrap("get_time", {}) == ("get_time", {})

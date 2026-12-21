@@ -137,6 +137,19 @@ def render(hits: list[Capability], schemas: Mapping[str, dict]) -> str:
     )
 
 
+def unwrap(name: str, arguments: Mapping) -> tuple[str, Mapping]:
+    """The tool a `tool_call` ran, with its arguments, so context rules see the real call
+    (`acp_load_session` activates `code` whether the model called it directly or not)."""
+    if name != "tool_call":
+        return name, arguments
+    inner, args = arguments.get("name"), arguments.get("arguments") or {}
+    if not isinstance(inner, str) or not isinstance(args, dict):
+        return name, arguments
+    if inner.startswith("skill:"):
+        return "skill_view", {"skill_name": inner.split(":", 1)[1]}
+    return inner, args
+
+
 def strip_old_tool_calls(chat_ctx):
     """A copy without the function calls and outputs of earlier user turns: each request
     carries what was asked and answered, not how. The current turn keeps its own calls."""

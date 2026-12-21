@@ -58,6 +58,13 @@ así que la caché del prompt del proveedor se conserva.
 | Descubribles | el resto de candidatas: propias, del cliente, MCP | en el bloque del turno; se ejecutan con `tool_call` |
 | Bloqueadas | las de `tool_search.locked` (`admin`) mientras su contexto no esté activo | no se descubren |
 
+Las tools de un contexto inactivo, también las de un servidor MCP con `context`
+(docs/mcp.md), se pueden descubrir: «revisa el issue 12» encuentra la tool de GitHub sin abrir
+antes una sesión de código. Si el contexto tiene señal de estado (`code`, `pdf`…), bajan en el
+orden mientras está inactivo. Para ocultarlas del todo hasta que se active, añade el contexto a
+`locked`. Una tool ejecutada con `tool_call` dispara las mismas reglas de contexto que si la
+hubiera llamado el modelo: `acp_load_session` activa `code`, y `project` activa su ficha.
+
 Las tools que el usuario apagó (`tools_off`) y las excluidas por un contexto activo nunca se
 descubren. `tool_call` valida los argumentos con el esquema (`invalid_arguments`) y ejecuta la
 tool por el mismo camino que la API de scripts (`invoke_tool`). Su salida pasa por `offload`.

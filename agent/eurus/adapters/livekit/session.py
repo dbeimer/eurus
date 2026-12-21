@@ -15,6 +15,7 @@ from eurus.adapters.livekit.backend import LiveKitBackend
 from eurus.adapters.livekit.resources import close_components
 from eurus.adapters.livekit.response_audio import set_response_audio
 from eurus.agent.contexts import ContextRegistry
+from eurus.agent.tool_search import unwrap
 from eurus.application import context_files, transcript
 from eurus.application import event_types as ET
 from eurus.application.conversation import AudioControl, InteractionController
@@ -311,9 +312,8 @@ class SessionRuntime:
                         arguments = {}
                     if not isinstance(arguments, dict):
                         arguments = {}
-                    changed |= registry.evaluate(
-                        call.name, arguments, output.output, output.is_error
-                    )
+                    name, arguments = unwrap(call.name, arguments)  # a found tool counts
+                    changed |= registry.evaluate(name, arguments, output.output, output.is_error)
                 result = (
                     {"status": "error" if output.is_error else "completed"}
                     if call.name.startswith("mcp_")
