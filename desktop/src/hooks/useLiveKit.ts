@@ -54,6 +54,9 @@ export function useLiveKit() {
       publishDefaults: {
         red: false, // disable RED (Redundant Encoding) — fixes OPUS payload_type=111 collision
         dtx: false,
+        // Mic off = capture closed: otherwise macOS keeps the mic open (indicator on) and its
+        // voice processing ducks the system audio while muted or outside a call.
+        stopMicTrackOnMute: true,
       },
     });
   }

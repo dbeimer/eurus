@@ -5,7 +5,8 @@
 //!
 //! macOS solo entrega la pulsación a una app que graba el micro y tiene el manejador puesto. El
 //! micro de la llamada lo graba el proceso GPU de WebKit (que no lo acepta), así que durante la
-//! llamada la app abre su propia captura (`set_capture`), que descarta el audio.
+//! llamada, con el micro activo, la app abre su propia captura (`set_capture`), que descarta el
+//! audio. Silenciado se cierra (micro apagado de verdad): ahí los AirPods no reactivan.
 
 use tauri::AppHandle;
 
