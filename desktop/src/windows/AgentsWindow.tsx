@@ -66,7 +66,7 @@ const Line: React.FC<{ axis: 'cols' | 'rows'; at: string; from: string; tracks: 
 // `place`: its slot in the grid (CSS `order`: moving it never moves the DOM node, so the panel
 // keeps its scroll). `drag`: 'from' while it is carried (`lift`: how far it moved), 'over' while
 // another one hovers it.
-const Box: React.FC<{ session: string; place: number; wide: boolean; worktree: boolean; hidden: boolean; drag?: 'from' | 'over'; lift?: { x: number; y: number }; onFinished: () => void; onMinimize: () => void; onGrab: (e: React.PointerEvent) => void; onTitle: (title: string | null) => void }> = ({ session, place, wide, worktree, hidden, drag, lift, onFinished, onMinimize, onGrab, onTitle }) => {
+const Box: React.FC<{ session: string; place: number; wide: boolean; solo: boolean; worktree: boolean; hidden: boolean; drag?: 'from' | 'over'; lift?: { x: number; y: number }; onFinished: () => void; onMinimize: () => void; onGrab: (e: React.PointerEvent) => void; onTitle: (title: string | null) => void }> = ({ session, place, wide, solo, worktree, hidden, drag, lift, onFinished, onMinimize, onGrab, onTitle }) => {
   const [{ api, connect }] = useState(() => createApi(`panel-${session}`))
   const [panel, setPanel] = useState<PanelData | null>(null)
   const [working, setWorking] = useState(false)
@@ -87,6 +87,7 @@ const Box: React.FC<{ session: string; place: number; wide: boolean; worktree: b
     <PanelApiProvider value={{ api, boxed: true }}>
       <div
         data-box={session}
+        data-solo={solo || undefined}
         onPointerDown={() => api.panelFocused()}
         style={{
           display: hidden ? 'none' : undefined, order: place,
@@ -306,7 +307,7 @@ const AgentsWindow: React.FC = () => {
                   const i = mine.indexOf(b)
                   return (
                     <Box
-                      key={b.session} session={b.session} place={i} wide={wideFirst && i === 0} worktree={!!b.repo} hidden={i < 0}
+                      key={b.session} session={b.session} place={i} wide={wideFirst && i === 0} solo={mine.length === 1} worktree={!!b.repo} hidden={i < 0}
                       drag={drag?.from === b.session ? 'from' : drag?.over === b.session ? 'over' : undefined}
                       lift={drag?.from === b.session ? drag : undefined}
                       onGrab={grab(project, b.session)}
