@@ -92,7 +92,7 @@ def score(path: str) -> None:
     for i, q in enumerate(qs):
         picks = list(answers.get(str(i), []))
         if "skill_view" in picks:  # a skill line is opened with skill_view
-            picks += [e for e in q["expect"] if e.startswith("skill:")]
+            picks += [a for e in q["expect"] for a in e.split("|") if a.startswith("skill:")]
         ok += all(bench.hit(e, picks) for e in q["expect"])
     print(f"{path}: success {ok / len(qs):.3f} ({ok}/{len(qs)})")
 
