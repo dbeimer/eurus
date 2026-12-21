@@ -409,6 +409,27 @@ const DictationTimer: React.FC<{ start: number }> = ({ start }) => {
   return <>{String(Math.floor(secs / 60)).padStart(2, '0')}:{String(secs % 60).padStart(2, '0')}</>
 }
 
+/** An attached image as the file sent to Eurus: at most `IMAGE_SIDE` px on its longer side (her
+ *  own limit, `files.max_image_side`), re-encoded as JPEG when it had to shrink. */
+const IMAGE_SIDE = 1568
+const IMAGE_UPLOAD_MS = 20_000
+async function shrinkImage(a: Attachment): Promise<File> {
+  const bytes = Uint8Array.from(atob(a.data!), (c) => c.charCodeAt(0))
+  const original = new File([bytes], a.name, { type: a.mimeType })
+  if (a.mimeType === 'image/gif') return original
+  try {
+    const bmp = await createImageBitmap(original)
+    const scale = IMAGE_SIDE / Math.max(bmp.width, bmp.height)
+    if (scale >= 1) return original
+    const canvas = new OffscreenCanvas(Math.round(bmp.width * scale), Math.round(bmp.height * scale))
+    canvas.getContext('2d')!.drawImage(bmp, 0, 0, canvas.width, canvas.height)
+    const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.88 })
+    return new File([blob], a.name, { type: 'image/jpeg' }) // same name: the text mentions it
+  } catch {
+    return original
+  }
+}
+
 // Eurus' text box. It owns the draft's subscription (`lib/drafts`), so a keystroke re-renders
 // this box only, not the window with the transcript, sidebar and details.
 const EurusComposer: React.FC<{
@@ -660,14 +681,18 @@ const InputWindow: React.FC = () => {
   // On send: images into Eurus' context (topic `eurus.image`, before the text so the agent waits
   // for them), only the names in the text; `acp.send` with `attachments` forwards them to an agent.
   const justSent = useRef<Attachment[]>([])
+  // Images go one after another, already at the size Eurus uses (big photos sent together got
+  // lost); the text waits for them, so they are in her context when it arrives.
+  const imagesSent = useRef<Promise<unknown>>(Promise.resolve())
   const sendAttachments = (text: string) => {
     if (!attachments.length) return text
-    for (const a of attachments) {
-      if (!a.data || !a.mimeType) continue
-      const bytes = Uint8Array.from(atob(a.data), (c) => c.charCodeAt(0))
-      room.localParticipant.sendFile(new File([bytes], a.name, { type: a.mimeType }), { topic: 'eurus.image' })
-        .catch((err) => console.warn('[LiveKit] sendFile failed:', err))
-    }
+    imagesSent.current = attachments.filter((a) => a.data && a.mimeType).reduce((prev, a) => prev
+      .then(() => shrinkImage(a))
+      .then((file) => Promise.race([ // a stuck upload must not hold the text back for good
+        room.localParticipant.sendFile(file, { topic: 'eurus.image' }),
+        new Promise((_, fail) => setTimeout(() => fail(new Error('timeout')), IMAGE_UPLOAD_MS)),
+      ]))
+      .catch((err) => console.warn('[LiveKit] sendFile failed:', a.name, err)), imagesSent.current)
     justSent.current = attachments // they ride with the text as metadata, never in it
     setAttachments([])
     return text
@@ -723,18 +748,21 @@ const InputWindow: React.FC = () => {
   // so AgentSession picks them up the same way as transcribed speech, and
   // append them to the local conversation log so they show up in the thread.
   useEffect(() => {
-    const off = window.eurus?.onInputSendToVoice((text: string) => {
+    const off = window.eurus?.onInputSendToVoice(async (text: string) => {
       if (!text) return
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
       // Attachments: chips in the thread; for Eurus the other files' names go as a text-stream
-      // attribute (the images already reached it on `eurus.image`).
+      // attribute (the images reach it on `eurus.image`). Taken now, before waiting: a message
+      // sent meanwhile has its own.
       const sent = justSent.current
       justSent.current = []
-      const images = sent.flatMap((a) => (a.data && a.mimeType ? [{ data: a.data, mimeType: a.mimeType }] : []))
+      const uploads = imagesSent.current
+      const images = sent.flatMap((a) => (a.data && a.mimeType ? [{ data: a.data, mimeType: a.mimeType, name: a.name }] : []))
       const files = sent.filter((a) => !a.data).map((a) => a.name)
       setVoiceUserMessages((prev) => [...prev, { id, text, timestamp: Date.now(), images: images.length ? images : undefined, files: files.length ? files : undefined }])
+      await uploads // in the thread already; the text reaches Eurus after its images
       room.localParticipant
-        .sendText(text, { topic: 'lk.chat', ...(sent.length && { attributes: { 'eurus.attachments': JSON.stringify(sent.map((a) => a.name)) } }) })
+        .sendText(text, { topic: 'lk.chat', ...(sent.length && { attributes: { 'eurus.attachments': JSON.stringify(sent.map((a) => ({ name: a.name, ...(a.path && { path: a.path }) }))) } }) })
         .catch((err) => console.warn('[LiveKit] sendText failed:', err))
     })
     return () => { off?.() }

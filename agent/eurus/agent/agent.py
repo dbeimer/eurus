@@ -151,6 +151,9 @@ class EurusVoiceAgent(Agent):
 
     dictation = False  # the client writes what the user says: transcribe, never answer
     dictation_by: str | None = None  # the client that turned it on: leaving turns it off
+    # Attachments copy the context, add to it and write it back: several arriving together
+    # (images of one message) would each write over the others without this.
+    _attach_lock: asyncio.Lock | None = None
     # Preemptive reply (SDK, before the end of turn): (message id, text, notes, started).
     _preflight: tuple[str, str, float] | None = None
     _noted: tuple[str | None, ...] = ()  # user message ids already through the turn hook
@@ -766,13 +769,14 @@ class EurusVoiceAgent(Agent):
 
     async def _attach(self, image, *, source: str = "screen", **image_kwargs) -> None:
         """Put one image in the model context; the model sees it on its next step."""
-        ctx = self.chat_ctx.copy()
-        ctx.add_message(
-            role="user",
-            content=["Here is the image.", llm.ImageContent(image=image, **image_kwargs)],
-            extra={ATTACHED: True},  # not a new user turn: the turn keeps its tool calls
-        )
-        await self.update_chat_ctx(ctx)
+        async with self._attaching():
+            ctx = self.chat_ctx.copy()
+            ctx.add_message(
+                role="user",
+                content=["Here is the image.", llm.ImageContent(image=image, **image_kwargs)],
+                extra={ATTACHED: True},  # not a new user turn: the turn keeps its tool calls
+            )
+            await self.update_chat_ctx(ctx)
         # origin and size only, never the pixels
         size = (
             len(image.partition(",")[2]) * 3 // 4
@@ -781,17 +785,23 @@ class EurusVoiceAgent(Agent):
         )
         await self._emit_attached({"kind": "image", "source": source, "bytes": size})
 
+    def _attaching(self) -> asyncio.Lock:
+        if self._attach_lock is None:
+            self._attach_lock = asyncio.Lock()
+        return self._attach_lock
+
     async def _emit_attached(self, payload: dict) -> None:
         with self.event_context().bind() if self.event_context else contextlib.nullcontext():
             await emit(ET.CONTEXT_ATTACHED, payload)
 
     async def attach_names(self, names: list[str]) -> None:
         """Note the files attached to the next typed message, apart from its text."""
-        ctx = self.chat_ctx.copy()
-        ctx.add_message(
-            role="user", content=[f"[adjuntos: {', '.join(names)}]"], extra={ATTACHED: True}
-        )
-        await self.update_chat_ctx(ctx)
+        async with self._attaching():
+            ctx = self.chat_ctx.copy()
+            ctx.add_message(
+                role="user", content=[f"[adjuntos: {', '.join(names)}]"], extra={ATTACHED: True}
+            )
+            await self.update_chat_ctx(ctx)
         for name in names:
             await self._emit_attached({"kind": "file", "source": name})
 

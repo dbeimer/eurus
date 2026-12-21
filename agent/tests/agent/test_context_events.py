@@ -56,3 +56,22 @@ async def test_context_attached_for_files_and_images():
         ("image", "x.png"),
     ]
     assert events[2]["bytes"] == 3 and "AAAA" not in str(events)
+
+
+@pytest.mark.asyncio
+async def test_images_arriving_together_all_stay():
+    import asyncio
+
+    agent, _ = await _agent()
+    write = agent.update_chat_ctx
+
+    async def slow(ctx):  # the real one awaits too: another image could copy the old context
+        await asyncio.sleep(0.01)
+        await write(ctx)
+
+    agent.update_chat_ctx = slow
+    before = len(agent.chat_ctx.items)
+    await asyncio.gather(
+        *(agent._attach(f"data:image/png;base64,AAA{i}", source=f"{i}.png") for i in range(3))
+    )
+    assert len(agent.chat_ctx.items) == before + 3
