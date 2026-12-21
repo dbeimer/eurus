@@ -754,7 +754,15 @@ export function useLiveKit() {
 
   // Whether the room ended up connected. `quiet` (the startup attempt) leaves a failure as
   // "disconnected" with its reason: the app works without LiveKit, voice just waits.
-  const connect = useCallback(async ({ quiet = false } = {}) => {
+  // Two callers at once (StrictMode's double mount, the launcher's `connect` during the startup
+  // call) share one attempt: the second used to see "connecting", answer false and drop the call
+  // while the first turned the mic on, which left the app dictating.
+  const connecting = useRef<Promise<boolean> | null>(null);
+  const connect = useCallback(({ quiet = false } = {}) => {
+    connecting.current ??= connectOnce(quiet).finally(() => { connecting.current = null; });
+    return connecting.current;
+  }, [room]); // eslint-disable-line react-hooks/exhaustive-deps
+  const connectOnce = async (quiet: boolean) => {
     // The room, not `status`: a reconnect calls this right after disconnect, before re-render.
     if (room.state !== ConnectionState.Disconnected) return room.state === ConnectionState.Connected;
     setError(null);
@@ -774,7 +782,7 @@ export function useLiveKit() {
       setStatus(quiet ? "disconnected" : "error");
       return false;
     }
-  }, [room]);
+  };
 
   const disconnect = useCallback(async () => {
     await room.disconnect();
