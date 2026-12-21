@@ -532,6 +532,86 @@ class _UniqueLoader(yaml.SafeLoader):
         return mapping
 
 
+# Direct by default only the tools the user's words do not ask for, so a search on them would
+# miss: saving to memory unasked, reading an offloaded result (`recall ref`), the "yes" to the
+# offer of the last conversation, going quiet, and code mode's chains. Everything else is found.
+TOOL_SEARCH_CORE = [
+    "memory", "recall", "resume_last_conversation", "sleep", "stay_silent", "script_run",
+]  # fmt: skip
+# evals/tool_search/sweep.py with embeddings, chosen on half the queries.
+TOOL_SEARCH_RANKING = {
+    "seeds": 2,
+    "spread": 0.25,
+    "boost": 1.0,
+    "penalty": 0.75,
+    "lexical_weight": 0.5,
+}
+EMBEDDING_KINDS = ("onnx", "bert")
+# Downloaded from Hugging Face on first use when its folder is missing (docs/tool-search.md).
+TOOL_SEARCH_EMBEDDINGS = {
+    "kind": "onnx",
+    "path": "storage/models/e5-small",
+    "pooling": "mean",
+    "repo": "Xenova/multilingual-e5-small",
+}
+
+
+def tool_search_options(value: Any) -> dict:
+    """Validate `tool_search` (docs/tool-search.md): core tools, top k, ranking and model."""
+    options = {
+        "enabled": False,
+        "top_k": 8,
+        "core": TOOL_SEARCH_CORE,
+        "locked": ["admin"],
+        "skills": True,
+        "learn_examples": True,
+        "ranking": dict(TOOL_SEARCH_RANKING),
+        "embeddings": TOOL_SEARCH_EMBEDDINGS,
+    }
+    supplied = _mapping(value, "tool_search")
+    if supplied.keys() - options.keys():
+        raise ConfigurationError("tool_search: clave desconocida")
+    options.update({k: v for k, v in supplied.items() if k != "ranking"})
+    for key in ("enabled", "skills", "learn_examples"):
+        if type(options[key]) is not bool:
+            raise ConfigurationError(f"tool_search.{key}: usa true o false")
+    if type(options["top_k"]) is not int or not 1 <= options["top_k"] <= 30:
+        raise ConfigurationError("tool_search.top_k: usa un entero de 1 a 30")
+    for key in ("core", "locked"):
+        names = options[key]
+        if not isinstance(names, list) or any(not isinstance(n, str) or not n for n in names):
+            raise ConfigurationError(f"tool_search.{key}: usa una lista de nombres")
+    ranking = _mapping(supplied.get("ranking", {}), "tool_search.ranking")
+    if ranking.keys() - TOOL_SEARCH_RANKING.keys():
+        raise ConfigurationError("tool_search.ranking: clave desconocida")
+    for key, number in ranking.items():
+        if isinstance(number, bool) or not isinstance(number, int | float) or number < 0:
+            raise ConfigurationError(f"tool_search.ranking.{key}: usa un número no negativo")
+        options["ranking"][key] = number
+    options["ranking"]["seeds"] = int(options["ranking"]["seeds"])
+    embeddings = _mapping(options["embeddings"], "tool_search.embeddings")
+    if embeddings.keys() - {"kind", "path", "file", "pooling", "repo"}:
+        raise ConfigurationError("tool_search.embeddings: clave desconocida")
+    _choice(embeddings.get("kind", "onnx"), "tool_search.embeddings.kind", EMBEDDING_KINDS)
+    for key in ("path", "repo"):
+        if key in embeddings and (
+            not isinstance(embeddings[key], str) or not embeddings[key].strip()
+        ):
+            raise ConfigurationError(f"tool_search.embeddings.{key}: usa un texto")
+    if "path" not in embeddings:
+        raise ConfigurationError("tool_search.embeddings.path: se requiere una carpeta")
+    _choice(embeddings.get("pooling", "cls"), "tool_search.embeddings.pooling", ("cls", "mean"))
+    embeddings = {"kind": "onnx", "pooling": "cls", "file": None, "repo": None, **embeddings}
+    options["embeddings"] = embeddings
+    # Names the vector cache: a different model or file never reuses another's vectors.
+    options["embeddings_id"] = re.sub(
+        r"[^A-Za-z0-9]+",
+        "-",
+        f"{embeddings['kind']}-{embeddings['path']}-{embeddings['file'] or ''}",
+    ).strip("-")[-80:]
+    return options
+
+
 def _mapping(value: Any, key: str) -> dict:
     if not isinstance(value, dict):
         raise ConfigurationError(f"{key}: se requiere un objeto YAML")
@@ -561,6 +641,10 @@ class Settings:
     @property
     def tool_scripts(self) -> dict:
         return tool_scripts_options(self.data.get("tool_scripts", {}))
+
+    @property
+    def tool_search(self) -> dict:
+        return tool_search_options(self.data.get("tool_search", {}))
 
     @property
     def projects_dir(self) -> Path:
@@ -671,6 +755,8 @@ def settings_from_dict(
         skills_options(data["skills"])
     if "tool_scripts" in data:
         tool_scripts_options(data["tool_scripts"])
+    if "tool_search" in data:
+        tool_search_options(data["tool_search"])
     if "screen" in data:
         screen_options(data["screen"])
     if "files" in data:

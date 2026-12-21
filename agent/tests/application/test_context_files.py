@@ -202,3 +202,22 @@ def test_declined_offer_takes_its_title_from_the_answer(folder):
     cf.message("user", "no, ayúdame con el correo")
     cf.release()
     assert "## Título\nno, ayúdame con el correo\n" in cf.read(cf.current())
+
+
+def test_tool_calls_are_kept_with_their_details(folder):
+    cid = cf.start()
+    cf.message("user", "busca el clima")
+    cf.tool("t1", "web_search", {"query": "clima"}, "completed", "x" * (cf.TOOL_OUTPUT_MAX + 5))
+    cf.tool("t2", "get_time", {}, "failed", "boom")
+    cf.message("assistant", "Hace sol.")
+    saved = cf.messages(cid)
+    assert [m["role"] for m in saved] == ["user", "tool", "tool", "assistant"]
+    assert saved[1]["tool"]["name"] == "web_search"
+    assert len(saved[1]["tool"]["output"]) == cf.TOOL_OUTPUT_MAX
+    assert saved[2]["tool"] == {
+        "id": "t2",
+        "name": "get_time",
+        "args": {},
+        "status": "failed",
+        "output": "boom",
+    }

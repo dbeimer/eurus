@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react'
 import { ChevronRight, Search } from 'lucide-react'
 import { EuCard, EuHeader, EuSplit } from '../components/EuWindow'
 import { Toggle } from '../components/SettingsSection'
+import ToolGroups from '../components/EurusToolGroups'
+import { useEurusTools, type Tool } from '../hooks/useEurusTools'
 
 // The «Contexto en vivo» window (add-context-live-view): what the current conversation has
 // loaded (tools, skills, prompt, log). Saved conversations are in the main window's sidebar. Eurus pushes each change of
@@ -13,20 +15,12 @@ type Block = { name: string; layer: 'stable' | 'volatile'; source: string; used:
 type Prompt = { text: string; blocks: Block[]; cause: string; at: string }
 type Attached = { kind: 'image' | 'file'; source: string; bytes?: number | null; at: string }
 type Line = { at: string; text: string }
-/** One tool of the session: published now (`on`), switched off here (`off`), contexts it waits for. */
-type Tool = { name: string; on: boolean; off: boolean; contexts: string[] }
-type Tools = { all: Tool[]; contexts: string[] }
 /** One skill: read in this conversation (`loaded`) or switched off here (`off`). */
 type Skill = { name: string; category: string; description: string; loaded: boolean; off: boolean }
 type Message = { event: string; at: string; payload: Record<string, any>; replay?: boolean }
 
 const LAYERS: [Block['layer'], string][] = [['stable', 'Capa estable'], ['volatile', 'Capa volátil']]
 const clock = (iso: string) => new Date(iso).toLocaleTimeString('es', { hour12: false })
-const GROUPS: [string, (n: string) => boolean][] = [
-  ['Eurus', (n) => !n.startsWith('client_') && !n.startsWith('acp_')],
-  ['Cliente', (n) => n.startsWith('client_')],
-  ['Agentes de código', (n) => n.startsWith('acp_')],
-]
 const size = (n?: number | null) => (n == null ? '' : n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KiB`)
 
 /** The log lines one event adds (several `TOOL_CONTEXT` names make several lines). */
@@ -59,25 +53,19 @@ const FILTERS: [ToolState | 'all', string][] = [['all', 'Todas'], ['on', 'Activa
 const skillState = (s: Skill): ToolState => (s.off ? 'off' : s.loaded ? 'on' : 'waiting')
 
 const stateOf = (t: Tool): ToolState => (t.off ? 'off' : t.on ? 'on' : 'waiting')
-const noteOf = (t: Tool) =>
-  t.off ? 'apagada' : t.on ? '' : t.contexts.length ? `espera ${t.contexts.join(', ')}` : 'oculta por el contexto activo'
 const count = (n: number) => n.toLocaleString('es')
 const ContextWindow: React.FC = () => {
   const [prompt, setPrompt] = useState<Prompt | null>(null)
   const [attached, setAttached] = useState<Attached[]>([])
   const [log, setLog] = useState<Line[]>([])
-  const [tools, setTools] = useState<Tools | null>(null)
+  const { tools: toolList, contexts, search, groups, history, switchTools, setDirect, changeGroups } = useEurusTools()
+  const tools = toolList && { all: toolList, contexts }
   const [skills, setSkills] = useState<Skill[] | null>(null)
   const [tab, setTab] = useState<Tab>('tools')
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<ToolState | 'all'>('all')
   const logEnd = useRef<HTMLDivElement>(null)
 
-  // Shown at once; Eurus answers with a new TOOL_CONTEXT, which is the truth.
-  const switchTool = (name: string, enabled: boolean) => {
-    setTools((t) => t && { ...t, all: t.all.map((x) => (x.name === name ? { ...x, off: !enabled, on: enabled && x.on } : x)) })
-    window.eurus?.agentRpc('toolSet', { name, enabled }).catch(() => null)
-  }
   const switchSkill = (name: string, enabled: boolean) => {
     setSkills((all) => all && all.map((x) => (x.name === name ? { ...x, off: !enabled, loaded: enabled && x.loaded } : x)))
     window.eurus?.agentRpc('skillSet', { name, enabled }).catch(() => null)
@@ -89,23 +77,14 @@ const ContextWindow: React.FC = () => {
       const p = m.payload ?? {}
       if (m.event === 'PROMPT_BUILT') setPrompt({ text: p.text ?? '', blocks: p.blocks ?? [], cause: p.cause ?? '', at: m.at })
       else if (m.event === 'CONTEXT_ATTACHED') setAttached((a) => [...a, { kind: p.kind, source: p.source, bytes: p.bytes, at: m.at }])
-      else if (m.event === 'TOOL_CONTEXT' && p.tools) setTools({ all: p.tools, contexts: p.active ?? [] })
       else if (m.event === 'SKILLS' && p.skills) setSkills(p.skills)
       else if (m.event === 'CONVERSATION_RESET') setAttached([])
       if (m.replay) return
       const lines = describe(m).map((text) => ({ at: m.at, text }))
       if (lines.length) setLog((l) => [...l, ...lines])
     })
-    window.eurus?.agentRpc('contextSnapshot', {}).catch(() => null) // opened late: Eurus replays
     return off
   }, [])
-
-  // Opened before Eurus joined the call: ask again until its state arrives.
-  useEffect(() => {
-    if (tools) return
-    const timer = setInterval(() => window.eurus?.agentRpc('contextSnapshot', {}).catch(() => null), 3000)
-    return () => clearInterval(timer)
-  }, [tools])
 
   useEffect(() => { if (tab === 'log') logEnd.current?.scrollIntoView({ block: 'end' }) }, [log, tab])
 
@@ -161,31 +140,15 @@ const ContextWindow: React.FC = () => {
                 {tools && (
                   <p className="eu-pane-hint">
                     {tools.contexts.length ? `Contextos activos: ${tools.contexts.join(', ')}.` : 'Ningún contexto activo: solo están publicadas las tools generales.'}
-                    {' '}Una tool apagada no se publica aunque su contexto se active.
+                    {' '}Una tool apagada no se publica aunque su contexto se active. Arrastra una tool a un grupo tuyo, o a su sección de origen para sacarla; el interruptor de un grupo enciende o apaga todas sus tools, y cada cambio queda en el registro.
                   </p>
                 )}
                 {tools && shown.length === 0 && <p className="eu-pane-empty">Ninguna tool coincide con el filtro.</p>}
-                {GROUPS.map(([label, has]) => {
-                  const group = shown.filter((t) => has(t.name))
-                  if (group.length === 0) return null
-                  return (
-                    <section key={label}>
-                      <h4 className="eu-pane-label">
-                        {label}
-                        <span>{group.filter((t) => t.on).length} de {group.length} activas</span>
-                      </h4>
-                      <div className="eu-ctx-tools">
-                        {group.map((t) => (
-                          <div key={t.name} className="eu-ctx-tool" data-state={stateOf(t)} title={noteOf(t) ? `${t.name} · ${noteOf(t)}` : t.name}>
-                            <Toggle on={!t.off} label={`${t.off ? 'Encender' : 'Apagar'} ${t.name}`} onChange={(on) => switchTool(t.name, on)} />
-                            <span className="eu-pane-name">{t.name}</span>
-                            {noteOf(t) && <span className="eu-pane-note">{noteOf(t)}</span>}
-                          </div>
-                        ))}
-                      </div>
-                    </section>
-                  )
-                })}
+                {tools && (
+                  <ToolGroups all={tools.all} shown={shown} filtering={filter !== 'all' || !!needle}
+                    groups={groups} history={history} switchTools={switchTools} search={search} setDirect={setDirect}
+                    changeGroups={changeGroups} />
+                )}
               </div>
             </>
           )}

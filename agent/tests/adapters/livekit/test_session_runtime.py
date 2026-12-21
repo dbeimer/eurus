@@ -467,7 +467,12 @@ async def test_worker_publishes_context_attributes_only_when_they_change():
     task = asyncio.create_task(_publish_context(participant, state, interval=0.01))
     await asyncio.sleep(0.05)
     participant.set_attributes.assert_awaited_once_with(
-        {"eurus.context.used": "0.37", "eurus.context.size": "200000", "eurus.tool": ""}
+        {
+            "eurus.context.used": "0.37",
+            "eurus.context.size": "200000",
+            "eurus.context.tokens": "74000",
+            "eurus.tool": "",
+        }
     )
     state.clear_conversation()
     await asyncio.sleep(0.05)
@@ -629,8 +634,7 @@ async def test_enable_chains_one_turn_that_can_use_the_new_tool():
     enable = _call("tool_context", "c1", '{"action": "enable", "name": "reading"}')
     agent = _scripted_eurus(
         [
-            lambda n: [enable],
-            lambda n: ["one moment"],
+            lambda n: [enable],  # its step's reply is cancelled: the chained turn goes on
             lambda n: [_call("reading", "c2", '{"action": "status"}')] if "reading" in n else ["x"],
             lambda n: ["done"],
         ]
@@ -640,8 +644,8 @@ async def test_enable_chains_one_turn_that_can_use_the_new_tool():
         assert "reading" not in agent.seen and "reading" not in {t.id for t in agent.tools}
         assert runtime.interaction.submit("read notes.txt aloud")
         await asyncio.wait_for(runtime.interaction.reply_task, 3)
-        await _settle(lambda: len(agent.seen) == 4)
-        assert "reading" not in agent.seen[1] and "reading" in agent.seen[2]
+        await _settle(lambda: len(agent.seen) == 3)
+        assert "reading" not in agent.seen[0] and "reading" in agent.seen[1]
         outputs = _tool_outputs(runtime.session, "reading")
         assert len(outputs) == 1 and not outputs[0].is_error
         assert not runtime.state.continue_requested
@@ -653,19 +657,19 @@ async def test_enable_chains_one_turn_that_can_use_the_new_tool():
 async def test_two_enables_in_one_turn_chain_a_single_turn_and_none_without_enable():
     reading = _call("tool_context", "c1", '{"action": "enable", "name": "reading"}')
     admin = _call("tool_context", "c2", '{"action": "enable", "name": "admin"}')
-    agent = _scripted_eurus([lambda n: [reading, admin], lambda n: ["ok"], lambda n: ["done"]])
+    agent = _scripted_eurus([lambda n: [reading, admin], lambda n: ["done"], lambda n: ["ok"]])
 
     async def body(runtime):
         assert runtime.interaction.submit("do both")
         await asyncio.wait_for(runtime.interaction.reply_task, 3)
-        await _settle(lambda: len(agent.seen) == 3)
+        await _settle(lambda: len(agent.seen) == 2)
         await asyncio.sleep(0.3)
-        assert len(agent.seen) == 3  # one chained turn, not two
-        assert {"reading", "skill_manage"} <= agent.seen[2]
+        assert len(agent.seen) == 2  # one chained turn, not two
+        assert {"reading", "skill_manage"} <= agent.seen[1]
         assert runtime.interaction.submit("plain question")  # a new user turn: no chaining
         await asyncio.wait_for(runtime.interaction.reply_task, 3)
         await asyncio.sleep(0.3)
-        assert len(agent.seen) == 4
+        assert len(agent.seen) == 3
 
     await _run_scripted(agent, body)
 
@@ -815,5 +819,7 @@ async def test_acknowledged_tools_after_spoken_text_get_no_second_reply():
         assert not step(None, ack)  # nothing said yet: "listo, se lo envié" is needed
         assert not step("Lo miro.", ack, "Exit 0:\nleyó 44 campos")  # a result to tell
         assert not step("Se lo envío.", '{"success": false, "error": "busy"}')
+        runtime.state.continue_requested = True  # a skill loaded tools: the chained turn sees them
+        assert step(None, "Tools loaded for this skill: x.")
     finally:
         await runtime.aclose()

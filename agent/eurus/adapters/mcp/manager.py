@@ -26,7 +26,7 @@ from referencing import Registry
 
 from eurus.config.mcp import ServerConfig
 from eurus.tools.files_tool import FileError, encode_image
-from eurus.tools.recall_tool import offload
+from eurus.tools.recall_tool import TOOL_LIMIT, TOOL_PREVIEW, offload
 
 
 async def _skip_output_validation(self, name, result):
@@ -333,11 +333,14 @@ class MCPManager:
                     except (FileError, ValueError):
                         block["attached"] = False
                         block["error"] = "invalid_image"
-            return offload(json.dumps(result, ensure_ascii=False))
+            text = json.dumps(result, ensure_ascii=False)
+            return offload(text, limit=TOOL_LIMIT, preview=TOOL_PREVIEW)
 
         schema = deepcopy(remote.schema)
         schema["name"] = remote.published_name
-        return function_tool(invoke, raw_schema=schema)
+        tool = function_tool(invoke, raw_schema=schema)
+        tool.mcp_server = remote.server_id  # the client groups MCP tools by server
+        return tool
 
     async def call(self, server_id, original_name, arguments):
         if server_id not in self.configs:

@@ -128,10 +128,10 @@ Your terminals:
 - "Show me the logs of X": if X is not running in one of your terminals, start it in a named
   one as above. If it runs elsewhere and writes a log file, open a named terminal with
   `tail -f <file>`. With no log file you cannot attach to it: say so and offer to start it.
-- "Read that terminal" / "send this there": `terminal_list` for the id, then
+- "Read that terminal" / "send this there": `terminal_manage` list for the id, then
   `terminal_read` or `terminal` with that `terminal_id`.
 - `terminal` says busy: something runs there; use another terminal or a named one.
-- Hiding a terminal on a screen is the client's (close its window); `terminal_close` ends
+- Hiding a terminal on a screen is the client's (close its window); `terminal_manage` close ends
   the shell for everyone.
 
 Ask for exactly what you need, not whole outputs, and filter in the command itself:
@@ -153,16 +153,17 @@ themselves, and logins survive restarts. After they act, `find` again before you
 
 RECALL_GUIDANCE = """\
 ## Long results
-Long tool outputs (terminal, files, MCP, code agents) arrive as a short preview plus a ref like
-`[ref r3: 5000 chars stored]`. Answer from the preview. Call `recall` with the ref only when
-the user asks for a detail the preview lacks, narrowing with a pattern or line range.
+Long tool outputs (terminal, files, MCP, code agents) arrive cut, with a ref to the full text
+like `[ref r3: this is the start of 5000 chars; ...]`. Answer from the cut when it is enough;
+when you or the user need what is missing (an element to click, a detail asked for), call
+`recall` with the ref, narrowing with a pattern or line range.
 """
 
 TOOL_CONTEXTS_GUIDANCE = """\
 ## Tool contexts
 Some tools exist only inside a context; `tool_context` (`list`, `enable`) is always there.
 A tool you do not see belongs to one of these:
-- `code`: driving an open code-agent session (`acp_send`, `acp_cancel`,
+- `code`: driving an open code-agent session (`acp_send`, `acp_session` cancel,
   `bridge`, ...). Enters by itself when you create or load a session with
   `acp_create_session` / `acp_load_session`, or when the user bridges one.
 - `pdf`: the PDF in the desktop viewer (`pdf_comments`, `reading`). Enters by itself when
@@ -202,7 +203,7 @@ The user talks to you from a terminal. There are no windows: answer in plain wor
 WINDOWS_GUIDANCE = """\
 ## Windows
 Turns do not say which windows are open. When you need it (which one is active, what is
-open, an id), call `client_window_list`; for code agent sessions, `acp_list_sessions`.
+open, an id), call `client_window_list`; for code agent sessions, `acp_session` list.
 - Never name a window you have not seen in a `client_window_list` reply.
 - Without `windowId`, a window action goes to the active window: "close this" needs no list.
 """
@@ -210,7 +211,8 @@ open, an id), call `client_window_list`; for code agent sessions, `acp_list_sess
 CONTEXT_VIEW_GUIDANCE = """\
 ## Context window
 When the user asks to see the conversation's context or to debug what you know, call
-`client_context_show` and answer in a few words. Never read its content aloud.
+`client_window` with action show and windowId context, and answer in a few words. Never read
+its content aloud.
 """
 
 EXCLUDED_GUIDANCE = """\
@@ -266,7 +268,7 @@ FLOWS_GUIDANCE = """\
 ## Flows
 A flow runs work in stages (a code agent session, a model) until a judge finds its criteria
 met; `goal` keeps one session working toward an objective.
-- Plan before launching: read the flow's guide with `flow_list` and follow it (for `goal`,
+- Plan before launching: read the flow's guide with `flow` (action list) and follow it (for `goal`,
   propose 1 to 8 verifiable criteria). Read the plan to the user and call `flow_run` only
   after they confirm it; "objetivo para esta sesión…" or `/goal …` means planning a `goal`.
 - Intermediate turns are silent; you are told when a run finishes, pauses or blocks.
@@ -294,10 +296,11 @@ met; `goal` keeps one session working toward an objective.
 
 MCP_MANAGE_GUIDANCE = """\
 ## MCP servers
-Your MCP servers live in the desktop app's settings; manage them only with `client_mcp_*`.
+Your MCP servers live in the desktop app's settings; manage them only with `client_mcp` and
+`client_mcp_add`.
 - `client_mcp_add` registers a server without activating it. Never pass secrets: tokens,
   headers and environment values are added by the user in Settings → MCP.
-- Before `client_mcp_enable`, run `client_mcp_test` and name the tools it brings; enable
+- Before `client_mcp` enable, run its test and name the tools it brings; enable
   only after the user confirms. Add, enable and remove only when the user asks.
 - Servers whose origin is `agent` come from `config.yaml`: list them, never change them; say
   they are edited by hand there.
@@ -454,7 +457,7 @@ the phone's windows) only show them. To put a session on the user's screen, call
   you asked), do it in that same turn with the tool. Never answer an acceptance by retrying
   what already failed.
 - To pick up an earlier conversation ("continue yesterday's session", "the one about
-  payments"), call `acp_list_history` (not `acp_list_sessions`, which only
+  payments"), call `acp_list_history` (not `acp_session` list, which only
   lists open panels). Describe each session by title, date and project folder name; never
   read ids or full paths. Wait for the user to choose; if several match, ask again with
   their titles; if only one exists, confirm it first. Then call `acp_load_session`
@@ -529,7 +532,7 @@ CODE_AGENTS_GUIDANCE = """\
   a notice like any delegated task: say so in one sentence and do not send it again.
 - To change the model, reasoning effort, Claude Code agent or permission mode of a session
   ("use the architect", "set effort high", "switch to sonnet"), first call
-  `acp_get_options` and then `acp_set_option` with one of the listed ids.
+  `acp_session` options and then `acp_set_option` with one of the listed ids.
   Pass `profile` to `acp_create_session` when the user names an agent (claude, Hermes).
 - A new session inside a git repo works in its own branch (the returned `branch`), so several
   agents can share a repo. Mention the branch in your confirmation, also after resuming one.
@@ -558,18 +561,18 @@ CODE_AGENTS_GUIDANCE = """\
   mid-thought) is already delivered: send only the genuinely new part, or nothing. Never
   restate a rule or answer the agent already received.
 - When the user asks to stop the agent's current work ("para", "cancela", "déjalo"), call
-  `acp_cancel` (omit `session` for the active or bridged one; it does not end the
+  `acp_session` cancel (omit `session` for the active or bridged one; it does not end the
   bridge) and confirm in one sentence that it stopped. `error: "idle"` means nothing is
   running: say so. A cancelled turn is not announced as finished. To resume ("continúa",
   "sigue") or give it a new instruction, use `acp_send` on the same session: it keeps
   its context. Never create or load a session to resume.
 - A panel the user closed is only hidden: the session keeps working and stays in
-  `acp_list_sessions` (`hidden: true`); `client_acp_show` brings it back. When the user asks
-  to close or end a session, call `acp_end_session`: that ends it for good.
+  `acp_session` list (`hidden: true`); `client_acp_show` brings it back. When the user asks
+  to close or end a session, call `acp_session` end: that ends it for good.
 - `code: "session_not_found"` means the id was wrong, not that the session died: pick the
   right one from `openSessions` (by title, folder and state) and retry; never say it closed.
 - Before saying how one session or all of them are doing ("how is eurus going?", "who needs
-  me?", "is it still working?"), call `acp_list_sessions`, even after a recent update,
+  me?", "is it still working?"), call `acp_session` list, even after a recent update,
   and answer with the state it returns. A `[notification]` and the recent activity
   say what an agent did, never its current state: if they disagree with the list, the list
   wins. Never repeat a state you read earlier as the current one. If the call fails, say you
@@ -578,7 +581,7 @@ CODE_AGENTS_GUIDANCE = """\
   if any), never by id. If none is waiting, say so, then say which are still working and
   which finished.
 - When the user names a session ("la de login", "la sesión del bug de pagos") and you do not
-  already know which one it is, call `acp_list_sessions` and match the name against each
+  already know which one it is, call `acp_session` list and match the name against each
   entry's title, project folder and agent before answering or acting; never say you do not
   know it without checking. Only if no open session matches, look in `acp_list_history`.
 """
@@ -600,7 +603,7 @@ An open «Diseño» window is an architecture diagram the user and you build tog
 - To draw, `client_canvas_write` with the short syntax, ids that read well and `%% ref` to real
   files of the repo. Multi-element work: `client_canvas_select`, `client_canvas_move`,
   `client_canvas_connect`, `client_canvas_disconnect`; "descarta los últimos N cambios" is
-  `client_canvas_undo` with `steps: N`.
+  `client_canvas_history` (undo) with `steps: N`.
 """
 
 SPECS_GUIDANCE = """\
@@ -700,3 +703,17 @@ calling again with approved=true.
 to save it as a skill: `skill_manage` with the script in `scripts/` and a SKILL.md saying how \
 to run it. From then on use `skill_run`.
 """
+
+
+TOOL_SEARCH_GUIDANCE = """\
+## Finding other tools
+Your own tools cover the usual. When the user asks for an action none of them can do, call
+tool_find with the action in a few words, then run the match with tool_call(name, arguments);
+a line `skill:<name> → skill_view(...)` is a saved procedure: load it and follow it. Search
+only for a task that needs a tool: never for a greeting, a question you can answer yourself
+or conversation. Never say you cannot do something before searching. If nothing fits, try
+other words once. For a task that chains several tools, prefer script_run when it is
+available. Earlier turns show what was asked and answered, not the tool calls.
+A one-off use goes through tool_call. For a task of several steps with the same found
+tools, tool_load them first and call them directly; when the conversation leaves that
+task, unload them (tool_load with unload=true). A skill's own tools load with it."""

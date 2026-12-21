@@ -658,7 +658,7 @@ fn focus_box(app: &AppHandle, st: &mut State, id: &str) {
     layer_focus(app, st, id);
 }
 
-/// The general window actions by id (client_window_*).
+/// The general window actions by id (`client_window`, resize and move).
 pub fn window_action(app: &AppHandle, st: &mut State, id: &str, action: &str, args: &Value) -> Value {
     let Some(label) = st.layer.entries.iter().find(|(e, _)| e == id).map(|(_, e)| e.label.clone()) else {
         return json!({ "ok": false, "code": "state_gone" });

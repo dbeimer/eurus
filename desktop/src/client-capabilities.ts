@@ -48,7 +48,30 @@ const windowId = {
   description: 'Window id from window.list. Omit for the active window.',
 }
 
-// General window actions, inherited by every window. `pin` exists only on macOS.
+// The actions that need only a window's id, as one tool (`client_window`); those with data of
+// their own (list, resize, move) keep their tool. `pin`/`unpin` exist only on macOS.
+const WINDOW_DO = ['show', 'close', 'focus', 'pin', 'unpin', 'maximize', 'restore'] as const
+function windowDo(platform: string): ClientCapability {
+  const actions = WINDOW_DO.filter((a) => platform === 'darwin' || (a !== 'pin' && a !== 'unpin'))
+  return {
+    namespace: 'window',
+    name: '',
+    shared: true, // offered to the other clients in the room
+    description: 'Act on a window. show: open (or bring to front) an app window by its id: flows, context («Contexto en vivo»: the session\'s tools, skills, prompt and log; to see or debug the conversation context), conversations (the history), settings or setup (the first-run guide). The rest act on an open window from window.list: close (as if the user closed it: a code-agent panel only hides, the session keeps working; end it with acp_session end), focus (bring to front), pin/unpin (on every desktop or only this one), maximize/restore.',
+    rpc_method: 'windowDo',
+    input_schema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: [...actions] },
+        windowId: { type: 'string', description: 'For show, the app window. Otherwise a window id from window.list; omit for the active window.' },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+  }
+}
+
+// General window actions with data of their own, inherited by every window.
 const windowActions: ClientCapability[] = [
   {
     namespace: 'window',
@@ -61,22 +84,6 @@ const windowActions: ClientCapability[] = [
       properties: { type: { type: 'string', description: 'Only windows of this type (content, canvas, acp, flows, settings).' } },
       additionalProperties: false,
     },
-  },
-  {
-    namespace: 'window',
-    name: 'close',
-    shared: true, // offered to the other clients in the room
-    description: 'Close a window by id, as if the user closed it: closing a code-agent panel only hides it (the session keeps working and stays in acp_list_sessions; end it with acp_end_session) and closes its content windows.',
-    rpc_method: 'closeWindow',
-    input_schema: { type: 'object', properties: { windowId }, additionalProperties: false },
-  },
-  {
-    namespace: 'window',
-    name: 'focus',
-    shared: true, // offered to the other clients in the room
-    description: 'Bring a window to the front and make it the active one.',
-    rpc_method: 'focusWindow',
-    input_schema: { type: 'object', properties: { windowId }, additionalProperties: false },
   },
   {
     namespace: 'window',
@@ -111,36 +118,11 @@ const windowActions: ClientCapability[] = [
       additionalProperties: false,
     },
   },
-  {
-    namespace: 'window',
-    name: 'pin',
-    description: 'Pin a window to every desktop (Space), or unpin it so it stays on the current one.',
-    rpc_method: 'pinWindow',
-    input_schema: {
-      type: 'object',
-      properties: { windowId, on: { type: 'boolean', description: 'true pins, false unpins.' } },
-      required: ['on'],
-      additionalProperties: false,
-    },
-  },
-  {
-    namespace: 'window',
-    name: 'maximize',
-    description: 'Make a window fill the screen work area (on: true) or restore its previous size and place (on: false).',
-    rpc_method: 'maximizeWindow',
-    input_schema: {
-      type: 'object',
-      properties: { windowId, on: { type: 'boolean' } },
-      required: ['on'],
-      additionalProperties: false,
-    },
-  },
 ]
 
 // The tools this client declares on `platform` (process.platform).
 export function desktopTools(platform: string): ClientCapability[] {
-  const actions = windowActions.filter((t) => t.name !== 'pin' || platform === 'darwin')
-  return [...desktopCapabilities, ...canvasCapabilities, ...actions]
+  return [...desktopCapabilities, ...canvasCapabilities, windowDo(platform), ...windowActions]
 }
 
 
@@ -158,27 +140,6 @@ export const CONTENT_TYPES = [
 ] as const
 
 export const desktopCapabilities: ClientCapability[] = [
-  {
-    namespace: 'window',
-    name: 'show',
-    description: 'Open (or bring to front) an app window by id: flows, context, conversations (the history: the main window with its sidebar open, to look at a saved conversation or go back to it), settings or setup (the first-run guide: requirements and the voice pipeline block by block). Returns {ok, code}.',
-    rpc_method: 'showWindow',
-    input_schema: {
-      type: 'object',
-      properties: {
-        windowId: { type: 'string', enum: ['flows', 'context', 'conversations', 'settings', 'setup'], description: 'Which app window.' },
-      },
-      required: ['windowId'],
-    },
-  },
-  {
-    namespace: 'context',
-    name: 'show',
-    description:
-      'Open (or bring to front) the «Contexto en vivo» window: the tools and skills of the session with their switch, the real prompt by layers, the conversation attachments and a log of each context change. Use when the user asks to see the conversation context or to debug what Eurus knows. Do not read its content aloud. Returns {ok, code}.',
-    rpc_method: 'showContext',
-    input_schema: { type: 'object', properties: {}, additionalProperties: false },
-  },
   {
     namespace: 'flows',
     name: 'show',
@@ -199,7 +160,7 @@ export const desktopCapabilities: ClientCapability[] = [
     name: 'show',
     shared: true, // offered to the other clients in the room
     description:
-      'Open a new content window on the user desktop to display text, code, markdown, a diff, an image, audio, video, a URL preview, a 3D model, or a gallery of several images (type "gallery" + absolute `paths`). Windows follow their file: inline text/markdown is saved to a temp file (in the project\'s .eurus/tmp, else ~/.eurus/tmp) and its `path` is returned; to change what the window shows, edit that file (filesystem tools), never reopen it. To keep it elsewhere use content.save_as.',
+      'Open a content window on the desktop (text, code, markdown, diff, image, audio, video, URL, 3D model or an image gallery). Inline text/markdown is saved to a temp file whose `path` is returned: to change the window, edit that file, never reopen it.',
     rpc_method: 'showContent',
     input_schema: {
       type: 'object',
@@ -300,12 +261,12 @@ export const desktopCapabilities: ClientCapability[] = [
     namespace: 'acp',
     name: 'show',
     description:
-      'Show a code agent (ACP) session on this screen: its box in the agents window or its own panel. Sessions belong to Eurus\' core (list them with acp_list_sessions); use this when the user wants to see one here. Returns {success, session}; error session_not_found.',
+      'Show a code agent (ACP) session on this screen: its box in the agents window or its own panel. Sessions belong to Eurus\' core (list them with acp_session list); use this when the user wants to see one here. Returns {success, session}; error session_not_found.',
     rpc_method: 'showAcp',
     input_schema: {
       type: 'object',
       properties: {
-        session: { type: 'string', description: 'Session id as returned by acp_list_sessions.' },
+        session: { type: 'string', description: 'Session id as returned by acp_session list.' },
       },
       required: ['session'],
       additionalProperties: false,
@@ -348,11 +309,19 @@ export const desktopCapabilities: ClientCapability[] = [
   // servers are read-only: Eurus refuses those actions before calling here.
   {
     namespace: 'mcp',
-    name: 'list',
+    name: '',
     context: 'admin',
-    description: 'List MCP servers: the app ones (active for Eurus or not) and, added by Eurus, the read-only ones from its config.yaml, with origin, session status and tool count. Secret values are never shown.',
-    rpc_method: 'mcpList',
-    input_schema: { type: 'object', properties: {}, additionalProperties: false },
+    description: 'Manage Eurus\'s MCP servers. list: the app ones (active for Eurus or not) and, read-only, the ones from its config.yaml, with origin, session status and tool count (secret values never shown). By `id` of an app server: test (connect and list its tools without calling any; run before enable and name them to the user), enable (only after test and the user confirms; its tools become usable now), disable (keeps it registered; its tools leave now), remove (delete it from the settings, only when the user asks).',
+    rpc_method: 'mcpDo',
+    input_schema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['list', 'test', 'enable', 'disable', 'remove'] },
+        id: { type: 'string', description: 'Server id in the app settings; not for list.' },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
   },
   {
     namespace: 'mcp',
@@ -372,38 +341,6 @@ export const desktopCapabilities: ClientCapability[] = [
       required: ['id', 'type'],
       additionalProperties: false,
     },
-  },
-  {
-    namespace: 'mcp',
-    name: 'test',
-    context: 'admin',
-    description: 'Connect to an app MCP server and list its tools without calling any. Run before enable and name the tools to the user.',
-    rpc_method: 'mcpTest',
-    input_schema: { type: 'object', properties: { id: { type: 'string', description: 'Server id in the app settings.' } }, required: ['id'], additionalProperties: false },
-  },
-  {
-    namespace: 'mcp',
-    name: 'enable',
-    context: 'admin',
-    description: 'Activate an app MCP server for Eurus (only after test and the user confirms); its tools become usable in this conversation.',
-    rpc_method: 'mcpEnable',
-    input_schema: { type: 'object', properties: { id: { type: 'string', description: 'Server id in the app settings.' } }, required: ['id'], additionalProperties: false },
-  },
-  {
-    namespace: 'mcp',
-    name: 'disable',
-    context: 'admin',
-    description: 'Deactivate an app MCP server for Eurus, keeping it registered; its tools leave now.',
-    rpc_method: 'mcpDisable',
-    input_schema: { type: 'object', properties: { id: { type: 'string', description: 'Server id in the app settings.' } }, required: ['id'], additionalProperties: false },
-  },
-  {
-    namespace: 'mcp',
-    name: 'remove',
-    context: 'admin',
-    description: 'Delete an app MCP server from the settings (only when the user asks); its tools leave now.',
-    rpc_method: 'mcpRemove',
-    input_schema: { type: 'object', properties: { id: { type: 'string', description: 'Server id in the app settings.' } }, required: ['id'], additionalProperties: false },
   },
   {
     namespace: 'app',
@@ -491,6 +428,6 @@ export const canvasCapabilities: ClientCapability[] = [
       nodes: canvasRefs('Elements whose arrows all go'),
     }),
   canvasTool('remove', { rpc_method: 'canvasRemove' }, 'Delete elements with their labels and arrows (omit ids for the selection). ' + CANVAS_ERRORS, { ids: canvasRefs('Elements') }),
-  canvasTool('undo', { rpc_method: 'canvasUndo' }, 'Undo the last `steps` changes of the design (the native Excalidraw history, the same as Cmd+Z).', { steps: { type: 'integer', minimum: 1, maximum: 50 } }),
-  canvasTool('redo', { rpc_method: 'canvasRedo' }, 'Redo `steps` undone changes of the design.', { steps: { type: 'integer', minimum: 1, maximum: 50 } }),
+  canvasTool('history', { rpc_method: 'canvasHistory' }, 'Undo or redo the last `steps` changes of the design (the native Excalidraw history, like Cmd+Z / Cmd+Shift+Z).',
+    { action: { type: 'string', enum: ['undo', 'redo'] }, steps: { type: 'integer', minimum: 1, maximum: 50 } }, ['action']),
 ]

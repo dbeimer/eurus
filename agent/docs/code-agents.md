@@ -23,10 +23,9 @@ Son nativas (`tools/acp_tool.py`) y llaman al host ACP con las operaciones de
 | Tool | Operación | Argumentos |
 |---|---|---|
 | `acp_send` | `sendToAcp` | `message` (obligatorio), `session`, `waitForResponse`, `attachments`, `replaces` (`id` de un mensaje en cola que se corrige). Dos modos, ver tabla siguiente. `attachments: true` fuerza el modo evento; los archivos adjuntos al último mensaje escrito vivían en el orb del escritorio y el host ACP no los recibe todavía |
-| `acp_list_sessions` | `listAcpSessions` | ninguno. Devuelve los paneles abiertos con su estado, ver «Estado de los paneles», y `queued` por sesión |
+| `acp_session` | `listAcpSessions`, `cancelAcp`, `endAcp`, `getAcpOptions` | `action` (`list`, `cancel`, `end`, `options`) y `session` opcional (obligatorio en `end`). `list` devuelve los paneles abiertos con su estado, ver «Estado de los paneles», y `queued` por sesión; `options`, modelo, esfuerzo, agente y modo (valores disponibles y actual) y los perfiles configurados |
 | `acp_outbox` | — (solo Eurus) | `action` (`list`, `remove`, `edit`), `session`, `id`, `text`. Gestiona la cola de entradas, ver «Cola de entradas» |
 | `acp_create_session` | `createAcpSession` | `cwd`, `message`, `profile` (nombre del perfil: claude, Hermes...), `isolate` (por defecto `true`, ver «Worktree por sesión»). Devuelve `session`, `turnId`, `cwd` efectivo, `isolated` y `branch` si se aisló; si falla el worktree, `worktree_failed` con `detail` |
-| `acp_get_options` | `getAcpOptions` | `session` opcional. Devuelve modelo, esfuerzo, agente y modo (valores disponibles y actual) y los perfiles configurados |
 | `acp_set_option` | `setAcpOption` | `configId` (`model`, `effort`, `agent`, `mode`), `value`, `session` opcional. Aplica en caliente a la sesión |
 | `acp_list_history` | `listAcpHistory` | `cwd` y `session` opcionales. Sesiones guardadas del agente (`session/list`): `{"success", "sessions": [{"sessionId", "cwd", "title", "updatedAt"}]}` |
 | `acp_load_session` | `loadAcpSession` | `sessionId` obligatorio, `cwd` opcional. Restaura la sesión (`session/load`) en un panel libre con ese `cwd` o en uno nuevo: `{"success", "session", "cwd"}` |
@@ -151,11 +150,11 @@ origen `acp_outbox`.
   `id` (en `sent`, el primero, más `ids`), `text` y, en `dropped`, `reason` (`limit`, `check`,
   `user`, `cleared`). La línea de `replaced` entra en el resumen de contexto.
 - **Por voz.** La tool `acp_outbox` (contexto `code`) recibe `action` (`list`, `remove`, `edit`),
-  `session`, `id` y `text`. `session` se resuelve como en `acp_cancel`; sin `id`, `remove` y
+  `session`, `id` y `text`. `session` se resuelve como en `acp_session` cancel; sin `id`, `remove` y
   `edit` actúan sobre el último mensaje encolado de la sesión. `list` devuelve por sesión
   `{"session", "label", "queued": [{"id", "text", "age", "flow"}]}`. Errores: `not_found`,
   `already_sent` (con `turnId`), `no_session`, `text_required`, `unknown_action`.
-  `acp_list_sessions` añade `queued` (cuántos esperan) a cada sesión.
+  `acp_session` list añade `queued` (cuántos esperan) a cada sesión.
 - **Puente.** Los turnos del usuario en puente se encolan igual, pero sin `replaces`: para
   corregir o retirar, el usuario habla a Eurus por su nombre y Eurus usa `acp_outbox`.
 
@@ -521,12 +520,12 @@ anuncia; "¿apruebas el diseño?" llega al usuario.
 
 ## Contexto `code`
 
-Desde `add-tool-contexts`, `acp_send`, `acp_cancel`, `acp_list_sessions`,
-`acp_list_history`, `acp_read_last_turns`, `acp_get_options`,
+Desde `add-tool-contexts`, `acp_send`, `acp_session` cancel, `acp_session` list,
+`acp_list_history`, `acp_read_last_turns`, `acp_session` options,
 `acp_set_option` y `bridge` solo se publican con el contexto `code` activo, que entra
 al crear o cargar una sesión, al activar el puente o al llegar un aviso. `acp_create_session`
 y `acp_load_session` son generales. `client_acp_close_panel_content` queda excluida
-mientras `code` está activo. Un panel se cierra con `client_window_close` y su id, con el
+mientras `code` está activo. Un panel se cierra con `client_window` (`close`) y su id, con el
 mismo efecto que cerrarlo a mano (la retirada `client_acp_close_panel` hacía lo mismo); ver
 [windows.md](windows.md). Ver [tool-contexts](tool-contexts.md).
 

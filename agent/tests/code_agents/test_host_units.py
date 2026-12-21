@@ -263,3 +263,61 @@ def test_unsigned_commits_and_force_pushes_are_caught():
         assert S.FORCE_PUSH.search(cmd(c)), c
     for c in ("git push origin main", "git push -u origin feat-x", "git fetch -f"):
         assert not S.FORCE_PUSH.search(cmd(c)), c
+
+
+@pytest.mark.asyncio
+async def test_dead_panel_keeps_its_agent_session_and_loads_by_panel_id(core, monkeypatch):
+    add(core, ("acp-1", {"session_id": "uuid-1", "conn": object(), "cwd": "/p"}))
+    S._Inbound("acp-1", 0).exited("killed")
+    s = core.sessions["acp-1"]
+    assert s.failed and s.conn is None and saved(s)["sessionId"] == "uuid-1"
+
+    async def respawn(sid, gen):
+        assert core.sessions[sid].session_id == "uuid-1"
+        core.sessions[sid].conn = object()
+        return gen, core.sessions[sid].conn
+
+    monkeypatch.setattr(S, "respawn", respawn)
+    out = await S.load("acp-1", None, None, None)
+    assert out == {"success": True, "session": "acp-1", "cwd": "/p"} and not s.failed
+
+
+@pytest.mark.asyncio
+async def test_load_checks_the_history_and_finds_a_lost_id_by_title(core, monkeypatch):
+    add(
+        core,
+        ("asker", {"session_id": "u0", "conn": object(), "capabilities": {"listSessions": True}}),
+        ("acp-2", {"cwd": "/p", "title": "Revisión", "failed": True}),
+    )
+    listed = [{"sessionId": "u2", "cwd": "/p", "title": "Revisión"}]
+
+    async def agent_sessions(sid, cwd):
+        return listed
+
+    async def respawn(sid, gen):
+        core.sessions[sid].conn = object()
+        return gen, core.sessions[sid].conn
+
+    monkeypatch.setattr(S, "agent_sessions", agent_sessions)
+    monkeypatch.setattr(S, "respawn", respawn)
+    out = await S.load("bogus", "/p", None, None)
+    assert out == {"success": False, "error": "session_not_found"}
+    out = await S.load("acp-2", None, None, None)
+    assert out["success"] and core.sessions["acp-2"].session_id == "u2"
+
+
+@pytest.mark.asyncio
+async def test_prompt_to_a_dead_panel_reopens_it_first(core, monkeypatch):
+    add(core, ("acp-3", {"session_id": "u3", "cwd": "/p", "failed": True}))
+
+    class Live:
+        async def request(self, method, params):
+            return {"stopReason": "end_turn"}
+
+    async def respawn(sid, gen):
+        core.sessions[sid].conn = Live()
+        return gen, core.sessions[sid].conn
+
+    monkeypatch.setattr(S, "respawn", respawn)
+    out = await S.prompt("acp-3", "hola", "t1", None, None)
+    assert "error" not in out

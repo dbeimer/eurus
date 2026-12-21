@@ -109,3 +109,15 @@ async def test_list_adds_agent_servers_with_origin_and_session_state():
     github, echo = out["servers"]
     assert github == {"id": "github", "origin": "agent", "session": "ready", "tools": 2}
     assert echo["origin"] == "app" and echo["session"] == "off" and echo["envNames"] == ["T"]
+
+
+@pytest.mark.asyncio
+async def test_one_mcp_tool_reads_the_action_from_its_arguments():
+    hook = McpManageHook(SimpleNamespace(), {"github"})
+    assert hook.handles("client_mcp") and hook.handles("client_mcp_add")
+    out = await hook.before("client_mcp", {"action": "remove", "id": "github"})
+    assert json.loads(out)["code"] == "readonly"
+    assert await hook.before("client_mcp", {"action": "test", "id": "github"}) == {
+        "action": "test",
+        "id": "github",
+    }

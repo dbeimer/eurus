@@ -95,7 +95,7 @@ Llevan `id` y `sub`. `update` (`update`: el JSON de `session/update` sin tipar, 
 
 ## Clientes
 
-- **Escritorio:** un cliente del socket desde Rust. Cada panel o caja es un visor (`sub` = id del panel); la sesión abierta en la ventana principal es otro (`sub` = `view`). Muestra todas las sesiones del host ACP; cerrar un panel es `hide`: la sesión sigue trabajando y Eurus puede volver a mostrarla (`acp.show`); solo `acp_end_session` de Eurus (o `acpEnd` del iPhone) hace `end`. Las tarjetas de permiso y de diff responden con `respond`.
+- **Escritorio:** un cliente del socket desde Rust. Cada panel o caja es un visor (`sub` = id del panel); la sesión abierta en la ventana principal es otro (`sub` = `view`). Muestra todas las sesiones del host ACP; cerrar un panel es `hide`: la sesión sigue trabajando y Eurus puede volver a mostrarla (`acp.show`); solo `acp_session` end de Eurus (o `acpEnd` del iPhone) hace `end`. Las tarjetas de permiso y de diff responden con `respond`.
 - **Eurus** (`agent/eurus/code_agents`): conexión `voice`. Sus tools `acp_*` llaman al host ACP, el puente de voz escribe con `prompt`, los permisos por voz responden con `respond` y los avisos llegan por `notice`. Funciona igual desde cualquier llamada y en la consola.
 - **iPhone:** a través del relé de su llamada (abajo).
 
@@ -131,7 +131,7 @@ Si el participante sale de la sala, el relé hace `detach` de todo lo suyo.
 El host ACP no encola: `prompt` a una sesión ocupada responde `{session, error: "busy"}` (con `external: true` si el turno es de otro cliente). Eurus
 guarda en su propia cola (en memoria, `AcpOutbox`) lo que no pudo entregar y lo envía como un
 solo `prompt` cuando termina el turno de esa sesión. Contrato completo (`id`, `replaces`,
-cabecera de entrega, tool `acp_outbox`, `queued` en `acp_list_sessions`, errores `not_found`,
+cabecera de entrega, tool `acp_outbox`, `queued` en `acp_session` list, errores `not_found`,
 `already_sent` y `no_session`): [code-agents.md](code-agents.md), «Cola de entradas». El iPhone
 no ve la cola: llega a las sesiones por el relé y le basta con `busy`.
 

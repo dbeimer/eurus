@@ -44,10 +44,13 @@ async def test_enable_publishes_the_context_and_asks_for_a_chained_turn():
         "name": "skill_manage",
         "on": True,
         "off": False,
+        "direct": False,
+        "server": None,
         "contexts": ["admin"],
     }
     assert event.payload == {
         "active": ["admin"],
+        "search": False,
         "added": ["admin"],
         "removed": [],
         "tools_added": ["client_app_restart", "skill_manage"],
@@ -97,3 +100,5 @@ async def test_a_tool_switched_off_is_withdrawn_saved_and_reported():
     assert paths.TOOLS_OFF_PATH.exists()
     assert await agent.set_tool("get_time", True) and "get_time" in _names(agent)
     assert not await agent.set_tool("no_such_tool", False)
+    assert await agent.set_tools(["get_time", "no_such_tool"], False) == ["get_time"]
+    assert "get_time" not in _names(agent)

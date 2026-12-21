@@ -9,7 +9,12 @@ from eurus.adapters.observability.logging import logger
 
 PREVIEW = 300
 LIMIT = 1200
-RECALL_CAP = 1500
+# A tool's own data the model acts on (a window's elements, a client reply): whole up to here,
+# else the first part. 1200 left cua-driver's get_window_state as a 300-char preview: the model
+# saw the screenshot but never the element tokens and read the window again and again.
+TOOL_LIMIT = 4000
+TOOL_PREVIEW = 1500
+RECALL_CAP = TOOL_LIMIT
 # ponytail: process-wide dict; LiveKit runs one job per process and the console is one session.
 # Move into SessionRuntime if a process ever hosts several conversations.
 _store: dict[str, str] = {}
@@ -24,9 +29,10 @@ def offload(text: str, *, preview: int = PREVIEW, limit: int = LIMIT, tail: bool
     ref = f"r{next(_ids)}"
     _store[ref] = text
     logger.debug("offload | ref={} chars={}", ref, len(text))
+    part = "the end" if tail else "the start"
     note = (
-        f"[ref {ref}: {len(text)} chars stored. Call recall('{ref}') only if "
-        "the user asks for details; a pattern or line range narrows it.]"
+        f"[ref {ref}: this is {part} of {len(text)} chars; the full text is recall('{ref}') "
+        "(a pattern or line range narrows it). Read it when you need what is missing.]"
     )
     if tail:
         return f"{note}\n…{text[-preview:]}"
@@ -54,16 +60,19 @@ async def recall(
     pattern: str | None = None,
     start_line: int | None = None,
     end_line: int | None = None,
+    offset: int = 0,
 ) -> str:
     """
     Read back a stored tool result by its ref. Narrow with a case-insensitive `pattern`
-    (only matching lines) or a 1-based line range. Output is capped; narrow instead of paging.
+    (only matching lines) or a 1-based line range. A long answer is cut and says the
+    `offset` that continues it.
 
     Args:
         ref: The ref shown in the preview, e.g. "r3".
         pattern: Substring to filter lines by (case-insensitive).
         start_line: First line to include (1-based).
         end_line: Last line to include (inclusive).
+        offset: Character to start from, as the cut note says.
     """
     text = _store.get(ref)
     if text is None:
@@ -74,7 +83,9 @@ async def recall(
     if pattern:
         needle = pattern.lower()
         lines = [line for line in lines if needle in line.lower()]
-    out = "\n".join(lines)
-    if len(out) > RECALL_CAP:
-        out = out[:RECALL_CAP] + "\n[...capped; narrow with pattern or line range]"
+    whole = "\n".join(lines)
+    out = whole[offset : offset + RECALL_CAP]
+    if offset + RECALL_CAP < len(whole):  # one long line (an MCP JSON reply) has no lines
+        end = offset + RECALL_CAP
+        out += f"\n[...cut at {end} of {len(whole)} chars; recall with offset={end} goes on]"
     return out or "(no matching lines)"

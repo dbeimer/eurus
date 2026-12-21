@@ -17,8 +17,8 @@ La aplicación envía los servidores seleccionados en los metadatos de la sala y
 suma a los suyos. Si un id coincide, gana `config.yaml`.
 
 Eurus gestiona sus propios MCPs **solo en la aplicación**, con las herramientas del cliente
-`client_mcp_list`, `client_mcp_add`, `client_mcp_test`, `client_mcp_enable`, `client_mcp_disable` y
-`client_mcp_remove`. Están en el contexto `admin`.
+`client_mcp` (`action`: `list`, `test`, `enable`, `disable`, `remove`; `id` salvo en `list`) y
+`client_mcp_add`, que lleva sus propios datos. Están en el contexto `admin`.
 
 - **Alta:** `add` registra el servidor sin activarlo.
 - **Activación:** `enable` lo prueba y lo marca para Eurus. Ese mismo turno se conecta en la sesión

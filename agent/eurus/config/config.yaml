@@ -133,6 +133,27 @@ tool_scripts:
   # Tools que, si el script las llama, pasan al usuario aunque el juez diga `allow` (patrones glob).
   reserved_tools: ["*send*", "*mail*", "*pay*", "*publish*"]
 
+# Búsqueda de tools (docs/tool-search.md): el modelo ve solo las tools base, las de los
+# contextos activos y `tool_call`/`tool_find`; antes de cada llamada al LLM, el índice (palabras
+# y embeddings locales, sin LLM) añade al mensaje del usuario las `top_k` tools, skills y flujos
+# que esa petición necesita. Nunca busca solo por palabras: mientras el modelo se descarga o
+# carga (o si falla), Eurus publica todas las tools, como con la búsqueda apagada.
+# También en Ajustes → Eurus → Búsqueda de tools, al momento (salvo `embeddings`).
+tool_search:
+  enabled: false
+  top_k: 8 # Firmas por turno (~25 tokens cada una).
+  # core: [memory, recall, …] # Directas; el resto, por búsqueda. Se elige por tool en «Contexto en vivo».
+  locked: [admin] # Contextos cuyas tools solo se descubren con el contexto activo.
+  skills: true # Las skills entran al índice y salen del system prompt.
+  learn_examples: true # Pide al modelo de voz frases de ejemplo para tools nuevas (una vez).
+  # ranking: {seeds: 2, spread: 0.25, boost: 1.0, penalty: 0.75, lexical_weight: 0.5}
+  # Modelo por defecto: multilingual-e5-small int8 (~130 MB, ~3 ms por consulta), que se
+  # descarga solo de `repo` la primera vez que la búsqueda se enciende:
+  # embeddings: {kind: onnx, path: storage/models/e5-small, pooling: mean,
+  #              repo: Xenova/multilingual-e5-small}
+  # Más acierto (~1 punto) a 6 veces la latencia: bge-m3 (~570 MB):
+  # embeddings: {kind: onnx, path: storage/models/bge-m3, pooling: cls, repo: Xenova/bge-m3}
+
 # Active transcript on disk; restored only when the client reconnects with `resume: true`
 # (after restarting itself). See docs/conversation-resume.md.
 conversation:
@@ -193,7 +214,7 @@ web_search:
 # Tool contexts: which tools the model sees in each situation (docs/tool-contexts.md).
 # `exclude` lists, per context, the tools of actions the user does in the window while that
 # context is active. A list present replaces the default; an empty list re-enables all.
-# `client_window_close` is not excluded by default (closing by id is an asked action); the
+# `client_window` (close) is not excluded by default (closing by id is an asked action); the
 # retired `client_content_close` and `client_acp_close_panel` only warn if listed.
 # tool_contexts:
 #   exclude:

@@ -79,6 +79,8 @@ async def open_runtime(settings, *, state=None, audio_factory=None, stopped=None
                 reader=runtime.reader,
                 exclude=tool_context_options(settings.data.get("tool_contexts", {}))["exclude"],
                 tool_scripts=settings.tool_scripts,
+                tool_search=settings.tool_search,
+                embedder_factory=_embedder_factory(settings.tool_search),
                 projects_dir=settings.projects_dir,
                 only_tools=_only_tools(settings.data.get("pipeline", {})),
             )
@@ -106,6 +108,14 @@ async def open_runtime(settings, *, state=None, audio_factory=None, stopped=None
                 await runtime.aclose()
             else:
                 await session.aclose()
+
+
+def _embedder_factory(options: dict):
+    """The tool search embedder (docs/tool-search.md), built lazily in a thread."""
+    from eurus.adapters import embeddings
+    from eurus.config.paths import PROJECT_DIR
+
+    return embeddings.factory(options, PROJECT_DIR)
 
 
 def _bind_switches(settings, runtime) -> None:

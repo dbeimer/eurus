@@ -29,9 +29,20 @@ export interface PanelData {
 // Snapshot of the window layer, published as `eurus.state.windows` (eurus-agent/docs/windows.md).
 /** One line of the Eurus transcript as saved on disk (restore-desktop-state). */
 export interface SavedMessage {
-  role: 'user' | 'agent'
+  role: 'user' | 'agent' | 'tool'
   text: string
   at: number
+  /** role `tool`: one tool call, as Eurus saves it (`context_files.tool`). */
+  tool?: SavedTool
+}
+
+/** A tool call kept in a transcript or a saved conversation (eurus-agent/docs/tool-events.md). */
+export interface SavedTool {
+  id: string
+  name: string
+  args?: unknown
+  status: string
+  output?: string
 }
 
 export interface WindowSnapshot {
@@ -589,8 +600,10 @@ export interface EurusAPI {
   contextEvent: (value: string) => void
   onContextEvent: (cb: (value: string) => void) => () => void
   // «Conversaciones» window: Eurus's saved conversations; its data comes over agentRpc
-  /** Eurus asked to show the history (`client_window_show conversations`): the sidebar opens. */
+  /** Eurus asked to show the history (`client_window` show conversations): the sidebar opens. */
   onSidebarOpen: (cb: () => void) => () => void
+  /** An item of the app's menu bar that acts on this window (src-tauri/src/app/menu.rs). */
+  onMenuCommand: (cb: (id: string) => void) => () => void
   onFlowsSelect: (cb: (sel: { flow: string | null; run: string | null }) => void) => () => void
   /** A proactive notice Eurus just finished saying; Rust shows a notification if `input` is unfocused. */
   proactiveNotice: (payload: NoticePayload) => void
@@ -609,7 +622,7 @@ export interface EurusAPI {
   agentsList: () => Promise<{ panels: AgentBox[]; bridge: string | null }>
   onAgentsChanged: (cb: () => void) => () => void
   onAgentsBridge: (cb: (session: string | null) => void) => () => void
-  /** Eurus focused a box (`client_window_focus`): show its tab. */
+  /** Eurus focused a box (`client_window` focus): show its tab. */
   onAgentsFocus: (cb: (session: string) => void) => () => void
   /** Eurus told the app which session it is bridged to (null = none). */
   acpBridge: (session: string | null) => void

@@ -1,7 +1,7 @@
 """The «Contexto en vivo» window of a client (docs/context-view.md).
 
 Subscribes to the bus and pushes each context change to the client by RPC `contextEvent`.
-Nothing is sent until the worker binds a client that declares `client_context_show`.
+Nothing is sent until the worker binds a client with that window (a `context` window type).
 """
 
 from __future__ import annotations
@@ -57,6 +57,16 @@ class ContextView:
     async def skills_changed(self, change: str = "", skill: str = "") -> None:
         await self._send(self._skills(change, skill))
 
+    def _groups(self) -> dict:
+        """The `TOOL_GROUPS` message: the user's groups of tools and the last changes to them."""
+        from eurus.agent import tool_groups
+
+        payload = {"groups": tool_groups.load(), "history": tool_groups.history()}
+        return {"event": "TOOL_GROUPS", "at": datetime.now(UTC).isoformat(), "payload": payload}
+
+    async def groups_changed(self) -> None:
+        await self._send(self._groups())
+
     async def on_event(self, event) -> None:
         if event.type in SKILL_EVENTS:
             name = str(event.payload.get("skill", ""))
@@ -94,7 +104,7 @@ class ContextView:
         return json.dumps({"ok": True})
 
     async def _replay(self) -> None:
-        for message in (self.prompt, self.tools, self._skills(), *self.attached):
+        for message in (self.prompt, self.tools, self._skills(), self._groups(), *self.attached):
             if message is not None:
                 await self._send({**message, "replay": True})
 

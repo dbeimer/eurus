@@ -104,7 +104,7 @@ async def load_history(runtime, conversation_id: str, upto: int | None = None) -
         ctx = runtime.agent.chat_ctx.copy()
         ctx.add_message(role="system", content=[COMPACTED + saved[cut]["text"]])
         await runtime.agent.update_chat_ctx(ctx)
-    pairs = [(m["role"], m["text"]) for m in saved[cut + 1 :] if m["role"] != "summary"]
+    pairs = [(m["role"], m["text"]) for m in saved[cut + 1 :] if m["role"] in ("user", "assistant")]
     if pairs:
         await transcript.restore(runtime, pairs)
         transcript.save(runtime.state.messages)

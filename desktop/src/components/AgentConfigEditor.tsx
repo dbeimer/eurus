@@ -49,7 +49,7 @@ export async function fetchConfig(): Promise<Config | null | string> {
     if (!page) return null
     if (page.rpcError) return page.rpcError
     if (!Array.isArray(page.schema)) return page.message ?? 'respuesta inesperada de Eurus'
-    config.schema.push(...page.schema)
+    config.schema.push(...page.schema.filter((f: Field) => !ELSEWHERE.has(f.path)))
     Object.assign(config.values, page.values)
     Object.assign(config.origin, page.origin)
     config.credentials = page.credentials
@@ -61,8 +61,12 @@ export async function fetchConfig(): Promise<Config | null | string> {
 
 const tagStyle: React.CSSProperties = { fontSize: '9px', padding: '1px 6px', borderRadius: '4px', border: '0.5px solid rgba(255,255,255,0.14)', color: 'var(--color-fg-muted)', whiteSpace: 'nowrap' }
 
+// Set elsewhere, with its own control: which tools tool search publishes always is chosen per
+// tool in «Contexto en vivo» → Tools («directa» / «búsqueda»), not typed as a list.
+const ELSEWHERE = new Set(['tool_search.core'])
+
 // Sections used often; the rest of the agent's settings fold under «Avanzado».
-const COMMON = ['Turnos', 'Activación']
+const COMMON = ['Turnos', 'Activación', 'Búsqueda de tools']
 
 export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPending, restartSignal = 0 }: {
   inputStyle: React.CSSProperties

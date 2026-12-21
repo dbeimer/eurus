@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from 'react'
 /** A row of `conversationList`; `at` in epoch seconds, `title` the user's first words. */
 export type Item = { id: string; at: number; title: string; summary: string; events: number; current: boolean }
 /** One saved message; `summary` marks where the conversation was compacted. */
-export type Saved = { role: 'user' | 'assistant' | 'summary'; text: string; at: number }
+export type Saved = { role: 'user' | 'assistant' | 'summary' | 'tool'; text: string; at: number; tool?: import('../types/api').SavedTool }
 
 export const hour = (at: number) => new Date(at * 1000).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })
 /** «Hoy», «Ayer» or the date: the heading the conversations are grouped under. */

@@ -10,6 +10,7 @@ pub mod content;
 pub mod core_link;
 pub mod desktop_state;
 pub mod ipc;
+pub mod menu;
 pub mod notice;
 pub mod sessions;
 pub mod update;

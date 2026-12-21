@@ -205,7 +205,7 @@ pub fn on_panel_closed(app: &AppHandle, st: &mut State, id: &str) {
         st.pending_edits.retain(|_, p| p != id); // the main window's view still answers them
     }
     // Closing the panel only hides the session: it keeps working and stays in the list, so
-    // Eurus can bring it back (`acp.show`). Ending it is Eurus's `acp_end_session`.
+    // Eurus can bring it back (`acp.show`). Ending it is Eurus's `acp_session` end.
     if closed.data["isChat"] == true && !closed.ended && !st.quitting {
         core_link::send("hide", json!({ "id": id, "hidden": true }));
     }
@@ -603,7 +603,15 @@ pub fn end_view(app: &AppHandle, st: &mut State) {
 /// The running session as the main window paints it: what `acp:initialize` answers a reloaded
 /// panel, without opening or showing anything.
 pub async fn attach_view(app: &AppHandle, id: &str) -> Result<Value, String> {
-    let att = core_link::call("attach", json!({ "id": id, "sub": VIEW })).await?;
+    let mut att = core_link::call("attach", json!({ "id": id, "sub": VIEW })).await;
+    if !att.as_ref().map_or(false, |a| a["init"].is_object()) {
+        // A session just made here (the sidebar's `+`) may not be open in the ACP host yet:
+        // open it with its panel's data, or wait for the start in progress, and attach again.
+        if initialize_panel(app, id, None).await.is_ok() {
+            att = core_link::call("attach", json!({ "id": id, "sub": VIEW })).await;
+        }
+    }
+    let att = att?;
     let mut result = att["init"].clone();
     if !result.is_object() {
         return Err("La sesión aún no está lista".into());

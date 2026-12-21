@@ -117,6 +117,7 @@ actualiza en sitio lo que el componente ya lee en cada uso:
 | `screen` | `width` | `ScreenWatch.width` |
 | `reading` | `max_file_mb`, `lead_seconds`, `resume_delay_seconds`, `auto_resume` | `Reader.opts.update` (solo con TTS local) |
 | `conversation` | `resume_limit` | `transcript.configure` |
+| `tool_search` | `enabled`, `top_k`, `skills`, `learn_examples`, `core`, `locked` | `agent.configure_tool_search`: índice nuevo y `rebuild()` (docs/tool-search.md). Reutiliza el modelo de embeddings si no cambió. |
 | `pipeline` | `stt_provider`, `tts_provider` | `swap_voice`: cierra el STT/TTS/VAD en uso (libera sus modelos locales, p. ej. `MlxWhisperSTT.aclose`) y después carga el nuevo en la sesión viva (`Agent.update_options`). En segundo plano: la voz no responde mientras carga. |
 
 Todo lo demás es `session`: el LLM y las opciones de cada motor, `voice.mode`, VAD,
@@ -131,7 +132,8 @@ Se publican para verlos, pero Eurus rechaza cambiarlos con `read_only`:
   `context_windows`, `tool_contexts` y `tool_scripts` (el modo código ejecuta programas);
 - las rutas de binarios, modelos, cachés, voces y transcript: `pipeline.macos_stt.binary_path`,
   `pipeline.phonon.model_path`, `voice_path`, `*.download_root`,
-  `reading.voice_path`, `conversation.transcript`.
+  `reading.voice_path`, `conversation.transcript` y el modelo de la búsqueda de tools
+  (`tool_search.embeddings.*`).
 
 Las voces de Phonon (`pipeline.phonon.voice`, `reading.voice`) se publican como `choice` con los
 archivos `*.safetensors` de `storage/models/phonon-voices`; elegir una fija también su

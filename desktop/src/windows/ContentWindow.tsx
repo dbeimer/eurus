@@ -111,15 +111,12 @@ export default function ContentWindow({ contentId }: ContentWindowProps) {
     return <Suspense fallback={<EuCard />}><CanvasWindow data={data} /></Suspense>
   }
 
-  const sourceLabel = data.source?.sourceType === 'livekit' ? 'assistant' : undefined
-
   // Images, audio and video share the chromeless window: content fills it, title and path
   // fade in on hover.
   if (data.type === 'image' || data.type === 'gallery' || data.type === 'audio' || data.type === 'video') {
     return (
       <ImageWindow
         data={data}
-        sourceLabel={sourceLabel}
         drag={drag}
       >
         {data.type === 'gallery' && <GalleryContent images={data.images ?? []} />}
@@ -138,15 +135,7 @@ export default function ContentWindow({ contentId }: ContentWindowProps) {
 
   return (
     <EuCard>
-      <EuHeader title={data.title}>
-        {sourceLabel && <span className="eu-badge">{sourceLabel}</span>}
-        <span className="eu-badge">{data.type}</span>
-        {(isText || isMarkdown) && (
-          <button className="eu-ghost" onClick={handleCopy} title="Copiar" data-active={copied}>
-            {copied ? <Check size={15} strokeWidth={1.5} /> : <Copy size={15} strokeWidth={1.5} />}
-          </button>
-        )}
-      </EuHeader>
+      <EuHeader title={data.title} />
 
       <div className="eu-well eu-bare eu-fill">
         <div style={{ overflow: 'auto' }}>
@@ -154,21 +143,24 @@ export default function ContentWindow({ contentId }: ContentWindowProps) {
         </div>
       </div>
 
-      {(dirty || isTemp) && (
-        <div className="eu-actions" style={{ justifyContent: 'flex-end', padding: '0 8px 8px' }}>
-          <button className="eu-text-btn" onClick={handleSaveAs} title={isTemp ? 'Archivo temporal: guárdalo donde quieras' : undefined}>Guardar como…</button>
-          {dirty && data.path && (
-            <button className="eu-primary" onClick={handleSave}>
-              <Check size={15} strokeWidth={2.25} /> Guardar
-            </button>
-          )}
-        </div>
-      )}
-
+      {/* One bottom bar: path, then the editor's controls (Vim, preview), then copy and save. */}
       {(data.path || isText || isMarkdown) && (
         <div className="eu-footer">
           <span title={data.path} style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{data.path}</span>
           <div ref={setFooterSlot} style={{ display: 'contents' }} />
+          {(isText || isMarkdown) && (
+            <button className="eu-ghost" onClick={handleCopy} title="Copiar" data-active={copied} style={{ width: 24, height: 24 }}>
+              {copied ? <Check size={13} strokeWidth={1.5} /> : <Copy size={13} strokeWidth={1.5} />}
+            </button>
+          )}
+          {(dirty || isTemp) && (
+            <button className="eu-text-btn" onClick={handleSaveAs} style={{ fontSize: 11 }} title={isTemp ? 'Archivo temporal: guárdalo donde quieras' : undefined}>Guardar como…</button>
+          )}
+          {dirty && data.path && (
+            <button className="eu-primary" onClick={handleSave} style={{ height: 24, padding: '0 12px 0 10px', gap: 6, fontSize: 11 }}>
+              <Check size={13} strokeWidth={2.25} /> Guardar
+            </button>
+          )}
         </div>
       )}
     </EuCard>
@@ -177,13 +169,12 @@ export default function ContentWindow({ contentId }: ContentWindowProps) {
 
 interface ImageWindowProps {
   data: ContentWindowData
-  sourceLabel?: string
   drag: ReturnType<typeof useNativeDrag>
   /** Audio/video player; images render from `data`. */
   children?: ReactNode
 }
 
-function ImageWindow({ data, sourceLabel, drag, children }: ImageWindowProps) {
+function ImageWindow({ data, drag, children }: ImageWindowProps) {
   const [hover, setHover] = useState(false)
   const src = /^(data:|https?:)/.test(data.content || '')
     ? data.content!
@@ -238,18 +229,6 @@ function ImageWindow({ data, sourceLabel, drag, children }: ImageWindowProps) {
         }}>
           {data.title}
         </span>
-
-        {sourceLabel && (
-          <span style={{
-            fontSize: '10px', padding: '1px 6px',
-            borderRadius: '4px',
-            background: 'rgba(255,255,255,0.15)',
-            color: 'rgba(255,255,255,0.85)',
-            backdropFilter: 'blur(8px)',
-          }}>
-            {sourceLabel}
-          </span>
-        )}
 
         <PinButton size={14} style={{ padding: '3px', borderRadius: '4px', background: 'rgba(255,255,255,0.12)', backdropFilter: 'blur(8px)' }} />
       </div>

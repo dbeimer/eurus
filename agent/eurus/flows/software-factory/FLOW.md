@@ -106,7 +106,7 @@ stages:
     Responde corto: la decisión y su porqué en una o dos frases.
   tools:
   - acp_read_last_turns
-  - acp_list_sessions
+  - acp_session
   max_steps: 6
   ui:
     x: 560

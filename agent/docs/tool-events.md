@@ -15,9 +15,14 @@ Cada mensaje es un JSON:
 - Al empezar llega `in_progress` (sin `content`); al terminar, `completed` o `failed` con `content`.
   Los dos comparten `toolCallId`: el cliente reemplaza la tarjeta.
 - No se envía nada mientras la conversación descarta eventos (reinicio).
+- Cada llamada terminada se guarda además en la conversación (`context_files.tool`, rol `tool` en
+  `storage/conversations/<id>.jsonl`, salida recortada a 20 000 caracteres), así que al volver a
+  una conversación sus tarjetas reaparecen (`docs/conversations.md`). Al modelo no vuelven.
 
 Escritorio: `useLiveKit.ts` lo trata igual que la RPC `acpBrainEvent`; `MessageBubble` agrupa las
-llamadas seguidas y `toolMedia.ts` busca en `content` el multimedia (URLs, `data:`, rutas locales).
+llamadas seguidas, cada tarjeta se despliega con su entrada y su salida, y `toolMedia.ts` busca en `content` el multimedia (URLs, `data:`,
+rutas locales). La transcripción local de la ventana principal guarda las tarjetas también (rol
+`tool`), así que siguen ahí tras reiniciar la app.
 Un cliente que no registra el tema lo ignora.
 
 iOS: `EurusToolFeed` (`eurus/eurus/EurusChat.swift`) registra el tema y el chat de texto muestra

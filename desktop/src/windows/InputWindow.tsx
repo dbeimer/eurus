@@ -14,6 +14,7 @@ import { useMessageComposer } from '../hooks/useMessageComposer'
 import { EURUS_DRAFT, getDraft, setDraft, useDraft } from '../lib/drafts'
 import { asFlowCommand } from '../components/flows/flowGraph'
 import { useTheme } from '../hooks/useTheme'
+import { openUpdates } from '../hooks/useUpdate'
 import { useLiveKit } from '../hooks/useLiveKit'
 import ContextBadges from '../components/ContextBadges'
 import ClipboardSuggestions from '../components/ClipboardSuggestions'
@@ -24,7 +25,16 @@ import VoiceWave from '../components/VoiceWave'
 import { type UserSentMessage } from '../components/ConversationTranscript'
 import EurusTranscript, { type SpokenHistory } from '../components/EurusTranscript'
 import { useEurusMessages, type SegmentLike } from '../hooks/useEurusMessages'
-import type { SavedMessage } from '../types/api'
+import type { SavedMessage, SavedTool } from '../types/api'
+import type { BrainEvent } from '../hooks/useLiveKit'
+
+// A saved tool call (transcript or conversation file) as the live tool event it was, so the chat
+// draws the same card; negative ids never meet the live ones. `at` in ms.
+const toolEvent = (tool: SavedTool, at: number, i: number): BrainEvent => ({
+  id: -(i + 1), ts: at, kind: 'tool_call', toolCallId: tool.id, title: tool.name,
+  status: tool.status === 'running' ? 'failed' : tool.status, rawInput: tool.args, content: tool.output,
+})
+const TOOL_OUTPUT_KEPT = 20_000 // like Eurus' conversation file
 import EurusConversationMap from '../components/EurusConversationMap'
 import { STATE_LABEL, useAgents } from '../hooks/useAgents'
 import { readConversation, useConversations, type Saved } from '../hooks/useConversations'
@@ -593,6 +603,7 @@ const InputWindow: React.FC = () => {
   // restore-desktop-state: Eurus' lines from the saved transcript, shown before the live ones;
   // `clearedAt` hides what LiveKit still holds after «limpiar»; nothing is saved before hydrating.
   const [restoredAgent, setRestoredAgent] = useState<SegmentLike[]>([])
+  const [restoredTools, setRestoredTools] = useState<BrainEvent[]>([])
   const [clearedAt, setClearedAt] = useState(0)
   const [hydrated, setHydrated] = useState(false)
   useEffect(() => {
@@ -603,20 +614,30 @@ const InputWindow: React.FC = () => {
         ...prev.filter((m) => !m.id.startsWith('restored-')), // StrictMode runs this twice in dev
       ])
       setRestoredAgent(list.flatMap((m, i) => (m.role === 'agent' ? [{ id: `restored-${i}`, text: m.text, final: true, firstReceivedTime: m.at }] : [])))
+      setRestoredTools(list.flatMap((m, i) => (m.role === 'tool' && m.tool ? [toolEvent(m.tool, m.at, i)] : [])))
     }).catch(() => {}).finally(() => setHydrated(true))
   }, [])
   const spokenAll = useMemo<SpokenHistory>(() => {
     const after = (seg: SegmentLike) => (seg.firstReceivedTime ?? seg.lastReceivedTime ?? 0) >= clearedAt
     return { user: spoken.user.filter(after), agent: [...restoredAgent, ...spoken.agent.filter(after)] }
   }, [spoken, restoredAgent, clearedAt])
-  const eurusMessages = useEurusMessages(voiceUserMessages, spokenAll.user, spokenAll.agent, brainEvents)
+  const allBrainEvents = useMemo(() => [...restoredTools, ...brainEvents], [restoredTools, brainEvents])
+  const eurusMessages = useEurusMessages(voiceUserMessages, spokenAll.user, spokenAll.agent, allBrainEvents)
   useEffect(() => {
     if (!hydrated) return
     const t = setTimeout(() => {
       const saved: SavedMessage[] = eurusMessages.flatMap((m) => {
         if (m.role === 'system') return []
         const text = m.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n').trim()
-        return text ? [{ role: m.role, text, at: m.ts ?? 0 }] : []
+        // Its tool calls too, with their details, so a restart shows the same cards.
+        const tools: SavedMessage[] = m.parts.flatMap((p) => p.type === 'tool_call' ? [{
+          role: 'tool' as const, text: p.title, at: (p._raw as BrainEvent | undefined)?.ts ?? m.ts ?? 0,
+          tool: {
+            id: p.toolCallId, name: p.title, args: p.rawInput, status: p.status,
+            output: typeof p.rawOutput === 'string' ? p.rawOutput.slice(0, TOOL_OUTPUT_KEPT) : undefined,
+          },
+        }] : [])
+        return [...(text ? [{ role: m.role, text, at: m.ts ?? 0 }] : []), ...tools]
       })
       window.eurus?.transcriptSet(saved) // Rust keeps the last MAX_MESSAGES
     }, 500)
@@ -889,6 +910,7 @@ const InputWindow: React.FC = () => {
     const at = (m: Saved) => m.at * 1000
     setVoiceUserMessages(saved.flatMap((m, i) => (m.role === 'user' ? [{ id: `restored-${i}`, text: m.text, timestamp: at(m) }] : [])))
     setRestoredAgent(saved.flatMap((m, i) => (m.role === 'assistant' ? [{ id: `restored-${i}`, text: m.text, final: true, firstReceivedTime: at(m) }] : [])))
+    setRestoredTools(saved.flatMap((m, i) => (m.role === 'tool' && m.tool ? [toolEvent(m.tool, at(m), i)] : [])))
   }
   const openConversation = async (id: string) => {
     setOpening(id)
@@ -912,9 +934,26 @@ const InputWindow: React.FC = () => {
     setNotice({ compacted: 'Compactada: Eurus sigue desde el resumen', empty: 'Aún no hay nada que compactar', busy: 'Eurus está ocupado: prueba en un momento', unsupported: 'Con un modelo realtime aún no se puede compactar' }[r?.code ?? ''] ?? 'No se pudo compactar')
   }
 
+  // The menu bar (src-tauri/src/app/menu.rs): the items that act on this window's state. A ref
+  // keeps the latest handlers, so the listener is registered once.
+  const menuRef = useRef<(id: string) => void>(() => {})
+  menuRef.current = (id) => ({
+    new: commands['/new'],
+    'new-agent': newAgent,
+    compact: () => { void compact() },
+    history: () => setSideOpen(true),
+    map: () => setShowMap((v) => !v),
+    call: () => { void (inCall ? endCall() : startCall()) },
+    sidebar: () => setSideOpen((v) => !v),
+    details: () => setInfoOpen((v) => !v),
+    updates: openUpdates,
+  } as Record<string, () => void>)[id]?.()
+  useEffect(() => window.eurus?.onMenuCommand((id) => menuRef.current(id)), [])
+
   const clearConversationLocal = () => {
     setVoiceUserMessages([])
     setRestoredAgent([])
+    setRestoredTools([])
     setClearedAt(Date.now())
     clearBrainEvents()
     window.eurus?.transcriptSet([])
@@ -1037,7 +1076,7 @@ const InputWindow: React.FC = () => {
             {hasConversation && showMap ? (
               <EurusConversationMap userMessages={voiceUserMessages} brainEvents={brainEvents} onClose={() => setShowMap(false)} />
             ) : hasConversation ? (
-              <EurusTranscript userMessages={voiceUserMessages} brainEvents={brainEvents} spoken={spokenAll} />
+              <EurusTranscript userMessages={voiceUserMessages} brainEvents={allBrainEvents} spoken={spokenAll} />
             ) : (
               <p className="eu-pane-empty">Habla o escribe para empezar.</p>
             )}

@@ -355,6 +355,7 @@ def _agent_config(runtime, voice, screen, base: dict | None = None):
     """Remote configuration (docs/agent-config.md): the `live` sections update the component
     that already holds them; everything else waits for the next session (design D4)."""
     from eurus.adapters.livekit.factory import swap_voice
+    from eurus.bootstrap.local import _embedder_factory
     from eurus.config.remote import AgentConfig
 
     config = AgentConfig()
@@ -370,6 +371,10 @@ def _agent_config(runtime, voice, screen, base: dict | None = None):
         "files": runtime.agent.files.update,
         "screen": lambda o: setattr(screen, "width", o["width"]),
         "conversation": _configure_conversation,
+        # A new index and a rebuild: the published tools and the prompt change in this turn.
+        "tool_search": lambda o: runtime._spawn(
+            runtime.agent.configure_tool_search(o, _embedder_factory(o))
+        ),
     }
     reader = getattr(runtime, "reader", None)
     if reader is not None:
@@ -387,6 +392,8 @@ async def _publish_context(participant, state, interval: float = 0.5) -> None:
         attributes = {
             "eurus.context.used": f"{state.context_used:.2f}",
             "eurus.context.size": str(state.context_window or 0),
+            # The exact prompt of the last model call (the fraction moves in 2 000-token steps).
+            "eurus.context.tokens": str(state.context_tokens),
             # Empty deletes the attribute: no tool running.
             "eurus.tool": ",".join(sorted(set(state.running_tools.values()))),
         }
@@ -652,7 +659,13 @@ async def _attach_client_tools(room, runtime, identity: str, voice=None, agent_m
         declared = {
             (t.get("namespace"), t.get("name")) for t in manifest["tools"] if isinstance(t, dict)
         }
-        if ("context", "show") in declared and getattr(runtime, "context_view", None) is not None:
+        # The «Contexto en vivo» window: a `context` window type (`client_window` show
+        # context) or, from older clients, `client_context_show`.
+        context_window = ("context", "show") in declared or any(
+            isinstance(w, dict) and w.get("type") == "context"
+            for w in manifest.get("window_types") or []
+        )
+        if context_window and getattr(runtime, "context_view", None) is not None:
             runtime.context_view.bind(room, who)  # the «Contexto en vivo» window exists
         if "acp" in namespaces[who] and voice is not None:
             voice.host = who
@@ -881,10 +894,37 @@ def _register_rpc(participant, runtime, on_reset=None, voice=None, config=None) 
             return json.dumps({"ok": False, "error": "invalid", "setting": "", "message": str(exc)})
 
     async def tool_set(data) -> str:
-        # The client's tool list («Contexto en vivo»): switch one tool on or off.
+        # The client's tool list («Contexto en vivo»): switch one tool on or off, or with
+        # `direct` publish it always or leave it to tool search (`tool_search.core`, saved in
+        # the overrides like Settings; its live applier rebuilds). `names` (a whole group)
+        # instead of `name`: one rebuild for all.
         payload = json.loads(data.payload or "{}")
-        ok = await runtime.agent.set_tool(str(payload.get("name")), bool(payload.get("enabled")))
-        return json.dumps({"ok": ok, "code": "set" if ok else "not_found"})
+        names = payload.get("names") or [payload.get("name")]
+        if "direct" in payload:
+            core = list(runtime.agent.search.options["core"])
+            wanted = [str(n) for n in names]
+            if payload["direct"]:
+                core += [n for n in wanted if n not in core]
+            else:
+                core = [n for n in core if n not in wanted]
+            reply = config.set({"tool_search.core": core})
+            return json.dumps({"ok": reply.get("ok", False), "names": wanted, "core": core})
+        done = await runtime.agent.set_tools([str(n) for n in names], bool(payload.get("enabled")))
+        return json.dumps({"ok": bool(done), "code": "set" if done else "not_found", "names": done})
+
+    async def tool_groups(data) -> str:
+        # The user's groups of tools: no `op` reads them; a change is saved, recorded and sent
+        # to the client's views (`TOOL_GROUPS`).
+        from eurus.agent import tool_groups as groups
+
+        change = json.loads(data.payload or "{}")
+        if not change.get("op"):
+            return json.dumps({"ok": True, "groups": groups.load(), "history": groups.history()})
+        state, ok = groups.apply(change)
+        view = getattr(runtime, "context_view", None)
+        if ok and view is not None:
+            await view.groups_changed()
+        return json.dumps({"ok": ok, "groups": state})
 
     async def skill_set(data) -> str:
         # The client's skill list («Contexto en vivo»): an off skill leaves the index.
@@ -901,6 +941,7 @@ def _register_rpc(participant, runtime, on_reset=None, voice=None, config=None) 
         return json.dumps({"ok": ok, "code": "set" if ok else "not_found"})
 
     participant.register_rpc_method("toolSet", tool_set)
+    participant.register_rpc_method("toolGroups", tool_groups)
     participant.register_rpc_method("skillSet", skill_set)
     participant.register_rpc_method("getAgentConfig", get_agent_config)
     participant.register_rpc_method("setAgentConfig", set_agent_config)

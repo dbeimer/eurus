@@ -15,6 +15,7 @@ from eurus.adapters.livekit.backend import LiveKitBackend
 from eurus.adapters.livekit.resources import close_components
 from eurus.adapters.livekit.response_audio import set_response_audio
 from eurus.agent.contexts import ContextRegistry
+from eurus.agent.tool_search import unwrap
 from eurus.application import context_files, transcript
 from eurus.application import event_types as ET
 from eurus.application.conversation import AudioControl, InteractionController
@@ -30,8 +31,8 @@ LIMIT_NOTICE = (
 )
 FAILURE_NOTICE = "No puedo responder: el modelo de lenguaje falló y la sesión se cerrará."
 CONTINUE_INSTRUCTIONS = (
-    "The tools you just enabled are available now. Complete the user's pending request with "
-    "them; if nothing is left to do, say nothing."
+    "The tools you just enabled or loaded are available now. Complete the user's pending "
+    "request with them; if nothing is left to do, say nothing."
 )
 # Keys of a result that only acknowledges an action (`acp_send` → {success, queued,
 # session}). Anything else carries something for the user to hear.
@@ -178,7 +179,8 @@ class SessionRuntime:
         task.add_done_callback(self._event_tasks.discard)
 
     def _continue_after_reply(self) -> None:
-        """`tool_context enable` ended its reply: one more turn with the new tools (D6)."""
+        """`tool_context enable` or a skill with `tools:` ended its reply: one more turn with the
+        new tools (D6)."""
         self.state.continue_requested = False
         if self._chained:
             return
@@ -293,6 +295,10 @@ class SessionRuntime:
                 and all(is_ack(o) for o in event.function_call_outputs)
             ):
                 event.cancel_tool_reply()
+            elif state.continue_requested and event.function_call_outputs:
+                # New tools (a loaded skill's, an enabled context's): this step's tool list is
+                # the old one, so the reply goes on in the chained turn that sees them.
+                event.cancel_tool_reply()
             if state.discard_events:
                 return
             try:
@@ -311,9 +317,8 @@ class SessionRuntime:
                         arguments = {}
                     if not isinstance(arguments, dict):
                         arguments = {}
-                    changed |= registry.evaluate(
-                        call.name, arguments, output.output, output.is_error
-                    )
+                    name, arguments = unwrap(call.name, arguments)  # a found tool counts
+                    changed |= registry.evaluate(name, arguments, output.output, output.is_error)
                 result = (
                     {"status": "error" if output.is_error else "completed"}
                     if call.name.startswith("mcp_")
@@ -390,6 +395,12 @@ class SessionRuntime:
             )
             if kind in ("llm_metrics", "realtime_model_metrics") and tokens:
                 self.state.context_tokens = tokens
+                # Every model call, typed turns and tool steps too (the turn line is voice only).
+                logger.info(
+                    "LLM call | prompt_tokens={} cached={}",
+                    tokens,
+                    getattr(metric, "prompt_cached_tokens", "-"),
+                )
             if not speech_id or speech_id in logged:
                 return
             if kind == "eot_inference_metrics":
