@@ -300,7 +300,7 @@ async def test_flow_list_reports_valid_and_invalid(tmp_path):
         "---\nname: roto\ndescription: d\nstart: x\nstages:\n  - {id: x, run: robot}\n---\n"
     )
     engine = engine_for(Script(), flows_dir=tmp_path)
-    result = json.loads(await tool(engine, "flow_list")())
+    result = json.loads(await tool(engine, "flow")("list"))
     assert [f["name"] for f in result["flows"]] == ["goal"]
     assert result["flows"][0]["inputs"]["criteria"] == {"required": True, "list": True}
     assert result["invalid"][0]["file"].endswith("roto/FLOW.md")

@@ -14,7 +14,7 @@ pierde información y el volcado la mete entera en el historial.
 ```python
 from eurus.tools.recall_tool import offload
 
-return offload(output, limit=800)  # corto: tal cual; largo: preview + "[ref r3: N chars stored]"
+return offload(output, limit=800)  # corto: tal cual; largo: el corte + "[ref r3: …; the full text is recall('r3') …]"
 ```
 
 ## Momentos clave (hoy cubiertos)
@@ -22,16 +22,16 @@ return offload(output, limit=800)  # corto: tal cual; largo: preview + "[ref r3:
 | Origen | Dónde | `limit` |
 |---|---|---|
 | Comandos de terminal | `eurus/tools/terminal_tool.py` | 800 |
-| Contenido de un skill | `eurus/tools/skills_tool.py` `skill_view` | 1500 |
-| Resultados MCP (`read_file`, búsquedas, APIs) | `eurus/adapters/mcp/manager.py` `_wrapper` | 1200 |
+| Contenido de un skill | `eurus/tools/skills_tool.py` `skill_view` | 4000 (su cuerpo son las instrucciones) |
+| Resultados MCP (`read_file`, búsquedas, APIs, el árbol de una ventana de cua-driver) | `eurus/adapters/mcp/manager.py` `_wrapper` | `TOOL_LIMIT` (4000), preview de 1500: son datos con los que el modelo actúa; con 1200 el árbol de `get_window_state` quedaba en 300 caracteres y el modelo releía la ventana sin llegar a ver los elementos |
 | Mensaje final y reportes de subagentes ACP | `eurus/adapters/livekit/acp_rpc.py` | 1200, con `tail=True` (el preview es el final: ahí está la conclusión) |
 | Últimas respuestas de una sesión guardada | `eurus/adapters/livekit/acp_rpc.py` `_wrap_last_turns` | 1200, por respuesta |
 | Comentarios de un PDF (`pdf_comments list`) | `eurus/tools/pdf_comments_tool.py` | 1200 |
-| Respuestas de tools del cliente (`client_*`, p. ej. `client_specs_view`) | `eurus/adapters/livekit/client_tools.py` `_wrap` | 4000 |
+| Respuestas de tools del cliente (`client_*`, p. ej. `client_specs_view`) | `eurus/adapters/livekit/client_tools.py` `_wrap` | `TOOL_LIMIT` (4000) |
 | Salida de un script (`script_run`, y `skill_run`) | `eurus/tools/skills_tool.py` `run_script` | por defecto (`LIMIT`), con `tail=True`; la API de tools devuelve al script la salida completa (`restore`) |
-| Lista de flujos con su guía (`flow_list`) | `eurus/adapters/livekit/flow_rpc.py` `_tool_list` | por defecto (`LIMIT`) |
+| Lista de flujos con su guía (`flow` con `list`) | `eurus/adapters/livekit/flow_rpc.py` `_tool_list` | por defecto (`LIMIT`) |
 | Texto de un aviso del RPC `notify` | `eurus/adapters/livekit/notify_rpc.py` | 1000 |
-| Resultado de una tool descubierta (`tool_call`, docs/tool-search.md) | `eurus/agent/tool_search.py` `ToolSearch.call` | por defecto (`LIMIT`), salvo que la tool ya haya aplicado el suyo |
+| Resultado de una tool descubierta (`tool_call`, docs/tool-search.md) | `eurus/agent/tool_search.py` `ToolSearch.call` | `TOOL_LIMIT` (4000), salvo que la tool ya haya aplicado el suyo; `skill_view` nunca (su cuerpo son las instrucciones) |
 | Respuesta de la sesión puenteada (se lee tal cual) | `eurus/adapters/livekit/acp_rpc.py` | `bridge.spoken_cap` (600), con `preview` igual al límite |
 
 ## Momentos que deben usarlo cuando se implementen
@@ -48,7 +48,7 @@ return offload(output, limit=800)  # corto: tal cual; largo: preview + "[ref r3:
 - Mensajes de estado y errores cortos: ya son cortos, `offload` los devuelve tal cual.
 - Texto sobre el que el modelo debe actuar entero en ese turno: opciones de un permiso,
   argumentos que debe reenviar, instrucciones de un `generate_reply`.
-- Salida de `recall`: ya está capada a 1500; no se vuelve a almacenar.
+- Salida de `recall`: hasta `TOOL_LIMIT` (4000) caracteres; si se corta, la nota dice el `offset` que sigue (un JSON de MCP es una sola línea y no hay rango de líneas que lo parta). No se vuelve a almacenar.
 - Bloque `<tools_for_this_request>` y salida de `tool_find`: unas pocas firmas (`top_k`,
   ~300 tokens) que el modelo necesita enteras para elegir; ver [tool-search.md](tool-search.md).
 - Texto del modo lectura (`reading`): nunca llega al modelo ni a la transcripción; va del

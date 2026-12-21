@@ -1,19 +1,33 @@
-"""Embedders for the capability index (docs/tool-search.md). Optional extra `embeddings`."""
+"""Embedders for the capability index (docs/tool-search.md)."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 
-def build(options: dict | None, base: Path):
-    """An embedder from `tool_search.embeddings`, or None for lexical only. `kind`: `onnx`
-    (an ONNX encoder folder, e.g. multilingual-e5-small int8) or `bert` (a
-    sentence-transformers folder with `model.safetensors`, run in numpy).
+def download(options: dict, folder: Path) -> None:
+    """The ONNX file and tokenizer of `repo` into `folder`, when one of them is missing."""
+    files = (options.get("file") or "onnx/model_quantized.onnx", "tokenizer.json")
+    if all((folder / f).exists() for f in files):
+        return
+    from huggingface_hub import hf_hub_download
+
+    from eurus.adapters.observability.logging import logger
+
+    logger.info("tool search | downloading {} into {}", options["repo"], folder)
+    for name in files:
+        hf_hub_download(options["repo"], name, local_dir=folder)
+
+
+def build(options: dict, base: Path):
+    """An embedder from `tool_search.embeddings`. `kind`: `onnx` (an ONNX encoder folder, e.g.
+    multilingual-e5-small int8, downloaded from `repo` if missing) or `bert` (a
+    sentence-transformers folder with `model.safetensors`, run in numpy; extra `embeddings`).
     A relative `path` is taken from `base`."""
-    if not options:
-        return None
     path = Path(options["path"])
     folder = path if path.is_absolute() else base / path
+    if options["kind"] == "onnx" and options.get("repo"):
+        download(options, folder)
     if not folder.exists():
         raise FileNotFoundError(f"tool_search.embeddings.path: {folder} does not exist")
     if options["kind"] == "bert":
@@ -26,9 +40,6 @@ def build(options: dict | None, base: Path):
 
 
 def factory(options: dict, base: Path):
-    """`build` deferred, for `ToolSearch` to call in a thread (it loads a model); None when
-    `tool_search.embeddings` is not set (lexical only)."""
-    embeddings = options.get("embeddings")
-    if not embeddings:
-        return None
-    return lambda: build(embeddings, base)
+    """`build` deferred, for `ToolSearch` to call in a thread (it may download and load a
+    model)."""
+    return lambda: build(options["embeddings"], base)

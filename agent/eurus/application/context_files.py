@@ -3,7 +3,9 @@
 `storage/conversations/<id>.md`: `# Conversación <id>`, `## Título` (the user's first words),
 `## Resumen` (only if it was compacted) and `## Eventos`, one line per important event.
 `storage/conversations/<id>.jsonl`: its messages in full, one `{role, text, at}` per line; role
-`summary` marks where it was compacted. `last` holds the id of the last conversation written.
+`summary` marks where it was compacted; role `tool` is one tool call, its `text` the tool's name
+and `tool` its details (`id`, `name`, `args`, `status`, `output`), for the client only:
+the model's history never gets it back. `last` holds the id of the last conversation written.
 Both are born with the user's first words, an event or a summary: an empty conversation leaves
 nothing. See docs/conversation-resume.md.
 """
@@ -99,6 +101,19 @@ def message(role: str, text: str) -> None:
         _flush()
 
 
+TOOL_OUTPUT_MAX = 20_000  # chars of a tool's output kept in the conversation file
+
+
+def tool(call_id: str, name: str, args, status: str, output: str):
+    """One finished tool call of the conversation (shown again when it is reopened)."""
+    if KEEP <= 0:
+        return
+    details = {"id": call_id, "name": name, "args": args, "status": status}
+    details["output"] = output[:TOOL_OUTPUT_MAX]
+    _early.append({"role": "tool", "text": name, "at": round(time.time(), 3), "tool": details})
+    _flush()
+
+
 def messages(conversation_id: str) -> list[dict]:
     """The whole conversation, oldest first; a line cut by a crash is skipped."""
     out = []
@@ -109,7 +124,10 @@ def messages(conversation_id: str) -> list[dict]:
     for line in lines:
         try:
             m = json.loads(line)
-            out.append({"role": m["role"], "text": m["text"], "at": m["at"]})
+            item = {"role": m["role"], "text": m["text"], "at": m["at"]}
+            if m["role"] == "tool":
+                item["tool"] = m.get("tool") or {}
+            out.append(item)
         except (ValueError, KeyError, TypeError):
             continue
     return out
@@ -206,7 +224,7 @@ def _flush() -> None:
     log = _log(cid)
     if _held is not None or not _early:
         return
-    if not log.exists() and all(m["role"] == "assistant" for m in _early):
+    if not log.exists() and all(m["role"] in ("assistant", "tool") for m in _early):
         return
     waiting, _early = _early, []
     path = DIR / f"{cid}.md"

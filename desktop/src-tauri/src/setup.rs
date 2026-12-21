@@ -1,6 +1,6 @@
 //! First-run setup (the `setup` window): checks what voice needs on this Mac, installs what is
 //! missing, and writes the pipeline through the agent's own `python -m eurus.config.setup`.
-//! Opens at start until `setupDone`; Eurus' `client_window_show setup` opens it again.
+//! Opens at start until `setupDone`; Eurus' `client_window` (show setup) opens it again.
 
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};

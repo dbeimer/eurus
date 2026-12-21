@@ -11,8 +11,8 @@ pertenencia de sus herramientas en su manifiesto: ver [client-contexts.md](clien
 Todo lo que no figura en un contexto es general: las herramientas propias (`get_time`,
 `web_search`, `terminal`, `memory`, `recall`, `skills_list`, `skill_view`, `look_at_screen`,
 `new_conversation`, `tool_context`), las del cliente que no están en la tabla
-(`client_content_show`, `client_content_close_by_source`, `client_window_show`,
-`client_window_list`, `client_window_close` y el resto de `client_window_*`,
+(`client_content_show`, `client_content_close_by_source`, `client_window`,
+`client_window_list`, `client_window_resize`, `client_window_move`,
 `client_specs_list`, `client_specs_view`, `client_specs_show`, `client_presentation_set`,
 `client_screen_share`, `client_editor_get_context`, `acp_create_session`,
 `acp_load_session`, `acp_list_history`, `acp_read_last_turns`,
@@ -20,7 +20,7 @@ Todo lo que no figura en un contexto es general: las herramientas propias (`get_
 `context`. `client_content_update` es propia de las ventanas de contenido y PDF (contextos
 `content` y `pdf`, ver [windows.md](windows.md)). `client_content_close`,
 `client_content_list_windows` y `client_acp_close_panel` están retiradas desde
-`add-window-layer`: las sustituyen `client_window_close` y `client_window_list`.
+`add-window-layer`: las sustituyen `client_window` (`close`) y `client_window_list`.
 
 `acp_create_session` y `acp_load_session` son generales porque son los
 disparadores de `code`; `create_session` acepta el primer mensaje en `message`, así que
@@ -34,7 +34,7 @@ localizar un archivo descrito sin ruta la necesita.
 
 | Contexto | Herramientas | Entra por | Sale por |
 |---|---|---|---|
-| `code` | `acp_send`, `acp_cancel`, `acp_end_session`, `acp_list_sessions`, `acp_get_options`, `acp_set_option`, `bridge` | `acp_create_session` o `acp_load_session` con éxito; RPC `setBridge` activo; aviso ACP entrante; `tool_context enable code` | señal `acp_sessions` en 0 (el host ACP no tiene sesiones); error `state_gone` de sus herramientas; reinicio |
+| `code` | `acp_send`, `acp_session`, `acp_outbox`, `acp_set_option`, `bridge` | `acp_create_session` o `acp_load_session` con éxito; RPC `setBridge` activo; aviso ACP entrante; `tool_context enable code` | señal `acp_sessions` en 0 (el host ACP no tiene sesiones); error `state_gone` de sus herramientas; reinicio |
 | `permission` | `permission_choose`, `permission_describe` | evento `request` del host ACP (permiso) | sin permisos pendientes; reinicio |
 | `reading` | `reading` | `tool_context enable reading` | reinicio |
 | `pdf` | `pdf_comments`, `reading` | `client_content_show` con `type: "pdf"` y éxito; `tool_context enable pdf` | señal `windows.pdf` en 0 (retenido mientras se lee en voz alta); salida del cliente con visor; reinicio |
@@ -149,7 +149,7 @@ generales; al liberarlo vuelven en la misma actualización que retira las del co
 | `pdf` | `client_content_close_by_source` | pausar, continuar y detener la lectura (`reading`); borrar un comentario (`pdf_comments`) |
 | `code` | `client_acp_close_panel_content` | enviar, cancelar, listar, leer turnos, opciones, `bridge` |
 
-`client_window_close` no se excluye por defecto: cerrar una ventana por id es una acción que
+`client_window` no se excluye por defecto: cerrar una ventana por id es una acción que
 el usuario pide, y la guarda de ventanas evita cerrar lo que no existe. Las herramientas
 retiradas `client_content_close` y `client_acp_close_panel` solo dejan un aviso si siguen en
 la configuración.

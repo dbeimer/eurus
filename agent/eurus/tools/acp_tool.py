@@ -13,7 +13,7 @@ from eurus.tools.recall_tool import offload
 RESPONSE_CAP = 1200
 _SESSION = {
     "type": "string",
-    "description": "Session id from acp_list_sessions. Omit to use the active session.",
+    "description": "Session id from acp_session list. Omit to use the active session.",
 }
 
 # (name, operation, description, parameters, required)
@@ -21,13 +21,9 @@ SPECS: tuple[tuple[str, str, str, dict, list[str]], ...] = (
     (
         "acp_send",
         "sendToAcp",
-        "Send an instruction to a code agent (ACP) session. Two modes. Event mode (default, "
-        "waitForResponse false): returns {success, session, turnId} at once; confirm to the user "
-        "that the agent is working, and the result reaches you later as a spoken notice "
-        "correlated by turnId. Inline mode (waitForResponse true): blocks up to 15 s and returns "
-        "the reply; ONLY for short questions the user needs answered now. "
-        '{success: false, error: "busy"} means the session is mid-turn: tell the user and retry '
-        "later; when it returns {queued: true, id}, the message waits for the turn to end.",
+        "Send an instruction to a code agent (ACP) session. Returns {turnId} at once and the "
+        "result arrives later as a spoken notice; waitForResponse blocks up to 15 s, only for a "
+        "short question. {queued: true, id}: it waits for the session's turn to end.",
         {
             "message": {"type": "string", "description": "Instruction or question for the agent."},
             "session": _SESSION,
@@ -52,24 +48,6 @@ SPECS: tuple[tuple[str, str, str, dict, list[str]], ...] = (
         ["message"],
     ),
     (
-        "acp_cancel",
-        "cancelAcp",
-        "Stop the turn in progress of a code agent (ACP) session. The session stays open with "
-        'its context; send "continúa" with acp_send to resume. Closes any permission '
-        "confirmation that turn had open. Returns {success}.",
-        {"session": _SESSION},
-        [],
-    ),
-    (
-        "acp_end_session",
-        "endAcp",
-        "End a code agent (ACP) session for good: its agent stops (also mid-turn) and it leaves "
-        "acp_list_sessions. Only when the user asks to close or end that session; closing its "
-        "panel only hides it. Returns {success}.",
-        {"session": {"type": "string", "description": "Session id from acp_list_sessions."}},
-        ["session"],
-    ),
-    (
         "acp_restart_host",
         "restartAcpHost",
         "Restart your ACP host, the process that runs the code agents: their agent processes "
@@ -86,22 +64,10 @@ SPECS: tuple[tuple[str, str, str, dict, list[str]], ...] = (
         [],
     ),
     (
-        "acp_list_sessions",
-        "listAcpSessions",
-        "List the open code agent (ACP) sessions. Each entry has session, title, cwd, "
-        "profileName, connected, isActive, busy, state (needs_permission: waiting for the user "
-        "to approve a tool; working: turn in progress; error: last turn or agent process failed; "
-        "starting; idle), plan ({done, total} or null), stopReason (how the last turn ended, or "
-        "null), repo/branch when it works in its own worktree, and queued (messages waiting for "
-        "its turn to end).",
-        {},
-        [],
-    ),
-    (
         "acp_list_history",
         "listAcpHistory",
         "List the SAVED past conversations of the code agent (ACP session/list), not the open "
-        "sessions (use acp_list_sessions for those). Each entry has sessionId, cwd, title and "
+        "sessions (use acp_session list for those). Each entry has sessionId, cwd, title and "
         "updatedAt. A saved session must be restored with acp_load_session before anything can "
         "be sent to it. Errors: no_agent (no open session to ask), unsupported (agent keeps no "
         "history).",
@@ -173,11 +139,9 @@ SPECS: tuple[tuple[str, str, str, dict, list[str]], ...] = (
     (
         "acp_create_session",
         "createAcpSession",
-        "Open a new code agent (ACP) session in the given working directory, optionally with a "
-        'specific agent profile (e.g. "claude", "Hermes", "opencode") and a first instruction. '
-        "Inside a git repo the agent works in its own git worktree and branch (returned as "
-        "`branch`) so parallel sessions do not collide. Returns the new session id, the "
-        "effective `cwd` and `isolated`.",
+        "Open a new code agent (ACP) session in a directory, optionally with a profile and a "
+        "first instruction. In a git repo it works in its own worktree and branch. Returns "
+        "session, cwd, isolated and branch.",
         {
             "cwd": {
                 "type": "string",
@@ -189,7 +153,7 @@ SPECS: tuple[tuple[str, str, str, dict, list[str]], ...] = (
             },
             "profile": {
                 "type": "string",
-                "description": "Agent profile name (acp_get_options lists them). Omit for the "
+                "description": "Agent profile name (acp_session options lists them). Omit for the "
                 "default profile.",
             },
             "isolate": {
@@ -212,21 +176,12 @@ SPECS: tuple[tuple[str, str, str, dict, list[str]], ...] = (
         [],
     ),
     (
-        "acp_get_options",
-        "getAcpOptions",
-        "Read the current options of a code agent session: available and selected model, "
-        "reasoning effort, Claude Code agent (subagent persona) and permission mode, plus the "
-        "configured agent profiles. Call before changing an option so you use valid values.",
-        {"session": {"type": "string", "description": "Session id. Omit for the active one."}},
-        [],
-    ),
-    (
         "acp_set_option",
         "setAcpOption",
         'Change one option of a live code agent session: "model" (e.g. fable[1m], sonnet, '
         'opus), "effort" (low, medium, high, xhigh, max), "agent" (a Claude Code agent such as '
         'senior-architect-orchestrator) or "mode" (default, acceptEdits, plan, auto). Values '
-        "must come from acp_get_options. Takes effect on the next message.",
+        "must come from acp_session options. Takes effect on the next message.",
         {
             "configId": {
                 "type": "string",
@@ -235,14 +190,49 @@ SPECS: tuple[tuple[str, str, str, dict, list[str]], ...] = (
             },
             "value": {
                 "type": "string",
-                "description": "New value, one of the ids listed by acp_get_options.",
+                "description": "New value, one of the ids listed by acp_session options.",
             },
             "session": {"type": "string", "description": "Session id. Omit for the active one."},
         },
         ["configId", "value"],
     ),
 )
-NAMES = tuple(spec[0] for spec in SPECS)
+# `acp_session(action, session?)`: the actions on a session that need only its id.
+SESSION_ACTIONS = {
+    "list": "listAcpSessions",
+    "cancel": "cancelAcp",
+    "end": "endAcp",
+    "options": "getAcpOptions",
+}
+SESSION_TOOL = {
+    "name": "acp_session",
+    "description": (
+        "A code agent (ACP) session. list: the open sessions, each with session, title, cwd, "
+        "profileName, connected, isActive, busy, state (needs_permission: waiting for the user "
+        "to approve a tool; working: turn in progress; error: last turn or agent process "
+        "failed; starting; idle), plan ({done, total} or null), stopReason, repo/branch when it "
+        "works in its own worktree, and queued (messages waiting for its turn to end). cancel: "
+        'stop the turn in progress; the session stays open with its context (send "continúa" '
+        "with acp_send to resume) and any permission confirmation of that turn closes. end: "
+        "end it for good, its agent stops (also mid-turn); only when the user asks to close or "
+        "end that session, closing its panel only hides it. options: its model, reasoning "
+        "effort, Claude Code agent and permission mode with the available values, plus the "
+        "agent profiles; read them before acp_set_option."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": list(SESSION_ACTIONS)},
+            "session": {
+                "type": "string",
+                "description": "Session id from list. Omit for the active one (not for end).",
+            },
+        },
+        "required": ["action"],
+        "additionalProperties": False,
+    },
+}
+NAMES = (*(spec[0] for spec in SPECS), "acp_session")
 
 
 def _tool(name: str, method: str, description: str, properties: dict, required: list[str]):
@@ -261,5 +251,20 @@ def _tool(name: str, method: str, description: str, properties: dict, required: 
     )
 
 
+def _session_tool():
+    async def invoke(raw_arguments: dict) -> str:
+        action = raw_arguments.get("action")
+        method = SESSION_ACTIONS.get(action)
+        if method is None:
+            return json.dumps({"success": False, "error": "invalid_action"})
+        session = raw_arguments.get("session")
+        if action == "end" and not session:
+            return json.dumps({"success": False, "error": "session_required"})
+        args = {"session": session} if session and action != "list" else {}
+        return json.dumps(await ops.call_checked(client.get(), method, args), ensure_ascii=False)
+
+    return function_tool(invoke, raw_schema=SESSION_TOOL)
+
+
 def acp_tools() -> list:
-    return [_tool(*spec) for spec in SPECS]
+    return [_tool(*spec) for spec in SPECS] + [_session_tool()]

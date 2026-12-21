@@ -205,7 +205,7 @@ pub fn on_panel_closed(app: &AppHandle, st: &mut State, id: &str) {
         st.pending_edits.retain(|_, p| p != id); // the main window's view still answers them
     }
     // Closing the panel only hides the session: it keeps working and stays in the list, so
-    // Eurus can bring it back (`acp.show`). Ending it is Eurus's `acp_end_session`.
+    // Eurus can bring it back (`acp.show`). Ending it is Eurus's `acp_session` end.
     if closed.data["isChat"] == true && !closed.ended && !st.quitting {
         core_link::send("hide", json!({ "id": id, "hidden": true }));
     }

@@ -551,7 +551,7 @@ class _Inbound(acp.Inbound):
         s = live(self.sid, self.gen)
         if s is None:
             return
-        s.conn = s.session_id = None
+        s.conn = None  # the agent's session id stays: the panel can load it again
         s.failed, s.busy = True, False
         release_requests(self.sid)
         CORE.to_viewers(s, {"ev": "error", "message": f"Agent process exited ({reason})"})
@@ -705,6 +705,12 @@ async def prompt(
         return {"session": sid, "error": "busy"}
     if s.external:
         return {"session": sid, "error": "busy", "external": True}
+    if not s.connected() and not s.starting and not s.llm:
+        # Its agent exited: the panel loads its conversation again before the message.
+        loaded = await load(sid, None, None, None)
+        if not loaded.get("success"):
+            log(f"{sid}: reopen before prompt: {loaded}")
+        s = c.sessions.get(sid) or s
     if not s.connected():
         return {"session": sid, "error": "Not connected"}
     fut = None
@@ -1094,17 +1100,56 @@ async def publish_title(sid: str, session_id: str) -> None:
         emit_update(sid, {"sessionUpdate": "session_info_update", "title": title.strip()})
 
 
+def lost_id(known: list, s: Session) -> str | None:
+    """A panel saved before it kept its agent's id: its conversation in the agent's history,
+    by title and folder, when only one matches."""
+    same = [
+        x for x in known
+        if s.title and dig(x, "title") == s.title and dig(x, "cwd") in (s.cwd, s.worktree)
+    ]  # fmt: skip
+    found = dig(same[0], "sessionId") if len(same) == 1 else None
+    return found if isinstance(found, str) else None
+
+
 async def load(session_id: str, cwd: str | None, profile: str | None, model: str | None) -> dict:
     """A saved conversation into an idle session with the same cwd, or a new one."""
     if not session_id:
         return {"success": False, "error": "session_not_found"}
+    # The agent's history, when an agent can tell: ids it does not know are not sent to it.
+    asker = next(
+        (s for s in CORE.sessions.values()
+         if not s.llm and s.connected() and s.capabilities.get("listSessions") is True),
+        None,
+    )  # fmt: skip
+    listing = asker is not None
+    known = await agent_sessions(asker.id, None) if asker else []
+    # A panel id, or the conversation of an open panel: that panel's agent session. A panel
+    # whose agent exited starts again in place with it.
+    panel = CORE.sessions.get(session_id) or next(
+        (s for s in CORE.sessions.values() if s.session_id == session_id), None
+    )
+    if panel is not None and not panel.llm:
+        if panel.session_id is None:
+            panel.session_id = lost_id(known, panel)
+            if panel.session_id is None:
+                return {"success": False, "error": "session_not_found"}
+        session_id = panel.session_id
+        if not panel.connected() and not panel.starting:
+            try:
+                await respawn(panel.id, panel.gen)
+            except HostError as exc:
+                return {"success": False, "error": "load_failed", "detail": str(exc),
+                        "session": panel.id}  # fmt: skip
+            panel.failed = False
+            CORE.changed()
+            return {"success": True, "session": panel.id, "cwd": panel.cwd}
+    found = next((x for x in known if dig(x, "sessionId") == session_id), None)
+    if listing and found is None:
+        return {"success": False, "error": "session_not_found"}
     target_cwd = resolve_path(cwd)
     if target_cwd is None:
-        source = target(None)
-        if source is None:
+        if asker is None:
             return {"success": False, "error": "no_agent"}
-        known = await agent_sessions(source, None)
-        found = next((x for x in known if dig(x, "sessionId") == session_id), None)
         if not isinstance(dig(found, "cwd"), str):
             return {"success": False, "error": "session_not_found"}
         target_cwd = found["cwd"]
@@ -1327,6 +1372,13 @@ async def restore() -> None:
                     }
                 )
             continue
+        if o.resume is None and title and not llm and (s := CORE.sessions.get(sid)):
+            # Saved without its agent's id: back to its conversation instead of a blank one.
+            if found := lost_id(await agent_sessions(sid, None), s):
+                try:
+                    await load_into(sid, found)
+                except LoadError as exc:
+                    log(f"session {sid}: {exc.code} {exc.detail}")
         if busy and not llm:
             CORE.post_notice(
                 {

@@ -2,18 +2,21 @@
 
 Con `tool_search.enabled`, el modelo deja de recibir los ~120 esquemas de tools en cada turno.
 Recibe solo las tools base, las de los contextos activos y dos meta-tools: `tool_call` y
-`tool_find`. El resto de tools, skills y flujos son **descubribles**. Antes de cada llamada al
-LLM, un índice local (sin LLM) busca qué necesita la última petición del usuario y añade las
-mejores coincidencias al final de ese mensaje, solo para esa llamada.
+`tool_find`. El resto de tools, skills y flujos son **descubribles**: cuando una tarea necesita
+una tool que no tiene, el modelo llama `tool_find` y un índice local (palabras y embeddings,
+sin LLM) le devuelve las mejores coincidencias. Si no busca, no se añade nada: un «hola» lleva
+solo las tools base.
 
 Código: `eurus/application/capability_index.py` (índice, solo biblioteca estándar),
-`eurus/agent/tool_search.py` (integración), `eurus/adapters/embeddings/` (embeddings
-opcionales). Evaluación: `evals/tool_search/`.
+`eurus/agent/tool_search.py` (integración), `eurus/adapters/embeddings/` (modelo de
+embeddings y su descarga). Evaluación: `evals/tool_search/`.
 
 ## Activarlo
 
 En la app: **Ajustes → Eurus → Búsqueda de tools**. El interruptor y las opciones (`top_k`,
-`skills`, `learn_examples`, `core`, `locked`) se aplican al momento. Eurus crea un índice nuevo y
+`skills`, `learn_examples`, `locked`) se aplican al momento. Qué tools van directas (`core`) se
+elige por tool, no como texto: «Contexto en vivo» → Tools, «directa» o «búsqueda» en cada fila
+o en todo un grupo (`toolSet` con `direct`). Eurus crea un índice nuevo y
 republica las tools en el mismo turno, sin reiniciar. También se puede poner
 `tool_search.enabled: true` en `config.yaml`.
 
@@ -23,39 +26,41 @@ se cargan (docs/agent-config.md). Al cambiar las otras opciones, un modelo ya ca
 
 ## Un turno
 
-1. **Objetivo.** El usuario habla. `llm_node` toma su último mensaje y lo pasa por el índice:
-   unos 0,1 ms solo con palabras y ~35 ms con embeddings, fuera del event loop.
-2. **Plan y ejecución.** El mensaje llega al modelo con un bloque al final:
+1. **Conversación.** El usuario habla. Si basta con las tools base (o ninguna), el modelo
+   responde como siempre: la petición lleva solo el prompt y las tools publicadas.
+2. **Una tarea sin tool.** El modelo llama `tool_find("mover una ventana a la esquina")`. El
+   índice responde en ~3 ms con e5-small, fuera del event loop:
 
    ```
    <tools_for_this_request>
-   - client_canvas_write(windowId?: string, syntax: string): Add or update elements with the short syntax…
+   - client_window_move(windowId: string, x: number, y: number): Move a window…
    - skill:diagnostico_espacio(): Skill (a saved procedure): … → skill_view(skill_name='diagnostico_espacio')
    Run one with tool_call(name, arguments). If none fits, tool_find(query) with other words.
    </tools_for_this_request>
    ```
 
-   El modelo llama `tool_call(name, arguments)`. Para una tarea de varios pasos usa
-   `script_run` (modo código), que llama a todas las tools por la API local sin pasar los
-   resultados intermedios por el modelo.
-3. **Resultado.** El modelo responde. El historial guarda el mensaje tal como lo dijo el
-   usuario, sin el bloque. Las llamadas a tools de turnos anteriores tampoco viajan en las
-   peticiones siguientes (`strip_old_tool_calls`): el modelo ve lo que se pidió y lo que se
+   Con la guía de las 3 primeras al final, si la tienen. El modelo llama
+   `tool_call(name, arguments)`. Para una tarea de varios pasos usa `script_run` (modo código).
+   Buscar cuesta una llamada más al modelo y ~730 tokens del resultado, solo en ese turno.
+3. **Resultado.** El modelo responde. Las llamadas a tools de turnos anteriores no viajan en
+   las peticiones siguientes (`strip_old_tool_calls`): el modelo ve lo que se pidió y lo que se
    respondió, no cómo se hizo. Las llamadas del turno en curso sí viajan.
 
-El bloque se inyecta en `llm_node`, no en `on_user_turn_completed`. Así la generación
-anticipada (preemptive) sigue valiendo, el bloque acompaña a cada paso de herramientas del
-mismo turno y nunca entra al historial. Los esquemas publicados no cambian de un turno a otro,
-así que la caché del prompt del proveedor se conserva.
+Cuándo buscar lo decide el modelo (`TOOL_SEARCH_GUIDANCE`): solo para una acción que sus tools
+no cubren, nunca para conversación. No hay umbral de similitud: con e5 el parecido de un saludo
+y el de una petición real se solapan, así que un umbral automático añadía tools a cada mensaje
+o se perdía peticiones. Los esquemas publicados no cambian de un turno a otro, así que la caché
+del prompt del proveedor se conserva.
 
 ## Qué se publica
 
 | Grupo | Cuáles | Cómo llegan al modelo |
 |---|---|---|
-| Base | `tool_search.core`, por defecto `get_time`, `web_search`, `memory`, `recall`, `terminal`, `look_at_screen`, `new_conversation`, `sleep`, `stay_silent`, `skill_view`, `script_run`, `client_window_list`, `client_content_show`, `acp_create_session`, `resume_last_conversation` | publicadas siempre |
+| Directas | `tool_search.core`, por defecto solo las que tus palabras no piden: `memory` (guardar sin que lo pidas), `recall` (leer un resultado largo por su `ref`), `resume_last_conversation` (el «sí» a la oferta), `sleep`, `stay_silent` y `script_run` (modo código) | publicadas siempre |
 | Contextos activos | las de `code`, `permission`, `pdf`, `canvas`… mientras están activos (ver [tool-contexts](tool-contexts.md)) | publicadas mientras dure el contexto |
-| Meta | `tool_call`, `tool_find` | publicadas |
-| Descubribles | el resto de candidatas: propias, del cliente, MCP | en el bloque del turno; se ejecutan con `tool_call` |
+| Cargadas | las que el modelo cargó con `tool_load` (contexto `loaded`) y las de una skill cargada (`skill:<nombre>`, su `tools:`; ver [skills](skills.md)) | el modelo carga las de una tarea de varios pasos (un uso puntual va por `tool_call`, regla en `TOOL_SEARCH_GUIDANCE`); publicadas hasta que las descarga (`tool_load` con `unload`) o se reinicia la conversación; al cargar, la respuesta sigue en un turno encadenado que ya las ve |
+| Meta | `tool_call`, `tool_find` (`count`: cuántas pide el modelo; mínimo 5, máximo `top_k`), `tool_load` | publicadas |
+| Descubribles | el resto de candidatas: propias, del cliente, MCP | las devuelve `tool_find` cuando el modelo busca; se ejecutan con `tool_call` |
 | Bloqueadas | las de `tool_search.locked` (`admin`) mientras su contexto no esté activo | no se descubren |
 
 Las tools de un contexto inactivo, también las de un servidor MCP con `context`
@@ -70,9 +75,12 @@ descubren. `tool_call` valida los argumentos con el esquema (`invalid_arguments`
 tool por el mismo camino que la API de scripts (`invoke_tool`). Su salida pasa por `offload`.
 La API de scripts expone también las descubribles.
 
-La guía del system prompt sigue a todas las tools alcanzables (publicadas y descubribles),
-así que no se pierde comportamiento. El índice de skills (`<available_skills>`) sale del prompt:
-las skills entran al índice y llegan por turno como `skill:<nombre>`. `TOOL_SEARCH_GUIDANCE`
+La guía que depende de una tool (`GUIDANCE_BY_TOOL` en `prompts.py`: terminal, flujos,
+canvas, proyectos, MCP…) va en el system prompt solo si la tool está publicada. Si la tool es
+descubrible, su guía llega en el resultado de `tool_find` cuando la tool queda entre las 3 primeras
+(`GUIDED_HITS`). El índice de proyectos (`<available_projects>`) sale del prompt: el modelo
+llama `project` `list`. El índice de skills (`<available_skills>`) también sale: las skills
+entran al índice y llegan por turno como `skill:<nombre>`. `TOOL_SEARCH_GUIDANCE`
 explica el bloque al modelo.
 
 ## El índice
@@ -87,7 +95,7 @@ Cadena de una búsqueda:
 
 1. **Palabras (BM25).** Normaliza tildes, quita palabras vacías y recorta terminaciones
    comunes del español y el inglés.
-2. **Embeddings** (opcional). Coseno entre la petición y la descripción y cada ejemplo; cuenta
+2. **Embeddings.** Coseno entre la petición y la descripción y cada ejemplo; cuenta
    el mejor. Se fusiona con BM25 por *reciprocal rank fusion* con peso (`lexical_weight`).
 3. **Grafo.** Une capacidades del mismo servidor o espacio de nombres (0,3), del mismo contexto
    (0,4) y continuaciones declaradas (`FOLLOWS`: `client_canvas_show` → `client_canvas_write`,
@@ -97,31 +105,29 @@ Cadena de una búsqueda:
    (`acp_sessions`, `windows.pdf`, `windows.canvas`, `windows.content`, `permission`) y por
    `penalty` las de un contexto ausente.
 
-Parámetros en `tool_search.ranking` (solo palabras) y `tool_search.dense_ranking` (con
-embeddings). Los valores por defecto salen de `evals/tool_search/sweep.py`: se eligieron con la
+Parámetros en `tool_search.ranking`. Los valores por defecto salen de `evals/tool_search/sweep.py`: se eligieron con la
 mitad de las frases y se midieron con la otra mitad.
 
-## Embeddings (opcional)
+## Modelo de embeddings
 
-Extra `embeddings` (`tokenizers`, `safetensors`); `onnxruntime` ya es dependencia. Modelo
-por defecto: **multilingual-e5-small cuantizado a int8** (384 dimensiones, ~130 MB, ~3 ms por
-consulta). `config.yaml` ya apunta a su carpeta; si falta la carpeta o el extra, queda el
-índice por palabras con un aviso en el log.
+No hay búsqueda solo por palabras: el índice siempre combina palabras y embeddings. Modelo por
+defecto: **multilingual-e5-small cuantizado a int8** (384 dimensiones, ~130 MB, ~3 ms por
+consulta). `tokenizers` y `huggingface-hub` son dependencias normales y `onnxruntime` ya lo
+era, así que `uv sync` basta.
 
-```bash
-uv sync --extra embeddings
-uv run hf download Xenova/multilingual-e5-small onnx/model_quantized.onnx tokenizer.json \
-  --local-dir storage/models/e5-small
-```
+La primera vez que la búsqueda se enciende, Eurus descarga el modelo de `repo` (el `.onnx` y
+`tokenizer.json`) en `path`, en segundo plano. Los valores por defecto, que no hace falta
+escribir:
 
 ```yaml
 tool_search:
   enabled: true
-  embeddings: {kind: onnx, path: storage/models/e5-small, pooling: mean}
+  embeddings: {kind: onnx, path: storage/models/e5-small, pooling: mean,
+               repo: Xenova/multilingual-e5-small}
 ```
 
 Alternativa con más acierto y más coste: **bge-m3 int8** (`Xenova/bge-m3`, 1024 dimensiones,
-~570 MB, `pooling: cls`). En un Mac con Apple Silicon, con los pesos de `dense_ranking` y las
+~570 MB, `pooling: cls`, `repo: Xenova/bge-m3`). En un Mac con Apple Silicon, con los pesos de `ranking` y las
 137 frases (éxito@8):
 
 | Modelo | Con ejemplos | Sin ejemplos | ms/consulta | Tamaño |
@@ -139,15 +145,17 @@ caso sin ejemplos a ~0,72-0,78 pero no mejoran el caso con ejemplos, así que no
   agrupa `last_hidden_state` con `pooling: cls` (bge-m3) o `mean` (e5). `file` elige el `.onnx`
   (por defecto busca `model_quantized.onnx` y `onnx/model_quantized.onnx`).
 - `kind: bert`: una carpeta de sentence-transformers con `model.safetensors`, ejecutada en
-  numpy sin torch. Por ejemplo `paraphrase-multilingual-MiniLM-L12-v2` (384 dimensiones,
+  numpy sin torch (extra `embeddings`, por `safetensors`; sin descarga automática). Por ejemplo `paraphrase-multilingual-MiniLM-L12-v2` (384 dimensiones,
   ~470 MB).
 
-Al arrancar, el índice por palabras está listo de inmediato. El híbrido se construye en un hilo
-y lo reemplaza cuando termina: ~20 s la primera vez y ~2 s después, porque los vectores quedan
-en `storage/tool_vectors/<modelo>.json`. Si el modelo falta o falla, queda el índice por
-palabras con un aviso en el log, y no se reintenta en cada `rebuild()`.
+El índice se construye en un hilo: en un Mac, ~12 s la primera vez con la descarga y menos de
+1 s después, porque los vectores quedan en `storage/tool_vectors/<modelo>.json`. **Mientras no
+está listo, Eurus publica todas las tools**, como con la búsqueda apagada; al terminar, el
+índice pide un `rebuild()` y pasa a publicar solo las base. Si la descarga o el modelo fallan,
+sigue con todas las tools y un aviso en el log, y no se reintenta en cada `rebuild()`. Cuando
+cambia el catálogo (un MCP nuevo), el índice anterior sigue en uso hasta que el nuevo está.
 
-La descarga con `hf download` de los dos modelos se probó en un Mac. En la primera
+La descarga de los dos modelos desde Hugging Face se probó en un Mac. En la primera
 evaluación, bge-m3 salió de la imagen pública
 `semitechnologies/transformers-inference:baai-bge-m3-onnx`, con el mismo `model_quantized.onnx`.
 
@@ -165,10 +173,10 @@ evaluación, bge-m3 salió de la imagen pública
 
 ```bash
 uv run python evals/tool_search/bench.py                                  # solo palabras
-uv run --extra embeddings python evals/tool_search/bench.py --onnx DIR --label bge-m3
-uv run --extra embeddings python evals/tool_search/sweep.py --onnx DIR --label bge-m3
-uv run --extra embeddings python evals/tool_search/agent_tokens.py [DIR]  # tokens por turno
-uv run --extra embeddings python evals/tool_search/e2e.py emit OUT.txt [--onnx DIR]
+uv run python evals/tool_search/bench.py --onnx DIR --label bge-m3
+uv run python evals/tool_search/sweep.py --onnx DIR --label bge-m3
+uv run python evals/tool_search/agent_tokens.py [DIR]  # tokens por turno
+uv run python evals/tool_search/e2e.py emit OUT.txt [--onnx DIR]
 ```
 
 ### Recuperación (137 frases, éxito@k = todas las tools esperadas entre las k primeras)
@@ -206,6 +214,10 @@ grafo y el estado suben sobre todo @1 y el MRR. Lo que más aporta son las frase
 y las peticiones en español.
 
 ### De punta a punta (Haiku elige la tool)
+
+Medido con la versión anterior, que añadía las 8 encontradas a cada mensaje. La búsqueda bajo
+demanda (el modelo decide cuándo llamar `tool_find`) todavía no tiene evaluación de punta a
+punta: falta medir cuántas veces el modelo busca cuando hace falta y cuántas busca de más.
 
 | Qué ve el modelo | Éxito | Tokens por turno |
 |---|---|---|

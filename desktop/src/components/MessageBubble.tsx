@@ -28,6 +28,45 @@ function ToolStatusIcon({ status }: { status: string }) {
   return <Wrench size={11} strokeWidth={1.5} style={{ color: 'var(--color-fg-muted)' }} />
 }
 
+// A tool's output: content[] text blocks, or rawOutput as a string / text-block list.
+const blockTexts = (blocks: unknown): string[] =>
+  Array.isArray(blocks)
+    ? blocks.map((b) => {
+      const c = (b as { content?: { text?: string }; text?: string })
+      return c.content?.text ?? c.text ?? ''
+    }).filter(Boolean)
+    : typeof blocks === 'string' ? [blocks] : []
+const outputOf = (part: ToolCallPart) =>
+  [...blockTexts(part.content), ...(part.content?.length ? [] : blockTexts(part.rawOutput))].join('\n')
+const statusColor = (status: string) =>
+  status === 'running' ? 'var(--color-status-running)'
+    : status === 'completed' ? 'var(--color-status-done)'
+      : status === 'error' ? 'var(--color-status-error)'
+        : 'var(--color-fg-ghost)'
+const mono = 'ui-monospace, SFMono-Regular, Menlo, monospace'
+
+/** Any tool call, opened like the terminal's: what it was given and what it answered. */
+function ToolDetails({ part, quiet }: { part: ToolCallPart; quiet?: boolean }) {
+  const input = part.rawInput && typeof part.rawInput === 'object' ? part.rawInput as Record<string, unknown> : null
+  const args = input && Object.keys(input).length ? JSON.stringify(input, null, 2) : null
+  const output = outputOf(part)
+  const verb = part.status === 'running' ? 'Usando' : part.status === 'error' ? 'Falló' : 'Usó'
+  const pre: React.CSSProperties = { margin: '4px 0 0', fontSize: '10px', color: 'var(--color-fg-tertiary)', whiteSpace: 'pre-wrap', maxHeight: '240px', overflow: 'auto', lineHeight: 1.5, fontFamily: mono }
+  const label: React.CSSProperties = { margin: '6px 0 0', fontSize: '9px', fontWeight: 600, letterSpacing: '0.05em', textTransform: 'uppercase', color: 'var(--color-fg-placeholder)' }
+  return (
+    <details style={{ margin: 0, fontSize: '11px', borderLeft: `2px solid ${statusColor(part.status)}`, paddingLeft: '10px' }}>
+      <summary style={{ cursor: 'pointer', listStyle: 'none', display: 'flex', alignItems: 'center', gap: '6px', userSelect: 'none', color: 'var(--color-fg-tertiary)', minWidth: 0 }}>
+        <ToolStatusIcon status={part.status} />
+        <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {quiet ? `${verb} ${part.title.replace(/_/g, ' ')}` : <code style={{ fontFamily: mono, color: 'var(--color-fg-2)' }}>{part.title}</code>}
+        </span>
+      </summary>
+      {args && <><p style={label}>Entrada</p><Collapsible text={args}>{(t) => <pre style={pre}>{t}</pre>}</Collapsible></>}
+      {output && <><p style={label}>Salida</p><Collapsible text={output}>{(t) => <pre style={pre}>{t}</pre>}</Collapsible></>}
+    </details>
+  )
+}
+
 // Media that shows up again in a conversation (the same image read, listed or polled twice) is
 // shown once, under the first tool call that brought it: bare src → that call's id.
 export function mediaOwners(messages: Message[]): Map<string, string> {
@@ -183,27 +222,8 @@ function MessageBubble({ message, agentName, panelId, quiet, raw = !quiet }: Mes
           )}
         </details>
       )
-    } else if (part.type === 'tool_call' && quiet) {
-      const verb = part.status === 'running' ? 'Usando' : part.status === 'error' ? 'Falló' : 'Usó'
-      content = (
-        <div className="eu-tool-line">
-          <ToolStatusIcon status={part.status} />
-          {verb} {part.title.replace(/_/g, ' ')}
-        </div>
-      )
     } else if (part.type === 'tool_call') {
-      const statusColor =
-        part.status === 'running' ? 'var(--color-status-running)'
-          : part.status === 'completed' ? 'var(--color-status-done)'
-            : part.status === 'error' ? 'var(--color-status-error)'
-              : 'var(--color-fg-ghost)'
-      content = (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '4px 10px', borderRadius: '6px', border: `1px solid ${statusColor}`, background: 'var(--color-surface-tool)', fontSize: '11px', width: 'fit-content' }}>
-          <ToolStatusIcon status={part.status} />
-          <span style={{ color: 'var(--color-fg-2)' }}>{part.title}</span>
-          <span style={{ fontSize: '10px', color: 'var(--color-fg-placeholder)', marginLeft: '4px' }}>{part.status}</span>
-        </div>
-      )
+      content = <ToolDetails part={part} quiet={quiet} />
     } else if (part.type === 'fs_read') {
       content = (
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: 'var(--color-fg-tertiary)', padding: '2px 6px', borderRadius: '4px' }}>

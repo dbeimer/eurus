@@ -685,10 +685,11 @@ FIELDS: tuple[Field, ...] = (
         when=SEARCH_ON,
     ),
     # El modelo de embeddings es un archivo que Eurus carga: solo en config.yaml.
-    _ro("tool_search.embeddings.kind", SEARCH, "Búsqueda híbrida: tipo de modelo. " + _PATH),
-    _ro("tool_search.embeddings.path", SEARCH, "Búsqueda híbrida: carpeta del modelo. " + _PATH),
-    _ro("tool_search.embeddings.file", SEARCH, "Búsqueda híbrida: archivo .onnx. " + _PATH),
-    _ro("tool_search.embeddings.pooling", SEARCH, "Búsqueda híbrida: pooling. " + _PATH),
+    _ro("tool_search.embeddings.kind", SEARCH, "Modelo de embeddings: tipo. " + _PATH),
+    _ro("tool_search.embeddings.path", SEARCH, "Modelo de embeddings: carpeta. " + _PATH),
+    _ro("tool_search.embeddings.file", SEARCH, "Modelo de embeddings: archivo .onnx. " + _PATH),
+    _ro("tool_search.embeddings.pooling", SEARCH, "Modelo de embeddings: pooling. " + _PATH),
+    _ro("tool_search.embeddings.repo", SEARCH, "Modelo de embeddings: repo. " + _PATH),
 )
 
 BY_PATH: dict[str, Field] = {f.path: f for f in FIELDS}

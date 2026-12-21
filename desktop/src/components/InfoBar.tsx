@@ -7,6 +7,7 @@ import { STATE_LABEL } from '../hooks/useAgents'
 import { contextFill } from '../lib/contextFill'
 import { fetchConfig } from './AgentConfigEditor'
 import { Toggle } from './SettingsSection'
+import { useEurusTools, type Tool } from '../hooks/useEurusTools'
 
 // The main window's right bar: what whoever is in view has loaded and is doing. Eurus: context,
 // model, running tasks (flows, agents), tools and skills with their switch, MCPs. A code agent's
@@ -45,7 +46,6 @@ const Switch = ({ name, on, note, disabled, onChange }: { name: string; on: bool
 
 // ── Eurus ───────────────────────────────────────────────────────────────────
 
-type Tool = { name: string; on: boolean; off: boolean; contexts: string[] }
 type Skill = { name: string; description: string; loaded: boolean; off: boolean }
 type Run = { run: string; flow: string; stage: string; status: string; met: number; total: number }
 
@@ -53,8 +53,10 @@ export function EurusInfo({ agents, onAgent }: { agents: PanelInfo[]; onAgent: (
   const { agentAttributes } = useVoiceAssistant()
   const used = contextFill(agentAttributes?.['eurus.context.used'])
   const size = Number(agentAttributes?.['eurus.context.size']) || 0
+  // Exact tokens of the last model call; the fraction alone moves in 1 % steps.
+  const exact = Number(agentAttributes?.['eurus.context.tokens']) || 0
   const running = agentAttributes?.['eurus.tool']
-  const [tools, setTools] = useState<Tool[] | null>(null)
+  const { tools, switchTools } = useEurusTools()
   const [skills, setSkills] = useState<Skill[] | null>(null)
   const [runs, setRuns] = useState<Run[]>([])
   const [config, setConfig] = useState<{ model: string; mcp: { id: string; on: boolean }[] } | null>(null)
@@ -64,7 +66,6 @@ export function EurusInfo({ agents, onAgent }: { agents: PanelInfo[]; onAgent: (
     const off = window.eurus?.onContextEvent((raw) => {
       let m: { event: string; payload: any }
       try { m = JSON.parse(raw) } catch { return }
-      if (m.event === 'TOOL_CONTEXT' && m.payload?.tools) setTools(m.payload.tools)
       if (m.event === 'SKILLS' && m.payload?.skills) setSkills(m.payload.skills)
     })
     const offRuns = window.eurus?.onFlowsState((raw) => {
@@ -72,13 +73,6 @@ export function EurusInfo({ agents, onAgent }: { agents: PanelInfo[]; onAgent: (
     })
     return () => { off?.(); offRuns?.() }
   }, [])
-  useEffect(() => {
-    if (tools) return
-    const ask = () => window.eurus?.agentRpc('contextSnapshot', {}).catch(() => null)
-    ask()
-    const timer = setInterval(ask, 3000) // Eurus may not be in the call yet
-    return () => clearInterval(timer)
-  }, [tools])
   // Model and MCPs from Eurus's config (read once; they change only with a new session).
   useEffect(() => {
     let alive = true
@@ -96,10 +90,7 @@ export function EurusInfo({ agents, onAgent }: { agents: PanelInfo[]; onAgent: (
     return () => { alive = false }
   }, [tools !== null]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const switchTool = (name: string, enabled: boolean) => {
-    setTools((t) => t && t.map((x) => (x.name === name ? { ...x, off: !enabled, on: enabled && x.on } : x)))
-    window.eurus?.agentRpc('toolSet', { name, enabled }).catch(() => null)
-  }
+  const switchTool = (name: string, enabled: boolean) => switchTools([name], enabled)
   const switchSkill = (name: string, enabled: boolean) => {
     setSkills((all) => all && all.map((x) => (x.name === name ? { ...x, off: !enabled, loaded: enabled && x.loaded } : x)))
     window.eurus?.agentRpc('skillSet', { name, enabled }).catch(() => null)
@@ -111,7 +102,7 @@ export function EurusInfo({ agents, onAgent }: { agents: PanelInfo[]; onAgent: (
 
   return (
     <aside className="eu-info" aria-label="Detalles de Eurus">
-      <Meter fraction={used} detail={size ? `${n(Math.round(used * size))} de ${n(size)} tokens` : undefined} />
+      <Meter fraction={exact && size ? exact / size : used} detail={size ? `${n(exact || Math.round(used * size))} de ${n(size)} tokens` : undefined} />
       <section>
         {config?.model && <Row label="Modelo">{config.model}</Row>}
         {running && <Row label="Ahora">{running.split(',').join(', ')}</Row>}

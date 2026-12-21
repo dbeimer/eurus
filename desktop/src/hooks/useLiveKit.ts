@@ -103,19 +103,7 @@ export function useLiveKit() {
       },
     );
 
-    room.localParticipant.registerRpcMethod(
-      "showWindow",
-      async (data: RpcInvocationData) => {
-        const { windowId } = JSON.parse(data.payload || "{}");
-        const r = await window.eurus?.showAppWindow(String(windowId ?? ""));
-        return JSON.stringify(r ?? { ok: false, code: "unavailable" });
-      },
-    );
 
-    room.localParticipant.registerRpcMethod("showContext", async () => {
-      window.eurus?.openContextWindow();
-      return JSON.stringify({ ok: true, code: "opened" });
-    });
 
     // «Contexto en vivo»: Eurus pushes each change; one over 12 KB arrives in parts
     // {id, index, count, part} that are joined here. The window gets the whole JSON.
@@ -183,8 +171,12 @@ export function useLiveKit() {
     room.localParticipant.registerRpcMethod("canvasConnect", canvasOp("connect"));
     room.localParticipant.registerRpcMethod("canvasDisconnect", canvasOp("disconnect"));
     room.localParticipant.registerRpcMethod("canvasRemove", canvasOp("remove"));
-    room.localParticipant.registerRpcMethod("canvasUndo", canvasOp("undo"));
-    room.localParticipant.registerRpcMethod("canvasRedo", canvasOp("redo"));
+    // `client_canvas_history(action: undo | redo, steps)`: one tool, the two native ops.
+    room.localParticipant.registerRpcMethod("canvasHistory", async (data: RpcInvocationData) => {
+      const { action, ...rest } = JSON.parse(data.payload || "{}");
+      if (action !== "undo" && action !== "redo") return JSON.stringify({ ok: false, code: "bad_args" });
+      return canvasOp(action)({ ...data, payload: JSON.stringify(rest) });
+    });
 
     room.localParticipant.registerRpcMethod(
       "setPresentation",
@@ -321,10 +313,8 @@ export function useLiveKit() {
       return JSON.stringify(result ?? { ok: false, code: "unavailable" });
     };
     room.localParticipant.registerRpcMethod("closeWindow", windowAction("close"));
-    room.localParticipant.registerRpcMethod("focusWindow", windowAction("focus"));
     room.localParticipant.registerRpcMethod("resizeWindow", windowAction("resize"));
     room.localParticipant.registerRpcMethod("moveWindow", windowAction("move"));
-    room.localParticipant.registerRpcMethod("pinWindow", windowAction("pin"));
 
     // Eurus's MCP servers in the app settings (lib/mcpManage.ts).
     const mcpRpc = (fn: (a: Record<string, unknown>) => Promise<unknown>) => async (data: RpcInvocationData) => {
@@ -334,13 +324,33 @@ export function useLiveKit() {
         return JSON.stringify({ ok: false, code: "error", error: String((err as Error)?.message || err) });
       }
     };
-    room.localParticipant.registerRpcMethod("mcpList", mcpRpc(mcpList));
     room.localParticipant.registerRpcMethod("mcpAdd", mcpRpc(mcpAdd));
-    room.localParticipant.registerRpcMethod("mcpTest", mcpRpc(mcpTest));
-    room.localParticipant.registerRpcMethod("mcpEnable", mcpRpc(mcpEnable));
     room.localParticipant.registerRpcMethod("mcpDisable", mcpRpc(mcpDisable));
-    room.localParticipant.registerRpcMethod("mcpRemove", mcpRpc(mcpRemove));
-    room.localParticipant.registerRpcMethod("maximizeWindow", windowAction("maximize"));
+    // `client_mcp(action, id)`: every action but add, which brings data of its own.
+    const mcpActions: Record<string, (a: Record<string, unknown>) => Promise<unknown>> = {
+      list: mcpList, test: mcpTest, enable: mcpEnable, disable: mcpDisable, remove: mcpRemove,
+    };
+    room.localParticipant.registerRpcMethod("mcpDo", mcpRpc(async ({ action, ...a }) => {
+      const run = mcpActions[String(action)];
+      return run ? run(a) : { ok: false, code: "invalid_args" };
+    }));
+    // `client_window(action, windowId)`: show opens an app window by name; the rest are the
+    // window actions above (unpin/restore = pin/maximize off). Eurus resolves `windowId`.
+    room.localParticipant.registerRpcMethod("windowDo", async (data: RpcInvocationData) => {
+      const { action, windowId } = JSON.parse(data.payload || "{}") as { action?: string; windowId?: unknown };
+      if (action === "show") {
+        const r = await window.eurus?.showAppWindow(String(windowId ?? ""));
+        return JSON.stringify(r ?? { ok: false, code: "unavailable" });
+      }
+      const as: Record<string, [string, Record<string, unknown>]> = {
+        close: ["close", {}], focus: ["focus", {}], pin: ["pin", { on: true }], unpin: ["pin", { on: false }],
+        maximize: ["maximize", { on: true }], restore: ["maximize", { on: false }],
+      };
+      const step = as[action ?? ""];
+      if (!step || typeof windowId !== "string") return JSON.stringify({ ok: false, code: "invalid_args" });
+      const result = await window.eurus?.windowAction(windowId, step[0], step[1]);
+      return JSON.stringify(result ?? { ok: false, code: "unavailable" });
+    });
 
     room.localParticipant.registerRpcMethod(
       "closePanel",

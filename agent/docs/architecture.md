@@ -246,8 +246,10 @@ Tras cada llamada al modelo, `SessionRuntime` guarda en el estado los tokens del
 (`prompt_tokens` en pipeline, `input_tokens` en realtime; cuenta la última del turno).
 La ventana sale de `context_windows` en `config.yaml` por modelo, con `default`.
 El worker publica en los atributos del participante local de Eurus, como texto y solo
-al cambiar: `eurus.context.used` (fracción 0 a 1, dos decimales) y `eurus.context.size`
-(ventana en tokens; `0` si se desconoce). Llegan también a quien entra tarde.
+al cambiar: `eurus.context.used` (fracción 0 a 1, dos decimales), `eurus.context.size`
+(ventana en tokens; `0` si se desconoce) y `eurus.context.tokens` (los `prompt_tokens` exactos
+de la última llamada al modelo; la barra lateral los muestra tal cual). Cada llamada deja
+también una línea `LLM call | prompt_tokens=… cached=…` en el log, por voz o por texto. Llegan también a quien entra tarde.
 El cliente de escritorio añade partículas interiores al cubo con esa fracción, sin
 cambiar su forma; la consola local lee la fracción del estado y la suaviza.
 

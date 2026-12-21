@@ -162,7 +162,7 @@ const AgentsWindow: React.FC = () => {
     select(projectOf(box))
   }, [bridge, boxes])
 
-  // Eurus focused a box as a window (`client_window_focus`): its tab comes into view.
+  // Eurus focused a box as a window (`client_window` focus): its tab comes into view.
   const boxesRef = useRef(boxes)
   boxesRef.current = boxes
   useEffect(() => window.eurus!.onAgentsFocus((session) => {

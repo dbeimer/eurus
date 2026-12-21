@@ -1,18 +1,4 @@
 {
- "acp_cancel": {
-  "examples": [
-   "para al agente, ya no lo quiero",
-   "frena lo que está haciendo el agente",
-   "detén la sesión de código",
-   "cancela eso que está corriendo el agente"
-  ],
-  "keywords": [
-   "parar agente",
-   "cancelar",
-   "frenar",
-   "detener"
-  ]
- },
  "acp_create_session": {
   "examples": [
    "abre un agente nuevo en este proyecto",
@@ -27,34 +13,6 @@
    "iniciar agente"
   ]
  },
- "acp_end_session": {
-  "examples": [
-   "cierra esa sesión del agente de una vez",
-   "termina el agente de código",
-   "mata la sesión del agente",
-   "ya no lo necesito, bótalo"
-  ],
-  "keywords": [
-   "cerrar sesión",
-   "terminar agente",
-   "matar sesión",
-   "borrar sesión"
-  ]
- },
- "acp_get_options": {
-  "examples": [
-   "qué modelo está usando el agente",
-   "qué opciones tiene la sesión de código",
-   "cómo está configurado el agente",
-   "a qué nivel de esfuerzo está el agente"
-  ],
-  "keywords": [
-   "opciones del agente",
-   "configuración",
-   "modelo del agente",
-   "ver ajustes"
-  ]
- },
  "acp_list_history": {
   "examples": [
    "qué conversaciones guardadas tengo del agente",
@@ -67,20 +25,6 @@
    "conversaciones guardadas",
    "sesiones viejas",
    "charlas pasadas"
-  ]
- },
- "acp_list_sessions": {
-  "examples": [
-   "qué sesiones de código tengo abiertas",
-   "dime qué agentes están trabajando",
-   "muéstrame los agentes activos",
-   "qué está haciendo el agente"
-  ],
-  "keywords": [
-   "sesiones abiertas",
-   "agentes activos",
-   "qué agentes hay",
-   "estado de agentes"
   ]
  },
  "acp_load_session": {
@@ -137,6 +81,44 @@
    "mandar instrucción",
    "sesión de código",
    "enviar al agente"
+  ]
+ },
+ "acp_session": {
+  "examples": [
+   "qué sesiones de código tengo abiertas",
+   "dime qué agentes están trabajando",
+   "muéstrame los agentes activos",
+   "qué está haciendo el agente",
+   "para al agente, ya no lo quiero",
+   "frena lo que está haciendo el agente",
+   "detén la sesión de código",
+   "cancela eso que está corriendo el agente",
+   "cierra esa sesión del agente de una vez",
+   "termina el agente de código",
+   "mata la sesión del agente",
+   "ya no lo necesito, bótalo",
+   "qué modelo está usando el agente",
+   "qué opciones tiene la sesión de código",
+   "cómo está configurado el agente",
+   "a qué nivel de esfuerzo está el agente"
+  ],
+  "keywords": [
+   "sesiones abiertas",
+   "agentes activos",
+   "qué agentes hay",
+   "estado de agentes",
+   "parar agente",
+   "cancelar",
+   "frenar",
+   "detener",
+   "cerrar sesión",
+   "terminar agente",
+   "matar sesión",
+   "borrar sesión",
+   "opciones del agente",
+   "configuración",
+   "modelo del agente",
+   "ver ajustes"
   ]
  },
  "acp_set_option": {
@@ -260,6 +242,26 @@
    "qué hay dibujado"
   ]
  },
+ "client_canvas_history": {
+  "examples": [
+   "deshaz lo último del diagrama",
+   "regresa un paso en el lienzo",
+   "ups, devuélveme lo que borré",
+   "undo al diseño",
+   "rehaz lo que deshiciste",
+   "vuelve a poner el cambio",
+   "adelanta un paso en el lienzo",
+   "rehacer"
+  ],
+  "keywords": [
+   "deshacer",
+   "regresar",
+   "ctrl z",
+   "rehacer",
+   "volver",
+   "adelantar"
+  ]
+ },
  "client_canvas_move": {
   "examples": [
    "mueve esas cajas a la derecha",
@@ -273,19 +275,6 @@
    "acomodar",
    "fila",
    "columna"
-  ]
- },
- "client_canvas_redo": {
-  "examples": [
-   "rehaz lo que deshiciste",
-   "vuelve a poner el cambio",
-   "adelanta un paso en el lienzo",
-   "rehacer"
-  ],
-  "keywords": [
-   "rehacer",
-   "volver",
-   "adelantar"
   ]
  },
  "client_canvas_remove": {
@@ -326,19 +315,6 @@
    "lienzo",
    "diseño",
    "arquitectura"
-  ]
- },
- "client_canvas_undo": {
-  "examples": [
-   "deshaz lo último del diagrama",
-   "regresa un paso en el lienzo",
-   "ups, devuélveme lo que borré",
-   "undo al diseño"
-  ],
-  "keywords": [
-   "deshacer",
-   "regresar",
-   "ctrl z"
   ]
  },
  "client_canvas_write": {
@@ -408,20 +384,6 @@
    "ventana"
   ]
  },
- "client_context_show": {
-  "examples": [
-   "muéstrame el contexto en vivo",
-   "qué sabe Eurus ahorita",
-   "abre la ventana de contexto",
-   "quiero ver qué tienes cargado"
-  ],
-  "keywords": [
-   "contexto",
-   "ver contexto",
-   "depurar",
-   "contexto en vivo"
-  ]
- },
  "client_editor_get_context": {
   "examples": [
    "qué archivo tengo abierto",
@@ -449,6 +411,48 @@
    "mostrar flujo"
   ]
  },
+ "client_mcp": {
+  "examples": [
+   "qué servidores MCP tengo",
+   "lista las integraciones",
+   "qué conectores están activos",
+   "cuántas herramientas tengo conectadas",
+   "prueba el servidor MCP antes de activarlo",
+   "revisa qué herramientas trae ese conector",
+   "haz una prueba de la integración",
+   "checa si conecta el servidor",
+   "activa ese servidor MCP",
+   "prende la integración",
+   "ya, déjalo activo",
+   "enciende el conector",
+   "apaga ese servidor MCP",
+   "desactiva la integración",
+   "ya no uses ese conector",
+   "pausa el MCP",
+   "borra ese servidor MCP",
+   "quita la integración de tus ajustes",
+   "elimina ese conector",
+   "ya no lo quiero, quítalo"
+  ],
+  "keywords": [
+   "servidores MCP",
+   "integraciones",
+   "conectores",
+   "listar MCP",
+   "probar MCP",
+   "test",
+   "revisar conector",
+   "activar MCP",
+   "encender",
+   "habilitar conector",
+   "desactivar MCP",
+   "apagar",
+   "pausar conector",
+   "eliminar MCP",
+   "quitar",
+   "borrar conector"
+  ]
+ },
  "client_mcp_add": {
   "examples": [
    "agrega un servidor MCP nuevo",
@@ -461,72 +465,6 @@
    "nuevo servidor",
    "conectar",
    "integración"
-  ]
- },
- "client_mcp_disable": {
-  "examples": [
-   "apaga ese servidor MCP",
-   "desactiva la integración",
-   "ya no uses ese conector",
-   "pausa el MCP"
-  ],
-  "keywords": [
-   "desactivar MCP",
-   "apagar",
-   "pausar conector"
-  ]
- },
- "client_mcp_enable": {
-  "examples": [
-   "activa ese servidor MCP",
-   "prende la integración",
-   "ya, déjalo activo",
-   "enciende el conector"
-  ],
-  "keywords": [
-   "activar MCP",
-   "encender",
-   "habilitar conector"
-  ]
- },
- "client_mcp_list": {
-  "examples": [
-   "qué servidores MCP tengo",
-   "lista las integraciones",
-   "qué conectores están activos",
-   "cuántas herramientas tengo conectadas"
-  ],
-  "keywords": [
-   "servidores MCP",
-   "integraciones",
-   "conectores",
-   "listar MCP"
-  ]
- },
- "client_mcp_remove": {
-  "examples": [
-   "borra ese servidor MCP",
-   "quita la integración de tus ajustes",
-   "elimina ese conector",
-   "ya no lo quiero, quítalo"
-  ],
-  "keywords": [
-   "eliminar MCP",
-   "quitar",
-   "borrar conector"
-  ]
- },
- "client_mcp_test": {
-  "examples": [
-   "prueba el servidor MCP antes de activarlo",
-   "revisa qué herramientas trae ese conector",
-   "haz una prueba de la integración",
-   "checa si conecta el servidor"
-  ],
-  "keywords": [
-   "probar MCP",
-   "test",
-   "revisar conector"
   ]
  },
  "client_presentation_set": {
@@ -543,31 +481,55 @@
    "presentación"
   ]
  },
- "client_window_close": {
+ "client_window": {
   "examples": [
+   "abre el historial de conversaciones",
+   "muéstrame la configuración",
+   "abre la ventana de ajustes",
+   "pon la ventana de flujos al frente",
+   "muéstrame el contexto en vivo",
+   "qué sabe Eurus ahorita",
+   "abre la ventana de contexto",
+   "quiero ver qué tienes cargado",
    "cierra esa ventana",
    "quita la ventana de ese agente",
    "ciérrame la ventanita",
-   "cierra lo que está al frente"
-  ],
-  "keywords": [
-   "cerrar ventana",
-   "quitar ventana",
-   "cerrar",
-   "ocultar ventana"
-  ]
- },
- "client_window_focus": {
-  "examples": [
+   "cierra lo que está al frente",
    "tráeme esa ventana al frente",
    "enfoca la ventana de flujos",
    "pon la ventana activa",
-   "ve a la ventana del agente"
+   "ve a la ventana del agente",
+   "fija esa ventana en todos los escritorios",
+   "pínchala para que no se vaya",
+   "quita el pin de la ventana",
+   "que se vea en todos los espacios",
+   "maximiza esa ventana",
+   "pon la ventana a pantalla completa",
+   "regresa la ventana a su tamaño",
+   "restaura el tamaño de la ventana"
   ],
   "keywords": [
+   "abrir ventana",
+   "mostrar ventana",
+   "historial",
+   "configuración",
+   "contexto",
+   "ver contexto",
+   "depurar",
+   "contexto en vivo",
+   "cerrar ventana",
+   "quitar ventana",
+   "cerrar",
+   "ocultar ventana",
    "enfocar",
    "al frente",
-   "activar ventana"
+   "activar ventana",
+   "fijar",
+   "pin",
+   "todos los escritorios",
+   "maximizar",
+   "pantalla completa",
+   "restaurar"
   ]
  },
  "client_window_list": {
@@ -584,19 +546,6 @@
    "abiertas"
   ]
  },
- "client_window_maximize": {
-  "examples": [
-   "maximiza esa ventana",
-   "pon la ventana a pantalla completa",
-   "regresa la ventana a su tamaño",
-   "restaura el tamaño de la ventana"
-  ],
-  "keywords": [
-   "maximizar",
-   "pantalla completa",
-   "restaurar"
-  ]
- },
  "client_window_move": {
   "examples": [
    "mueve la ventana a la esquina",
@@ -609,19 +558,6 @@
    "esquina",
    "centrar",
    "lado"
-  ]
- },
- "client_window_pin": {
-  "examples": [
-   "fija esa ventana en todos los escritorios",
-   "pínchala para que no se vaya",
-   "quita el pin de la ventana",
-   "que se vea en todos los espacios"
-  ],
-  "keywords": [
-   "fijar",
-   "pin",
-   "todos los escritorios"
   ]
  },
  "client_window_resize": {
@@ -638,42 +574,22 @@
    "redimensionar"
   ]
  },
- "client_window_show": {
-  "examples": [
-   "abre el historial de conversaciones",
-   "muéstrame la configuración",
-   "abre la ventana de ajustes",
-   "pon la ventana de flujos al frente"
-  ],
-  "keywords": [
-   "abrir ventana",
-   "mostrar ventana",
-   "historial",
-   "configuración"
-  ]
- },
  "flow": {
   "examples": [
    "cómo va el flujo",
    "pausa el flujo",
    "sigue con la siguiente etapa del flujo",
-   "reinicia el flujo desde cero"
-  ],
-  "keywords": [
-   "estado flujo",
-   "etapa",
-   "controlar flujo",
-   "avanzar"
-  ]
- },
- "flow_list": {
-  "examples": [
+   "reinicia el flujo desde cero",
    "qué flujos tengo",
    "lista las automatizaciones",
    "qué flujos hay disponibles",
    "muéstrame los flujos"
   ],
   "keywords": [
+   "estado flujo",
+   "etapa",
+   "controlar flujo",
+   "avanzar",
    "listar flujos",
    "flujos",
    "automatizaciones"
@@ -1073,30 +989,24 @@
    "shell"
   ]
  },
- "terminal_close": {
+ "terminal_manage": {
   "examples": [
+   "qué terminales tengo abiertas",
+   "lista las consolas",
+   "cuántas terminales hay corriendo",
+   "muéstrame las terminales",
    "cierra esa terminal",
    "mata la consola que abriste",
    "quita la terminal",
    "termina esa sesión de shell"
   ],
   "keywords": [
+   "terminales",
+   "consolas abiertas",
+   "listar terminales",
    "cerrar terminal",
    "matar consola",
    "quitar terminal"
-  ]
- },
- "terminal_list": {
-  "examples": [
-   "qué terminales tengo abiertas",
-   "lista las consolas",
-   "cuántas terminales hay corriendo",
-   "muéstrame las terminales"
-  ],
-  "keywords": [
-   "terminales",
-   "consolas abiertas",
-   "listar terminales"
   ]
  },
  "terminal_open": {

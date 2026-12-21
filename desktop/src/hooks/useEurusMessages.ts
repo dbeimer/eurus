@@ -22,6 +22,25 @@ function getSegTs(seg: { firstReceivedTime?: number; lastReceivedTime?: number }
   return seg.firstReceivedTime ?? seg.lastReceivedTime ?? Date.now()
 }
 
+/** The skill a call loads (`skill_view`, also through `tool_call`), shown as such in the chat:
+ *  «Skill · name», plus how many tools it brought (`tools:` in its SKILL.md); and the model's
+ *  own `tool_load`: «Tools cargadas / descargadas · names». */
+function skillTitle(e: BrainEvent): string | null {
+  const input = (e.rawInput ?? {}) as Record<string, any>
+  const inner = e.title === 'tool_call' ? input.name : e.title
+  const args = (e.title === 'tool_call' ? input.arguments : input) ?? {}
+  const name = typeof inner === 'string' && inner.startsWith('skill:') ? inner.slice(6)
+    : inner === 'skill_view' && !args.file_path ? args.skill_name : null
+  if (inner === 'tool_load') {
+    const names: string[] = Array.isArray(args.names) ? args.names : []
+    return `${args.unload ? 'Tools descargadas' : 'Tools cargadas'} · ${names.join(', ')}`
+  }
+  if (!name) return null
+  const tools = /^Tools loaded for this skill: ([^.]*)\./.exec(typeof e.content === 'string' ? e.content : '')
+  const count = tools ? tools[1].split(', ').length : 0
+  return `Skill · ${name}${count ? ` · ${count} tools` : ''}`
+}
+
 function brainEventToPart(e: BrainEvent): Part | null {
   if (e.kind === 'thought') {
     return { type: 'thought', text: e.text ?? '', _raw: e }
@@ -51,12 +70,13 @@ function brainEventToPart(e: BrainEvent): Part | null {
     return {
       type: 'tool_call',
       toolCallId: e.toolCallId ?? `evt-${e.id}`,
-      title: e.title || e.toolKind || 'tool',
+      title: skillTitle(e) || e.title || e.toolKind || 'tool',
       status,
       locations: (e.locations || []).map((p) => ({ path: p })),
       kind: e.toolKind,
       content: undefined,
-      rawOutput: e.content, // scanned for images (toolMedia)
+      rawInput: e.rawInput,
+      rawOutput: e.content, // scanned for images (toolMedia); shown as the tool's output
       _raw: e,
     }
   }

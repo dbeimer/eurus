@@ -532,21 +532,14 @@ class _UniqueLoader(yaml.SafeLoader):
         return mapping
 
 
+# Direct by default only the tools the user's words do not ask for, so a search on them would
+# miss: saving to memory unasked, reading an offloaded result (`recall ref`), the "yes" to the
+# offer of the last conversation, going quiet, and code mode's chains. Everything else is found.
 TOOL_SEARCH_CORE = [
-    "get_time", "web_search", "memory", "recall", "terminal", "look_at_screen",
-    "new_conversation", "sleep", "stay_silent", "skill_view", "script_run",
-    "client_window_list", "client_content_show", "acp_create_session",
-    "resume_last_conversation",
+    "memory", "recall", "resume_last_conversation", "sleep", "stay_silent", "script_run",
 ]  # fmt: skip
+# evals/tool_search/sweep.py with embeddings, chosen on half the queries.
 TOOL_SEARCH_RANKING = {
-    "seeds": 2,
-    "spread": 0.5,
-    "boost": 1.5,
-    "penalty": 0.5,
-    "lexical_weight": 1.0,
-}
-# With embeddings (evals/tool_search/sweep.py with bge-m3, chosen on half the queries).
-TOOL_SEARCH_DENSE_RANKING = {
     "seeds": 2,
     "spread": 0.25,
     "boost": 1.0,
@@ -554,10 +547,17 @@ TOOL_SEARCH_DENSE_RANKING = {
     "lexical_weight": 0.5,
 }
 EMBEDDING_KINDS = ("onnx", "bert")
+# Downloaded from Hugging Face on first use when its folder is missing (docs/tool-search.md).
+TOOL_SEARCH_EMBEDDINGS = {
+    "kind": "onnx",
+    "path": "storage/models/e5-small",
+    "pooling": "mean",
+    "repo": "Xenova/multilingual-e5-small",
+}
 
 
 def tool_search_options(value: Any) -> dict:
-    """Validate `tool_search` (docs/tool-search.md): core tools, top k and ranking knobs."""
+    """Validate `tool_search` (docs/tool-search.md): core tools, top k, ranking and model."""
     options = {
         "enabled": False,
         "top_k": 8,
@@ -566,13 +566,12 @@ def tool_search_options(value: Any) -> dict:
         "skills": True,
         "learn_examples": True,
         "ranking": dict(TOOL_SEARCH_RANKING),
-        "dense_ranking": dict(TOOL_SEARCH_DENSE_RANKING),
-        "embeddings": None,
+        "embeddings": TOOL_SEARCH_EMBEDDINGS,
     }
     supplied = _mapping(value, "tool_search")
     if supplied.keys() - options.keys():
         raise ConfigurationError("tool_search: clave desconocida")
-    options.update({k: v for k, v in supplied.items() if k not in ("ranking", "dense_ranking")})
+    options.update({k: v for k, v in supplied.items() if k != "ranking"})
     for key in ("enabled", "skills", "learn_examples"):
         if type(options[key]) is not bool:
             raise ConfigurationError(f"tool_search.{key}: usa true o false")
@@ -582,36 +581,34 @@ def tool_search_options(value: Any) -> dict:
         names = options[key]
         if not isinstance(names, list) or any(not isinstance(n, str) or not n for n in names):
             raise ConfigurationError(f"tool_search.{key}: usa una lista de nombres")
-    for section in ("ranking", "dense_ranking"):
-        ranking = _mapping(supplied.get(section, {}), f"tool_search.{section}")
-        if ranking.keys() - TOOL_SEARCH_RANKING.keys():
-            raise ConfigurationError(f"tool_search.{section}: clave desconocida")
-        for key, number in ranking.items():
-            if isinstance(number, bool) or not isinstance(number, int | float) or number < 0:
-                raise ConfigurationError(f"tool_search.{section}.{key}: usa un número no negativo")
-            options[section][key] = number
-        options[section]["seeds"] = int(options[section]["seeds"])
-    embeddings = options["embeddings"]
-    if embeddings is not None:
-        embeddings = _mapping(embeddings, "tool_search.embeddings")
-        if embeddings.keys() - {"kind", "path", "file", "pooling"}:
-            raise ConfigurationError("tool_search.embeddings: clave desconocida")
-        _choice(embeddings.get("kind", "onnx"), "tool_search.embeddings.kind", EMBEDDING_KINDS)
-        if not isinstance(embeddings.get("path"), str) or not embeddings["path"].strip():
-            raise ConfigurationError("tool_search.embeddings.path: se requiere una carpeta")
-        _choice(embeddings.get("pooling", "cls"), "tool_search.embeddings.pooling", ("cls", "mean"))
-        embeddings = {"kind": "onnx", "pooling": "cls", "file": None, **embeddings}
+    ranking = _mapping(supplied.get("ranking", {}), "tool_search.ranking")
+    if ranking.keys() - TOOL_SEARCH_RANKING.keys():
+        raise ConfigurationError("tool_search.ranking: clave desconocida")
+    for key, number in ranking.items():
+        if isinstance(number, bool) or not isinstance(number, int | float) or number < 0:
+            raise ConfigurationError(f"tool_search.ranking.{key}: usa un número no negativo")
+        options["ranking"][key] = number
+    options["ranking"]["seeds"] = int(options["ranking"]["seeds"])
+    embeddings = _mapping(options["embeddings"], "tool_search.embeddings")
+    if embeddings.keys() - {"kind", "path", "file", "pooling", "repo"}:
+        raise ConfigurationError("tool_search.embeddings: clave desconocida")
+    _choice(embeddings.get("kind", "onnx"), "tool_search.embeddings.kind", EMBEDDING_KINDS)
+    for key in ("path", "repo"):
+        if key in embeddings and (
+            not isinstance(embeddings[key], str) or not embeddings[key].strip()
+        ):
+            raise ConfigurationError(f"tool_search.embeddings.{key}: usa un texto")
+    if "path" not in embeddings:
+        raise ConfigurationError("tool_search.embeddings.path: se requiere una carpeta")
+    _choice(embeddings.get("pooling", "cls"), "tool_search.embeddings.pooling", ("cls", "mean"))
+    embeddings = {"kind": "onnx", "pooling": "cls", "file": None, "repo": None, **embeddings}
     options["embeddings"] = embeddings
     # Names the vector cache: a different model or file never reuses another's vectors.
-    options["embeddings_id"] = (
-        re.sub(
-            r"[^A-Za-z0-9]+",
-            "-",
-            f"{embeddings['kind']}-{embeddings['path']}-{embeddings['file'] or ''}",
-        ).strip("-")[-80:]
-        if embeddings
-        else ""
-    )
+    options["embeddings_id"] = re.sub(
+        r"[^A-Za-z0-9]+",
+        "-",
+        f"{embeddings['kind']}-{embeddings['path']}-{embeddings['file'] or ''}",
+    ).strip("-")[-80:]
     return options
 
 

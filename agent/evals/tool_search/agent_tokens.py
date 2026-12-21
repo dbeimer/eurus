@@ -1,9 +1,10 @@
 """What the model receives every turn, with tool search off and on, in the real agent.
 
-    uv run python evals/tool_search/agent_tokens.py [ONNX_DIR]
+    uv run python evals/tool_search/agent_tokens.py [--no-mcp]
 
-Client and synthetic MCP tools are published as raw tools from the catalog; tokens are
-characters / 4 (the same proxy as bench.py)."""
+The agent's own tools are the real ones (with the user's tools_off); client tools come from
+the catalog and, unless --no-mcp, 59 synthetic MCP tools as distractors. The model is the
+default one (tool_search.embeddings). Tokens are characters / 4 (the same proxy as bench.py)."""
 
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ sys.path.insert(0, str(HERE.parents[1]))
 
 import catalog_mcp  # noqa: E402
 import queries as Q  # noqa: E402
-from livekit.agents import function_tool, llm  # noqa: E402
+from livekit.agents import function_tool  # noqa: E402
 
 from eurus.adapters.livekit.tool_server import schema_of  # noqa: E402
 from eurus.agent.agent import EurusVoiceAgent  # noqa: E402
@@ -40,26 +41,26 @@ def raw_tool(entry: dict):
 
 
 def tokens(text: str) -> int:
-    return len(text) // 4
+    """2.77 characters a token: Anthropic's own count on ten real Eurus requests (±1%)."""
+    return round(len(text) / 2.77)
 
 
-async def measure(enabled: bool, onnx: str | None = None) -> dict:
-    options = {"enabled": enabled}
-    factory = None
-    if onnx:
-        from eurus.adapters import embeddings
+async def measure(enabled: bool, mcp: bool) -> dict:
+    from eurus.adapters import embeddings
+    from eurus.config.paths import PROJECT_DIR
 
-        options["embeddings"] = {"kind": "onnx", "path": onnx}
-        factory = lambda: embeddings.build({"kind": "onnx", "path": onnx}, HERE)  # noqa: E731
-    agent = EurusVoiceAgent(tool_search=tool_search_options(options), embedder_factory=factory)
+    options = tool_search_options({"enabled": enabled})
+    factory = embeddings.factory(options, PROJECT_DIR)
+    agent = EurusVoiceAgent(tool_search=options, embedder_factory=factory)
     catalog = json.loads((HERE / "catalog_eurus.json").read_text())
     agent.client_tools = [raw_tool(t) for t in catalog if t.get("origin") == "client"]
-    agent.mcp_tools = [raw_tool(t) for t in catalog_mcp.tools()]
+    agent.mcp_tools = [raw_tool(t) for t in catalog_mcp.tools()] if mcp else []
     await agent.rebuild()
-    if factory is not None:
+    if enabled:
         t = time.perf_counter()
         await agent.search._dense
-        print(f"hybrid index ready in {time.perf_counter() - t:.1f} s")
+        await agent._ready_task  # republished with the core tools
+        print(f"index ready in {time.perf_counter() - t:.1f} s")
     schemas = json.dumps([schema_of(t) for t in agent.tools], ensure_ascii=False)
     out = {
         "published_tools": len(agent.tools),
@@ -69,30 +70,28 @@ async def measure(enabled: bool, onnx: str | None = None) -> dict:
     if enabled:
         lat, block = [], []
         for q in Q.queries():
-            ctx = llm.ChatContext.empty()
-            ctx.add_message(role="user", content=q["q"])
             agent.search._cache.clear()
             t = time.perf_counter()
-            found = await agent._with_found_tools(ctx)
-            agent.search._cache.clear()
+            found = await agent.tool_find(None, q["q"])  # what a search the model makes costs
             lat.append((time.perf_counter() - t) * 1000)
-            block.append(tokens(found.items[-1].text_content) - tokens(q["q"]))
-        out["block_tokens_mean"] = round(statistics.mean(block))
+            block.append(tokens(found))
+        out["tool_find_tokens_mean"] = round(statistics.mean(block))
         out["search_ms_p50"] = round(statistics.median(lat), 2)
         out["search_ms_max"] = round(max(lat), 2)
     return out
 
 
 async def main() -> None:
-    onnx = sys.argv[1] if len(sys.argv) > 1 else None  # an ONNX encoder folder: hybrid
-    off, on = await measure(False), await measure(True, onnx)
+    mcp = "--no-mcp" not in sys.argv
+    off, on = await measure(False, mcp), await measure(True, mcp)
     per_turn_off = off["schema_tokens"] + off["instruction_tokens"]
-    per_turn_on = on["schema_tokens"] + on["instruction_tokens"] + on["block_tokens_mean"]
+    per_turn_on = on["schema_tokens"] + on["instruction_tokens"]
     print("off:", off)
     print("on: ", on)
     print(
-        f"per turn (schemas + instructions + found tools): {per_turn_off} → {per_turn_on} "
-        f"tokens ({100 * (1 - per_turn_on / per_turn_off):.0f}% less)"
+        f"per turn (schemas + instructions): {per_turn_off} → {per_turn_on} tokens "
+        f"({100 * (1 - per_turn_on / per_turn_off):.0f}% less); a turn that searches adds "
+        f"~{on['tool_find_tokens_mean']} tokens and one more model call"
     )
 
 

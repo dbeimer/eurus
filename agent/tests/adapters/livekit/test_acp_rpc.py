@@ -2338,3 +2338,34 @@ async def test_a_single_open_session_is_in_focus_and_the_history_keeps_one_line_
     await settle(voice)
     stored = runtime.agent.update_chat_ctx.call_args.args[0].items[-1].text_content
     assert stored == "[notification] ok"
+
+
+@pytest.mark.asyncio
+async def test_session_tool_cancels_like_acp_cancel_and_lists_with_queued():
+    from livekit.agents.llm import ToolContext
+
+    runtime, _ = make_runtime()
+    panels = [{"session": "acp-1", "isActive": True, "busy": True}, {"session": "acp-2"}]
+    voice = AcpVoice(client(sessions=panels), runtime)
+    seen = []
+    schema = {"name": "acp_session", "description": "d", "parameters": {"type": "object"}}
+
+    async def raw_session(raw_arguments: dict) -> str:
+        seen.append(raw_arguments)
+        if raw_arguments.get("action") == "list":
+            return json.dumps({"sessions": [{"session": "acp-1"}]})
+        return json.dumps({"success": True})
+
+    tools = ToolContext(voice.wrap_tools([function_tool(raw_session, raw_schema=schema)]))
+    act = tools.function_tools["acp_session"]
+    assert json.loads(await act(raw_arguments={"action": "cancel"})) == {"success": True}
+    idle = json.loads(await act(raw_arguments={"action": "cancel", "session": "acp-2"}))
+    assert idle == {"success": False, "error": "idle"}
+    listing = json.loads(await act(raw_arguments={"action": "list"}))
+    assert listing["sessions"][0]["queued"] == 0
+    await act(raw_arguments={"action": "end", "session": "acp-2"})
+    assert seen == [
+        {"action": "cancel", "session": "acp-1"},
+        {"action": "list"},
+        {"action": "end", "session": "acp-2"},
+    ]

@@ -38,6 +38,8 @@ const NON_TOOL_HANDLERS = new Set<string>([
   // an older Eurus still works. The model uses window.close.
   'closeContent',
   'closePanel',
+  'closeWindow', // Eurus closes a session's PDF window itself (acp_rpc); the model uses client_window
+  'mcpDisable', // Eurus undoes an activation that did not connect (mcp_manage); the model uses client_mcp
 ])
 
 // The handshake handler itself is not declared as a tool.

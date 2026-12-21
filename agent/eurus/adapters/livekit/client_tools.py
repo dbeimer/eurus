@@ -16,16 +16,24 @@ from loguru import logger
 
 from eurus.agent.contexts import Context, Rule
 from eurus.agent.windows import WindowType
+from eurus.tools.recall_tool import TOOL_LIMIT
 
 # The spec says 1 s; the desktop client answers slower while its windows are still loading.
 HANDSHAKE_TIMEOUT = 3.0
 CALL_TIMEOUT = 20.0
 # Window tools that act on no open window: `list` reads them all, `show` opens one by type.
 WINDOWLESS = {"client_window_list", "client_window_show"}
+# `client_window(action, windowId)`: the action is an argument; `show` opens an app window by
+# its name (no snapshot target), the rest act on an open window like `client_window_<action>`.
+WINDOW_TOOL = "client_window"
+ACTION_OF = {"unpin": "pin", "restore": "maximize"}  # the window's `actions` entry they need
 
 
 def tool_name(namespace: str, name: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_-]", "_", f"client_{namespace}_{name}")[:64]
+    """`client_<namespace>_<name>`; an empty `name` is the namespace's own tool
+    (`client_window`: the actions on a window that need only its id)."""
+    full = f"client_{namespace}_{name}" if name else f"client_{namespace}"
+    return re.sub(r"[^A-Za-z0-9_-]", "_", full)[:64]
 
 
 def shared_name(client_id: str, namespace: str, name: str) -> str:
@@ -169,7 +177,8 @@ def parse_manifest(manifest: dict, known_contexts=(), reserved=(), owner: str = 
         clients = _clients(entry.get("clients"), name, warn)
         if clients is not None:
             out.tool_clients[name] = clients
-        if out.window_types and name.startswith("client_window_") and name not in WINDOWLESS:
+        general = name == WINDOW_TOOL or name.startswith("client_window_")
+        if out.window_types and general and name not in WINDOWLESS:
             out.targets[name] = None  # a general window action: any type
         elif out.window_types and entry.get("target") == "window":
             contexts = [member] if isinstance(member, str) else member
@@ -328,7 +337,7 @@ async def call_long(room, identity, method, payload: dict) -> str:
     return "".join(parts)
 
 
-RESULT_CAP = 4000  # chars the model sees of a client reply; the rest is reachable with `recall`
+RESULT_CAP = TOOL_LIMIT  # what the model sees of a client reply; the rest is in `recall`
 
 
 def _target(
@@ -339,6 +348,8 @@ def _target(
     name when `name` is its shared alias."""
     general = guard.targets[name] is None
     action = (native or name).removeprefix("client_window_") if general else None
+    if (native or name) == WINDOW_TOOL:
+        action = ACTION_OF.get(arguments.get("action"), arguments.get("action"))
     window = guard.windows.resolve_target(
         identity, arguments.get("windowId") or None, guard.targets[name], action
     )
@@ -354,7 +365,8 @@ def _wrap(
         from eurus.tools.recall_tool import offload
 
         arguments = raw_arguments
-        if guard is not None and name in guard.targets:
+        opens = (native or name) == WINDOW_TOOL and raw_arguments.get("action") == "show"
+        if guard is not None and name in guard.targets and not opens:
             arguments = _target(guard, identity, name, raw_arguments, native)
             if isinstance(arguments, str):
                 return arguments

@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import fnmatch
 import json
 import os
 import time
@@ -9,9 +10,27 @@ from livekit.agents import Agent, RunContext, StopResponse, function_tool, llm
 
 from eurus.adapters.observability.logging import logger
 from eurus.agent import dataset
-from eurus.agent.contexts import DEFAULT_EXCLUDE, ENABLEABLE, ContextRegistry, default_contexts
-from eurus.agent.prompts import build_instructions, build_prompt
-from eurus.agent.tool_search import BLOCK_TAG, META_TOOLS, ToolSearch, strip_old_tool_calls
+from eurus.agent.contexts import (
+    DEFAULT_EXCLUDE,
+    ENABLEABLE,
+    LOADED,
+    Context,
+    ContextRegistry,
+    default_contexts,
+)
+from eurus.agent.prompts import (
+    GUIDANCE_BY_TOOL,
+    PROJECTS_LIST_NOTE,
+    build_instructions,
+    build_prompt,
+)
+from eurus.agent.tool_search import (
+    ATTACHED,
+    FIND_MIN,
+    META_TOOLS,
+    ToolSearch,
+    strip_old_tool_calls,
+)
 from eurus.agent.windows import WindowState
 from eurus.application import event_types as ET
 from eurus.application import settings_registry
@@ -162,6 +181,8 @@ class EurusVoiceAgent(Agent):
         self.search = ToolSearch(
             tool_search or tool_search_options({}), embedder_factory=embedder_factory
         )
+        self.search.on_ready = self._search_ready
+        self._ready_task = None
         # Only these tools, whatever the contexts say (`pipeline.<llm_provider>.tools`): a small
         # local model trained on a few tools gets those and their guidance, not all ~100.
         self.only_tools = frozenset(only_tools) if only_tools else None
@@ -218,6 +239,7 @@ class EurusVoiceAgent(Agent):
         self._rebuild_lock = asyncio.Lock()
         self._announced: frozenset[str] = frozenset()  # active contexts last reported
         self._announced_off: frozenset[str] | None = None  # switched-off tools last reported
+        self._announced_direct: tuple | None = None  # tool search on/off and its direct tools
         # Before the session starts nothing can be "updated": the initial list and prompt are
         # already the generals, so a console without client never sees a specific tool.
         base = [t for t in self.base_tools if self._gated(t)]
@@ -228,7 +250,7 @@ class EurusVoiceAgent(Agent):
             tts_provider=tts_provider,
             tool_names=names | {t.id for t in base},
             tool_scripts=self.tool_scripts["enabled"],
-            tool_search=self.search.enabled,
+            tool_search=self.search.ready,
             projects_dir=self.projects_dir,
             **self.prompt_flags,
         )
@@ -246,9 +268,9 @@ class EurusVoiceAgent(Agent):
 
     def _gated(self, tool) -> bool:
         """`script_run` exists only with the code mode on; `tool_call` and `tool_find` only
-        with tool search on."""
+        with tool search ready."""
         if tool.id in META_TOOLS:
-            return self.search.enabled
+            return self.search.ready
         return tool.id != "script_run" or self.tool_scripts["enabled"]
 
     def published(self) -> dict[str, object]:
@@ -257,15 +279,15 @@ class EurusVoiceAgent(Agent):
         candidates = self.candidates()
         names = self._resolve(candidates)
         out = {n: candidates[n] for n in names}
-        if self.search.enabled:
+        if self.search.ready:
             out |= self._discoverable(candidates, names)
         return out
 
-    def _resolve(self, candidates) -> set[str]:
+    def _resolve(self, candidates, searching: bool | None = None) -> set[str]:
         """The context registry's choice, narrowed to `only_tools` when set, and to the core
-        and live-context tools when tool search is on."""
+        and live-context tools when tool search is ready (or `searching`)."""
         names = self.registry.resolve(candidates) - self.tools_off
-        if self.search.enabled:
+        if self.search.ready if searching is None else searching:
             names = self.search.published(names, self.registry.contexts, self.registry.active)
         return names & self.only_tools if self.only_tools is not None else names
 
@@ -275,19 +297,85 @@ class EurusVoiceAgent(Agent):
             candidates, names, self.tools_off, registry.contexts, registry.active
         )
 
+    async def load_tools(self, patterns: list[str], into: str = LOADED) -> list[str]:
+        """Publish directly the reachable tools matching `patterns` (names or `fnmatch`
+        patterns) through a transient context (`into`: `loaded`, or `skill:<name>` for a
+        skill's `tools:`), until they are unloaded or the conversation resets. The current
+        reply still has the old list: it goes on in a chained turn that sees them. Only with
+        tool search ready (otherwise every tool is published already). Returns the names."""
+        if not self.search.ready:
+            return []
+        reachable = self.published()  # not off, not locked (`admin`)
+        tools = {n for n in reachable if any(fnmatch.fnmatchcase(n, p) for p in patterns)}
+        tools -= META_TOOLS
+        if not tools:
+            return []
+        old = self.registry.contexts.get(into)
+        self.registry.register(
+            Context(into, frozenset(tools) | (old.tools if old else frozenset()), transient=True)
+        )
+        self.registry.activate({into}, "tool_load")
+        await self.rebuild()
+        if self.conversation is not None:
+            self.conversation.continue_requested = True
+        return sorted(tools)
+
+    async def unload_tools(self, names: list[str]) -> list[str]:
+        """Withdraw loaded tools: names, patterns or `skill:<name>` (all of that skill's).
+        They stay reachable through tool search. Returns what left."""
+        removed: set[str] = set()
+        for context in [c for c in self.registry.contexts.values() if c.transient]:
+            if context.name in names:
+                gone = set(context.tools)
+            else:
+                gone = {t for t in context.tools if any(fnmatch.fnmatchcase(t, p) for p in names)}
+            removed |= gone
+            context.tools = context.tools - gone
+            if not context.tools:
+                self.registry.unregister(context.name)
+        if removed:
+            await self.rebuild()
+        return sorted(removed)
+
+    @function_tool()
+    async def tool_load(self, context: RunContext, names: list[str], unload: bool = False) -> str:
+        """
+        Load tools as your own functions, to call them directly instead of through tool_call:
+        worth it for a found tool you will use several times. Unload them when the
+        conversation leaves that task; they stay findable.
+
+        Args:
+            names: Tool names as tool_find listed them, or patterns like 'mcp_cua_driver_*';
+                to unload a skill's tools, 'skill:<name>'.
+            unload: true to unload instead of load.
+        """
+        if unload:
+            gone = await self.unload_tools(names)
+            return "unloaded: " + ", ".join(gone) if gone else "nothing loaded matches"
+        tools = await self.load_tools(names)
+        if not tools:
+            return "no reachable tool matches (or tool search is off: they are all yours)"
+        return "loaded: " + ", ".join(tools) + ". Continue the task with them."
+
     async def set_tool(self, name: str, enabled: bool) -> bool:
         """The client's switch of one tool: saved, and published or withdrawn at once. False
         for a name that is not a tool of this session."""
-        if name not in self.candidates():
-            return False
-        self.tools_off = self.tools_off - {name} if enabled else self.tools_off | {name}
+        return bool(await self.set_tools([name], enabled))
+
+    async def set_tools(self, names: list[str], enabled: bool) -> list[str]:
+        """Several at once (a whole group), one rebuild. Returns the names that are tools of
+        this session; the others are ignored."""
+        known = [n for n in names if n in self.candidates()]
+        if not known:
+            return []
+        self.tools_off = self.tools_off - set(known) if enabled else self.tools_off | set(known)
         try:
             paths.TOOLS_OFF_PATH.parent.mkdir(parents=True, exist_ok=True)
             paths.TOOLS_OFF_PATH.write_text(json.dumps(sorted(self.tools_off)))
         except OSError as exc:
             logger.warning("Tools switched off not saved | {}", exc)
         await self.rebuild()
-        return True
+        return known
 
     def _live_session(self):
         try:
@@ -305,7 +393,12 @@ class EurusVoiceAgent(Agent):
         old.close()
         self.search = ToolSearch(options, embedder_factory=embedder_factory)
         self.search.keep_embedder(old)
+        self.search.on_ready = self._search_ready
         await self.rebuild()
+
+    def _search_ready(self) -> None:
+        """The index is built (the model downloaded and loaded): publish the core tools."""
+        self._ready_task = asyncio.get_running_loop().create_task(self.rebuild())
 
     async def _apply_code_mode(self, value: bool) -> None:
         """`settings(set, tool_scripts.enabled)`: publish or withdraw `script_run` and its
@@ -351,16 +444,23 @@ class EurusVoiceAgent(Agent):
                 *(registry.contexts[n].exclude for n in active if n in registry.contexts)
             )
             found = {}
-            if self.search.enabled:  # the index follows the discoverable set
-                found = self._discoverable(candidates, names)
-                self.search.refresh(found, registry.contexts)
+            if self.search.enabled:  # the index follows the discoverable set, ready or not
+                reachable = self._discoverable(candidates, self._resolve(candidates, True))
+                self.search.refresh(reachable, registry.contexts)
                 self.search.learn(self._voice_llm())
+                found = reachable if self.search.ready else {}
+                # A found tool brings its guidance in the per-request block, not the prompt.
+                self.search.guidance = {
+                    tool: text for tool, (_, text) in GUIDANCE_BY_TOOL.items() if tool in found
+                }
+                if "project" in self.search.guidance:
+                    self.search.guidance["project"] += PROJECTS_LIST_NOTE
             instructions, blocks = build_prompt(
                 compact=self.only_tools is not None,
                 tts_provider=self.tts_provider,
-                tool_names=names | set(found),  # guidance keeps following every reachable tool
+                tool_names=names,  # found tools bring their guidance per request
                 tool_scripts=self.tool_scripts["enabled"],
-                tool_search=self.search.enabled,
+                tool_search=self.search.ready,
                 projects_dir=self.projects_dir,
                 active_project=self.active_project,
                 contexts=active,
@@ -396,22 +496,30 @@ class EurusVoiceAgent(Agent):
             self._last_build = build
             self._project_stamp = self._stamp()
             off = frozenset(self.tools_off)
+            direct = (self.search.enabled, self.search.core)
             if (
                 active != self._announced
                 or tools_added
                 or tools_removed
                 or off != self._announced_off
+                or direct != self._announced_direct
             ):
                 self._announced_off = off
+                self._announced_direct = direct
                 payload = {
                     "active": sorted(active),
+                    "search": self.search.enabled,  # tool search on: `direct` means something
                     # Every tool of the session for the client's list: published now (`on`),
-                    # switched off by the user (`off`), and the contexts it waits for.
+                    # switched off by the user (`off`), always published with tool search
+                    # (`direct`, `tool_search.core`; the rest is found per request), its MCP
+                    # server (`server`, else null) and the contexts it waits for.
                     "tools": [
                         {
                             "name": n,
                             "on": n in names,
                             "off": n in off,
+                            "direct": n in self.search.core,
+                            "server": getattr(candidates[n], "mcp_server", None),
                             "contexts": sorted(
                                 c.name for c in registry.contexts.values() if n in c.tools
                             ),
@@ -559,8 +667,8 @@ class EurusVoiceAgent(Agent):
             if self._preflight is None or self._preflight[0] != msg.id:
                 self._preflight = (msg.id, text, time.monotonic())
         chat_ctx = end_with_user_turn(chat_ctx)
-        if self.search.enabled:
-            chat_ctx = await self._with_found_tools(strip_old_tool_calls(chat_ctx))
+        if self.search.ready:  # the model looks for other tools itself, with tool_find
+            chat_ctx = strip_old_tool_calls(chat_ctx)
         text, calls, done = [], [], False
         try:
             async for chunk in Agent.default.llm_node(self, chat_ctx, tools, model_settings):
@@ -582,37 +690,11 @@ class EurusVoiceAgent(Agent):
         except RuntimeError:  # not started (console before `start`, tests)
             return None
 
-    async def _with_found_tools(self, chat_ctx):
-        """A copy whose last user message ends with the tools that request needs (this LLM
-        call only: the history keeps the message as the user said it)."""
-        index = next(
-            (
-                i
-                for i in range(len(chat_ctx.items) - 1, -1, -1)
-                if chat_ctx.items[i].type == "message" and chat_ctx.items[i].role == "user"
-            ),
-            None,
-        )
-        if index is None:
-            return chat_ctx
-        message = chat_ctx.items[index]
-        text = message.text_content or ""
-        if f"<{BLOCK_TAG}>" in text:
-            return chat_ctx
-        block = await self.search.block_async(text, self.registry.active)
-        if not block:
-            return chat_ctx
-        chat_ctx = chat_ctx.copy()
-        chat_ctx.items[index] = message.model_copy(
-            update={"content": [*message.content, "\n\n" + block]}
-        )
-        return chat_ctx
-
     @function_tool()
     async def tool_call(self, context: RunContext, name: str, arguments: dict | None = None) -> str:
         """
-        Run a tool listed in <tools_for_this_request> (or returned by tool_find) with its
-        arguments. Same result as calling the tool directly.
+        Run a tool that tool_find returned, with its arguments. Same result as calling the
+        tool directly.
 
         Args:
             name: The tool name exactly as listed, e.g. 'client_canvas_write'.
@@ -620,20 +702,27 @@ class EurusVoiceAgent(Agent):
         """
         with self._bind_events():
             return await self.search.call(
-                name, arguments or {}, session=self._live_session, bind=self._bind_events
+                name,
+                arguments or {},
+                session=self._live_session,
+                bind=self._bind_events,
+                published=self.published(),
             )
 
     @function_tool()
-    async def tool_find(self, context: RunContext, query: str) -> str:
+    async def tool_find(self, context: RunContext, query: str, count: int = 5) -> str:
         """
-        Search every tool, skill and flow you can use when <tools_for_this_request> has none
-        that fits. Describe the action in a few words; returns the best matches with their
-        arguments, to run with tool_call.
+        Find a tool, skill or flow for a task your own tools cannot do. Only when the user
+        asks for an action you have no tool for; never for conversation. Describe the action
+        in a few words; returns the best matches with their arguments, to run with tool_call.
 
         Args:
             query: What you need to do, e.g. 'mover una ventana a la esquina'.
+            count: How many tools the task needs; raise it for a task of many tools.
         """
-        return await self.search.find(query, self.registry.active)
+        # ponytail: at least 5. Haiku asked for 1 in 124 of 129 searches; agent eval
+        # (2026-12-21) right tool chosen: own count 71.5 %, 3 → 86 %, 5 and 8 → 95.6 %.
+        return await self.search.find(query, self.registry.active, max(FIND_MIN, count))
 
     async def _reading(self, action: str, path: str | None, page: int | None) -> str:
         reader = self.reader
@@ -680,6 +769,7 @@ class EurusVoiceAgent(Agent):
         ctx.add_message(
             role="user",
             content=["Here is the image.", llm.ImageContent(image=image, **image_kwargs)],
+            extra={ATTACHED: True},  # not a new user turn: the turn keeps its tool calls
         )
         await self.update_chat_ctx(ctx)
         # origin and size only, never the pixels
@@ -697,7 +787,9 @@ class EurusVoiceAgent(Agent):
     async def attach_names(self, names: list[str]) -> None:
         """Note the files attached to the next typed message, apart from its text."""
         ctx = self.chat_ctx.copy()
-        ctx.add_message(role="user", content=[f"[adjuntos: {', '.join(names)}]"])
+        ctx.add_message(
+            role="user", content=[f"[adjuntos: {', '.join(names)}]"], extra={ATTACHED: True}
+        )
         await self.update_chat_ctx(ctx)
         for name in names:
             await self._emit_attached({"kind": "file", "source": name})
@@ -866,19 +958,21 @@ class EurusVoiceAgent(Agent):
         pattern: str | None = None,
         start_line: int | None = None,
         end_line: int | None = None,
+        offset: int = 0,
     ) -> str:
         """
-        Read back a long tool result that was stored under a ref (shown as "[ref rN: ...]").
-        Use only when the user asks for details the preview lacks. Narrow with `pattern`
-        (case-insensitive line filter) or a 1-based line range; output is capped.
+        Read the full text of a long tool result cut to a preview ("[ref rN: ...]"), when you
+        or the user need what the preview lacks. Narrow with `pattern` (case-insensitive line
+        filter) or a 1-based line range; a long answer is cut and says the `offset` to go on.
 
         Args:
             ref: The ref from the preview, e.g. "r3".
             pattern: Substring to keep only matching lines.
             start_line: First line to include.
             end_line: Last line to include.
+            offset: Character to start from, as the cut note says.
         """
-        return await recall(context, ref, pattern, start_line, end_line)
+        return await recall(context, ref, pattern, start_line, end_line, offset)
 
     @function_tool()
     async def terminal(
@@ -887,7 +981,7 @@ class EurusVoiceAgent(Agent):
         """
         Run a shell command and get its output. It runs in one of your real terminals on the
         server, which every client can watch: yours ("eurus") by default, or any other by id
-        ("eurus:<name>", "session:<panelId>"; see terminal_list). Waits until the command
+        ("eurus:<name>", "session:<panelId>"; see terminal_manage list). Waits until the command
         finishes or `wait` seconds pass; a command still running keeps going there.
         There is no blocklist: judge from the conversation before anything destructive.
 
@@ -900,9 +994,23 @@ class EurusVoiceAgent(Agent):
             return await terminal(context, command, terminal_id, wait)
 
     @function_tool()
-    async def terminal_list(self, context: RunContext) -> str:
-        """List your terminals on the server: [{id, title, cwd, alive}]."""
-        return await terminal_tools.terminal_list()
+    async def terminal_manage(
+        self, context: RunContext, action: Literal["list", "close"], terminal_id: str = ""
+    ) -> str:
+        """
+        Your terminals on the server. list: [{id, title, cwd, alive}]. close: end one, its
+        shell and whatever runs in it stop and every client's view of it closes (to only hide
+        it on a screen, close that client's window instead).
+
+        Args:
+            action: "list" or "close".
+            terminal_id: For close, the terminal id from list.
+        """
+        if action == "list":
+            return await terminal_tools.terminal_list()
+        if not terminal_id:
+            return "terminal_id is required to close a terminal."
+        return await terminal_tools.terminal_close(terminal_id)
 
     @function_tool()
     async def terminal_open(
@@ -910,8 +1018,7 @@ class EurusVoiceAgent(Agent):
     ) -> str:
         """
         Open (or reuse) a terminal and optionally start a command in it without waiting:
-        servers, `tail -f` of logs, anything long. Returns {id}. To put it on the user's
-        screen, then call client_terminal_show with that id.
+        servers, `tail -f` of logs, anything long. Returns {id}.
 
         Args:
             name: Named terminal "eurus:<name>" (a-z, 0-9, -), e.g. "tauri". Empty = yours.
@@ -927,21 +1034,10 @@ class EurusVoiceAgent(Agent):
         user opened or a session's).
 
         Args:
-            terminal_id: Terminal id from terminal_list.
+            terminal_id: Terminal id from terminal_manage list.
             lines: Last N lines (1-200). Default 60.
         """
         return await terminal_tools.terminal_read(terminal_id, lines)
-
-    @function_tool()
-    async def terminal_close(self, context: RunContext, terminal_id: str) -> str:
-        """
-        End a terminal: its shell and whatever runs in it stop, and every client's view of it
-        closes. To only hide it on a screen, close that client's window instead.
-
-        Args:
-            terminal_id: Terminal id from terminal_list.
-        """
-        return await terminal_tools.terminal_close(terminal_id)
 
     def _stamp(self) -> tuple:
         """`mtime` of general.md and the active card: an edit on disk shows in the next turn."""
@@ -1042,38 +1138,10 @@ class EurusVoiceAgent(Agent):
         old_text: str = "",
     ) -> str:
         """
-        Save, update, or remove durable information in persistent memory.
-        Call PROACTIVELY whenever you learn something worth remembering across sessions.
-
-        WHEN TO SAVE (proactively):
-        - User shares a preference, habit, or personal detail (name, role, timezone)
-        - User corrects you or says "remember this"
-        - You discover environment facts (OS, tools, project structure)
-        - Stable facts useful in future sessions
-
-        DO NOT SAVE (common mistakes):
-        - Observations about current conversation: "User asked X, indicating Y"
-        - Inferences/guesses about user state
-        - Task progress, completed-work logs, PR/issue numbers
-        - Anything stale in 7 days
-
-        Write as DECLARATIVE FACTS, not observations:
-            OK:  "User works on multiple AI agent projects in parallel"
-            NO:  "User asked for clarification, indicating they might work on multiple things"
-
-        THREE TARGETS:
-        - 'user': who the user is — name, role, preferences, goals
-        - 'memory': your notes — environment facts, project conventions
-        - 'vocabulary': one proper noun or jargon term per entry, spelled exactly ("TaskHub").
-          Speech recognition uses it from the next utterance. Add one when the user corrects
-          a misheard name or introduces a new person, company or product.
-
-        ACTIONS:
-        - 'add': insert a new entry (provide `content`)
-        - 'replace': update existing entry (provide `old_text` to find it, `content` for new value)
-        - 'remove': delete an entry (provide `old_text` to find it)
-
-        If you don't remember what's saved, call with action+target only — entries are listed back.
+        Save, update or remove a durable fact in persistent memory (rules: Memory guidance).
+        Targets: 'user' (who the user is), 'memory' (your notes: environment, conventions),
+        'vocabulary' (one proper noun or jargon term, spelled exactly; speech recognition
+        uses it from the next utterance). Call with action+target only to list the entries.
 
         Args:
             action: 'add', 'replace', or 'remove'.

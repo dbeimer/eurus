@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14'",
@@ -598,11 +598,13 @@ wheels = [
 name = "eurus"
 version = "0.2.3"
 source = { editable = "." }
+default-groups = ["dev", "voice"]
 dependencies = [
     { name = "aiohttp" },
     { name = "anthropic" },
     { name = "duckduckgo-search" },
     { name = "httpx2" },
+    { name = "huggingface-hub" },
     { name = "jsonschema" },
     { name = "livekit-agents", extra = ["anthropic", "mcp", "openai"] },
     { name = "livekit-plugins-noise-cancellation" },
@@ -616,12 +618,12 @@ dependencies = [
     { name = "pyyaml" },
     { name = "rich" },
     { name = "sounddevice" },
+    { name = "tokenizers" },
 ]
 
 [package.optional-dependencies]
 embeddings = [
     { name = "safetensors" },
-    { name = "tokenizers" },
 ]
 
 [package.dev-dependencies]
@@ -631,7 +633,6 @@ dev = [
     { name = "ruff" },
 ]
 voice = [
-    { name = "huggingface-hub" },
     { name = "livekit-agents", extra = ["elevenlabs"] },
     { name = "mlx-whisper", marker = "sys_platform == 'darwin'" },
     { name = "ptts" },
@@ -644,6 +645,7 @@ requires-dist = [
     { name = "anthropic", specifier = ">=1.17" },
     { name = "duckduckgo-search", specifier = ">=8.1.1" },
     { name = "httpx2", specifier = ">=2.16" },
+    { name = "huggingface-hub", specifier = ">=0.30" },
     { name = "jsonschema", specifier = ">=4.26" },
     { name = "livekit-agents", extras = ["anthropic", "mcp", "openai"], specifier = "~=1.8" },
     { name = "livekit-plugins-noise-cancellation", specifier = "~=0.3" },
@@ -658,7 +660,7 @@ requires-dist = [
     { name = "rich", specifier = ">=13.9" },
     { name = "safetensors", marker = "extra == 'embeddings'", specifier = ">=0.8.0" },
     { name = "sounddevice", specifier = ">=0.5" },
-    { name = "tokenizers", marker = "extra == 'embeddings'", specifier = ">=0.21,<1" },
+    { name = "tokenizers", specifier = ">=0.21,<1" },
 ]
 provides-extras = ["embeddings"]
 
@@ -669,7 +671,6 @@ dev = [
     { name = "ruff", specifier = ">=0.11" },
 ]
 voice = [
-    { name = "huggingface-hub", specifier = ">=0.30" },
     { name = "livekit-agents", extras = ["elevenlabs"], specifier = "~=1.8" },
     { name = "mlx-whisper", marker = "sys_platform == 'darwin'", specifier = ">=0.4.3,<0.5" },
     { name = "ptts", specifier = "==0.6.0" },

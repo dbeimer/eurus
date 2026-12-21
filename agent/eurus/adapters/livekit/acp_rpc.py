@@ -213,7 +213,7 @@ OUTBOX_TOOL = {
             "action": {"type": "string", "enum": ["list", "remove", "edit"]},
             "session": {
                 "type": "string",
-                "description": "Session id from acp_list_sessions. Omit for the active one "
+                "description": "Session id from acp_session list. Omit for the active one "
                 "(list without it covers every open session).",
             },
             "id": {"type": "string", "description": "Message id (q1, q2…) from list or queued."},
@@ -773,10 +773,12 @@ class AcpVoice(Source):
 
     def wrap_tools(self, tools: list) -> list:
         """`acp_send` learns the outbox: a busy session queues instead of failing, an idle
-        one gets what waited. `acp_cancel` finds its session and skips idle ones."""
+        one gets what waited. `acp_session` cancel finds its session and skips idle ones; its
+        list says what waits per session."""
         wrappers = {
             "acp_send": self._wrap_send,
-            "acp_cancel": self._wrap_cancel,
+            "acp_session": self._wrap_session,
+            "acp_cancel": self._wrap_cancel,  # an older client's own tools
             "acp_list_sessions": self._wrap_list,
         }
         wrapped = []
@@ -864,6 +866,17 @@ class AcpVoice(Source):
             except (ValueError, KeyError, TypeError, AttributeError):
                 return raw
             return json.dumps(result, ensure_ascii=False)
+
+        return function_tool(invoke, raw_schema=get_raw_function_info(tool).raw_schema)
+
+    def _wrap_session(self, tool):
+        """`acp_session`: cancel and list get what `acp_cancel` and `acp_list_sessions` had."""
+        cancel, listing = self._wrap_cancel(tool), self._wrap_list(tool)
+
+        async def invoke(raw_arguments: dict) -> str:
+            action = raw_arguments.get("action")
+            inner = cancel if action == "cancel" else listing if action == "list" else tool
+            return await inner(raw_arguments=raw_arguments)
 
         return function_tool(invoke, raw_schema=get_raw_function_info(tool).raw_schema)
 

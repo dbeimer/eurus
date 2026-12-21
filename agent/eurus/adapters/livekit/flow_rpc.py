@@ -213,7 +213,6 @@ class FlowEngine:
         self.tools = [
             function_tool(self._tool_run, name="flow_run"),
             function_tool(self._tool_flow, name="flow"),
-            function_tool(self._tool_list, name="flow_list"),
             function_tool(self._tool_manage, name="flow_manage"),  # `admin` context
         ]
         self._asked: dict[str, tuple[tuple[str, ...], int]] = {}  # flow → (commands, user turn)
@@ -1229,7 +1228,7 @@ class FlowEngine:
         """Launch a flow, only after planning it with the user and their explicit confirmation.
 
         Args:
-            flow: Flow name, as listed by `flow_list`.
+            flow: Flow name, as listed by `flow` list.
             inputs: JSON object with every input of the flow, e.g. {"objective": "...",
                 "criteria": ["...", "..."]}; list inputs take a JSON array.
             session: Code agent session for `session: current` stages; omitted means the
@@ -1264,25 +1263,26 @@ class FlowEngine:
 
     async def _tool_flow(
         self,
-        action: Literal["status", "add", "pause", "resume", "goto", "cancel", "adopt"],
+        action: Literal["list", "status", "add", "pause", "resume", "goto", "cancel", "adopt"],
         run: str | None = None,
         criterion: str | None = None,
         stage: str | None = None,
         session: str | None = None,
         fresh: bool = False,
     ) -> str:
-        """Check or control a flow run.
+        """List the flows, or check or control a flow run.
 
         Args:
-            action: "status" (stage, turns and each criterion with the judge's reason), "add"
-                (a criterion for the current stage), "pause", "resume" (same stage: reads the
-                agent's answer if the user talked to it directly, else sends the
-                continuation), "goto" (straight to `stage`, stopping what is in flight) or
-                "cancel". When the user wants another phase ("continue with the
-                implementation", "pass it to review"), use "goto" to that stage: never
-                "resume" with that text, which sends it to the current stage. "adopt" ties a
-                stage (`stage`, default the current one) to a session the user opened outside
-                the flow (`session`, default the active one); then "resume" to go on there.
+            action: "list" (every flow: description, inputs, stages and planning guide; invalid ones
+                with their errors), "status" (stage, turns and each criterion with the judge's
+                reason), "add" (a criterion for the current stage), "pause", "resume" (same stage:
+                reads the agent's answer if the user talked to it directly, else sends the
+                continuation), "goto" (straight to `stage`, stopping what is in flight) or "cancel".
+                When the user wants another phase ("continue with the implementation", "pass it to
+                review"), use "goto" to that stage: never "resume" with that text, which sends it to
+                the current stage. "adopt" ties a stage (`stage`, default the current one) to a
+                session the user opened outside the flow (`session`, default the active one); then
+                "resume" to go on there.
             run: Run id; omitted means the only unfinished run or the active session's.
             criterion: Text of the new criterion for "add"; for "resume" or "goto", what the
                 user decided, sent to the stage (and put above the criteria for the judge).
@@ -1291,6 +1291,8 @@ class FlowEngine:
             fresh: For "resume" or "goto": the stage starts in a new session instead of the
                 one it had (it cannot use a tool authorized after it opened, or it went wrong).
         """
+        if action == "list":
+            return await self._tool_list()
         active = None
         wants_active = not session if action == "adopt" else not run
         if wants_active and self.voice is not None and self.voice.host is not None:
