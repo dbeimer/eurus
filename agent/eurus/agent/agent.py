@@ -298,6 +298,15 @@ class EurusVoiceAgent(Agent):
     def _bind_events(self):
         return self.event_context().bind() if self.event_context else contextlib.nullcontext()
 
+    async def configure_tool_search(self, options: dict, embedder_factory=None) -> None:
+        """Ajustes → «Búsqueda de tools» (`tool_search`, live): a new index with the new
+        options, published in the same turn. A model already loaded is kept if unchanged."""
+        old = self.search
+        old.close()
+        self.search = ToolSearch(options, embedder_factory=embedder_factory)
+        self.search.keep_embedder(old)
+        await self.rebuild()
+
     async def _apply_code_mode(self, value: bool) -> None:
         """`settings(set, tool_scripts.enabled)`: publish or withdraw `script_run` and its
         guidance in the same turn."""

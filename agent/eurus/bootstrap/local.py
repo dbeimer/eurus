@@ -111,14 +111,11 @@ async def open_runtime(settings, *, state=None, audio_factory=None, stopped=None
 
 
 def _embedder_factory(options: dict):
-    """The tool search embedder (docs/tool-search.md), built lazily in a thread; None when
-    `tool_search.embeddings` is not set (lexical only)."""
-    if not options.get("embeddings"):
-        return None
+    """The tool search embedder (docs/tool-search.md), built lazily in a thread."""
     from eurus.adapters import embeddings
     from eurus.config.paths import PROJECT_DIR
 
-    return lambda: embeddings.build(options["embeddings"], PROJECT_DIR)
+    return embeddings.factory(options, PROJECT_DIR)
 
 
 def _bind_switches(settings, runtime) -> None:

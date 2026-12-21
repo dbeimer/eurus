@@ -22,3 +22,12 @@ def build(options: dict | None, base: Path):
     from eurus.adapters.embeddings.onnx_encoder import OnnxEncoder
 
     return OnnxEncoder(folder, file=options.get("file"), pooling=options.get("pooling", "cls"))
+
+
+def factory(options: dict, base: Path):
+    """`build` deferred, for `ToolSearch` to call in a thread (it loads a model); None when
+    `tool_search.embeddings` is not set (lexical only)."""
+    embeddings = options.get("embeddings")
+    if not embeddings:
+        return None
+    return lambda: build(embeddings, base)

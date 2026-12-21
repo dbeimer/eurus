@@ -8,6 +8,10 @@ from eurus.application import transcript
 from eurus.bootstrap import worker
 
 
+async def _configure_tool_search(options, embedder_factory=None):
+    pass
+
+
 def _build():
     voice = SimpleNamespace(
         cfg={"name": "Eurus", "aliases": ["euros"], "fuzzy_threshold": 0.8, "spoken_cap": 600},
@@ -16,7 +20,10 @@ def _build():
     runtime = SimpleNamespace(
         session=SimpleNamespace(update_options=Mock()),
         _spawn=Mock(side_effect=lambda coro: coro.close()),
-        agent=SimpleNamespace(files={"roots": ["~"], "max_file_mb": 20, "max_image_side": 1568}),
+        agent=SimpleNamespace(
+            files={"roots": ["~"], "max_file_mb": 20, "max_image_side": 1568},
+            configure_tool_search=Mock(side_effect=_configure_tool_search),
+        ),
         reader=SimpleNamespace(opts={"auto_resume": True, "lead_seconds": 1.0}),
     )
     screen = SimpleNamespace(width=1280)
@@ -75,3 +82,14 @@ def test_without_reader_the_reading_section_waits_for_the_next_session():
     config = worker._agent_config(runtime, voice, screen)
     assert "reading" not in config.appliers
     assert config.set({"reading.auto_resume": False})["pendingRestart"] == ["reading.auto_resume"]
+
+
+def test_tool_search_rebuilds_the_agent_now_and_never_takes_a_model_path():
+    _, runtime, _, config = _build()
+    reply = config.set({"tool_search.enabled": True, "tool_search.top_k": 5})
+    assert reply["ok"] and reply["pendingRestart"] == []
+    options, factory = runtime.agent.configure_tool_search.call_args.args
+    assert options["enabled"] and options["top_k"] == 5 and factory is None
+    runtime._spawn.assert_called_once()
+    reply = config.set({"tool_search.embeddings.path": "/tmp/model"})
+    assert reply == {"ok": False, "error": "read_only", "setting": "tool_search.embeddings.path"}

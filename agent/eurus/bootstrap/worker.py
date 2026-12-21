@@ -355,6 +355,7 @@ def _agent_config(runtime, voice, screen, base: dict | None = None):
     """Remote configuration (docs/agent-config.md): the `live` sections update the component
     that already holds them; everything else waits for the next session (design D4)."""
     from eurus.adapters.livekit.factory import swap_voice
+    from eurus.bootstrap.local import _embedder_factory
     from eurus.config.remote import AgentConfig
 
     config = AgentConfig()
@@ -370,6 +371,10 @@ def _agent_config(runtime, voice, screen, base: dict | None = None):
         "files": runtime.agent.files.update,
         "screen": lambda o: setattr(screen, "width", o["width"]),
         "conversation": _configure_conversation,
+        # A new index and a rebuild: the published tools and the prompt change in this turn.
+        "tool_search": lambda o: runtime._spawn(
+            runtime.agent.configure_tool_search(o, _embedder_factory(o))
+        ),
     }
     reader = getattr(runtime, "reader", None)
     if reader is not None:

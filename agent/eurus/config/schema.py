@@ -68,7 +68,6 @@ READONLY_SECTIONS = (
     "context_windows",
     "tool_contexts",
     "tool_scripts",
-    "tool_search",
 )
 # Keys never published, under any section (credential references).
 HIDDEN_KEYS = ("headers_from_env", "env", "headers")
@@ -99,6 +98,8 @@ def _tts(name: str) -> tuple:
 
 
 STT, TTS, LLM = "Reconocimiento (STT)", "Síntesis de voz (TTS)", "Modelo (LLM)"
+SEARCH = "Búsqueda de tools"
+SEARCH_ON = (("tool_search.enabled", True),)
 
 
 FIELDS: tuple[Field, ...] = (
@@ -632,6 +633,62 @@ FIELDS: tuple[Field, ...] = (
     ),
     _f("reading.voice", "text", "Lectura", "Voz propia de lectura (Phonon)."),
     _ro("reading.voice_path", "Lectura", _VOICE),
+    # Búsqueda de tools (docs/tool-search.md): al instante, con un índice nuevo y un rebuild.
+    _f(
+        "tool_search.enabled",
+        "boolean",
+        SEARCH,
+        "El modelo ve solo las tools base y las de los contextos activos; en cada turno recibe "
+        "las que pide la petición.",
+        apply="live",
+    ),
+    _f(
+        "tool_search.top_k",
+        "integer",
+        SEARCH,
+        "Tools propuestas por turno (~25 tokens cada una).",
+        min=1,
+        max=30,
+        apply="live",
+        when=SEARCH_ON,
+    ),
+    _f(
+        "tool_search.skills",
+        "boolean",
+        SEARCH,
+        "Las skills salen del system prompt y se buscan como las tools.",
+        apply="live",
+        when=SEARCH_ON,
+    ),
+    _f(
+        "tool_search.learn_examples",
+        "boolean",
+        SEARCH,
+        "Eurus escribe frases de ejemplo para las tools nuevas, una vez por tool.",
+        apply="live",
+        when=SEARCH_ON,
+    ),
+    _f(
+        "tool_search.core",
+        "list",
+        SEARCH,
+        "Tools siempre publicadas, sin buscarlas.",
+        apply="live",
+        when=SEARCH_ON,
+    ),
+    _f(
+        "tool_search.locked",
+        "list",
+        SEARCH,
+        "Contextos cuyas tools solo se encuentran con el contexto activo.",
+        apply="live",
+        when=SEARCH_ON,
+    ),
+    # El modelo de embeddings es un archivo que Eurus carga: solo en config.yaml.
+    _ro("tool_search.embeddings.kind", SEARCH, "Búsqueda híbrida: tipo de modelo. " + _PATH),
+    _ro("tool_search.embeddings.path", SEARCH, "Búsqueda híbrida: carpeta del modelo. " + _PATH),
+    _ro("tool_search.embeddings.file", SEARCH, "Búsqueda híbrida: archivo .onnx. " + _PATH),
+    _ro("tool_search.embeddings.pooling", SEARCH, "Búsqueda híbrida: pooling. " + _PATH),
 )
 
 BY_PATH: dict[str, Field] = {f.path: f for f in FIELDS}

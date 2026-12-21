@@ -62,7 +62,7 @@ export async function fetchConfig(): Promise<Config | null | string> {
 const tagStyle: React.CSSProperties = { fontSize: '9px', padding: '1px 6px', borderRadius: '4px', border: '0.5px solid rgba(255,255,255,0.14)', color: 'var(--color-fg-muted)', whiteSpace: 'nowrap' }
 
 // Sections used often; the rest of the agent's settings fold under «Avanzado».
-const COMMON = ['Turnos', 'Activación']
+const COMMON = ['Turnos', 'Activación', 'Búsqueda de tools']
 
 export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPending, restartSignal = 0 }: {
   inputStyle: React.CSSProperties

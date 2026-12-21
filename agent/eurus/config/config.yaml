@@ -136,6 +136,7 @@ tool_scripts:
 # Búsqueda de tools (docs/tool-search.md): el modelo ve solo las tools base, las de los
 # contextos activos y `tool_call`/`tool_find`; antes de cada llamada al LLM, el índice (sin LLM)
 # añade al mensaje del usuario las `top_k` tools, skills y flujos que esa petición necesita.
+# También en Ajustes → Eurus → Búsqueda de tools, al momento (salvo `embeddings`).
 tool_search:
   enabled: false
   top_k: 8 # Firmas por turno (~25 tokens cada una).

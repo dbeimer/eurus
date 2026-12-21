@@ -10,6 +10,17 @@ Código: `eurus/application/capability_index.py` (índice, solo biblioteca está
 `eurus/agent/tool_search.py` (integración), `eurus/adapters/embeddings/` (embeddings
 opcionales). Evaluación: `evals/tool_search/`.
 
+## Activarlo
+
+En la app: **Ajustes → Eurus → Búsqueda de tools**. El interruptor y las opciones (`top_k`,
+`skills`, `learn_examples`, `core`, `locked`) se aplican al momento. Eurus crea un índice nuevo y
+republica las tools en el mismo turno, sin reiniciar. También se puede poner
+`tool_search.enabled: true` en `config.yaml`.
+
+El modelo de embeddings de la búsqueda híbrida (`tool_search.embeddings.*`) se ve en Ajustes pero
+solo se cambia en `config.yaml`: es un archivo que Eurus carga, y la sala no elige qué archivos
+se cargan (docs/agent-config.md). Al cambiar las otras opciones, un modelo ya cargado se reutiliza.
+
 ## Un turno
 
 1. **Objetivo.** El usuario habla. `llm_node` toma su último mensaje y lo pasa por el índice:

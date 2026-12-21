@@ -190,6 +190,17 @@ class ToolSearch:
     def enabled(self) -> bool:
         return bool(self.options.get("enabled"))
 
+    def close(self) -> None:
+        """Stop the background work (hybrid index, example learning) of a replaced index."""
+        for task in (self._dense, self._learning):
+            if task is not None and not task.done():
+                task.cancel()
+
+    def keep_embedder(self, old: ToolSearch) -> None:
+        """Reuse the model `old` already loaded when the embeddings settings are the same."""
+        if old.options.get("embeddings_id") == self.options.get("embeddings_id"):
+            self._embedder = old._embedder
+
     def published(self, names: set[str], contexts: Mapping[str, Any], active) -> set[str]:
         """What `rebuild()` publishes out of the context registry's choice: core tools, the
         tools of the active contexts and the meta tools."""

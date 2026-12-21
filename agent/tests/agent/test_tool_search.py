@@ -120,3 +120,18 @@ def test_render_marks_optional_arguments_and_enums():
     }
     text = render([cap], schema)
     assert "client_window_show(windowId: flows|settings, focus?: boolean)" in text
+
+
+@pytest.mark.asyncio
+async def test_settings_switch_it_on_and_off_live_and_keep_the_loaded_model():
+    agent = EurusVoiceAgent()
+    await agent.rebuild()
+    assert "tool_call" not in _names(agent)
+    await agent.configure_tool_search(tool_search_options({"enabled": True, "core": ["get_time"]}))
+    assert _names(agent) == {"get_time", "tool_call", "tool_find"}
+    model = object()
+    agent.search._embedder = model  # as if the hybrid index had loaded it
+    await agent.configure_tool_search(tool_search_options({"enabled": True, "top_k": 3}))
+    assert agent.search._embedder is model and agent.search.options["top_k"] == 3
+    await agent.configure_tool_search(tool_search_options({}))
+    assert "tool_call" not in _names(agent) and "skills_list" in _names(agent)
