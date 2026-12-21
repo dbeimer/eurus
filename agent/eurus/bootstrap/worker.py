@@ -763,7 +763,14 @@ def _register_images(room, runtime) -> set[asyncio.Task]:
     def on_stream(reader, _identity: str) -> None:
         task = asyncio.create_task(receive(reader))
         tasks.add(task)  # keep a reference until it finishes
-        task.add_done_callback(tasks.discard)
+
+        def done(t: asyncio.Task) -> None:
+            tasks.discard(t)
+            # The typed turn gathers these quietly: say why an image is missing.
+            if not t.cancelled() and (exc := t.exception()) is not None:
+                logger.opt(exception=exc).error("Dropped image failed | {}", reader.info.name)
+
+        task.add_done_callback(done)
 
     room.register_byte_stream_handler("eurus.image", on_stream)
     return tasks
