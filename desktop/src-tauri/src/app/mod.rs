@@ -9,6 +9,7 @@ pub mod confirm;
 pub mod content;
 pub mod core_link;
 pub mod desktop_state;
+pub mod file_search;
 pub mod finder;
 pub mod ipc;
 pub mod menu;

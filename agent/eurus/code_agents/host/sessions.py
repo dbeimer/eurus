@@ -1011,7 +1011,13 @@ async def history(id: str | None, cwd: str | None) -> dict:
 
 
 async def last_turns(p: dict) -> dict:
-    """Last replies of a saved session from the agent's transcript on disk (Claude Code only)."""
+    """Last replies of a saved session from the agent's transcript on disk (Claude Code only).
+    `id` names a live session: its agent session, folder and profile (the desktop `@` menu)."""
+    if (live := CORE.sessions.get(p.get("id"))) is not None:
+        if not live.session_id:  # still starting: the newest transcript would be another's
+            return {"success": False, "error": "not_found"}
+        p = {"sessionId": live.session_id, "cwd": live.cwd, "profile": live.profile.get("name"), **{
+            k: v for k, v in p.items() if v is not None and k != "id"}}
     settings = store.read()
     profiles = [x for x in settings.get("profiles") or [] if isinstance(x, dict)]
     if text(p.get("profile")):

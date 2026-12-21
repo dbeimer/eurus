@@ -362,6 +362,7 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
                 Ok(files::attachments(paths).await)
             })
         }
+        "app:home" => ok(json!(super::home())),
         "acp:getCwd" => ok(json!(st.current_cwd)),
         "acp:getCommands" => ok(st.active_chat_panel.as_ref().and_then(|id| st.panels.get(id)).and_then(|p| p.acp.as_ref())
             .map(|x| Value::Array(x.commands.clone())).unwrap_or(json!([]))),
@@ -378,6 +379,11 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
         "acp:resetSession" => {
             let Some(id) = panel else { return Reply::Now(Err("No ACP instance for this panel".into())) };
             later(async move { sessions::reset_session(&id).await })
+        }
+        "sessions:reference" => {
+            let id = a(0).as_str().unwrap_or("").to_string();
+            let summary = st.core_sessions.iter().find(|s| s["session"] == id.as_str()).cloned().unwrap_or(json!({ "session": id }));
+            later(async move { sessions::reference(summary).await.map(Value::String) })
         }
         "panels:list" => ok(Value::Array(sessions::sessions_list(app, st, a(0) == true))),
         "app-windows:list" => ok(Value::Array(windows::APP_WINDOWS.iter().filter(|(id, _)| win(app, id).is_some())
@@ -403,8 +409,14 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
             let path = a(0).as_str().unwrap_or("").to_string();
             later(async move { tokio::fs::read_to_string(&path).await.map(Value::String).map_err(|e| e.to_string()) })
         }
+        "files:search" => {
+            let (root, query) = (crate::content::expand_home(a(0).as_str().unwrap_or("~")), s(&a(1)).unwrap_or_default());
+            later(async move {
+                tauri::async_runtime::spawn_blocking(move || super::file_search::search(&root, &query)).await.map_err(|e| e.to_string())
+            })
+        }
         "acp:listDir" => {
-            let path = a(0).as_str().unwrap_or("").to_string();
+            let path = crate::content::expand_home(a(0).as_str().unwrap_or(""));
             later(async move {
                 let mut rd = tokio::fs::read_dir(&path).await.map_err(|e| e.to_string())?;
                 let mut entries = Vec::new();

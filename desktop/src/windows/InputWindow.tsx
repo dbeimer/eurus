@@ -6,7 +6,7 @@ import { createAudioAnalyser, type RemoteAudioTrack, Track, type LocalAudioTrack
 import { fileToAttachment } from '../utils/files'
 import type { Attachment } from '../types/acp'
 import { useFileDrop } from '../hooks/useFileDrop'
-import { useSlashMenu, type SlashCommand } from '../components/SlashMenu'
+import { useSlashMenu, useMentions, withMentions, type SlashCommand } from '../components/SlashMenu'
 import AttachmentTray from '../components/AttachmentTray'
 import { useNativeDrag } from '../hooks/useNativeDrag'
 import { useSharedState } from '../hooks/useSharedState'
@@ -418,7 +418,7 @@ const EurusComposer: React.FC<{
   dictating: boolean; interim: string; micOn: boolean; isConnected: boolean; voiceAvailable: boolean
   launch: LauncherStatus | null; voiceStatus: string
   attachments: Attachment[]; setAttachments: React.Dispatch<React.SetStateAction<Attachment[]>>
-  attachPaths: () => void; pasteFiles: (files: FileList) => void; dictationControls: React.ReactNode
+  attachPaths: (paths?: string[]) => void; pasteFiles: (files: FileList) => void; dictationControls: React.ReactNode
   startDictation: () => void; startCall: () => void; cancelDictation: () => void
   commands: Record<string, () => void>; slashItems: SlashCommand[]; pickSlash: (name: string) => void; onSlash: () => void
 }> = ({ inputRef, clipboardHistory, beforeSend, dictating, interim, micOn, isConnected, voiceAvailable, launch, voiceStatus,
@@ -428,6 +428,9 @@ const EurusComposer: React.FC<{
   const { value, setValue, attachedContext, handleSend, handleKeyDown, toggleContext, availableItems, hasContext } =
     useMessageComposer(clipboardHistory, { inputRef, canSend: voiceAvailable, onEscape: () => window.eurus?.inputCollapse(), beforeSend })
   const slash = useSlashMenu(value, slashItems, (c) => pickSlash(c.name))
+  const mention = useMentions(value, setValue, {
+    attached: attachments, attach: attachPaths, detach: (path) => setAttachments((p) => p.filter((a) => a.path !== path)),
+  })
   useEffect(() => { if (value === '/') onSlash() }, [value === '/']) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -452,7 +455,7 @@ const EurusComposer: React.FC<{
       fixed()
       return
     }
-    if (slash.onKeyDown(e)) return
+    if (slash.onKeyDown(e) || mention.onKeyDown(e)) return
     // Fire orb impulse on printable keys & backspace
     if (e.key.length === 1 || e.key === 'Backspace') {
       const code = e.key === 'Backspace' ? 8 : e.key.charCodeAt(0)
@@ -470,6 +473,7 @@ const EurusComposer: React.FC<{
       <AttachmentTray items={attachments} onRemove={(i) => setAttachments((p) => p.filter((_, j) => j !== i))} onClear={() => setAttachments([])} />
 
       {slash.menu}
+      {mention.menu}
       <div className="eu-pill-row" data-dictating={dictating}>
         {!dictating && (
           <button className="eu-ghost" onClick={() => attachPaths()} title="Adjuntar archivos (o arrástralos aquí)">
@@ -489,7 +493,7 @@ const EurusComposer: React.FC<{
             gridArea: '1 / 1', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere',
             color: 'transparent', pointerEvents: 'none',
           }}>
-            {value}
+            {withMentions(value, attachments.map((a) => a.name), true)}
             {interim && <span style={{ color: 'var(--color-fg-faint)' }}>{value && !/\s$/.test(value) ? ' ' : ''}{interim}</span>}
             {'​'}
           </div>

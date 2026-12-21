@@ -115,6 +115,9 @@ export function createApi(asLabel?: string) {
     acpReadFile: (filePath) => invoke('acp:readFile', filePath),
     filesAttach: (paths) => invoke('files:attach', paths ?? null),
     acpListDir: (dirPath) => invoke('acp:listDir', dirPath),
+    filesSearch: (root, query) => invoke('files:search', root, query),
+    homeDir: () => invoke('app:home'),
+    sessionReference: (id) => invoke('sessions:reference', id),
 
     onAcpUpdate: (cb) => on('acp:update', cb),
     onAcpPermission: (cb) => on('acp:permission', cb),

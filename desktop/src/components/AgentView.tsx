@@ -102,7 +102,8 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot }: AgentVi
               <div className="eu-text">
                 <DraftComposer draftKey={agent.session} commands={acp.availableCommands} disabled={!acp.connected || busy}
                   placeholder={`Escribe a ${agent.profileName || 'la sesión'}…`} rows={1} onStop={busy && !dictation.on ? acp.cancel : undefined}
-                  onClose={() => { if (dictation.on) dictation.cancel(); else if (!getDraft(agent.session)) onBack() }} onPasteFiles={pasteFiles}
+                  onClose={() => { if (dictation.on) dictation.cancel(); else if (!getDraft(agent.session)) onBack() }} onPasteFiles={pasteFiles} onAttachPaths={attach} attached={acp.attachments} cwd={agent.cwd} self={agent.session}
+                  onDetachPath={(path) => { const i = acp.attachments.findIndex((a) => a.path === path); if (i >= 0) acp.removeAttachment(i) }}
                   onSend={(text) => {
                     if (dictation.on) dictation.finish()
                     const { images, blocks } = acp.takeAttachments()
