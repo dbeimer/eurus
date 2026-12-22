@@ -59,7 +59,7 @@ export async function fetchConfig(): Promise<Config | null | string> {
   return config
 }
 
-const tagStyle: React.CSSProperties = { fontSize: '9px', padding: '1px 6px', borderRadius: '4px', border: '0.5px solid rgba(255,255,255,0.14)', color: 'var(--color-fg-muted)', whiteSpace: 'nowrap' }
+const tagStyle: React.CSSProperties = { fontSize: '9px', padding: '1px 6px', borderRadius: '4px', border: '0.5px solid rgb(var(--ink) / 0.14)', color: 'var(--color-fg-muted)', whiteSpace: 'nowrap' }
 
 // Set elsewhere, with its own control: which tools tool search publishes always is chosen per
 // tool in «Contexto en vivo» → Tools («directa» / «búsqueda»), not typed as a list.
@@ -321,7 +321,7 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
   // Only what is worth a look: waiting for a restart, applied at once among restart ones,
   // changed from here (with its reset). Where the value comes from is in the tooltip.
   const tags = (f: Field, mixed = false) => <>
-    {pendingInUse.includes(f.path) && <span style={{ ...tagStyle, color: '#fff' }}>reinicio pendiente</span>}
+    {pendingInUse.includes(f.path) && <span style={{ ...tagStyle, color: 'rgb(var(--ink))' }}>reinicio pendiente</span>}
     {mixed && f.apply === 'live' && <span style={tagStyle}>al instante</span>}
     {config.origin[f.path] === 'client' && !f.readonly && <span style={tagStyle} title="Cambiado desde aquí; config.yaml tiene otro valor">cambiado</span>}
     {reset(f)}
@@ -360,8 +360,8 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
               <button key={String(c)} type="button" disabled={saving} onClick={() => setViewing({ ...viewing, [f.path]: c })}
                 style={{
                   flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, padding: '6px 10px', borderRadius: 8,
-                  border: `0.5px solid ${c === view ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.1)'}`,
-                  background: c === view ? 'rgba(255,255,255,0.08)' : 'transparent', color: 'var(--color-fg-2)', fontSize: 11,
+                  border: `0.5px solid ${c === view ? 'rgb(var(--ink) / 0.45)' : 'rgb(var(--ink) / 0.1)'}`,
+                  background: c === view ? 'rgb(var(--ink) / 0.08)' : 'transparent', color: 'var(--color-fg-2)', fontSize: 11,
                 }}>
                 <span style={{ fontFamily: 'monospace' }}>{String(c)}</span>
                 <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 9, color: active ? 'var(--color-fg-2)' : 'var(--color-fg-muted)' }}>
@@ -429,7 +429,7 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
             <button type="button" onClick={() => document.getElementById(`stage-${name}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })} title={name}
               style={{
                 flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 1, padding: '5px 10px', borderRadius: 8,
-                border: '0.5px solid rgba(255,255,255,0.14)', background: 'transparent', color: 'var(--color-fg-2)',
+                border: '0.5px solid rgb(var(--ink) / 0.14)', background: 'transparent', color: 'var(--color-fg-2)',
               }}>
               <span style={{ fontSize: 9, color: 'var(--color-fg-muted)', display: 'flex', alignItems: 'center', gap: 4 }}>
                 {short(name)}{model && provider ? ` · ${value(provider.path)}` : ''}
@@ -447,7 +447,7 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
   const stagePanels = stages.map(([name, fields], i) => {
     const { rows, waiting } = body(fields)
     return (
-      <div key={name} id={`stage-${name}`} style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 12, borderRadius: 10, border: '0.5px solid rgba(255,255,255,0.08)', background: 'rgba(255,255,255,0.02)' }}>
+      <div key={name} id={`stage-${name}`} style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 12, borderRadius: 10, border: '0.5px solid rgb(var(--ink) / 0.08)', background: 'rgb(var(--ink) / 0.02)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ fontSize: 10, color: 'var(--color-fg-muted)', fontFamily: 'monospace' }}>{i + 1}</span>
           <span style={{ fontSize: 11, color: 'var(--color-fg-2)', fontWeight: 600, flex: 1 }}>{name}</span>

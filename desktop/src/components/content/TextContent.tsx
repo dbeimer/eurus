@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
+import { monacoBase } from '../../constants/themes'
 import { createPortal } from 'react-dom'
 import { Eye, Code } from 'lucide-react'
 import Editor, { OnMount } from '@monaco-editor/react'
@@ -121,17 +122,18 @@ export default function TextContent({ content, path, isMarkdown, onChange, onEdi
   }, [vim])
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+    <div data-bare style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       <div style={{ flex: 1, minHeight: 0 }}>
         {preview ? (
           <div data-reading style={{ padding: '12px 16px', height: '100%', overflow: 'auto' }}>
-            <MarkdownRenderer content={content} />
+            <MarkdownRenderer content={content} path={path} />
           </div>
         ) : (
           <Editor
             value={content}
             language={lang}
-            theme="vs-dark"
+            theme="cr-transparent"
+            beforeMount={(monaco) => monaco.editor.defineTheme('cr-transparent', { base: monacoBase(), inherit: true, rules: [], colors: { 'editor.background': '#00000000' } })}
             onChange={handleChange}
             onMount={handleMount}
             options={{

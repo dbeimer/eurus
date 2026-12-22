@@ -4,13 +4,13 @@ import type { VoiceState } from '../types/api'
 
 // Thin glow on the inner edge of one display. Pure CSS: the compositor
 // animates color/opacity transitions and nothing re-renders at rest, so an
-// idle halo costs no frames. The window is click-through (app/windows.rs).
+// idle halo costs no frames. White on dark, dark on light (--ink): a white glow vanishes on a light desktop. The window is click-through (app/windows.rs).
 const LOOK: Record<VoiceState, { color: string; spread: number; opacity: number; pulse?: boolean }> = {
-  disconnected: { color: 'rgba(255, 255, 255, 0.2)', spread: 3, opacity: 0.35 },
-  idle: { color: 'rgba(255, 255, 255, 0.3)', spread: 4, opacity: 0.8 },
-  listening: { color: 'rgba(255, 255, 255, 0.6)', spread: 7, opacity: 1, pulse: true },
-  thinking: { color: 'rgba(255, 255, 255, 0.45)', spread: 6, opacity: 1 },
-  speaking: { color: 'rgba(255, 255, 255, 0.85)', spread: 8, opacity: 1, pulse: true },
+  disconnected: { color: 'rgb(var(--ink) / 0.2)', spread: 3, opacity: 0.35 },
+  idle: { color: 'rgb(var(--ink) / 0.3)', spread: 4, opacity: 0.8 },
+  listening: { color: 'rgb(var(--ink) / 0.6)', spread: 7, opacity: 1, pulse: true },
+  thinking: { color: 'rgb(var(--ink) / 0.45)', spread: 6, opacity: 1 },
+  speaking: { color: 'rgb(var(--ink) / 0.85)', spread: 8, opacity: 1, pulse: true },
 }
 
 const HaloWindow: React.FC = () => {

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { monacoBase } from '../constants/themes'
 import { createPortal } from 'react-dom'
 import { RotateCcw, FileText, Plus, X as XIcon, MessageSquarePlus } from 'lucide-react'
 import { DiffEditor } from '@monaco-editor/react'
@@ -30,8 +31,8 @@ function statusBadge(f: GitFileStatus): { label: string; color: string } {
   const code = f.y !== ' ' && f.y !== '.' ? f.y : f.x
   switch (code) {
     case 'M': return { label: 'M', color: 'var(--color-fg-secondary)' }
-    case 'A': return { label: 'A', color: '#7ee787' }
-    case 'D': return { label: 'D', color: '#ff7b72' }
+    case 'A': return { label: 'A', color: 'var(--color-diff-add)' }
+    case 'D': return { label: 'D', color: 'var(--color-diff-del)' }
     case 'R': return { label: 'R', color: 'var(--color-fg-secondary)' }
     case 'C': return { label: 'C', color: 'var(--color-fg-secondary)' }
     case 'T': return { label: 'T', color: 'var(--color-fg-secondary)' }
@@ -302,7 +303,7 @@ interface MonacoDiffPaneProps {
 // inherits from `vs-dark` so syntax highlighting + diff colors stay intact.
 function defineTransparentTheme(monaco: typeof import('monaco-editor')) {
   monaco.editor.defineTheme('cr-transparent', {
-    base: 'vs-dark',
+    base: monacoBase(),
     inherit: true,
     rules: [],
     colors: {
@@ -497,7 +498,7 @@ function HunkToolbar({ hunk, onStage, onDiscard, onSend, canSendToAgent, onMouse
     gap: '4px',
     background: 'transparent',
     border: 'none',
-    color: 'rgba(255,255,255,0.85)',
+    color: 'rgb(var(--ink) / 0.85)',
     cursor: 'pointer',
     fontSize: '10.5px',
     padding: '3px 7px',
@@ -528,7 +529,7 @@ function HunkToolbar({ hunk, onStage, onDiscard, onSend, canSendToAgent, onMouse
     >
       <span style={{
         fontSize: 9.5,
-        color: 'rgba(255,255,255,0.4)',
+        color: 'rgb(var(--ink) / 0.4)',
         fontFamily: 'ui-monospace, monospace',
         padding: '0 6px',
       }}>
@@ -537,7 +538,7 @@ function HunkToolbar({ hunk, onStage, onDiscard, onSend, canSendToAgent, onMouse
       <button
         style={btn}
         title="Stage chunk"
-        onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(255,255,255,0.08)')}
+        onMouseEnter={(e) => (e.currentTarget.style.background = 'rgb(var(--ink) / 0.08)')}
         onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
         onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => handle(e, onStage)}
@@ -548,7 +549,7 @@ function HunkToolbar({ hunk, onStage, onDiscard, onSend, canSendToAgent, onMouse
       <button
         style={btn}
         title="Discard chunk"
-        onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(255,255,255,0.08)')}
+        onMouseEnter={(e) => (e.currentTarget.style.background = 'rgb(var(--ink) / 0.08)')}
         onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
         onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => handle(e, onDiscard)}
@@ -560,7 +561,7 @@ function HunkToolbar({ hunk, onStage, onDiscard, onSend, canSendToAgent, onMouse
         <button
           style={btn}
           title="Send chunk to agent as context"
-          onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(255,255,255,0.08)')}
+          onMouseEnter={(e) => (e.currentTarget.style.background = 'rgb(var(--ink) / 0.08)')}
           onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => handle(e, onSend)}

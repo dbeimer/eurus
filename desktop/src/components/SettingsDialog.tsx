@@ -40,7 +40,7 @@ function EnvEditor({
         <button
           type="button"
           onClick={() => onChange({ ...env, '': '' })}
-          style={{ display: 'flex', alignItems: 'center', gap: '3px', fontSize: '10px', color: 'var(--color-fg-tertiary)', background: 'transparent', border: '0.5px solid rgba(255,255,255,0.14)', padding: '2px 8px', borderRadius: '4px', cursor: 'pointer' }}
+          style={{ display: 'flex', alignItems: 'center', gap: '3px', fontSize: '10px', color: 'var(--color-fg-tertiary)', background: 'transparent', border: '0.5px solid rgb(var(--ink) / 0.14)', padding: '2px 8px', borderRadius: '4px', cursor: 'pointer' }}
         >
           <Plus size={9} strokeWidth={1.5} /> Agregar
         </button>
@@ -62,14 +62,14 @@ function EnvEditor({
               onChange(next)
             }}
             placeholder="KEY"
-            style={{ flex: 1, background: 'rgba(255,255,255,0.04)', border: '0.5px solid rgba(255,255,255,0.14)', borderRadius: '4px', padding: '4px 8px', fontSize: '11px', color: 'var(--color-fg-2)', fontFamily: 'monospace', outline: 'none' }}
+            style={{ flex: 1, background: 'rgb(var(--ink) / 0.04)', border: '0.5px solid rgb(var(--ink) / 0.14)', borderRadius: '4px', padding: '4px 8px', fontSize: '11px', color: 'var(--color-fg-2)', fontFamily: 'monospace', outline: 'none' }}
           />
           <span style={{ color: 'var(--color-fg-muted)', fontSize: '10px' }}>=</span>
           <input
             value={value}
             onChange={(e) => onChange({ ...env, [key]: e.target.value })}
             placeholder="value"
-            style={{ flex: 1, background: 'rgba(255,255,255,0.04)', border: '0.5px solid rgba(255,255,255,0.14)', borderRadius: '4px', padding: '4px 8px', fontSize: '11px', color: 'var(--color-fg-2)', fontFamily: 'monospace', outline: 'none' }}
+            style={{ flex: 1, background: 'rgb(var(--ink) / 0.04)', border: '0.5px solid rgb(var(--ink) / 0.14)', borderRadius: '4px', padding: '4px 8px', fontSize: '11px', color: 'var(--color-fg-2)', fontFamily: 'monospace', outline: 'none' }}
           />
           <button
             type="button"
@@ -127,8 +127,8 @@ function LiveKitEditor({
         onChange={(e) => onChange({ ...config, [key]: e.target.value })}
         placeholder={placeholder}
         style={{
-          background: 'rgba(255,255,255,0.04)',
-          border: '0.5px solid rgba(255,255,255,0.14)',
+          background: 'rgb(var(--ink) / 0.04)',
+          border: '0.5px solid rgb(var(--ink) / 0.14)',
           borderRadius: '6px',
           padding: '8px 12px',
           fontSize: '12px',
@@ -164,7 +164,7 @@ function LiveKitEditor({
               Último arranque{launch.failed ? ': con errores' : ''}
             </summary>
             <pre style={{
-              margin: '6px 0 0', padding: '6px 8px', borderRadius: '6px', background: 'rgba(255,255,255,0.03)',
+              margin: '6px 0 0', padding: '6px 8px', borderRadius: '6px', background: 'rgb(var(--ink) / 0.03)',
               lineHeight: 1.45, whiteSpace: 'pre-wrap', color: launch.failed ? 'var(--color-danger)' : undefined,
             }}>{launch.lines.join('\n')}</pre>
           </details>
@@ -256,14 +256,14 @@ function VoiceAgentsEditor({ config, onChange }: { config: LiveKitConfig; onChan
     onChange({ ...config, voiceAgents: [...agents, { name, cwd, command }], agentName: config.agentName || name })
   }
   const input: React.CSSProperties = {
-    background: 'rgba(255,255,255,0.04)', border: '0.5px solid rgba(255,255,255,0.14)', borderRadius: '6px',
+    background: 'rgb(var(--ink) / 0.04)', border: '0.5px solid rgb(var(--ink) / 0.14)', borderRadius: '6px',
     padding: '6px 10px', fontSize: '11px', color: 'var(--color-fg-2)', outline: 'none', minWidth: 0,
   }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
       <span style={{ fontSize: '10px', color: 'var(--color-fg-muted)' }}>El elegido se inicia con la app.</span>
       {agents.map((a, i) => (
-        <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: '4px', padding: '6px', borderRadius: '6px', border: '0.5px solid rgba(255,255,255,0.08)' }}>
+        <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: '4px', padding: '6px', borderRadius: '6px', border: '0.5px solid rgb(var(--ink) / 0.08)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
             <input
               type="radio"
@@ -379,7 +379,7 @@ function McpServerItem({
   const isHttp = ('type' in config && config.type === 'http') || ('url' in config && !('command' in config))
 
   return (
-    <div style={{ borderRadius: '6px', border: '0.5px solid rgba(255,255,255,0.14)', background: 'rgba(255,255,255,0.04)', overflow: 'hidden' }}>
+    <div style={{ borderRadius: '6px', border: '0.5px solid rgb(var(--ink) / 0.14)', background: 'rgb(var(--ink) / 0.04)', overflow: 'hidden' }}>
       <div
         style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 10px', cursor: 'pointer' }}
         onClick={() => setExpanded(!expanded)}
@@ -388,7 +388,7 @@ function McpServerItem({
         <span style={{ flex: 1, fontSize: '12px', color: 'var(--color-fg-2)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {name || 'sin nombre'}
         </span>
-        <span style={{ fontSize: '9px', color: 'var(--color-fg-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', background: 'rgba(255,255,255,0.072)', padding: '2px 6px', borderRadius: '3px' }}>
+        <span style={{ fontSize: '9px', color: 'var(--color-fg-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', background: 'rgb(var(--ink) / 0.072)', padding: '2px 6px', borderRadius: '3px' }}>
           {isHttp ? 'http' : 'stdio'}
         </span>
         <button
@@ -399,8 +399,8 @@ function McpServerItem({
           onClick={(e) => { e.stopPropagation(); onEurus(!forEurus); if (!forEurus) probe() }}
           style={{
             display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '10px', padding: '2px 8px', borderRadius: '10px',
-            border: `0.5px solid ${forEurus ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.14)'}`,
-            background: forEurus ? 'rgba(255,255,255,0.12)' : 'transparent',
+            border: `0.5px solid ${forEurus ? 'rgb(var(--ink) / 0.5)' : 'rgb(var(--ink) / 0.14)'}`,
+            background: forEurus ? 'rgb(var(--ink) / 0.12)' : 'transparent',
             color: forEurus ? 'var(--color-fg-2)' : 'var(--color-fg-muted)', opacity: enabled ? 1 : 0.4,
           }}>
           {forEurus && <span className="eu-dot" data-state="connected" />}Eurus
@@ -419,7 +419,7 @@ function McpServerItem({
       </div>
 
       {expanded && (
-        <div style={{ padding: '0 10px 10px', display: 'flex', flexDirection: 'column', gap: '8px', borderTop: '0.5px solid rgba(255,255,255,0.1)' }}>
+        <div style={{ padding: '0 10px 10px', display: 'flex', flexDirection: 'column', gap: '8px', borderTop: '0.5px solid rgb(var(--ink) / 0.1)' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '8px' }}>
             <label style={{ fontSize: '10px', color: 'var(--color-fg-tertiary)' }}>Nombre</label>
             <input
@@ -452,8 +452,8 @@ function McpServerItem({
               onClick={probe}
               disabled={probing || !!parseError}
               style={{
-                padding: '4px 12px', fontSize: '11px', fontWeight: 600, borderRadius: '6px', border: '0.5px solid rgba(255,255,255,0.14)', cursor: probing || parseError ? 'not-allowed' : 'pointer',
-                background: 'transparent', color: '#fff', opacity: probing || parseError ? 0.4 : 1,
+                padding: '4px 12px', fontSize: '11px', fontWeight: 600, borderRadius: '6px', border: '0.5px solid rgb(var(--ink) / 0.14)', cursor: probing || parseError ? 'not-allowed' : 'pointer',
+                background: 'transparent', color: 'rgb(var(--ink))', opacity: probing || parseError ? 0.4 : 1,
               }}
             >
               {probing ? 'Conectando...' : 'Ver tools'}
@@ -465,7 +465,7 @@ function McpServerItem({
             <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
               <span style={{ fontSize: '10px', color: 'var(--color-fg-tertiary)', fontWeight: 600 }}>{tools.length} tool{tools.length !== 1 ? 's' : ''}</span>
               {tools.map((t) => (
-                <div key={t.name} style={{ display: 'flex', gap: '6px', padding: '4px 8px', borderRadius: '4px', background: 'rgba(255,255,255,0.072)', fontSize: '11px' }}>
+                <div key={t.name} style={{ display: 'flex', gap: '6px', padding: '4px 8px', borderRadius: '4px', background: 'rgb(var(--ink) / 0.072)', fontSize: '11px' }}>
                   <span style={{ color: 'var(--color-fg-2)', fontFamily: 'monospace', fontWeight: 600, flexShrink: 0 }}>{t.name}</span>
                   {t.description && <span style={{ color: 'var(--color-fg-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.description}</span>}
                 </div>
@@ -612,7 +612,7 @@ function EurusMcpSection({ fromApp, onAdd }: { fromApp: string[]; onAdd: () => v
 
   const ownList = Array.isArray(own) ? own : []
   const ownOn = ownList.filter((s) => s.enabled).length
-  const rowStyle: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', border: '0.5px solid rgba(255,255,255,0.1)', borderRadius: 6 }
+  const rowStyle: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', border: '0.5px solid rgb(var(--ink) / 0.1)', borderRadius: 6 }
   const text = (id: string, summary: string) => (
     <div style={{ flex: 1, minWidth: 0 }}>
       <div style={{ fontSize: 11, color: 'var(--color-fg-2)', fontWeight: 600 }}>{id}</div>
@@ -622,7 +622,7 @@ function EurusMcpSection({ fromApp, onAdd }: { fromApp: string[]; onAdd: () => v
   const ownRow = (s: EurusServer) => (
     <div key={`own-${s.id}`} style={{ ...rowStyle, opacity: s.enabled ? 1 : 0.5 }}>
       {text(s.id, s.summary)}
-      <span style={{ fontSize: 9, padding: '1px 6px', borderRadius: 4, border: '0.5px solid rgba(255,255,255,0.14)', color: 'var(--color-fg-muted)' }}>config.yaml</span>
+      <span style={{ fontSize: 9, padding: '1px 6px', borderRadius: 4, border: '0.5px solid rgb(var(--ink) / 0.14)', color: 'var(--color-fg-muted)' }}>config.yaml</span>
       <span className="eu-dot" data-state={s.enabled ? 'connected' : 'disconnected'} title={s.enabled ? 'Activo' : 'Desactivado'} />
     </div>
   )
@@ -649,8 +649,8 @@ const EMPTY_BRAIN: BrainConfig = { acpProfileId: null, modelId: null, cwd: null,
 
 const VIBRANCY_OPTIONS: { value: AppearanceConfig['vibrancy']; label: string; hint: string }[] = [
   { value: 'under-window', label: 'Under-window', hint: 'Blur suave (default)' },
-  { value: 'hud', label: 'HUD', hint: 'Oscuro y saturado' },
-  { value: 'fullscreen-ui', label: 'Fullscreen UI', hint: 'Sutil oscuro' },
+  { value: 'hud', label: 'HUD', hint: 'Saturado' },
+  { value: 'fullscreen-ui', label: 'Fullscreen UI', hint: 'Sutil' },
   { value: 'sidebar', label: 'Sidebar', hint: 'Translúcido medio' },
   { value: 'popover', label: 'Popover', hint: 'Claro' },
   { value: 'menu', label: 'Menu', hint: 'Tipo barra de menú' },
@@ -675,8 +675,8 @@ function AppearanceEditor({
   const vibrancy = value.vibrancy ?? 'under-window'
 
   const inputStyle: React.CSSProperties = {
-    background: 'rgba(255,255,255,0.04)',
-    border: '0.5px solid rgba(255,255,255,0.14)',
+    background: 'rgb(var(--ink) / 0.04)',
+    border: '0.5px solid rgb(var(--ink) / 0.14)',
     borderRadius: '8px',
     padding: '8px 12px',
     fontSize: '12px',
@@ -696,7 +696,7 @@ function AppearanceEditor({
         </span>
       </div>
       <input type="range" min={0} max={1} step={0.05} value={v} onChange={(e) => set(parseFloat(e.target.value))}
-        style={{ width: '100%', accentColor: '#fff', cursor: 'pointer' }} />
+        style={{ width: '100%', accentColor: 'rgb(var(--ink))', cursor: 'pointer' }} />
       {ends && (
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '9px', color: 'var(--color-fg-muted)' }}>
           <span>{ends[0]}</span>
@@ -725,7 +725,7 @@ function AppearanceEditor({
       </Section>
       <Section key="background" title="Fondo">
         {slider('Intensidad', intensity, (n) => onChange({ ...value, backgroundIntensity: n }),
-          'Opacidad del overlay oscuro encima del material.', ['Translúcido', 'Sólido'])}
+          'Opacidad de la capa de color (negra o blanca según el tema) encima del material.', ['Translúcido', 'Sólido'])}
         {slider('Grano', noise, (n) => onChange({ ...value, noiseIntensity: n }),
           'Ruido sutil sobre el blur, estilo cristal esmerilado. 0% lo desactiva.')}
       </Section>
@@ -887,8 +887,8 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
   }
 
   const inputStyle: React.CSSProperties = {
-    background: 'rgba(255,255,255,0.04)',
-    border: '0.5px solid rgba(255,255,255,0.14)',
+    background: 'rgb(var(--ink) / 0.04)',
+    border: '0.5px solid rgb(var(--ink) / 0.14)',
     borderRadius: '8px',
     padding: '8px 12px',
     fontSize: '12px',
@@ -910,7 +910,7 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
               title={dirty[key] ? 'Cambios sin guardar' : undefined}
             >
               <span style={{ flex: 1, textAlign: 'left' }}>{label}</span>
-              {dirty[key] && <span style={{ width: 5, height: 5, borderRadius: '50%', background: '#fff' }} />}
+              {dirty[key] && <span style={{ width: 5, height: 5, borderRadius: '50%', background: 'rgb(var(--ink))' }} />}
             </button>
           ))}
     </>
@@ -919,7 +919,7 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
     <div style={{ flex: 1, overflowY: 'auto', padding: inline ? '12px 16px' : '20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
         {/* One place for everything saved that Eurus reads only when it opens a session. */}
         {!profilesOnly && pendingAll.length > 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', borderRadius: 8, border: '0.5px solid rgba(255,255,255,0.2)', background: 'rgba(255,255,255,0.06)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', borderRadius: 8, border: '0.5px solid rgb(var(--ink) / 0.2)', background: 'rgb(var(--ink) / 0.06)' }}>
             <span className="eu-dot" data-state="connecting" />
             <span style={{ flex: 1, fontSize: 11, color: 'var(--color-fg-2)' }}>
               Guardado, falta una nueva sesión de Eurus: {pendingAll.join(' · ')}
@@ -944,13 +944,13 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
                       onClick={() => { if (!isActive) setActive(profile.id) }}
                       style={{
                         display: 'flex', alignItems: 'center', gap: '12px', padding: '8px 12px', borderRadius: '8px',
-                        border: `0.5px solid ${isActive ? 'rgba(255,255,255,0.3)' : 'rgba(255,255,255,0.1)'}`,
-                        background: isActive ? 'rgba(255,255,255,0.1)' : 'rgba(255,255,255,0.04)',
+                        border: `0.5px solid ${isActive ? 'rgb(var(--ink) / 0.3)' : 'rgb(var(--ink) / 0.1)'}`,
+                        background: isActive ? 'rgb(var(--ink) / 0.1)' : 'rgb(var(--ink) / 0.04)',
                         cursor: isActive ? 'default' : 'pointer', transition: 'border-color 0.15s, background 0.15s',
                       }}
                     >
                       {/* Its color (the dot panels show); the active one also gets a ring. */}
-                      <div style={{ width: '8px', height: '8px', borderRadius: '50%', flexShrink: 0, background: profileColor(profile) ?? (isActive ? '#fff' : 'var(--color-fg-dim)'), boxShadow: isActive && profileColor(profile) ? '0 0 0 2px rgba(255,255,255,0.5)' : undefined }} />
+                      <div style={{ width: '8px', height: '8px', borderRadius: '50%', flexShrink: 0, background: profileColor(profile) ?? (isActive ? 'rgb(var(--ink))' : 'var(--color-fg-dim)'), boxShadow: isActive && profileColor(profile) ? '0 0 0 2px rgb(var(--ink) / 0.5)' : undefined }} />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontSize: '12px', color: 'var(--color-fg-2)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {profile.name || 'Sin nombre'}
@@ -963,7 +963,7 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
                         <button
                           onClick={(e) => { e.stopPropagation(); setEditingId(isEditing ? null : profile.id) }}
                           title={isEditing ? 'Cerrar edición' : 'Editar'}
-                          style={{ color: isEditing ? '#fff' : 'var(--color-fg-muted)', background: 'transparent', border: 'none', cursor: 'pointer', padding: '0 4px', display: 'flex', transition: 'color 0.15s' }}
+                          style={{ color: isEditing ? 'rgb(var(--ink))' : 'var(--color-fg-muted)', background: 'transparent', border: 'none', cursor: 'pointer', padding: '0 4px', display: 'flex', transition: 'color 0.15s' }}
                         >
                           <Pencil size={11} strokeWidth={1.5} />
                         </button>
@@ -1096,7 +1096,7 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
       <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
       {/* Sidebar tabs */}
       {!profilesOnly && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', padding: '12px 8px', borderRight: '0.5px solid rgba(255,255,255,0.1)', flexShrink: 0 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', padding: '12px 8px', borderRight: '0.5px solid rgb(var(--ink) / 0.1)', flexShrink: 0 }}>
           {navItems}
         </div>
       )}

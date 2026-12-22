@@ -107,6 +107,17 @@ pub async fn show(app: &AppHandle, mut data: Value) -> Result<Option<String>, St
     }
     let Some(data) = load(data).await? else { return Ok(None) };
     let id = main(app, move |app, st| {
+        // A file already open (same path and kind) gets its window brought forward, not a second one:
+        // links between notes go back and forth without piling up windows.
+        if !inline && data["path"].is_string() {
+            let open = st.content_order.iter().find(|id| {
+                st.contents.get(*id).map_or(false, |c| c.data["path"] == data["path"] && c.data["type"] == data["type"]) && win(app, id).is_some()
+            }).cloned();
+            if let Some(id) = open {
+                windows::window_action(app, st, &id, "focus", &Value::Null);
+                return Some(id);
+            }
+        }
         let id = generate_id(st);
         let mut stored = data;
         stored["id"] = json!(id);
@@ -336,10 +347,18 @@ pub fn resize(app: &AppHandle, id: &str, width: f64, height: f64) {
     let Some(w) = win(app, id) else { return };
     let Some(b) = host::bounds(&w) else { return };
     let area = host::display_matching(app, &b).work_area;
-    let w2 = width.round().min((area.width * 0.85).round()).max(200.0);
-    let h2 = height.round().min((area.height * 0.85).round()).max(150.0);
+    if width <= 0.0 || height <= 0.0 {
+        return;
+    }
+    // One scale for both sides, so the window keeps the image's (or video's) shape: down to 85%
+    // of the screen, up to the 200×150 minimum, never past the screen.
+    let (max_w, max_h) = ((area.width * 0.85).round(), (area.height * 0.85).round());
+    let k = (max_w / width).min(max_h / height).min(1.0).max((200.0 / width).max(150.0 / height).min(max_w / width).min(max_h / height));
+    let (w2, h2) = ((width * k).round(), (height * k).round());
     // Top-left stays (a bare resize keeps the bottom edge on macOS) and the result stays on screen.
     host::set_bounds(&w, &host::on_screen(app, Rect { x: b.x, y: b.y, width: w2, height: h2 }));
+    // The user can scale it, not stretch it.
+    host::lock_aspect(&w, width, height);
 }
 
 pub fn set_state(app: &AppHandle, st: &mut State, id: &str, state: &str) {

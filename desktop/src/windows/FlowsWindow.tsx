@@ -82,9 +82,9 @@ const edgeStyle = (e: GraphEdge, hot = false): Edge => {
     ...e,
     type: 'smoothstep',
     animated: hot,
-    ...(e.sourceHandle === 'ask' ? { label: 'duda ⇄ respuesta', labelStyle: { fontSize: 10 }, labelBgStyle: { fill: '#0a0a0a' } } : {}),
+    ...(e.sourceHandle === 'ask' ? { label: 'duda ⇄ respuesta', labelStyle: { fontSize: 10 }, labelBgStyle: { fill: 'rgb(var(--paper))' } } : {}),
     style: {
-      stroke: `rgba(255,255,255,${hot ? 1 : dashed ? 0.35 : 0.6})`,
+      stroke: `rgb(var(--ink) / ${hot ? 1 : dashed ? 0.35 : 0.6})`,
       strokeDasharray: dashed ? '5 4' : undefined,
       strokeWidth: hot ? 2 : 1.2,
     },
@@ -100,7 +100,7 @@ const Fold = ({ title, body, failed }: { title: React.ReactNode; body: string; f
 )
 const Check = ({ met, text, reason }: { met: boolean; text: string; reason?: string }) => (
   <div style={{ display: 'flex', gap: 8, marginBottom: 6, lineHeight: 1.45 }}>
-    <span style={{ color: met ? '#fff' : 'var(--color-fg-tertiary)' }}>{met ? '✓' : '○'}</span>
+    <span style={{ color: met ? 'rgb(var(--ink))' : 'var(--color-fg-tertiary)' }}>{met ? '✓' : '○'}</span>
     <span>{text}{reason && <span style={{ color: 'var(--color-fg-secondary)' }}> — {reason}</span>}</span>
   </div>
 )
@@ -547,7 +547,7 @@ const FlowsWindow: React.FC<{ initialFlow?: string | null; initialRun?: string |
       {[...runs].reverse().map((r) => (
         <button key={r.run} className="eu-side-row" aria-current={(tab === 'runs' && runId === r.run) || undefined}
           onClick={() => { setTab('runs'); setRunId(r.run) }} title={`${r.run}\n${STATUS_ES[r.status] ?? r.status} · etapa ${r.stage} · ${r.met}/${r.total} criterios`}>
-          <span>{r.flow} <span style={{ color: 'rgba(255,255,255,0.4)' }}>{r.met}/{r.total}</span></span>
+          <span>{r.flow} <span style={{ color: 'rgb(var(--ink) / 0.4)' }}>{r.met}/{r.total}</span></span>
           <i className="eu-side-state" data-state={r.status === 'running' ? 'working' : r.status === 'paused' ? 'needs_permission' : undefined} role="img" aria-label={STATUS_ES[r.status] ?? r.status} />
         </button>
       ))}

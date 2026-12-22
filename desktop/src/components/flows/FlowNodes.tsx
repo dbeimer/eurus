@@ -17,7 +17,7 @@ export type NodeData = {
   outputCheck?: { met: boolean; reason: string } | null
 }
 
-const line: React.CSSProperties = { marginTop: 4, color: 'rgba(255,255,255,0.7)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
+const line: React.CSSProperties = { marginTop: 4, color: 'rgb(var(--ink) / 0.7)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
 
 export const RUNNER_META = {
   acp: { icon: Bot, label: 'ACP' },
@@ -33,9 +33,9 @@ const frame = (selected: boolean, data: NodeData) => ({
 })
 
 const portLabel = (left: string): React.CSSProperties => ({
-  position: 'absolute', bottom: -19, left, transform: 'translateX(-50%)', fontSize: 10, color: 'rgba(255,255,255,0.5)', pointerEvents: 'none',
+  position: 'absolute', bottom: -19, left, transform: 'translateX(-50%)', fontSize: 10, color: 'rgb(var(--ink) / 0.5)', pointerEvents: 'none',
 })
-const mark = (met: boolean): React.CSSProperties => ({ color: met ? '#fff' : 'rgba(255,255,255,0.4)' })
+const mark = (met: boolean): React.CSSProperties => ({ color: met ? 'rgb(var(--ink))' : 'rgb(var(--ink) / 0.4)' })
 
 export function StageNode({ id, data, selected }: NodeProps & { data: NodeData }) {
   const stage = data.stage!
@@ -66,11 +66,11 @@ export function StageNode({ id, data, selected }: NodeProps & { data: NodeData }
         <Handle type="target" position={Position.Top} id="in" />
       )}
       <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-        <Icon size={13} strokeWidth={1.5} style={{ color: 'rgba(255,255,255,0.6)' }} />
+        <Icon size={13} strokeWidth={1.5} style={{ color: 'rgb(var(--ink) / 0.6)' }} />
         <span style={{ fontSize: 12.5, fontWeight: 500, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{id}</span>
         <small>{meta.label}</small>
       </div>
-      <div style={{ color: 'rgba(255,255,255,0.5)', marginTop: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+      <div style={{ color: 'rgb(var(--ink) / 0.5)', marginTop: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
         {detail || 'sin configurar'}
       </div>
       {input && <div style={line} title={input}><small>Entrada</small> {input}</div>}
@@ -111,7 +111,7 @@ export function StageNode({ id, data, selected }: NodeProps & { data: NodeData }
 export function StartNode({ data, selected }: NodeProps & { data: NodeData }) {
   return (
     <div {...frame(!!selected, data)} style={{ width: 110, display: 'flex', alignItems: 'center', gap: 7, fontSize: 12.5, fontWeight: 500 }}>
-      <Play size={13} strokeWidth={1.5} style={{ color: 'rgba(255,255,255,0.6)' }} />
+      <Play size={13} strokeWidth={1.5} style={{ color: 'rgb(var(--ink) / 0.6)' }} />
       Inicio
       <Handle type="source" position={Position.Bottom} id="next" />
     </div>
