@@ -114,6 +114,29 @@ texto no importa `ptts` ni carga modelos; al activar voz se prepara el motor ant
 de abrir el micrófono, conservando conversación y streaming. El motor se reutiliza
 al alternar texto y voz dentro de la sesión. Realtime usa su propio audio.
 
+## Motor mlx (GPU, experimental)
+
+`runtime: mlx` cambia ptts por [mlx-audio](https://github.com/Blaizzy/mlx-audio) usado como
+librería, dentro del mismo proceso: el mismo checkpoint y las mismas voces, pero en la GPU del Mac
+con MLX. Todo lo demás de este documento (segmentación, cola acotada, cancelación, voz de
+lectura) sigue igual, porque `eurus/adapters/audio/phonon_mlx.py` imita la interfaz de ptts.
+
+```bash
+uv sync --group mlx-tts   # mlx-audio >= 0.6.13; trae transformers, por eso no es grupo por defecto
+```
+
+```yaml
+phonon:
+  model: spanish        # obligatorio: mlx-audio no elige idioma
+  language: es
+  runtime: mlx
+  streaming_interval: 0.08  # segundos de audio por fragmento (0.04-2.0)
+```
+
+Para comparar los motores: `uv run --group mlx-tts python scripts/benchmark_tts.py`
+(ver docs/mlx-audio-tts.md). Que la GPU sea más rápida no está medido: con un modelo de 40M el
+costo de lanzar trabajo a la GPU puede comerse la ventaja.
+
 ## Streaming e interrupciones
 
 El texto se segmenta por puntuación, tamaño máximo de `segment_chars` (80 en la

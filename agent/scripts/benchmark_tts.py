@@ -1,8 +1,12 @@
-"""¿Cuál suena antes, Phonon con ptts (CPU, en proceso) o Phonon con mlx-audio (GPU, servidor)?
+"""¿Cuál suena antes: Phonon con ptts (CPU), con mlx en proceso (GPU) o con mlx-audio servidor?
 
-uv run python scripts/benchmark_tts.py [--runs 3] [--rate 25] [--providers phonon mlx_audio]
+uv run --group mlx-tts python scripts/benchmark_tts.py [--runs 3] [--rate 25]
+    [--providers phonon phonon_mlx mlx_audio]
 
-Antes, en otra terminal: `mlx_audio.server --port 8000` (ver docs/mlx-audio-tts.md).
+- phonon: tu PhononTTS con ptts en CPU, dentro del agente.
+- phonon_mlx: el mismo PhononTTS con `runtime: mlx` (mlx-audio como librería, en la GPU).
+- mlx_audio: el plugin OpenAI de LiveKit contra `mlx_audio.server --port 8000`, que hay que
+  arrancar antes en otra terminal (ver docs/mlx-audio-tts.md).
 
 Dos formas de medir, las dos con streaming:
 - frase: la frase completa entra de una vez (`synthesize`); tiempo al primer audio y total.
@@ -31,6 +35,7 @@ from livekit.agents import tokenize, tts
 from eurus.config.paths import project_path
 
 ROOT = Path(__file__).resolve().parents[1]
+PROVIDERS = ("phonon", "phonon_mlx", "mlx_audio")
 AUDIO = ROOT / "storage/tts-bench/audio"
 RESULT = ROOT / "storage/tts-bench/results/compare.md"
 PHRASES = {
@@ -44,10 +49,16 @@ PHRASES = {
 
 
 async def build(name: str, pipeline: dict) -> tts.TTS:
-    if name == "phonon":
+    if name in ("phonon", "phonon_mlx"):
         from eurus.adapters.audio.phonon import PhononTTS
 
-        engine = PhononTTS(**pipeline.get("phonon", {}))
+        options = dict(pipeline.get("phonon", {}))
+        options.pop("streaming_interval", None)
+        if name == "phonon_mlx":
+            options |= {"runtime": "mlx", "model": "spanish", "language": "es"}
+        else:
+            options["runtime"] = "ptts"
+        engine = PhononTTS(**options)
     else:
         from eurus.adapters.audio.mlx_audio import MlxAudioTTS
 
@@ -141,7 +152,9 @@ async def main(runs: int, rate: float, providers: list[str]) -> None:
 
     RESULT.parent.mkdir(parents=True, exist_ok=True)
     lines = [
-        f"# Phonon: ptts vs mlx-audio ({platform.machine()}, {platform.mac_ver()[0] or 'macOS?'})",
+        "# Phonon: ptts, mlx en proceso y mlx-audio servidor",
+        "",
+        f"Equipo: {platform.machine()}, macOS {platform.mac_ver()[0] or '?'}.",
         "",
         f"Mediana de {runs} corridas; llm a {rate:g} palabras/s. Tiempos en ms.",
         "",
@@ -158,7 +171,10 @@ if __name__ == "__main__":
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--rate", type=float, default=25.0, help="palabras por segundo (modo llm)")
     parser.add_argument(
-        "--providers", nargs="+", choices=("phonon", "mlx_audio"), default=["phonon", "mlx_audio"]
+        "--providers",
+        nargs="+",
+        choices=PROVIDERS,
+        default=list(PROVIDERS),
     )
     args = parser.parse_args()
     asyncio.run(main(args.runs, args.rate, args.providers))

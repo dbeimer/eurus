@@ -27,6 +27,10 @@ PREPARATION_ERROR = (
 )
 
 
+class MissingRuntime(RuntimeError):
+    """The optional runtime is not installed: its message is safe and actionable."""
+
+
 class PhononTTS(tts.TTS):
     label = "Phonon"
 
@@ -53,20 +57,33 @@ class PhononTTS(tts.TTS):
 
     @property
     def provider(self):
-        return "phonon-ptts-local"
+        return "phonon-mlx-local" if self.options.get("runtime") == "mlx" else "phonon-ptts-local"
 
-    def _load(self):
+    def _open_engine(self, source):
+        languages = {"es"} if self.options.get("model") == "spanish" else LANGUAGES
+        if self.options.get("runtime") == "mlx":
+            try:
+                from eurus.adapters.audio.phonon_mlx import MlxPhononEngine
+
+                return MlxPhononEngine(source, languages, self.options["streaming_interval"])
+            except ImportError:
+                raise MissingRuntime(
+                    "Phonon con mlx requiere: uv sync --group mlx-tts; ver docs/phonon-tts.md"
+                ) from None
         try:
             import ptts
         except ImportError:
-            raise RuntimeError(
+            raise MissingRuntime(
                 "Phonon requiere el grupo voice: uv sync; ver docs/phonon-tts.md"
             ) from None
+        return ptts.TTS(source, lang=self.options["language"], device="cpu", quant="q8")
+
+    def _load(self):
+        source = "hf://" + self.model
+        if "model_path" in self.options:
+            source = str(project_path(self.options["model_path"]))
         try:
-            source = "hf://" + self.model
-            if "model_path" in self.options:
-                source = str(project_path(self.options["model_path"]))
-            engine = ptts.TTS(source, lang=self.options["language"], device="cpu", quant="q8")
+            engine = self._open_engine(source)
             languages = {"es"} if self.options.get("model") == "spanish" else LANGUAGES
             if engine.sample_rate != 24000 or set(engine.languages) != languages:
                 raise ValueError("checkpoint incompatible")
@@ -80,6 +97,8 @@ class PhononTTS(tts.TTS):
             if not engine.voices or (voice is not None and voice not in engine.voices):
                 raise ValueError("voz ausente del checkpoint")
             return engine
+        except MissingRuntime:
+            raise
         except Exception:
             # Native errors may contain URLs, paths or authentication details.
             raise RuntimeError(PREPARATION_ERROR) from None

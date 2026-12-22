@@ -75,6 +75,8 @@ pipeline:
     model: spanish
     language: es
     voice: default # Voz del checkpoint. Una voz propia: voice: <nombre> + voice_path: <.safetensors>
+    # runtime: mlx # GPU con mlx-audio (uv sync --group mlx-tts); por defecto ptts en CPU.
+    # streaming_interval: 0.08 # Solo con mlx: segundos de audio por fragmento.
     segment_chars: 120 # Cut at punctuation; 120 chars is only a cap for long sentences.
     segment_timeout_ms: 1000 # Only cut mid-sentence after 1 s without tokens (sentence mode).
   # mlx_audio: # Phonon en la GPU servido por mlx-audio (docs/mlx-audio-tts.md).

@@ -49,6 +49,11 @@ dev = [
     "pytest-asyncio>=0.26",
     "ruff>=0.11",
 ]
+# Phonon on the Mac GPU with mlx-audio (`phonon.runtime: mlx`). Not default: it pulls
+# transformers. Install with `uv sync --group mlx-tts`.
+mlx-tts = [
+    "mlx-audio>=0.6.13 ; sys_platform == 'darwin'",
+]
 # Local STT/TTS (Whisper, Phonon, MLX). A default group: `uv sync` installs them and never
 # removes them (they used to live in requirements-*.txt and every sync uninstalled them).
 voice = [

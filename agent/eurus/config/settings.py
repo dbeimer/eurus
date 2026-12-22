@@ -38,6 +38,7 @@ TURN_DETECTION_MODES = ("model", "smart_turn", "vad")
 ENDPOINTING_MODES = ("fixed", "dynamic")
 PHONON_LANGUAGES = ("en", "fr", "de", "es", "pt")
 PHONON_MODELS = ("multilingual", "spanish")
+PHONON_RUNTIMES = ("ptts", "mlx")
 MACOS_STT_MODELS = ("dictation", "transcriber")
 
 
@@ -124,7 +125,15 @@ def endpointing_options(value: Any) -> dict:
 def phonon_options(value: Any) -> dict:
     """Validate Phonon options without importing the optional inference runtime."""
     options = dict(_mapping(value, "pipeline.phonon"))
-    known = {"language", "voice", "model_path", "voice_path", "model"} | SEGMENT_DEFAULTS.keys()
+    known = {
+        "language",
+        "voice",
+        "model_path",
+        "voice_path",
+        "model",
+        "runtime",
+        "streaming_interval",
+    } | SEGMENT_DEFAULTS.keys()
     if options.keys() - known:
         raise ConfigurationError("pipeline.phonon: clave desconocida")
     options = _segment_options(options, "phonon")
@@ -139,6 +148,19 @@ def phonon_options(value: Any) -> dict:
             raise ConfigurationError(f"pipeline.phonon.{key}: se requiere texto no vacío")
     if "voice_path" in options and not options.get("voice"):
         raise ConfigurationError("pipeline.phonon.voice_path: requiere voice con un nombre")
+    if "runtime" in options:
+        _choice(options["runtime"], "pipeline.phonon.runtime", PHONON_RUNTIMES)
+    if options.get("runtime") == "mlx":
+        # mlx-audio picks no language, so only a language-specific checkpoint is safe.
+        if options.get("model") != "spanish":
+            raise ConfigurationError("pipeline.phonon.runtime: mlx requiere model: spanish")
+        interval = options.setdefault("streaming_interval", 0.08)
+        if type(interval) not in (int, float) or not 0.04 <= interval <= 2.0:
+            raise ConfigurationError(
+                "pipeline.phonon.streaming_interval: usa segundos entre 0.04 y 2.0"
+            )
+    elif "streaming_interval" in options:
+        raise ConfigurationError("pipeline.phonon.streaming_interval: solo con runtime: mlx")
     return options
 
 

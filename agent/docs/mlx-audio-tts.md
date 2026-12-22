@@ -58,10 +58,11 @@ servidor la lee del disco, así que tiene que correr en el mismo Mac. mlx-audio 
 ## Comparar con `phonon`
 
 ```bash
-uv run python scripts/benchmark_tts.py --runs 3
+uv run --group mlx-tts python scripts/benchmark_tts.py --runs 3
 ```
 
-Mide los dos motores con streaming, en dos modos: la frase entera de una vez, y palabras que
+Compara tres variantes: `phonon` (ptts en CPU), `phonon_mlx` (tu PhononTTS con
+`runtime: mlx`, ver docs/phonon-tts.md) y `mlx_audio` (este proveedor). Mide los motores con streaming, en dos modos: la frase entera de una vez, y palabras que
 llegan como de un LLM (`--rate`, 25 por segundo por defecto) pasando por el mismo camino que
 usa la sesión. Escribe `storage/tts-bench/results/compare.md` y un WAV por frase y motor en
 `storage/tts-bench/audio/` para comparar cómo suenan.
