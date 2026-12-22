@@ -30,7 +30,7 @@ MLX_WHISPER_MODELS = (
 # Choices shared by validation and the published schema (eurus/config/schema.py).
 VOICE_MODES = ("realtime", "pipeline")
 STT_PROVIDERS = ("mlx_whisper", "elevenlabs", "macos_stt")
-TTS_PROVIDERS = ("openai", "elevenlabs", "phonon", "macos_tts")
+TTS_PROVIDERS = ("openai", "elevenlabs", "phonon", "macos_tts", "mlx_audio")
 LLM_PROVIDERS = ("openai", "openrouter", "anthropic", "ollama", "acp")
 # `acp` (a code agent of the ACP host) is only the voice brain: no judge nor `llm` stage.
 JUDGE_PROVIDERS = tuple(p for p in LLM_PROVIDERS if p != "acp")
@@ -139,6 +139,37 @@ def phonon_options(value: Any) -> dict:
             raise ConfigurationError(f"pipeline.phonon.{key}: se requiere texto no vacío")
     if "voice_path" in options and not options.get("voice"):
         raise ConfigurationError("pipeline.phonon.voice_path: requiere voice con un nombre")
+    return options
+
+
+MLX_AUDIO_DEFAULTS = {
+    "base_url": "http://localhost:8000/v1",
+    "model": "gradium/phonon-40m-es",
+    "voice": "default",
+    "stream": True,
+    "streaming_interval": 0.16,
+}
+
+
+def mlx_audio_options(value: Any) -> dict:
+    """Validate the mlx-audio server options (OpenAI-compatible API) without contacting it."""
+    supplied = _mapping(value, "pipeline.mlx_audio")
+    if supplied.keys() - MLX_AUDIO_DEFAULTS.keys():
+        raise ConfigurationError("pipeline.mlx_audio: clave desconocida")
+    options = MLX_AUDIO_DEFAULTS | dict(supplied)
+    url = options["base_url"]
+    if not isinstance(url, str) or not re.fullmatch(r"https?://\S+", url):
+        raise ConfigurationError("pipeline.mlx_audio.base_url: usa una URL http(s)")
+    for key in ("model", "voice"):
+        if not isinstance(options[key], str) or not options[key].strip():
+            raise ConfigurationError(f"pipeline.mlx_audio.{key}: se requiere texto no vacío")
+    if not isinstance(options["stream"], bool):
+        raise ConfigurationError("pipeline.mlx_audio.stream: usa true o false")
+    interval = options["streaming_interval"]
+    if type(interval) not in (int, float) or not 0.04 <= interval <= 2.0:
+        raise ConfigurationError(
+            "pipeline.mlx_audio.streaming_interval: usa segundos entre 0.04 y 2.0"
+        )
     return options
 
 
@@ -745,6 +776,8 @@ def settings_from_dict(
         macos_tts_options(pipeline["macos_tts"])
     if "phonon" in pipeline:
         phonon_options(pipeline["phonon"])
+    if "mlx_audio" in pipeline:
+        mlx_audio_options(pipeline["mlx_audio"])
     if "wake_word" in pipeline:
         wake_word_options(pipeline["wake_word"])
     if "bridge" in data:

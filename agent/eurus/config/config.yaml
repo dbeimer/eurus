@@ -69,7 +69,7 @@ pipeline:
   #   profile: claude           # Id o nombre del perfil en acp-settings.json.
   #   timeout: 30               # Segundos hasta el primer evento del agente.
   # TTS: Phonon local (docs/phonon-tts.md). Requiere aceptar las condiciones del modelo en
-  # Hugging Face y HF_TOKEN en .env. Alternativas: macos_tts, elevenlabs, openai.
+  # Hugging Face y HF_TOKEN en .env. Alternativas: macos_tts, elevenlabs, openai, mlx_audio.
   tts_provider: phonon
   phonon:
     model: spanish
@@ -77,6 +77,12 @@ pipeline:
     voice: default # Voz del checkpoint. Una voz propia: voice: <nombre> + voice_path: <.safetensors>
     segment_chars: 120 # Cut at punctuation; 120 chars is only a cap for long sentences.
     segment_timeout_ms: 1000 # Only cut mid-sentence after 1 s without tokens (sentence mode).
+  # mlx_audio: # Phonon en la GPU servido por mlx-audio (docs/mlx-audio-tts.md).
+  #   base_url: http://localhost:8000/v1
+  #   model: gradium/phonon-40m-es
+  #   voice: default # O una voz propia: storage/models/phonon-voices/halsey.safetensors
+  #   stream: true # Audio mientras se genera la frase; false espera la frase completa.
+  #   streaming_interval: 0.16 # Segundos de audio por fragmento (0.04-2.0).
   # macos_tts:
   #   voice: Paulina # Prefijo del nombre; gana la de mayor calidad instalada.
   #   language: es

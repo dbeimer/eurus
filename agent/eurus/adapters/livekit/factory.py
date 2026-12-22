@@ -292,6 +292,10 @@ async def load_tts(config: dict):
         from eurus.adapters.audio.macos_tts import MacosTTS
 
         speech = MacosTTS(**pipeline.get("macos_tts", {}))
+    elif tts_provider == "mlx_audio":
+        from eurus.adapters.audio.mlx_audio import MlxAudioTTS
+
+        speech = MlxAudioTTS(**pipeline.get("mlx_audio", {}))
     elif tts_provider == "openai":
         speech = openai.TTS(
             api_key=os.environ.get("EURUS_OPENAI_API_KEY"),
@@ -300,7 +304,7 @@ async def load_tts(config: dict):
         )
     else:
         raise ValueError(f"Proveedor TTS desconocido: {tts_provider}")
-    if tts_provider in ("phonon", "macos_tts"):  # local models: in memory before the first turn
+    if tts_provider in ("phonon", "macos_tts", "mlx_audio"):  # local: loaded before the first turn
         try:
             await speech.load()
         except BaseException:
