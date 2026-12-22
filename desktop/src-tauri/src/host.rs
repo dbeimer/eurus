@@ -187,6 +187,26 @@ pub fn set_bounds(win: &WebviewWindow, r: &Rect) {
     let _ = win.set_position(LogicalPosition::new(r.x, r.y));
 }
 
+/// Resizing by hand keeps the content's width:height (NSWindow contentAspectRatio).
+pub fn lock_aspect(win: &WebviewWindow, width: f64, height: f64) {
+    #[cfg(target_os = "macos")]
+    {
+        use objc::{msg_send, runtime::Object, sel, sel_impl};
+        #[repr(C)]
+        struct NSSize {
+            width: f64,
+            height: f64,
+        }
+        if let Ok(ns) = win.ns_window() {
+            unsafe {
+                let _: () = msg_send![ns as *mut Object, setContentAspectRatio: NSSize { width, height }];
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (win, width, height);
+}
+
 /// Bring the window up without taking focus.
 pub fn show_inactive(win: &WebviewWindow) {
     #[cfg(target_os = "macos")]

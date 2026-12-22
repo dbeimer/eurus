@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { monacoBase } from '../constants/themes'
 import { DiffEditor } from '@monaco-editor/react'
 import type { editor as monacoEditor } from 'monaco-editor'
 import { Check, X, FilePlus, FileEdit } from 'lucide-react'
@@ -86,7 +87,7 @@ export default function AgentEditCard({ request, pending, onAccept, onReject }: 
         fontSize: '12px',
       }}>
         {request.isNew ? (
-          <FilePlus size={13} strokeWidth={1.5} style={{ color: '#7ee787' }} />
+          <FilePlus size={13} strokeWidth={1.5} style={{ color: 'var(--color-diff-add)' }} />
         ) : (
           <FileEdit size={13} strokeWidth={1.5} style={{ color: '#d29922' }} />
         )}
@@ -129,7 +130,7 @@ export default function AgentEditCard({ request, pending, onAccept, onReject }: 
             display: 'flex', alignItems: 'center', gap: '4px',
             background: 'var(--color-accent)',
             border: '1px solid var(--color-accent)',
-            color: 'white',
+            color: 'rgb(var(--paper))',
             padding: '3px 10px',
             borderRadius: '5px',
             cursor: 'pointer',
@@ -154,7 +155,7 @@ export default function AgentEditCard({ request, pending, onAccept, onReject }: 
           keepCurrentModifiedModel={false}
           beforeMount={(monaco) => {
             monaco.editor.defineTheme('cr-transparent', {
-              base: 'vs-dark',
+              base: monacoBase(),
               inherit: true,
               rules: [],
               colors: { 'editor.background': '#00000000' },

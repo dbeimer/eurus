@@ -92,7 +92,7 @@ const Box: React.FC<{ session: string; place: number; wide: boolean; solo: boole
         style={{
           display: hidden ? 'none' : undefined, order: place,
           position: 'relative', minWidth: 0, minHeight: 0, gridColumn: wide ? 'span 2' : undefined,
-          outline: drag === 'over' ? '2px solid rgba(255,255,255,0.55)' : undefined,
+          outline: drag === 'over' ? '2px solid rgb(var(--ink) / 0.55)' : undefined,
           borderRadius: 10,
           // Carried: it follows the pointer above the rest, and lets the pointer see what is under it.
           ...(drag === 'from' && lift
@@ -263,7 +263,7 @@ const AgentsWindow: React.FC = () => {
         tabs={tabs.length > 1 && tabs.map((project) => (
           <button key={project} className="eu-tab" data-active={project === active} onClick={() => select(project)} title={project}>
             <span>{baseName(project)}</span>
-            {dots.has(project) && <span style={{ width: 6, height: 6, borderRadius: 3, background: '#fff' }} />}
+            {dots.has(project) && <span style={{ width: 6, height: 6, borderRadius: 3, background: 'rgb(var(--ink))' }} />}
           </button>
         ))}
       >
@@ -343,7 +343,7 @@ const AgentsWindow: React.FC = () => {
                         style={{
                           ...(colorOf(b.profileName) && b.state !== 'error' ? { background: colorOf(b.profileName)! } : {}),
                           // Needs you / finished: a ring in that state's color around the agent's own.
-                          ...(b.state === 'needs_permission' ? { boxShadow: '0 0 0 2px #fff' } : done.has(b.session) ? { boxShadow: '0 0 0 2px rgba(255,255,255,0.4)' } : {}),
+                          ...(b.state === 'needs_permission' ? { boxShadow: '0 0 0 2px #fff' } : done.has(b.session) ? { boxShadow: '0 0 0 2px rgb(var(--ink) / 0.4)' } : {}),
                         }} />
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
                         {titles[b.session] || b.profileName || 'agente'}{b.branch ? ` · ${b.branch}` : ''}

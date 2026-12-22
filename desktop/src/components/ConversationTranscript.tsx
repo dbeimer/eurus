@@ -215,7 +215,7 @@ export default function ConversationTranscript({ userMessages, brainEvents = [] 
         .ct-bubble-agent {
           align-self: stretch;
           max-width: 100%;
-          background: rgba(255,255,255,0.05);
+          background: rgb(var(--ink) / 0.05);
           color: var(--color-fg);
           border: 1px solid var(--color-edge-soft);
           backdrop-filter: blur(12px);
@@ -238,7 +238,7 @@ export default function ConversationTranscript({ userMessages, brainEvents = [] 
           gap: 3px;
           align-items: center;
           padding: 8px 12px;
-          background: rgba(255,255,255,0.05);
+          background: rgb(var(--ink) / 0.05);
           border: 1px solid var(--color-edge-soft);
           backdrop-filter: blur(12px);
           -webkit-backdrop-filter: blur(12px);
@@ -271,7 +271,7 @@ export default function ConversationTranscript({ userMessages, brainEvents = [] 
           padding: 4px 10px;
           border-radius: 8px;
           border: 1px solid var(--color-edge-soft);
-          background: var(--eu-glass), rgba(255,255,255,0.04);
+          background: var(--eu-glass), rgb(var(--ink) / 0.04);
           backdrop-filter: blur(10px);
           -webkit-backdrop-filter: blur(10px);
           font-size: 11px;

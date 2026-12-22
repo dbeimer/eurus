@@ -528,7 +528,7 @@ const EurusComposer: React.FC<{
             className="eu-input"
             style={{
               gridArea: '1 / 1', height: '100%', overflow: 'hidden', overflowWrap: 'anywhere',
-              background: 'transparent', color: 'rgba(255,255,255,0.92)',
+              background: 'transparent', color: 'rgb(var(--ink) / 0.92)',
               fontSize: 'inherit', lineHeight: 'inherit', fontFamily: 'inherit',
               outline: 'none', border: 'none', cursor: 'text', resize: 'none', padding: 0,
             }} />

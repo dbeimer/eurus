@@ -81,8 +81,9 @@ export default function ImageContent({ content, mimeType }: ImageContentProps) {
         alt=""
         draggable={false}
         style={{
-          maxWidth: '100%',
-          maxHeight: '100%',
+          // The window has the image's shape, so the image fills it and scales with it.
+          width: '100%',
+          height: '100%',
           objectFit: 'contain',
           transformOrigin: 'center center',
           willChange: 'transform',
