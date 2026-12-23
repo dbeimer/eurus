@@ -78,7 +78,6 @@
      none in the light one, where the glass and its border are enough (see the light block). */
   --eu-shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.35);
   --eu-shadow-lift: 0 18px 40px rgba(0, 0, 0, 0.45);
-  --eu-shadow-tab: 0 1px 3px rgba(0, 0, 0, 0.35);
   --eu-gap: 9px; /* design rule: the margin between boxes and containers */
   --color-bg: rgb(var(--paper));
   --color-surface: rgb(var(--paper-solid) / 0.95);
@@ -144,7 +143,7 @@
    greys flip to black and the reds darken so they still read on white. */
 @media (prefers-color-scheme: light) {
   :root {
-    --eu-shadow-pop: 0 0 0 transparent; --eu-shadow-lift: 0 0 0 transparent; --eu-shadow-tab: 0 0 0 transparent;
+    --eu-shadow-pop: 0 0 0 transparent; --eu-shadow-lift: 0 0 0 transparent;
     --ink: 0 0 0;
     --paper: 255 255 255;
     --paper-solid: 246 246 246;
@@ -328,6 +327,13 @@ html.eu-framed #root::before {
 }
 .eu-split-main, .eu-box { position: relative; isolation: isolate; border-radius: 12px; overflow: hidden; background: var(--app-bg-overlay, rgb(var(--paper) / 0.35)); }
 .eu-split-main { margin: var(--eu-gap); }
+/* A window with tabs: its header sits on the native glass, level with the lights, and the box
+   (its tint and its rim light) starts under the title bar. */
+.eu-split-main.eu-tabbed { background: none; --eu-box-top: calc(var(--eu-titlebar) - var(--eu-gap)); }
+.eu-split-main.eu-tabbed::before {
+  content: ""; position: absolute; inset: var(--eu-box-top) 0 0; z-index: -1; border-radius: inherit; pointer-events: none;
+  background: var(--app-bg-overlay, rgb(var(--paper) / 0.35));
+}
 .eu-box { margin: var(--eu-gap) var(--eu-gap) 0; display: flex; flex-direction: column; } /* the header inside, the footer below on the glass */
 .eu-box:last-child { margin-bottom: var(--eu-gap); }
 .eu-split .eu-split-side, .eu-split .eu-split-side.eu-split-aside { background: transparent; border: 0; }
@@ -476,6 +482,7 @@ html.eu-framed #root > .eu-card { background: none; }
 /* `agents`: the boxes are the only tinted surfaces, --eu-gap apart and off the edges; header,
    gaps and dock sit on the native glass with the grain (the card's own pseudos are its rim
    lights, which go round each box). */
+.eu-split-main.eu-tabbed::after { top: var(--eu-box-top); }
 .eu-agents [data-box] { isolation: isolate; background: var(--app-bg-overlay, rgb(var(--paper) / 0.35)); }
 .eu-agents [data-box] > .eu-card { border-radius: 12px; }
 .eu-agents [data-solo] > .eu-card::before, .eu-agents [data-solo] > .eu-card::after { display: block; }
@@ -997,25 +1004,19 @@ html.eu-framed #root > .eu-card { background: none; }
 }
 .eu-select:hover { background-color: rgb(var(--ink) / 0.08); color: rgb(var(--ink)); }
 .eu-select option { background: rgb(var(--paper-solid)); color: rgb(var(--ink)); }
-/* Tab strip in the header, in the middle: one set with the model combo's border and fill
-   (.eu-select), read as a segmented control: the chosen tab is a raised thumb (brighter fill,
-   a hairline of light on its top edge, a soft shadow under it); the others are text only.
+/* Tab strip in the header, in the middle, on the window's glass: one set with the content box's
+   tint, where the chosen tab is a hole to the bare glass. The tint is the chosen tab's own shadow,
+   spread over the strip and cut by it: a fill on the strip would show through the hole.
    Scrolls sideways when full. */
-.eu-tabs {
-  display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none;
-  padding: 2px; border-radius: 999px; border: 0.5px solid rgb(var(--ink) / 0.14); background: rgb(var(--ink) / 0.04);
-}
+.eu-tabs { display: flex; align-items: center; min-width: 0; padding: 2px; border-radius: 999px; overflow-x: auto; scrollbar-width: none; isolation: isolate; }
 .eu-tabs > * { flex-shrink: 0; }
 .eu-tabs > .eu-tab {
-  height: 22px; padding: 0 11px; gap: 5px; font-size: 11.5px; font-weight: 450; letter-spacing: 0.01em;
-  color: rgb(var(--ink) / 0.5);
+  height: 22px; padding: 0 12px; gap: 5px; font-size: 11.5px; font-weight: 500; letter-spacing: 0.01em;
+  background: none; color: rgb(var(--ink) / 0.6);
   transition: background 0.22s cubic-bezier(0.16, 1, 0.3, 1), color 0.22s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.22s cubic-bezier(0.16, 1, 0.3, 1);
 }
-.eu-tabs > .eu-tab:hover:not(:disabled) { background: rgb(var(--ink) / 0.05); color: rgb(var(--ink) / 0.85); }
-.eu-tabs > .eu-tab[data-active="true"] {
-  background: rgb(var(--ink) / 0.13); color: rgb(var(--ink)); font-weight: 500;
-  box-shadow: inset 0 0.5px 0 rgb(var(--ink) / 0.22), var(--eu-shadow-tab);
-}
+.eu-tabs > .eu-tab:hover:not(:disabled) { color: rgb(var(--ink) / 0.9); }
+.eu-tabs > .eu-tab[data-active="true"] { z-index: -1; color: rgb(var(--ink)); box-shadow: 0 0 0 9999px var(--app-bg-overlay, rgb(var(--paper) / 0.35)); }
 .eu-tabs > .eu-tab:disabled { opacity: 0.35; cursor: default; }
 .eu-tabs > .eu-tab:focus-visible { outline: 1.5px solid rgb(var(--ink) / 0.6); outline-offset: -1.5px; }
 .eu-tabs > .eu-tab .eu-pane-num { opacity: 0.45; font-size: 10.5px; }
@@ -1095,7 +1096,7 @@ html.eu-framed #root > .eu-card { background: none; }
   padding: 0 16px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--eu-gap);
   font-size: 11px;
   color: rgb(var(--ink) / 0.5);
   white-space: nowrap;
@@ -1193,6 +1194,12 @@ html.eu-framed #root > .eu-card { background: none; }
   color: var(--color-fg-secondary);
 }
 .eu-ctx-search:focus-within { border-color: rgb(var(--ink) / 0.4); }
+/* At rest only its icon, like the other header actions; it opens to type and stays open with text. */
+.eu-ctx-search { transition: width 0.18s cubic-bezier(0.16, 1, 0.3, 1); }
+.eu-ctx-search > svg { flex-shrink: 0; }
+.eu-ctx-search:not(:focus-within, [data-filled]) { width: 15px; min-width: 15px; padding: 0; gap: 0; border-color: transparent; background: none; color: rgb(var(--ink) / 0.55); cursor: pointer; }
+.eu-ctx-search:not(:focus-within, [data-filled]):hover { color: rgb(var(--ink)); }
+.eu-ctx-search:not(:focus-within, [data-filled]) input { width: 0; opacity: 0; }
 .eu-ctx-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--color-fg); font: inherit; caret-color: rgb(var(--ink)); }
 .eu-ctx-search input::placeholder { color: rgb(var(--ink) / 0.5); }
 
@@ -1326,7 +1333,7 @@ html.eu-framed #root > .eu-card { background: none; }
 .eu-flow { flex: 1; min-height: 0; display: flex; color-scheme: light dark; }
 .eu-flow-canvas { position: relative; flex: 1; min-width: 0; }
 .eu-flow-side {
-  width: 300px; flex-shrink: 0; overflow-y: auto; scrollbar-width: none; padding: 4px 16px 20px;
+  width: 300px; flex-shrink: 0; overflow-y: auto; scrollbar-width: none; padding: 12px 16px 20px;
   display: flex; flex-direction: column; gap: 14px; border-left: 0.5px solid var(--color-edge-soft); font-size: 12px;
 }
 .eu-flow-side .eu-pane-label { margin: 8px 0 6px; }
@@ -1336,7 +1343,7 @@ html.eu-framed #root > .eu-card { background: none; }
 }
 .eu-flow-add > span { align-self: center; padding: 0 4px 0 10px; font-size: 12px; color: rgb(var(--ink) / 0.35); }
 .eu-flow-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.eu-flow-note { flex-shrink: 0; display: flex; align-items: center; gap: 8px; padding: 0 16px 8px; font-size: 12px; color: var(--color-fg-secondary); }
+.eu-flow-note { flex-shrink: 0; display: flex; align-items: center; gap: 8px; padding: 12px 16px 8px; font-size: 12px; color: var(--color-fg-secondary); }
 .eu-flow-node {
   width: 220px; padding: 11px 13px; border-radius: 12px; border: 0.5px solid rgb(var(--ink) / 0.16); background: rgb(var(--paper-raised));
   color: rgb(var(--ink) / 0.92); font-size: 11px; line-height: 1.35; transition: border-color 0.15s, opacity 0.15s;
@@ -1515,18 +1522,25 @@ mark strong, mark em, mark code { color: inherit !important; }
 /* After the header rules above, on purpose. A header inside a box starts --eu-gap lower and further right: shrink its band by the gap on
    each side so its row stays level with the native lights (centred in --eu-titlebar). */
 :is(.eu-box, .eu-split-main) > .eu-header { flex: none; height: calc(var(--eu-titlebar) - 2 * var(--eu-gap)); }
+.eu-split-main.eu-tabbed > .eu-header { margin-bottom: var(--eu-gap); }
+/* Tight on width: the title is cut and the search shrinks, never over the tabs. */
+.eu-header .eu-titles { overflow: hidden; }
+.eu-header .eu-titles > .eu-title { flex-shrink: 0; }
+.eu-header .eu-subtitle { min-width: 0; }
+.eu-header .eu-subtitle > span:only-child { overflow: hidden; text-overflow: ellipsis; }
+.eu-header .eu-head-end > .eu-menu { min-width: 0; }
 :is(.eu-box, .eu-split-main) > .eu-header.eu-lights { padding-left: calc(var(--eu-lights) - var(--eu-gap)); }
 
 /* Window header icons: no fill or ring behind them, ever; hover and on (pressed/active) are told
    by the icon's own colour: dim at rest, full ink on hover or when on. */
-.eu-header :is(.eu-ghost, .eu-btn) { background: transparent !important; border-color: transparent !important; box-shadow: none !important; }
+:is(.eu-header, .eu-footer) :is(.eu-ghost, .eu-btn) { background: transparent !important; border-color: transparent !important; box-shadow: none !important; }
 .eu-header .eu-btn::before, .eu-header .eu-btn::after { display: none; }
-.eu-header :is(.eu-ghost, .eu-btn):is(:hover:not(:disabled), [data-active="true"], [aria-pressed="true"]) { color: rgb(var(--ink)); }
+:is(.eu-header, .eu-footer) :is(.eu-ghost, .eu-btn):is(:hover:not(:disabled), [data-active="true"], [aria-pressed="true"]) { color: rgb(var(--ink)); }
 /* Header icons --eu-gap apart, glyph to glyph: each button is as wide as its icon, the header and
    its groups space them by the gap, and an invisible ::after keeps a comfortable hit area. */
 .eu-header, .eu-header.eu-lights, :is(.eu-split-main, .eu-box, .eu-confirm) > .eu-header, .eu-header .eu-menu { gap: var(--eu-gap); }
-.eu-header .eu-ghost { width: auto; min-width: 0; padding: 0; position: relative; }
-.eu-header .eu-ghost::after { content: ''; position: absolute; inset: -6px -4px; }
+:is(.eu-header, .eu-footer) .eu-ghost { width: auto; min-width: 0; padding: 0; position: relative; flex-shrink: 0; }
+:is(.eu-header, .eu-footer) .eu-ghost::after { content: ''; position: absolute; inset: -6px -4px; }
 .eu-split-main > .eu-header .eu-head-end > .eu-menu { margin-right: 0; }
 
 /* Design line for every text box at the bottom (.eu-dock: main window, an agent's session in it,

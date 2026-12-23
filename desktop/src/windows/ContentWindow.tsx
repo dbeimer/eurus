@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback, lazy, Suspense } from 'react'
 import type { ReactNode } from 'react'
-import { Loader2, Copy, Check } from 'lucide-react'
+import { Loader2, Copy, Check, Eye, Pencil, Save, SaveAll } from 'lucide-react'
 import { useNativeDrag } from '../hooks/useNativeDrag'
 import { EuCard, EuHeader, Framed } from '../components/EuWindow'
-import TextContent from '../components/content/TextContent'
+import TextContent, { detectLang } from '../components/content/TextContent'
 import DiffContent from '../components/content/DiffContent'
 import ImageContent from '../components/content/ImageContent'
 import GalleryContent from '../components/content/GalleryContent'
@@ -23,11 +23,13 @@ export default function ContentWindow({ contentId }: ContentWindowProps) {
   const [data, setData] = useState<ContentWindowData | null>(null)
   const [editedContent, setEditedContent] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const [reading, setReading] = useState(true) // Markdown opens drawn; the title bar's icon switches to the editor
   const [footerSlot, setFooterSlot] = useState<HTMLDivElement | null>(null)
   const drag = useNativeDrag()
 
   const isText = data?.type === 'text'
   const isMarkdown = data?.type === 'markdown'
+  const canPreview = isMarkdown || (isText && detectLang(data?.path) === 'markdown')
   const dirty = editedContent != null && editedContent !== data?.content
 
   const lang = data?.path ? (data.path.split('.').pop() || 'plaintext') : 'plaintext'
@@ -53,7 +55,9 @@ export default function ContentWindow({ contentId }: ContentWindowProps) {
   // The window then follows the new file (its temp file goes); the backend sends the new path.
   const handleSaveAs = async () => {
     const result = await window.eurus?.contentSaveAs(contentId, null, editedContent)
-    if (result?.success) setEditedContent(null)
+    if (!result?.success) return
+    setData((prev) => prev && editedContent != null ? { ...prev, content: editedContent } : prev)
+    setEditedContent(null)
   }
   const isTemp = !!data?.path?.includes('/.eurus/tmp/')
 
@@ -137,28 +141,37 @@ export default function ContentWindow({ contentId }: ContentWindowProps) {
     <EuCard>
       <div className="eu-box eu-fill">
         <Framed />
-        <EuHeader title={data.title} />
+        <EuHeader title={data.title} subtitle={dirty ? 'Cambios sin guardar' : undefined}>
+          {canPreview && (
+            <button className="eu-ghost" onClick={() => setReading((r) => !r)} title={reading ? 'Editar' : 'Ver'}>
+              {reading ? <Pencil size={15} strokeWidth={1.5} /> : <Eye size={15} strokeWidth={1.5} />}
+            </button>
+          )}
+        </EuHeader>
         <div style={{ overflow: 'auto' }}>
-          {renderContent(data, handleEditorChange, handleEditorStateChange, footerSlot)}
+          {/* Unsaved edits too: switching between reading and editing keeps and shows them. */}
+          {renderContent({ ...data, content: editedContent ?? data.content }, canPreview && reading, handleEditorChange, handleEditorStateChange, footerSlot)}
         </div>
       </div>
 
-      {/* One bottom bar: path, then the editor's controls (Vim, preview), then copy and save. */}
+      {/* One bottom bar: path, then the editor's Vim, then copy and save. */}
       {(data.path || isText || isMarkdown) && (
         <div className="eu-footer">
           <span title={data.path} style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{data.path}</span>
           <div ref={setFooterSlot} style={{ display: 'contents' }} />
           {(isText || isMarkdown) && (
-            <button className="eu-ghost" onClick={handleCopy} title="Copiar" data-active={copied} style={{ width: 24, height: 24 }}>
-              {copied ? <Check size={13} strokeWidth={1.5} /> : <Copy size={13} strokeWidth={1.5} />}
+            <button className="eu-ghost" onClick={handleCopy} title="Copiar" data-active={copied}>
+              {copied ? <Check size={15} strokeWidth={1.5} /> : <Copy size={15} strokeWidth={1.5} />}
             </button>
           )}
           {(dirty || isTemp) && (
-            <button className="eu-text-btn" onClick={handleSaveAs} style={{ fontSize: 11 }} title={isTemp ? 'Archivo temporal: guárdalo donde quieras' : undefined}>Guardar como…</button>
+            <button className="eu-ghost" onClick={handleSaveAs} title={isTemp ? 'Guardar como… (es un archivo temporal)' : 'Guardar como…'}>
+              <SaveAll size={15} strokeWidth={1.5} />
+            </button>
           )}
-          {dirty && data.path && (
-            <button className="eu-primary" onClick={handleSave} style={{ height: 24, padding: '0 12px 0 10px', gap: 6, fontSize: 11 }}>
-              <Check size={13} strokeWidth={2.25} /> Guardar
+          {(isText || isMarkdown) && data.path && ( // always in its place; lights up with something to save
+            <button className="eu-ghost" onClick={handleSave} title="Guardar" disabled={!dirty} data-active={dirty}>
+              <Save size={15} strokeWidth={1.5} />
             </button>
           )}
         </div>
@@ -256,6 +269,7 @@ function ImageWindow({ data, drag, children }: ImageWindowProps) {
 
 function renderContent(
   data: ContentWindowData,
+  preview: boolean,
   onEditorChange?: (value: string) => void,
   onEditorStateChange?: (state: EditorContextState | null) => void,
   footer?: HTMLElement | null,
@@ -273,9 +287,8 @@ function renderContent(
 
   switch (data.type) {
     case 'text':
-      return <TextContent content={data.content || ''} path={data.path} onChange={onEditorChange} onEditorStateChange={onEditorStateChange} footer={footer} />
     case 'markdown':
-      return <TextContent content={data.content || ''} path={data.path} isMarkdown onChange={onEditorChange} onEditorStateChange={onEditorStateChange} footer={footer} />
+      return <TextContent content={data.content || ''} path={data.path} preview={preview} onChange={onEditorChange} onEditorStateChange={onEditorStateChange} footer={footer} />
     case 'diff':
       return <DiffContent oldText={data.oldText ?? ''} newText={data.newText ?? ''} path={data.path ?? ''} />
     case 'image':

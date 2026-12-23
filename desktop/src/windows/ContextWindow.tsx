@@ -102,6 +102,7 @@ const ContextWindow: React.FC = () => {
   return (
     <EuCard className="eu-pane">
       <EuSplit
+        tabbed
         sideLabel="Secciones del contexto"
         width={168}
         side={SECTIONS.map(([key, label]) => (
@@ -125,8 +126,8 @@ const ContextWindow: React.FC = () => {
             ))}
           >
             {listed && (
-              <label className="eu-ctx-search">
-                <Search size={13} strokeWidth={1.5} />
+              <label className="eu-ctx-search" data-filled={query ? '' : undefined} title={`Filtrar ${tab}`}>
+                <Search size={15} strokeWidth={1.5} />
                 <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Filtrar ${tab}`} aria-label={`Filtrar ${tab}`} spellCheck={false} />
               </label>
             )}

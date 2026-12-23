@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
 import { monacoBase } from '../../constants/themes'
 import { createPortal } from 'react-dom'
-import { Eye, Code } from 'lucide-react'
+import { Keyboard } from 'lucide-react'
 import Editor, { OnMount } from '@monaco-editor/react'
 import type { editor } from 'monaco-editor'
 import MarkdownRenderer from '../MarkdownRenderer'
@@ -19,7 +19,7 @@ const EXT_TO_LANG: Record<string, string> = {
   graphql: 'graphql', prisma: 'plaintext',
 }
 
-function detectLang(path?: string): string {
+export function detectLang(path?: string): string {
   if (!path) return 'plaintext'
   const name = path.split('/').pop()?.toLowerCase() || ''
   if (name === 'dockerfile') return 'dockerfile'
@@ -30,18 +30,16 @@ function detectLang(path?: string): string {
 interface TextContentProps {
   content: string
   path?: string
-  isMarkdown?: boolean
+  /** Markdown drawn, not its text; the window's title bar chooses. */
+  preview?: boolean
   onChange?: (value: string) => void
   onEditorStateChange?: (state: EditorContextState | null) => void
-  /** Window footer (path row) to draw the Vim/Preview controls into; without it they get their own bar. */
+  /** Window footer (path row) to draw the Vim control into; without it it gets their own bar. */
   footer?: HTMLElement | null
 }
 
-export default function TextContent({ content, path, isMarkdown, onChange, onEditorStateChange, footer }: TextContentProps) {
+export default function TextContent({ content, path, preview = false, onChange, onEditorStateChange, footer }: TextContentProps) {
   const lang = detectLang(path)
-  const canPreview = isMarkdown || lang === 'markdown'
-  // Markdown opens in reading mode; the toggle switches to the editor.
-  const [preview, setPreview] = useState(canPreview)
   const [vim, setVim] = useState(false)
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null)
   const vimRef = useRef<{ dispose: () => void } | null>(null)
@@ -94,7 +92,9 @@ export default function TextContent({ content, path, isMarkdown, onChange, onEdi
 
   // Notify null when in preview mode
   useEffect(() => {
-    if (preview) onEditorStateChange?.(null)
+    if (!preview) return
+    setVim(false) // the editor goes, and Vim with it
+    onEditorStateChange?.(null)
   }, [preview, onEditorStateChange])
 
   // Clean up debounce timer
@@ -155,7 +155,7 @@ export default function TextContent({ content, path, isMarkdown, onChange, onEdi
       </div>
       {(() => {
       const bar = (
-      <div style={footer ? { display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 } : {
+      <div style={footer ? { display: 'flex', alignItems: 'center', gap: 'var(--eu-gap)', flexShrink: 0 } : {
         display: 'flex', alignItems: 'center', gap: '8px',
         padding: '3px 12px',
         fontSize: '10px',
@@ -165,38 +165,9 @@ export default function TextContent({ content, path, isMarkdown, onChange, onEdi
       }}>
         <div ref={statusRef} style={{ flex: footer ? undefined : 1, fontFamily: 'ui-monospace, monospace', fontSize: '10px' }} />
 
-        <button
-          onClick={() => setVim((v) => !v)}
-          title={vim ? 'Desactivar Vim' : 'Activar Vim'}
-          style={{
-            background: vim ? 'var(--color-accent-bg)' : 'transparent',
-            border: vim ? '1px solid var(--color-accent-border)' : '1px solid transparent',
-            color: vim ? 'var(--color-accent)' : 'var(--color-fg-ghost)',
-            cursor: 'pointer',
-            padding: '1px 6px', borderRadius: '3px',
-            fontSize: '10px', fontFamily: 'ui-monospace, monospace',
-            fontWeight: 600,
-          }}
-        >
-          VIM
-        </button>
-
-        {canPreview && (
-          <button
-            onClick={() => setPreview((p) => !p)}
-            title={preview ? 'Ver código' : 'Vista previa'}
-            style={{
-              display: 'flex', alignItems: 'center', gap: '3px',
-              background: 'transparent', border: 'none',
-              color: 'var(--color-fg-muted)', cursor: 'pointer',
-              padding: '1px 4px', borderRadius: '3px',
-              fontSize: '10px', fontFamily: 'inherit',
-            }}
-          >
-            {preview
-              ? <><Code size={10} strokeWidth={1.5} /> Código</>
-              : <><Eye size={10} strokeWidth={1.5} /> Preview</>
-            }
+        {!preview && (
+          <button className="eu-ghost" onClick={() => setVim((v) => !v)} title={vim ? 'Desactivar Vim' : 'Activar Vim'} data-active={vim}>
+            <Keyboard size={15} strokeWidth={1.5} />
           </button>
         )}
       </div>
