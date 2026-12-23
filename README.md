@@ -60,12 +60,20 @@ macOS desktop app made with Tauri.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/assets/screenshot-chat.png" alt="Eurus desktop app: chatting with the assistant"></td>
-    <td width="50%"><img src="docs/assets/screenshot-canvas.png" alt="Eurus drawing an architecture diagram on the canvas"></td>
+    <td width="50%"><img src="docs/assets/screenshot-chat.png" alt="Eurus main window: a conversation with the assistant"></td>
+    <td width="50%"><img src="docs/assets/screenshot-agents.png" alt="A Claude Code session inside Eurus"></td>
   </tr>
   <tr>
-    <td align="center"><sub>Talk or type to Eurus from the floating orb</sub></td>
+    <td align="center"><sub>Talk or type to Eurus</sub></td>
+    <td align="center"><sub>Coding agents you drive by voice</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/assets/screenshot-canvas.png" alt="Eurus drawing an architecture diagram on the canvas"></td>
+    <td width="50%"><img src="docs/assets/screenshot-flows.png" alt="The flow editor with a multi-agent flow and the compact Eurus bar"></td>
+  </tr>
+  <tr>
     <td align="center"><sub>"Draw the architecture of Eurus" — on the canvas</sub></td>
+    <td align="center"><sub>Flows, and the compact bar</sub></td>
   </tr>
 </table>
 
