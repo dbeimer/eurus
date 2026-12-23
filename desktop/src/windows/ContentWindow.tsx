@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, lazy, Suspense } from 'react'
 import type { ReactNode } from 'react'
 import { Loader2, Copy, Check } from 'lucide-react'
 import { useNativeDrag } from '../hooks/useNativeDrag'
-import { EuCard, EuHeader } from '../components/EuWindow'
+import { EuCard, EuHeader, Framed } from '../components/EuWindow'
 import TextContent from '../components/content/TextContent'
 import DiffContent from '../components/content/DiffContent'
 import ImageContent from '../components/content/ImageContent'
@@ -135,9 +135,9 @@ export default function ContentWindow({ contentId }: ContentWindowProps) {
 
   return (
     <EuCard>
-      <EuHeader title={data.title} />
-
-      <div className="eu-well eu-bare eu-fill">
+      <div className="eu-box eu-fill">
+        <Framed />
+        <EuHeader title={data.title} />
         <div style={{ overflow: 'auto' }}>
           {renderContent(data, handleEditorChange, handleEditorStateChange, footerSlot)}
         </div>

@@ -152,6 +152,9 @@ pub fn create(app: &AppHandle, spec: &WindowSpec, on_event: fn(&AppHandle, &str,
             round_corners(&win); // a decorated window has the system's corners
         }
     }
+    if !spec.label.starts_with("halo-") {
+        set_native_grain(&win, crate::app::windows::current_grain()); // every window but the halo (index.css html.eu-native-grain)
+    }
     let (app2, label) = (app.clone(), spec.label.clone());
     win.on_window_event(move |event| {
         let ev = match event {
@@ -330,6 +333,82 @@ pub fn set_lights(win: &WebviewWindow, visible: bool) {
     }
     #[cfg(not(target_os = "macos"))]
     let _ = (win, visible);
+}
+
+/// The grain drawn by the window itself (macOS): a tiled noise layer just under the web view and
+/// over the glass, blended like the old CSS layer (overlay). Native, so it moves with the frame on
+/// a live resize; the page then draws no grain of its own (index.css html.eu-native-grain).
+/// `opacity` is Settings → Apariencia → Grano (0 removes it). Re-run after set_vibrancy: that
+/// recreates the glass view and this keeps the grain on top of it.
+pub fn set_native_grain(win: &WebviewWindow, opacity: f64) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = win.with_webview(move |wv| {
+            use objc::{class, msg_send, runtime::{Object, YES, NO}, sel, sel_impl};
+            use std::ffi::c_void;
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            struct NSRect { x: f64, y: f64, w: f64, h: f64 }
+            #[repr(C)]
+            struct NSSize { w: f64, h: f64 }
+            unsafe fn ns(s: &str) -> *mut Object {
+                let c = std::ffi::CString::new(s).unwrap();
+                msg_send![class!(NSString), stringWithUTF8String: c.as_ptr()]
+            }
+            unsafe {
+                let view = wv.inner() as *mut Object;
+                let sup: *mut Object = msg_send![view, superview];
+                if view.is_null() || sup.is_null() { return; }
+                let id = ns("eu-grain");
+                // Drop the previous one (a settings change or a new glass view).
+                let subs: *mut Object = msg_send![sup, subviews];
+                let n: usize = msg_send![subs, count];
+                for i in (0..n).rev() {
+                    let v: *mut Object = msg_send![subs, objectAtIndex: i];
+                    let vid: *mut Object = msg_send![v, identifier];
+                    if !vid.is_null() {
+                        let same: bool = msg_send![vid, isEqualToString: id];
+                        if same { let _: () = msg_send![v, removeFromSuperview]; }
+                    }
+                }
+                if opacity <= 0.0 { return; }
+                // 160×160 grey noise, tiled (the CSS layer's size).
+                const S: usize = 160;
+                let rep: *mut Object = msg_send![class!(NSBitmapImageRep), alloc];
+                let rep: *mut Object = msg_send![rep,
+                    initWithBitmapDataPlanes: std::ptr::null_mut::<*mut u8>()
+                    pixelsWide: S as isize pixelsHigh: S as isize bitsPerSample: 8isize samplesPerPixel: 1isize
+                    hasAlpha: NO isPlanar: NO colorSpaceName: ns("NSCalibratedWhiteColorSpace")
+                    bytesPerRow: S as isize bitsPerPixel: 8isize];
+                if rep.is_null() { return; }
+                let data: *mut u8 = msg_send![rep, bitmapData];
+                let mut x: u32 = 0x9e37_79b9;
+                for i in 0..S * S {
+                    x ^= x << 13; x ^= x >> 17; x ^= x << 5; // xorshift
+                    *data.add(i) = 128 - 40 + ((x >> 24) as u8 % 81); // mid grey ±40: soft, like the CSS turbulence
+                }
+                let img: *mut Object = msg_send![class!(NSImage), alloc];
+                let img: *mut Object = msg_send![img, initWithSize: NSSize { w: S as f64 / 2.0, h: S as f64 / 2.0 }];
+                let _: () = msg_send![img, addRepresentation: rep];
+                let pattern: *mut Object = msg_send![class!(NSColor), colorWithPatternImage: img];
+                let cg: *const c_void = msg_send![pattern, CGColor];
+
+                let b: NSRect = msg_send![sup, bounds];
+                let grain: *mut Object = msg_send![class!(NSView), alloc];
+                let grain: *mut Object = msg_send![grain, initWithFrame: b];
+                let _: () = msg_send![grain, setIdentifier: id];
+                let _: () = msg_send![grain, setAutoresizingMask: 2u64 | 16u64]; // width + height sizable
+                let _: () = msg_send![grain, setWantsLayer: YES];
+                let layer: *mut Object = msg_send![grain, layer];
+                let _: () = msg_send![layer, setBackgroundColor: cg];
+                let _: () = msg_send![layer, setOpacity: opacity as f32];
+                let _: () = msg_send![layer, setCompositingFilter: ns("overlayBlendMode")];
+                let _: () = msg_send![sup, addSubview: grain positioned: -1isize relativeTo: view]; // NSWindowBelow the web view
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (win, opacity);
 }
 
 fn round_corners(win: &WebviewWindow) {

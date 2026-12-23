@@ -372,32 +372,19 @@ const CallControls: React.FC<{ micOn: boolean; voiceStatus: string; onEnd: () =>
   )
 }
 
-// Compact view: just the normal window's bottom pill. In a call the voice bar; otherwise what the
-// user said last (or the state) with the call button. The conversation is in the normal window.
+// Compact view: just the normal window's bottom pill. In a call the voice bar; otherwise the text
+// box, to write to Eurus without opening the conversation (its ⤢ button opens it).
 const CompactView: React.FC<{
   micOn: boolean; inCall: boolean; voiceStatus: string
-  dragHandlers: ReturnType<typeof useNativeDrag>; spoken: SpokenHistory; launch: LauncherStatus | null
-  onExpand: () => void; onCall: () => void; onEnd: () => void; onWake?: (awake: boolean) => void
-}> = ({ micOn, inCall, voiceStatus, dragHandlers, spoken, launch, onExpand, onCall, onEnd, onWake }) => {
-  const label = useVoiceLabel(micOn, voiceStatus)
-  const said = spoken.user.filter((s) => s.text.trim()).pop()?.text.trim() ?? ''
-  return (
-    <div className="eu-compact eu-dock" {...dragHandlers}>
-      {inCall ? (
-        <VoiceBar micOn={micOn} voiceStatus={voiceStatus} onText={onExpand} onEnd={onEnd} />
-      ) : (
-        <div className="eu-well eu-pill eu-voice-bar">
-          <button className="eu-btn" onClick={onExpand} title="Abrir la conversación">
-            <Maximize2 size={15} strokeWidth={1.5} />
-          </button>
-          <span className="eu-compact-said" title={said}>{QUIET_LABELS.has(label) && said ? said : label}</span>
-          {onWake && <WakeButton onToggle={onWake} />}
-          <CallButton className="eu-send" launch={launch} connecting={voiceStatus === 'connecting'} onCall={onCall} />
-        </div>
-      )}
-    </div>
-  )
-}
+  dragHandlers: ReturnType<typeof useNativeDrag>
+  onExpand: () => void; onEnd: () => void
+  /** The text box, as in the normal window (EurusComposer compact): out of a call, you can write. */
+  composer: React.ReactNode
+}> = ({ micOn, inCall, voiceStatus, dragHandlers, onExpand, onEnd, composer }) => (
+  <div className="eu-compact eu-dock" {...dragHandlers}>
+    {inCall ? <VoiceBar micOn={micOn} voiceStatus={voiceStatus} onText={onExpand} onEnd={onEnd} /> : composer}
+  </div>
+)
 
 const DictationTimer: React.FC<{ start: number }> = ({ start }) => {
   const [now, setNow] = useState(Date.now)
@@ -442,9 +429,11 @@ const EurusComposer: React.FC<{
   attachPaths: (paths?: string[]) => void; pasteFiles: (files: FileList) => void; dictationControls: React.ReactNode
   startDictation: () => void; startCall: () => void; cancelDictation: () => void
   commands: Record<string, () => void>; slashItems: SlashCommand[]; pickSlash: (name: string) => void; onSlash: () => void
+  /** In the compact view: a button to open the normal window, and typing keeps it compact. */
+  compact?: boolean
 }> = ({ inputRef, clipboardHistory, beforeSend, dictating, interim, micOn, isConnected, voiceAvailable, launch, voiceStatus,
   attachments, setAttachments, attachPaths, pasteFiles, dictationControls, startDictation, startCall, cancelDictation,
-  commands, slashItems, pickSlash, onSlash }) => {
+  commands, slashItems, pickSlash, onSlash, compact }) => {
   const textBoxRef = useRef<HTMLDivElement>(null)
   const { value, setValue, attachedContext, handleSend, handleKeyDown, toggleContext, availableItems, hasContext } =
     useMessageComposer(clipboardHistory, { inputRef, canSend: voiceAvailable, onEscape: () => window.eurus?.inputCollapse(), beforeSend })
@@ -496,6 +485,11 @@ const EurusComposer: React.FC<{
       {slash.menu}
       {mention.menu}
       <div className="eu-pill-row" data-dictating={dictating}>
+        {compact && !dictating && (
+          <button className="eu-ghost" onClick={() => window.eurus?.inputExpand()} title="Abrir la conversación">
+            <Maximize2 size={15} strokeWidth={1.5} />
+          </button>
+        )}
         {!dictating && (
           <button className="eu-ghost" onClick={() => attachPaths()} title="Adjuntar archivos (o arrástralos aquí)">
             <Plus size={18} strokeWidth={1.5} />
@@ -523,7 +517,7 @@ const EurusComposer: React.FC<{
             // Pasted screenshots attach like dropped ones; plain text pastes as usual.
             onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); pasteFiles(e.clipboardData.files) } }}
             // Clicking the orb doesn't activate Eurus: without the keyboard, ask for it.
-            onPointerDown={() => { if (!document.hasFocus()) window.eurus?.inputExpand() }}
+            onPointerDown={() => { if (!document.hasFocus()) { if (compact) window.eurus?.inputFocus(); else window.eurus?.inputExpand() } }}
             placeholder={interim ? '' : 'Pregúntame lo que quieras…'}
             className="eu-input"
             style={{
@@ -1049,10 +1043,16 @@ const InputWindow: React.FC = () => {
         </div>
       )}
       {!expanded && (
-        <CompactView micOn={micOn} inCall={inCall} voiceStatus={voiceStatus}
-          dragHandlers={dragHandlers} spoken={spokenAll} launch={launch}
-          onExpand={() => window.eurus?.inputExpand()} onCall={() => startCall()} onEnd={endCall}
-          onWake={isConnected ? setAwake : undefined} />
+        <CompactView micOn={micOn} inCall={inCall} voiceStatus={voiceStatus} dragHandlers={dragHandlers}
+          onExpand={() => window.eurus?.inputExpand()} onEnd={endCall}
+          composer={
+            <EurusComposer compact inputRef={inputRef} clipboardHistory={clipboardHistory} beforeSend={beforeSend}
+              dictating={dictating} interim={interim} micOn={micOn} isConnected={isConnected} voiceAvailable={voiceAvailable}
+              launch={launch} voiceStatus={voiceStatus} attachments={attachments} setAttachments={setAttachments}
+              attachPaths={attachPaths} pasteFiles={pasteFiles} dictationControls={dictationControls}
+              startDictation={startDictation} startCall={() => startCall()} cancelDictation={cancelDictation}
+              commands={commands} slashItems={slashItems} pickSlash={pickSlash} onSlash={() => { loadFlows(); loadSkills() }} />
+          } />
       )}
 
       {/* Normal window: the conversation always in view; only the bottom changes between the

@@ -11,6 +11,11 @@ const INPUT_COMPACT: (f64, f64) = (560.0, 72.0);
 const TITLE_MAX: usize = 80;
 const POSITIONS: [&str; 9] = ["center", "left", "right", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right"];
 
+/// Settings → Apariencia → Grano, for the windows that draw it natively (host::set_native_grain).
+pub fn current_grain() -> f64 {
+    store::read()["appearance"]["noiseIntensity"].as_f64().unwrap_or(0.25).clamp(0.0, 1.0)
+}
+
 pub fn current_vibrancy() -> Option<String> {
     store::read()["appearance"]["vibrancy"].as_str().filter(|m| *m != "none").map(String::from)
 }
@@ -340,6 +345,17 @@ pub fn apply_vibrancy_to_all(app: &AppHandle) {
             continue;
         }
         host::set_vibrancy(&w, mode.as_deref());
+        host::set_native_grain(&w, current_grain()); // keep it over the new glass view
+    }
+}
+
+/// Settings → Apariencia → Grano changed: every window's native grain (not the halo's).
+pub fn apply_grain_to_all(app: &AppHandle) {
+    let grain = current_grain();
+    for (label, w) in app.webview_windows() {
+        if !label.starts_with("halo-") {
+            host::set_native_grain(&w, grain);
+        }
     }
 }
 

@@ -379,6 +379,8 @@ export interface EurusAPI {
   /** keepSize: from the long voice view, already the text size; the view fits itself. */
   // The main window: its normal size (taking the keyboard unless `focus` is false) / the compact view
   inputExpand: (focus?: boolean) => void
+  /** The keyboard for the main window without leaving the compact view (typing in it). */
+  inputFocus: () => void
   inputCollapse: () => void
   onInputSendToVoice: (callback: (text: string) => void) => () => void
   // Whether Eurus can take the orb's typed text (the orb sends it nowhere else).

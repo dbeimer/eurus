@@ -455,7 +455,7 @@ function NodeDetailPanel({
         WebkitBackdropFilter: 'blur(22px) saturate(140%)',
         border: '1px solid rgb(var(--ink) / 0.18)',
         borderRadius: 12,
-        boxShadow: '0 12px 32px rgba(0,0,0,0.55), 0 0 60px rgb(var(--ink) / 0.06)',
+        boxShadow: 'var(--eu-shadow-lift), 0 0 60px rgb(var(--ink) / 0.06)',
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
