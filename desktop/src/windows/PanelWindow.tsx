@@ -286,7 +286,7 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
       </div>
 
       {/* Content row (the well): chat on the left, optional Code Review side panel on the right. */}
-      <div className="eu-well eu-bare eu-fill" style={{ flexDirection: 'row' }}>
+      <div className="eu-well eu-bare eu-fill" style={{ flexDirection: 'row', margin: '0 0 8px' }}> {/* sides: the thread's own --eu-gap */}
       <div style={{ flex: 1, position: 'relative', overflow: 'hidden', minWidth: 0 }}>
         {/* Session history overlay */}
         {historyOpen && (
@@ -302,7 +302,7 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
             scrollbarWidth: 'thin',
             background: 'var(--eu-glass), var(--color-surface)',
             borderBottom: '1px solid var(--color-edge-faint)',
-            boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+            boxShadow: 'var(--eu-shadow-pop)',
           }}>
             <div style={{ fontSize: '10px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--color-fg-muted)', marginBottom: '6px' }}>
               Sesiones anteriores
@@ -456,7 +456,7 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
 
       {/* Same text box as the main window's (AgentView): a pill with attach, text, usage and send.
           The only way to write straight to the agent: Eurus is not involved, the reply stays here. */}
-      <div className="eu-dock">
+      <div className="eu-dock eu-dock-panel">
         <div className="eu-well eu-pill eu-agent-box">
           <AttachmentTray items={acp.attachments} onRemove={acp.removeAttachment} onClear={acp.clearAttachments} />
           <div className="eu-pill-row">

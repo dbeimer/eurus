@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect } from 'react'
 import { useNativeDrag } from '../hooks/useNativeDrag'
 import PinButton from './PinButton'
 
@@ -96,6 +96,16 @@ function useGrip() {
   return { width, handlers }
 }
 
+/** Marks the window as framed (`html.eu-framed`: tinted boxes on the native glass, index.css)
+ *  while mounted. A class, not `:has()`: a `:has()` over a streaming chat made WebKit stop painting. */
+export const Framed: React.FC = () => {
+  useEffect(() => {
+    document.documentElement.classList.add('eu-framed')
+    return () => document.documentElement.classList.remove('eu-framed')
+  }, [])
+  return null
+}
+
 export const EuSplit: React.FC<{
   side: React.ReactNode | null
   /** Buttons next to the native lights, over the sidebar. */
@@ -112,7 +122,8 @@ export const EuSplit: React.FC<{
   const drag = useNativeDrag()
   const asideW = useGrip()
   return (
-    <div className="eu-split">
+    <div className="eu-split" onPointerDown={(e) => { if (e.target === e.currentTarget) drag.onPointerDown(e) }}>
+      <Framed />
       {side && (
         <nav className="eu-split-side" style={{ width }} aria-label={sideLabel}>
           <div {...drag} className="eu-split-lights">{sideBar}</div>

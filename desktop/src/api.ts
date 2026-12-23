@@ -68,6 +68,7 @@ export function createApi(asLabel?: string) {
 
     // Input window expand/collapse/resize
     inputExpand: (focus = true) => send('input:expand', { focus }),
+    inputFocus: () => send('input:focus'),
     inputCollapse: () => send('input:collapse'),
     onInputSendToVoice: (cb) => on('input:send-to-voice', cb),
 

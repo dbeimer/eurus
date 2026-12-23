@@ -76,6 +76,12 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
                 let _ = w.set_focus();
             }
         }
+        "input:focus" => {
+            // Typing in the compact view: the keyboard, without growing to the normal window.
+            if let Some(w) = win(app, "input") {
+                let _ = w.set_focus();
+            }
+        }
         "input:collapse" => windows::collapse_input(app, st),
         "input:muted" => super::airpods::set_muted(a(0).as_bool().unwrap_or(false)),
         "input:capture" => super::airpods::set_capture(a(0).as_bool().unwrap_or(false)),
@@ -539,6 +545,7 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
         "launcher:status" => ok(crate::launcher::status()),
         "settings:save" => {
             let before = windows::current_vibrancy();
+            let grain_before = windows::current_grain();
             store_changed(app, store::save_settings(&a(0)));
             let launch = app.clone();
             tauri::async_runtime::spawn_blocking(move || crate::launcher::sync(launch));
@@ -546,6 +553,8 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
             // (MCP edits from Eurus save settings too and must leave the windows alone).
             if windows::current_vibrancy() != before {
                 windows::apply_vibrancy_to_all(app);
+            } else if windows::current_grain() != grain_before {
+                windows::apply_grain_to_all(app);
             }
             broadcast(app, "settings:changed", vec![store::read()]);
             ok(Value::Null)

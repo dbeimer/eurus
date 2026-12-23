@@ -72,6 +72,14 @@
   --eu-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='rgba(255, 255, 255, 0.6)' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); /* .eu-select's arrow: a data URL can't read --ink */
   --eu-lights: 90px; /* where AppKit puts the first item of a unified toolbar: lights end at 79, 11 px gap */
   --eu-titlebar: 52px; /* unified macOS titlebar height */
+  --eu-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --eu-shine: 255 255 255; /* glass light (glints, rim lights): white in both themes, never a dark shadow */
+  /* Lifted things (popovers, a carried box, the overlaid right bar): a dark drop in the dark theme;
+     none in the light one, where the glass and its border are enough (see the light block). */
+  --eu-shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.35);
+  --eu-shadow-lift: 0 18px 40px rgba(0, 0, 0, 0.45);
+  --eu-shadow-tab: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --eu-gap: 9px; /* design rule: the margin between boxes and containers */
   --color-bg: rgb(var(--paper));
   --color-surface: rgb(var(--paper-solid) / 0.95);
   --color-surface-alt: rgb(var(--ink) / 0.04);
@@ -136,6 +144,7 @@
    greys flip to black and the reds darken so they still read on white. */
 @media (prefers-color-scheme: light) {
   :root {
+    --eu-shadow-pop: 0 0 0 transparent; --eu-shadow-lift: 0 0 0 transparent; --eu-shadow-tab: 0 0 0 transparent;
     --ink: 0 0 0;
     --paper: 255 255 255;
     --paper-solid: 246 246 246;
@@ -168,8 +177,8 @@
 }
 
 @keyframes thinking {
-  0%, 100% { transform: scale(1); box-shadow: 0 4px 20px rgba(0,0,0,0.4), 0 0 0 0 rgb(var(--ink) / 0); }
-  50% { transform: scale(0.85); box-shadow: 0 4px 20px rgba(0,0,0,0.4), 0 0 20px 6px rgb(var(--ink) / 0.3); }
+  0%, 100% { transform: scale(1); box-shadow: var(--eu-shadow-pop), 0 0 0 0 rgb(var(--ink) / 0); }
+  50% { transform: scale(0.85); box-shadow: var(--eu-shadow-pop), 0 0 20px 6px rgb(var(--ink) / 0.3); }
 }
 
 @keyframes border-pulse {
@@ -284,8 +293,12 @@ html, body, #root {
   height: 100%;
   overflow: hidden;
   -webkit-app-region: no-drag;
+  -webkit-user-select: none; /* WebKit only inherits the prefixed one: without it labels and titles select on drag */
   user-select: none;
 }
+/* What is meant to be read and copied stays selectable: messages and notes (Markdown), code, fields. */
+:is([data-md-root], .eu-part-text, .eu-conv-text, pre, input, textarea, [contenteditable="true"]) { -webkit-user-select: text; user-select: text; }
+.eu-resizing * { -webkit-user-select: none !important; user-select: none !important; } /* while a divider is dragged */
 
 /* App-wide background overlay sitting on top of native macOS vibrancy.
    Adjustable via Settings → Apariencia → Intensidad de fondo. The variable
@@ -299,6 +312,36 @@ html, body {
 #root {
   background: var(--app-bg-overlay, rgb(var(--paper) / 0.35));
 }
+/* Framed windows: the tint is only the content box (the pane of a window with sidebars,
+   `.eu-box` elsewhere), --eu-gap off the edges; sidebars, header and footer sit outside it on
+   the native glass, so opening a sidebar only shrinks the box. The gap drags the window (EuSplit).
+   Grain on the glass: the window-wide layer goes behind the content, so under a box it only shows
+   through the box's tint. No backdrop blur to hide it: the blur pulls the darker glass in at the
+   box's edges, a shadow, and the boxes are glass, never shadowed. */
+html.eu-framed #root { background: transparent; }
+html.eu-framed #root::after { display: none; }
+html.eu-framed #root::before {
+  content: ''; position: fixed; inset: 0; pointer-events: none;
+  opacity: var(--app-noise, 0.25); mix-blend-mode: overlay;
+  background-image: var(--eu-grain);
+  background-size: 160px 160px;
+}
+.eu-split-main, .eu-box { position: relative; isolation: isolate; border-radius: 12px; overflow: hidden; background: var(--app-bg-overlay, rgb(var(--paper) / 0.35)); }
+.eu-split-main { margin: var(--eu-gap); }
+.eu-box { margin: var(--eu-gap) var(--eu-gap) 0; display: flex; flex-direction: column; } /* the header inside, the footer below on the glass */
+.eu-box:last-child { margin-bottom: var(--eu-gap); }
+.eu-split .eu-split-side, .eu-split .eu-split-side.eu-split-aside { background: transparent; border: 0; }
+.eu-split-side:not(.eu-split-aside) > .eu-split-lights { justify-content: flex-end; padding-right: var(--eu-gap); }
+/* Left sidebar: its rows sit --eu-gap from the window edge and from the pane (the sidebar's own
+   padding is the gap, so the pane adds none on that side). */
+.eu-split-side:not(.eu-split-aside) > .eu-split-scroll { padding-left: var(--eu-gap); padding-right: var(--eu-gap); }
+.eu-split-side:not(.eu-split-aside) + .eu-split-main { margin-left: 0; }
+/* Right bar, same rule: its content sits --eu-gap from the pane and from the window edge, and the
+   gap (its own left padding) resizes it, no line of its own. */
+@media (min-width: 861px) { .eu-split-main:has(+ .eu-split-aside) { margin-right: 0; } } /* under it the bar lies over the pane */
+.eu-split-aside .eu-info { padding-left: var(--eu-gap); padding-right: var(--eu-gap); }
+.eu-split .eu-split-grip { inset: 0 auto 0 0; width: var(--eu-gap); }
+.eu-split .eu-split-grip:hover, .eu-split .eu-split-grip:active { background: none; }
 
 /* Grain over the blur (Settings → Apariencia → Grano). One fixed layer over the
    whole window so every translucent panel gets it; overlay blend keeps text legible.
@@ -311,7 +354,7 @@ html, body {
   z-index: 2147483647;
   opacity: var(--app-noise, 0.25);
   mix-blend-mode: overlay;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-image: var(--eu-grain);
   background-size: 160px 160px;
 }
 
@@ -345,8 +388,8 @@ svg.lucide { stroke-width: 1.25; }
    `background: var(--eu-glass), <surface color>`. */
 :root {
   --eu-glass:
-    radial-gradient(120px circle at 100% 0, rgb(var(--ink) / 0.06), transparent 70%),
-    radial-gradient(160px circle at 0 100%, rgb(var(--ink) / 0.025), transparent 70%);
+    radial-gradient(120px circle at 100% 0, rgb(var(--eu-shine) / 0.06), transparent 70%),
+    radial-gradient(160px circle at 0 100%, rgb(var(--eu-shine) / 0.025), transparent 70%);
 }
 .eu-card {
   border-radius: 12px;
@@ -384,8 +427,8 @@ svg.lucide { stroke-width: 1.25; }
   :root:is([data-mic="true"], [data-voice="thinking"], [data-voice="speaking"])
     :is(.eu-card, .eu-well, .eu-btn, .eu-kbd)::before {
     background-image:
-      radial-gradient(200px circle at var(--lx) var(--ly), rgb(var(--ink) / 0.35), transparent 70%),
-      radial-gradient(160px circle at var(--lx2) var(--ly2), rgb(var(--ink) / 0.18), transparent 70%);
+      radial-gradient(200px circle at var(--lx) var(--ly), rgb(var(--eu-shine) / 0.35), transparent 70%),
+      radial-gradient(160px circle at var(--lx2) var(--ly2), rgb(var(--eu-shine) / 0.18), transparent 70%);
   }
 }
 .eu-well, .eu-btn, .eu-kbd { position: relative; }
@@ -400,15 +443,43 @@ svg.lucide { stroke-width: 1.25; }
   pointer-events: none;
   background-attachment: fixed;
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  filter: drop-shadow(0 0 2px rgb(var(--ink) / 0.2));
+  filter: drop-shadow(0 0 2px rgb(var(--eu-shine) / 0.2));
   transition: opacity 0.4s ease;
 }
-.eu-card::before, .eu-card::after { inset: 0; z-index: 60; filter: drop-shadow(0 0 3px rgb(var(--ink) / 0.25)); }
+.eu-card::before, .eu-card::after { inset: 0; z-index: 60; filter: drop-shadow(0 0 3px rgb(var(--eu-shine) / 0.25)); }
 .eu-card::after, .eu-well::after, .eu-btn::after, .eu-kbd::after {
-  background-image: radial-gradient(160px circle at var(--mx, 50%) var(--my, 0%), rgb(var(--ink) / 0.45), transparent 70%);
+  background-image: radial-gradient(160px circle at var(--mx, 50%) var(--my, 0%), rgb(var(--eu-shine) / 0.45), transparent 70%);
   opacity: 0;
 }
 .eu-card:hover::after, .eu-card:hover :is(.eu-card, .eu-well, .eu-btn, .eu-kbd)::after { opacity: 1; }
+/* Framed windows (.eu-split-main, .eu-box): the rim lights go round the content box, not the
+   window; the glass around it has none. One ring (::after; ::before blurs the grain away): the
+   cursor light while the pointer is over the box, the travelling lights while Eurus is busy. */
+html.eu-framed #root > .eu-card::before, html.eu-framed #root > .eu-card::after { display: none; }
+/* The window's card paints nothing either (no glass glints on the native glass): only the boxes do. */
+html.eu-framed #root > .eu-card { background: none; }
+:is(.eu-split-main, .eu-box)::after {
+  content: ""; position: absolute; inset: 0; z-index: 60; padding: 1px;
+  border-radius: inherit; pointer-events: none; background-attachment: fixed;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  filter: drop-shadow(0 0 3px rgb(var(--eu-shine) / 0.25));
+  transition: opacity 0.4s ease;
+  background-image: radial-gradient(160px circle at var(--mx, 50%) var(--my, 0%), rgb(var(--eu-shine) / 0.45), transparent 70%);
+  opacity: 0;
+}
+:is(.eu-split-main, .eu-box):hover::after { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  :root:is([data-mic="true"], [data-voice="thinking"], [data-voice="speaking"]) :is(.eu-split-main, .eu-box)::after { opacity: 1; background-image: radial-gradient(200px circle at var(--lx) var(--ly), rgb(var(--eu-shine) / 0.35), transparent 70%), radial-gradient(160px circle at var(--lx2) var(--ly2), rgb(var(--eu-shine) / 0.18), transparent 70%); }
+  :root:is([data-mic="true"], [data-voice="thinking"], [data-voice="speaking"]) :is(.eu-split-main, .eu-box):hover::after { background-image: radial-gradient(160px circle at var(--mx, 50%) var(--my, 0%), rgb(var(--eu-shine) / 0.45), transparent 70%), radial-gradient(200px circle at var(--lx) var(--ly), rgb(var(--eu-shine) / 0.35), transparent 70%), radial-gradient(160px circle at var(--lx2) var(--ly2), rgb(var(--eu-shine) / 0.18), transparent 70%); }
+}
+@media (prefers-contrast: more) { :is(.eu-split-main, .eu-box)::after { display: none; } }
+/* `agents`: the boxes are the only tinted surfaces, --eu-gap apart and off the edges; header,
+   gaps and dock sit on the native glass with the grain (the card's own pseudos are its rim
+   lights, which go round each box). */
+.eu-agents [data-box] { isolation: isolate; background: var(--app-bg-overlay, rgb(var(--paper) / 0.35)); }
+.eu-agents [data-box] > .eu-card { border-radius: 12px; }
+.eu-agents [data-solo] > .eu-card::before, .eu-agents [data-solo] > .eu-card::after { display: block; }
+.eu-agents .eu-grid-line:hover, .eu-agents .eu-grid-line:active { background: none; }
 /* A lone box in `agents` is the window's content, not a card: cards only when there are several. */
 [data-solo] > .eu-card { background: none; border-radius: 0; }
 [data-solo] > .eu-card::before, [data-solo] > .eu-card::after { display: none; }
@@ -424,9 +495,9 @@ svg.lucide { stroke-width: 1.25; }
   padding: 1px;
   border-radius: 10px;
   pointer-events: none;
-  background-image: radial-gradient(160px circle at var(--lx) var(--ly), rgb(var(--ink) / 0.45), transparent 70%);
+  background-image: radial-gradient(160px circle at var(--lx) var(--ly), rgb(var(--eu-shine) / 0.45), transparent 70%);
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  filter: drop-shadow(0 0 3px rgb(var(--ink) / 0.25));
+  filter: drop-shadow(0 0 3px rgb(var(--eu-shine) / 0.25));
   animation: eu-orbit 4s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -581,7 +652,7 @@ svg.lucide { stroke-width: 1.25; }
 /* The conversation: all the room between the header and the bottom bar. */
 .eu-talk { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
 /* Messages and bottom pill share one centred column. */
-.eu-talk, .eu-dock { --eu-column: max(20px, (100% - 720px) / 2); }
+.eu-talk, .eu-dock { --eu-column: max(var(--eu-gap), (100% - 720px) / 2); }
 .eu-thread {
   flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; /* a bar would shift the column */
   display: flex; flex-direction: column; gap: 14px; padding: 20px var(--eu-column) 32px;
@@ -627,7 +698,7 @@ svg.lucide { stroke-width: 1.25; }
 .eu-thread .eu-msg :is(details, .eu-tool-line) + div { padding-left: 15px !important; }
 .eu-thread .eu-msg details { border-left: 0 !important; padding-left: 15px !important; }
 /* The same messages in a session's own panel: narrower, so the column is the panel. */
-.eu-thread-panel { --eu-column: 16px; height: 100%; padding-block: 12px 16px; }
+.eu-thread-panel { --eu-column: var(--eu-gap); height: 100%; padding-block: 12px 16px; }
 .eu-panel-bar { flex-shrink: 0; display: flex; align-items: center; gap: 2px; padding: 4px 10px 8px; overflow-x: auto; scrollbar-width: none; }
 .eu-tool-line { display: flex; align-items: center; gap: 7px; padding: 2px 15px; font-size: 12px; color: rgb(var(--ink) / 0.5); }
 .eu-tool-line svg { color: inherit !important; flex-shrink: 0; }
@@ -706,10 +777,6 @@ svg.lucide { stroke-width: 1.25; }
 /* Compact view: only the normal window's bottom pill. */
 .eu-compact { display: flex; flex-direction: column; justify-content: center; height: 100%; cursor: grab; }
 .eu-compact.eu-dock > .eu-pill { margin: 0 12px; }
-.eu-compact-said {
-  flex: 1; min-width: 0; margin: 0 8px; font-size: 13px; color: rgb(var(--ink) / 0.55);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
 /* The main window's sidebar: shortcuts, two scrolling lists and the settings at the bottom. */
 .eu-side-row {
   width: 100%; height: 30px; flex-shrink: 0; padding: 0 8px;
@@ -784,7 +851,7 @@ svg.lucide { stroke-width: 1.25; }
 .eu-split-side.eu-split-aside { position: relative; border-right: 0; border-left: 0.5px solid var(--color-edge-soft); background: transparent; }
 .eu-split-grip { position: absolute; inset: 0 auto 0 -4px; width: 8px; z-index: 2; cursor: col-resize; }
 .eu-split-grip:hover, .eu-split-grip:active { background: linear-gradient(90deg, transparent 3px, rgb(var(--ink) / 0.25) 3px 5px, transparent 5px); }
-.eu-split-aside > .eu-split-lights { justify-content: flex-end; padding: 0 8px; }
+.eu-split-aside > .eu-split-lights { justify-content: flex-end; padding: 0 var(--eu-gap); }
 .eu-info-slot { display: contents; }
 .eu-info {
   flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none;
@@ -792,7 +859,7 @@ svg.lucide { stroke-width: 1.25; }
   font-size: 12px; color: rgb(var(--ink) / 0.85);
 }
 @media (max-width: 860px) {
-  .eu-split-side.eu-split-aside { position: absolute; inset: 0 0 0 auto; z-index: 5; background: rgb(var(--paper-aside) / 0.97); box-shadow: -12px 0 24px rgba(0, 0, 0, 0.35); }
+  .eu-split-side.eu-split-aside { position: absolute; inset: 0 0 0 auto; z-index: 5; background: rgb(var(--paper-aside) / 0.97); box-shadow: var(--eu-shadow-pop); }
 }
 .eu-info section { display: flex; flex-direction: column; gap: 6px; }
 .eu-info h4, .eu-info-fold summary {
@@ -943,7 +1010,7 @@ svg.lucide { stroke-width: 1.25; }
 .eu-tabs > .eu-tab:hover:not(:disabled) { background: rgb(var(--ink) / 0.05); color: rgb(var(--ink) / 0.85); }
 .eu-tabs > .eu-tab[data-active="true"] {
   background: rgb(var(--ink) / 0.13); color: rgb(var(--ink)); font-weight: 500;
-  box-shadow: inset 0 0.5px 0 rgb(var(--ink) / 0.22), 0 1px 3px rgba(0, 0, 0, 0.35);
+  box-shadow: inset 0 0.5px 0 rgb(var(--ink) / 0.22), var(--eu-shadow-tab);
 }
 .eu-tabs > .eu-tab:disabled { opacity: 0.35; cursor: default; }
 .eu-tabs > .eu-tab:focus-visible { outline: 1.5px solid rgb(var(--ink) / 0.6); outline-offset: -1.5px; }
@@ -1015,7 +1082,7 @@ svg.lucide { stroke-width: 1.25; }
   border-radius: 16px;
   border: 0.5px solid rgb(var(--ink) / 0.14);
   background: rgb(var(--paper-solid) / 0.96);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--eu-shadow-pop);
 }
 /* One-line footer (file path). */
 .eu-footer {
@@ -1034,7 +1101,8 @@ svg.lucide { stroke-width: 1.25; }
 
 /* Reduce Transparency: opaque surfaces instead of vibrancy (all windows). */
 @media (prefers-reduced-transparency: reduce) {
-  #root { background: rgb(var(--paper-solid)); }
+  #root, html.eu-framed #root { background: rgb(var(--paper-solid)); }
+  .eu-split-main, .eu-box, .eu-agents [data-box] { background: rgb(var(--paper-pop)); }
   .eu-well { background: rgb(var(--paper-nav)); }
 }
 /* Increase Contrast: real 1px borders, brighter secondary text, no glow. */
@@ -1132,7 +1200,7 @@ svg.lucide { stroke-width: 1.25; }
 /* The user's groups of tools (EurusToolGroups.tsx): dragged rows, drop targets, group menu. */
 .eu-ctx-tool { cursor: grab; touch-action: none; }
 .eu-ctx-tool[data-carried="true"] { opacity: 0.35; }
-.eu-ctx-carry { position: fixed; z-index: 50; pointer-events: none; padding: 3px 8px; border-radius: 6px; background: rgb(var(--paper-solid) / 0.92); border: 0.5px solid rgb(var(--ink) / 0.2); color: rgb(var(--ink)); font: 12px ui-monospace, "SF Mono", Menlo, monospace; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4); }
+.eu-ctx-carry { position: fixed; z-index: 50; pointer-events: none; padding: 3px 8px; border-radius: 6px; background: rgb(var(--paper-solid) / 0.92); border: 0.5px solid rgb(var(--ink) / 0.2); color: rgb(var(--ink)); font: 12px ui-monospace, "SF Mono", Menlo, monospace; box-shadow: var(--eu-shadow-pop); }
 .eu-ctx-tool { position: relative; }
 /* «directa» / «búsqueda» (tool search on): a segmented pair on a group's title, one chip per row.
    The note gives way first, then the name; the chip keeps its width. */
@@ -1191,6 +1259,7 @@ svg.lucide { stroke-width: 1.25; }
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  -webkit-user-select: text;
   user-select: text;
 }
 .eu-pane-row { min-height: 26px; display: flex; align-items: center; gap: 12px; }
@@ -1280,7 +1349,7 @@ svg.lucide { stroke-width: 1.25; }
 .eu-flow .react-flow__controls-button:hover { background: rgb(var(--paper-solid)); color: rgb(var(--ink)); }
 /* A form field, the same in any window. */
 .eu-field {
-  width: 100%; box-sizing: border-box; padding: 7px 10px; border-radius: 8px; outline: none;
+  width: 100%; box-sizing: border-box; padding: 7px var(--eu-gap); border-radius: 8px; outline: none;
   border: 0.5px solid rgb(var(--ink) / 0.14); background: rgb(var(--ink) / 0.04); color: var(--color-fg); font: inherit; font-size: 12px; line-height: 1.45;
 }
 textarea.eu-field { resize: vertical; field-sizing: content; max-height: 320px; }
@@ -1289,7 +1358,7 @@ textarea.eu-field { resize: vertical; field-sizing: content; max-height: 320px; 
 .eu-field-label { display: flex; flex-direction: column; gap: 5px; font-size: 11px; line-height: 1.4; color: var(--color-fg-secondary); }
 
 /* «Conversaciones»: the summary reads as prose, the events as a timeline. */
-.eu-conv-text { margin: 0; max-width: 70ch; font-size: 13px; line-height: 1.6; color: var(--color-fg); white-space: pre-wrap; user-select: text; }
+.eu-conv-text { margin: 0; max-width: 70ch; font-size: 13px; line-height: 1.6; color: var(--color-fg); white-space: pre-wrap; -webkit-user-select: text; user-select: text; }
 
 /* ── First-run setup (SetupWindow.tsx): the pipeline canvas over the stage's form ── */
 .su-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -1437,3 +1506,60 @@ textarea.eu-field { resize: vertical; field-sizing: content; max-height: 320px; 
 
 /* Text inside a Markdown highlight takes its dark ink (strong/code set their own colour). */
 mark strong, mark em, mark code { color: inherit !important; }
+
+/* After the header rules above, on purpose. A header inside a box starts --eu-gap lower and further right: shrink its band by the gap on
+   each side so its row stays level with the native lights (centred in --eu-titlebar). */
+:is(.eu-box, .eu-split-main) > .eu-header { flex: none; height: calc(var(--eu-titlebar) - 2 * var(--eu-gap)); }
+:is(.eu-box, .eu-split-main) > .eu-header.eu-lights { padding-left: calc(var(--eu-lights) - var(--eu-gap)); }
+
+/* Window header icons: no fill or ring behind them, ever; hover and on (pressed/active) are told
+   by the icon's own colour: dim at rest, full ink on hover or when on. */
+.eu-header :is(.eu-ghost, .eu-btn) { background: transparent !important; border-color: transparent !important; box-shadow: none !important; }
+.eu-header .eu-btn::before, .eu-header .eu-btn::after { display: none; }
+.eu-header :is(.eu-ghost, .eu-btn):is(:hover:not(:disabled), [data-active="true"], [aria-pressed="true"]) { color: rgb(var(--ink)); }
+/* Header icons --eu-gap apart, glyph to glyph: each button is as wide as its icon, the header and
+   its groups space them by the gap, and an invisible ::after keeps a comfortable hit area. */
+.eu-header, .eu-header.eu-lights, :is(.eu-split-main, .eu-box, .eu-confirm) > .eu-header, .eu-header .eu-menu { gap: var(--eu-gap); }
+.eu-header .eu-ghost { width: auto; min-width: 0; padding: 0; position: relative; }
+.eu-header .eu-ghost::after { content: ''; position: absolute; inset: -6px -4px; }
+.eu-split-main > .eu-header .eu-head-end > .eu-menu { margin-right: 0; }
+
+/* Design line for every text box at the bottom (.eu-dock: main window, an agent's session in it,
+   agent boxes and panels): --eu-gap everywhere. --eu-gap from its row to the box's bottom edge, icons and text --eu-gap apart glyph to glyph, the first icon on the column's edge (where
+   the messages' line is). Icon buttons are as wide as their icon; ::after keeps the hit area. */
+.eu-dock > .eu-pill { margin: 0 var(--eu-column) var(--eu-gap); padding: 0; } /* no box: the gap is to the window's box edge */
+.eu-dock .eu-pill-row > * { margin-block: 0; }
+.eu-dock .eu-pill-row, .eu-dock .eu-voice-bar, .eu-agent-box .eu-text > div { gap: var(--eu-gap) !important; }
+.eu-dock :is(.eu-ghost, .eu-btn) { width: auto; min-width: 0; padding: 0; position: relative; }
+.eu-dock :is(.eu-ghost, .eu-btn)::after {
+  display: block; content: ''; position: absolute; inset: -6px -4px; z-index: 0;
+  background: none; mask: none; filter: none; padding: 0; opacity: 1;
+}
+.eu-dock .eu-text { padding-left: 0 !important; padding-right: 0 !important; }
+.eu-agent-box textarea, .eu-agent-box .eu-mirror > div { padding: 4px 0 !important; }
+.eu-dock .eu-hint { margin-right: 0; }
+/* Same as the header: no fill behind them; hover and on are the icon's own colour. */
+.eu-dock :is(.eu-ghost, .eu-btn) { background: transparent !important; border-color: transparent !important; color: rgb(var(--ink) / 0.55); }
+.eu-dock :is(.eu-ghost, .eu-btn):is(:hover:not(:disabled), [data-active="true"], [aria-pressed="true"]) { color: rgb(var(--ink)); }
+/* In a panel (agent box or floating panel) the messages use the whole width at --eu-gap; its text
+   box follows them instead of the main window's centred column. */
+.eu-dock.eu-dock-panel { --eu-column: var(--eu-gap); }
+/* Voice mode keeps the text box's height (its 36 px row), so switching moves nothing: the bar was
+   53 px tall and its buttons sat higher, further from the box's edge. The wave still overflows. */
+.eu-dock:not(.eu-compact) .eu-voice-bar { min-height: 36px; }
+.eu-dock:not(.eu-compact) .eu-voice-bar .eu-voice-wave { margin: calc((36px - 85px) / 2) 0; }
+/* A dashed grey line between the conversation and its text box (every .eu-dock but the compact view):
+   inset to the column like the row under it, --eu-gap above the row. */
+.eu-dock:not(.eu-compact)::before {
+  content: ''; display: block; height: 1px; margin: 0 var(--eu-column) var(--eu-gap);
+  background: repeating-linear-gradient(90deg, rgb(var(--ink) / 0.2) 0 6px, transparent 6px 10px); /* dashed: 6 on, 4 off */
+}
+/* Resizing: each box lays out and paints on its own (a change inside doesn't relayout the window),
+   so the webview keeps up with the native resize and the --eu-gap margin doesn't flicker shut. */
+.eu-split-main, .eu-box, .eu-agents [data-box], .eu-split-side { contain: layout paint; }
+.eu-thread { contain: content; }
+
+/* html.eu-native-grain: the window draws the grain itself (host::set_native_grain, under the web
+   view, over the glass), so it follows a live resize; the page's grain layers go. */
+html.eu-native-grain #root::before, html.eu-native-grain #root::after { display: none; }
+

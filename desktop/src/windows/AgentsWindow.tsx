@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { LayoutGrid, Plus } from 'lucide-react'
-import { EuCard, EuHeader } from '../components/EuWindow'
+import { EuCard, EuHeader, Framed } from '../components/EuWindow'
 import { PanelContent } from './PanelWindow'
 import { createApi } from '../api'
 import { PanelApiProvider } from '../hooks/usePanelApi'
@@ -11,7 +11,7 @@ import type { AgentBox, PanelData } from '../types/api'
 
 const baseName = (p: string) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p
 
-const GAP = 8
+const GAP = 9 // --eu-gap
 const MIN = { cols: 260, rows: 140 } // px a box keeps when a line is dragged against it
 type Sizes = { cols: number[]; rows: number[] }
 
@@ -31,28 +31,44 @@ const edge = (tracks: number[], i: number) => {
 }
 
 // A line between two tracks: drag to resize them, double click for equal sizes.
+// ponytail: module state, only one line is pressed at a time.
+let lastDown = 0 // time of the last press, for the double click
+let endDrag: (() => void) | null = null // the drag in progress, ended before a new press
 const Line: React.FC<{ axis: 'cols' | 'rows'; at: string; from: string; tracks: number[]; i: number; onChange: (t: number[]) => void; onDone: (t: number[]) => void; onReset: () => void }> = ({ axis, at, from, tracks, i, onChange, onDone, onReset }) => {
   const vertical = axis === 'cols'
   const down = (e: React.PointerEvent<HTMLDivElement>) => {
-    const el = e.currentTarget
-    const box = el.parentElement!.getBoundingClientRect()
+    endDrag?.() // a release that never arrived must not move the line later
+    // Second press within 350 ms = double click: equal sizes (onDoubleClick missed some).
+    if (e.timeStamp - lastDown < 350) { lastDown = 0; onReset(); return }
+    lastDown = e.timeStamp
+    const box = e.currentTarget.parentElement!.getBoundingClientRect()
     const start = vertical ? e.clientX : e.clientY
     const usable = (vertical ? box.width : box.height) - GAP * (tracks.length - 1)
     let last = tracks
-    el.setPointerCapture(e.pointerId)
     const move = (ev: PointerEvent) => {
+      if (ev.buttons === 0) return up() // released outside the window
       last = resize(tracks, i, (vertical ? ev.clientX : ev.clientY) - start, usable, MIN[axis])
       onChange(last)
     }
-    const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); onDone(last) }
-    el.addEventListener('pointermove', move)
-    el.addEventListener('pointerup', up)
+    const up = () => {
+      endDrag = null
+      document.body.classList.remove('eu-resizing')
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', up)
+      onDone(last)
+    }
+    endDrag = up
+    // A resize, not a text selection in the boxes beside it (preventDefault would eat the double click).
+    document.body.classList.add('eu-resizing')
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
   }
   return (
     <div
       className="eu-grid-line"
       onPointerDown={down}
-      onDoubleClick={onReset}
       title="Arrastra para cambiar el tamaño · doble clic: tamaños iguales"
       style={vertical
         ? { position: 'absolute', left: at, top: from, bottom: 0, width: GAP, cursor: 'col-resize', zIndex: 80 }
@@ -93,10 +109,10 @@ const Box: React.FC<{ session: string; place: number; wide: boolean; solo: boole
           display: hidden ? 'none' : undefined, order: place,
           position: 'relative', minWidth: 0, minHeight: 0, gridColumn: wide ? 'span 2' : undefined,
           outline: drag === 'over' ? '2px solid rgb(var(--ink) / 0.55)' : undefined,
-          borderRadius: 10,
+          borderRadius: 12,
           // Carried: it follows the pointer above the rest, and lets the pointer see what is under it.
           ...(drag === 'from' && lift
-            ? { transform: `translate(${lift.x}px, ${lift.y}px) scale(0.97)`, zIndex: 90, pointerEvents: 'none' as const, opacity: 0.92, boxShadow: '0 18px 40px rgba(0,0,0,0.45)' }
+            ? { transform: `translate(${lift.x}px, ${lift.y}px) scale(0.97)`, zIndex: 90, pointerEvents: 'none' as const, opacity: 0.92, boxShadow: 'var(--eu-shadow-lift)' }
             : {}),
           ...(drag === 'over' ? { transform: 'scale(0.985)', transition: 'transform 0.15s' } : {}),
         }}
@@ -275,7 +291,8 @@ const AgentsWindow: React.FC = () => {
           <LayoutGrid size={15} strokeWidth={1.5} />
         </button>
       </EuHeader>
-      <div className="eu-well eu-bare eu-fill" style={{ padding: 0 }}>
+      <div className="eu-well eu-bare eu-fill eu-agents" style={{ padding: 0, margin: `0 ${GAP}px ${GAP}px` }}>
+        <Framed />
         {tabs.length === 0 && (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--color-fg-muted)', fontSize: 13 }}>
             Ningún agente abierto
