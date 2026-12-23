@@ -1,8 +1,8 @@
 import { useCallback } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
-// The OS moves the window (Tauri startDragging → performWindowDragWithEvent on macOS), so a
-// drag costs no IPC per frame. macOS returns from startDragging right away and gives no
+// The backend moves the window with the mouse (host::start_drag, which says why not Tauri's
+// startDragging), so a drag costs one IPC, not one per frame. It returns right away and gives no
 // "drag ended" signal, so the drag counts as done once the window stops moving; then
 // the backend hears drag-end and saves the final position.
 const SETTLE_MS = 300
@@ -15,8 +15,7 @@ export async function startNativeDrag(e: PointerEvent) {
     started.add(e)
     if ((e.target as HTMLElement).closest('button, input, textarea, select, a')) return
     const win = getCurrentWindow()
-    // Start the drag first: macOS needs the mouse-down that is being dispatched right now.
-    const dragging = win.startDragging()
+    window.eurus?.windowDragStart?.()
     let moved = false
     let timer: ReturnType<typeof setTimeout>
     const unlisten = await win.onMoved(() => {
@@ -29,7 +28,6 @@ export async function startNativeDrag(e: PointerEvent) {
       if (moved) window.eurus?.windowDragEnd?.()
     }
     timer = setTimeout(finish, NO_MOVE_MS)
-    dragging.catch((err) => { console.error('[drag]', err); clearTimeout(timer); unlisten() })
 }
 
 export function useNativeDrag() {

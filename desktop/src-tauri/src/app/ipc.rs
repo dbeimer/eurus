@@ -66,6 +66,11 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
                 }
             }
         }
+        "window:drag-start" => {
+            if let Some(w) = win(app, label) {
+                host::start_drag(app, &w);
+            }
+        }
         "window:drag-end" => windows::drag_end(app, st, label),
         "input:expand" => {
             // Asked by the window itself = the user is about to type. It never activates the

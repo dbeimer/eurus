@@ -383,6 +383,8 @@ export interface EurusAPI {
   onStateUpdated: (callback: (state: SharedState) => void) => () => void
   getPanelData: (id: string) => Promise<PanelData | null>
   windowDrag: (delta: { dx: number; dy: number }) => void
+  /** The window follows the mouse until the button goes up. */
+  windowDragStart: () => void
   windowDragEnd: () => void
   windowClose: () => void
   /** Opens an http(s)/mailto link in the default browser / mail app. */

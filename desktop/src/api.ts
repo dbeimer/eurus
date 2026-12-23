@@ -58,6 +58,7 @@ export function createApi(asLabel?: string) {
 
     // Window manipulation
     windowDrag: (delta) => send('window:drag', delta),
+    windowDragStart: () => send('window:drag-start'),
     windowDragEnd: () => send('window:drag-end'),
     windowClose: () => send('window:close'),
     openExternal: (url) => send('link:open', url),

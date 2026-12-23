@@ -127,6 +127,7 @@ pub fn run() {
         .on_menu_event(app::menu::on_event)
         .setup(|a| {
             host::cursor_in_background();
+            host::watch_presses();
             app::setup(a.handle());
             app::update::check_at_start(a.handle());
             Ok(())

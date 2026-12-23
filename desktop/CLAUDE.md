@@ -66,7 +66,7 @@ Native window controls (`openspec/changes/native-window-controls`): every window
 
 Menu bar (`app/menu.rs`, macOS): Eurus, Archivo, Edición, Conversación, Visualización, Ventana, Ayuda, in Spanish. Window and app items run in Rust; those of the conversation (new, new agent session, compact, call, history, map, sidebars, updates) go to the main window as `menu:command` (`onMenuCommand` in `InputWindow.tsx`). The global shortcuts (⌘⇧Space, ⌘⇧M, ⌘⇧T, ⌘⇧I, ⌘⇧R) appear in it with the same action. A new app action that the user can trigger gets its menu item.
 
-Native instead of emulated: window drag (`startDragging`), the orb doesn't activate the app (`_setPreventsActivation:`, don't swap the class for NSPanel: tao crashes on close), NSWindow levels, fullscreen-auxiliary pinning.
+Native instead of emulated: the orb doesn't activate the app (`_setPreventsActivation:`, don't swap the class for NSPanel: tao crashes on close), NSWindow levels, fullscreen-auxiliary pinning. Not the window drag: `host::start_drag` moves the window with the mouse, because `performWindowDragWithEvent` (Tauri's `startDragging`) takes about a second to take hold on macOS 27 and short drags did nothing; the cost is no tiling at the screen edges.
 
 `Cmd+Shift+R` / `restartApp` relaunches inside the same process (windows go, state resets; the code agents stay in the ACP host and their panels come back from its list), so `tauri dev` keeps Vite.
 
