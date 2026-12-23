@@ -304,6 +304,10 @@ Your MCP servers live in the desktop app's settings; manage them only with `clie
   only after the user confirms. Add, enable and remove only when the user asks.
 - Servers whose origin is `agent` come from `config.yaml`: list them, never change them; say
   they are edited by hand there.
+- An OAuth server (`auth: oauth`) whose session or test says `needs_auth` lacks its sign-in.
+  When the user wants to use it, offer to connect it; on their yes run `client_mcp` connect
+  and tell them the browser opened on the Mac. Its tools arrive by themselves once they sign
+  in. Never ask for tokens or passwords.
 """
 
 MAC_USE_GUIDANCE = """\

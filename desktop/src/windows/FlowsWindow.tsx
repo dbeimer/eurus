@@ -13,7 +13,7 @@ import {
   type NodeChange,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { ChevronRight, Copy, Pause, Play, Plus, Trash2, Workflow, X } from 'lucide-react'
+import { ChevronRight, Copy, Pause, Play, Plus, Save, Square, Trash2, Workflow } from 'lucide-react'
 import { EuCard, EuHeader, EuSplit } from '../components/EuWindow'
 import { RUNNER_META, nodeTypes, type NodeData } from '../components/flows/FlowNodes'
 import { StageInspector, StartInspector, type FlowOptions, type ProfileModels } from '../components/flows/FlowInspector'
@@ -277,7 +277,7 @@ function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted
           style={confirmDelete ? { color: 'var(--color-danger)' } : undefined}>
           <Trash2 size={15} strokeWidth={1.5} />
         </button>
-        <button className="eu-primary" style={{ height: 28, fontSize: 12, padding: '0 14px', marginLeft: 6 }} onClick={save} disabled={!dirty}>Guardar</button>
+        <button className="eu-ghost" onClick={save} title="Guardar" disabled={!dirty} data-active={dirty}><Save size={15} strokeWidth={1.5} /></button>
       </EuHeader>
       {stale && (
         <div className="eu-flow-note">
@@ -293,7 +293,7 @@ function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted
       )}
       <div className="eu-flow">
         {view === 'file' ? (
-          <pre style={{ flex: 1, minWidth: 0, margin: 0, padding: '4px 16px 20px', overflow: 'auto', fontSize: 12, lineHeight: 1.55, whiteSpace: 'pre-wrap', userSelect: 'text' }}>{file?.content}</pre>
+          <pre style={{ flex: 1, minWidth: 0, margin: 0, padding: '12px 16px 20px', overflow: 'auto', fontSize: 12, lineHeight: 1.55, whiteSpace: 'pre-wrap', userSelect: 'text' }}>{file?.content}</pre>
         ) : (
           <div className="eu-flow-canvas" onDrop={onDrop} onDragOver={(e) => e.preventDefault()}>
             <ReactFlow
@@ -398,9 +398,9 @@ function RunView({ runId, rpc, rev }: { runId: string; rpc: Rpc; rev: number }) 
     <>
       <EuHeader lights={false} title={detail.flow}
         subtitle={`${STATUS_ES[detail.status] ?? detail.status} · etapa ${detail.stage} · turno ${detail.turn} de ${detail.max_turns}`}>
-        {detail.status === 'running' && <button className="eu-tab" onClick={() => act('pause')}><Pause size={13} strokeWidth={1.5} /> Pausar</button>}
-        {live && <button className="eu-tab" onClick={() => act('cancel')}><X size={13} strokeWidth={1.5} /> Cancelar</button>}
-        {detail.status === 'paused' && <button className="eu-primary" style={{ height: 28, fontSize: 12, padding: '0 14px 0 11px', marginLeft: 6 }} onClick={() => act('resume')}><Play size={13} strokeWidth={1.5} /> Reanudar</button>}
+        {detail.status === 'running' && <button className="eu-ghost" onClick={() => act('pause')} title="Pausar"><Pause size={15} strokeWidth={1.5} /></button>}
+        {detail.status === 'paused' && <button className="eu-ghost" onClick={() => act('resume')} title="Reanudar"><Play size={15} strokeWidth={1.5} /></button>}
+        {live && <button className="eu-ghost" onClick={() => act('cancel')} title="Cancelar ejecución"><Square size={14} strokeWidth={1.5} /></button>}
       </EuHeader>
       <div className="eu-flow">
       <div className="eu-flow-canvas">
@@ -557,7 +557,7 @@ const FlowsWindow: React.FC<{ initialFlow?: string | null; initialRun?: string |
   return (
     <EuCard className="eu-pane">
       {/* The editor and the run bring their own header: it shows their state. */}
-      <EuSplit side={side} sideLabel="Flujos y ejecuciones" header={null}>
+      <EuSplit tabbed side={side} sideLabel="Flujos y ejecuciones" header={null}>
         <ReactFlowProvider>
           {tab === 'flows' && open ? (
             <Editor

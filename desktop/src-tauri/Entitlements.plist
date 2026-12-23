@@ -8,10 +8,5 @@
   <!-- WKWebView ejecuta JavaScript con JIT. -->
   <key>com.apple.security.cs.allow-jit</key>
   <true/>
-  <!-- La bandeja de la extensión «Compartir» (share/): sin esto macOS pregunta al leerla. -->
-  <key>com.apple.security.application-groups</key>
-  <array>
-    <string>49FP6NDY4Y.io.github.dbeimer.eurus</string>
-  </array>
 </dict>
 </plist>

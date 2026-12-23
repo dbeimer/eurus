@@ -4,7 +4,7 @@ import json
 import math
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from urllib.parse import urlsplit
 
 from eurus.config.paths import project_path
@@ -30,6 +30,9 @@ class ServerConfig:
     # Arguments added to a call that omits them, for tools whose schema has them (e.g. Cua
     # Driver's `session`, so every action lands in the session that carries the cursor theme).
     default_arguments: dict = field(default_factory=dict)
+    # App OAuth connection (its id in the app's settings): the access token comes from the app
+    # by RPC on each use (docs/oauth.md). Only app servers have one.
+    oauth: str | None = None
 
 
 def parse_servers(block, *, resolve_env: bool = True) -> tuple[ServerConfig, ...]:
@@ -59,6 +62,8 @@ def parse_servers(block, *, resolve_env: bool = True) -> tuple[ServerConfig, ...
         enabled = entry.get("enabled", True)
         if not isinstance(enabled, bool):
             fail(f"{key}.enabled", "se requiere un booleano")
+        if "auth" in entry:
+            fail(f"{key}.auth", "los servidores con OAuth se añaden en la app (Ajustes → MCP)")
         transport = entry.get("transport")
         if transport not in ("stdio", "streamable_http", "sse"):
             fail(f"{key}.transport", "usa stdio, streamable_http o sse")
@@ -220,7 +225,10 @@ def servers_from_client(metadata: str | None) -> tuple[ServerConfig, ...]:
             if name in entry:
                 spec[name] = entry[name]
         try:
-            result.extend(parse_servers({"servers": {server_id: spec}}))
+            (config,) = parse_servers({"servers": {server_id: spec}})
         except ValueError:
             continue
+        if spec["transport"] != "stdio" and entry.get("auth") == "oauth":
+            config = replace(config, oauth=str(entry["id"]))
+        result.append(config)
     return tuple(result)

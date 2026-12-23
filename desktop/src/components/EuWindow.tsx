@@ -48,7 +48,7 @@ export const EuHeader: React.FC<{
         )}
         <div className="eu-titles" style={{ minWidth: 0 }}>
           <span className="eu-title">{title}</span>
-          {subtitle && <span className="eu-subtitle">{subtitle}</span>}
+          {subtitle && <span className="eu-subtitle">{typeof subtitle === 'string' ? <span>{subtitle}</span> : subtitle}</span>}
         </div>
         {grab}
       </div>
@@ -118,7 +118,9 @@ export const EuSplit: React.FC<{
    *  goes in its top band, level with the header. */
   aside?: React.ReactNode
   asideBar?: React.ReactNode
-}> = ({ side, sideBar, sideLabel, width = 232, header, children, aside, asideBar }) => {
+  /** The window's header has tabs: it stays on the window's glass and the content box starts under it. */
+  tabbed?: boolean
+}> = ({ side, sideBar, sideLabel, width = 232, header, children, aside, asideBar, tabbed }) => {
   const drag = useNativeDrag()
   const asideW = useGrip()
   return (
@@ -130,7 +132,7 @@ export const EuSplit: React.FC<{
           <div className="eu-split-scroll">{side}</div>
         </nav>
       )}
-      <div className="eu-split-main">
+      <div className={`eu-split-main ${tabbed ? 'eu-tabbed' : ''}`}>
         {header}
         {children}
       </div>

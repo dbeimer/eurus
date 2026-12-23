@@ -2,8 +2,9 @@
 
 Eurus admite herramientas por **stdio**, **Streamable HTTP** y **SSE** explícito.
 Las herramientas se suman a las integradas, tanto en texto como en voz y en consola
-como en worker. No admite recursos/prompts MCP, OAuth interactivo MCP, sampling,
-elicitation ni instalación automática de servidores. Configura solo servidores de
+como en worker. Los servidores HTTP con OAuth se conectan desde la app (ver
+[Servidores con OAuth](#servidores-con-oauth)). No admite recursos/prompts MCP, sampling,
+elicitation, inicio de sesión por device code ni instalación automática de servidores. Configura solo servidores de
 confianza: una herramienta puede modificar sistemas externos.
 
 ## Dos fuentes: la aplicación y el agente
@@ -31,6 +32,26 @@ Eurus gestiona sus propios MCPs **solo en la aplicación**, con las herramientas
   sobre ellos se rechazan antes de llegar al cliente (`adapters/livekit/mcp_manage.py`). Tampoco se
   puede agregar un id que ya exista en cualquiera de las dos fuentes.
 - **Eventos:** cada acción emite `TOOL_MCP` con `stage: "manage"`, `action`, `origin` y `code`.
+
+## Servidores con OAuth
+
+Los servidores que piden iniciar sesión (Linear, Notion, GitHub…) se añaden **en la app**:
+Ajustes → MCP, servidor HTTP, «Autenticación: OAuth» y «Conectar». La app abre el navegador,
+recibe el código en `127.0.0.1`, guarda los tokens en el Llavero y los renueva. Si el navegador
+no vuelve a la app, se pega la dirección de vuelta en el mismo panel. Sin registro automático
+en el servidor, se indica un `client_id` en «Cliente registrado a mano».
+
+- **Eurus no guarda tokens:** pide uno vigente a la app por RPC cada vez que lo necesita y lo
+  mantiene solo en memoria. Contrato en [oauth.md](oauth.md).
+- **Estado `needs_auth`:** sin sesión iniciada, el servidor queda en `needs_auth` en
+  `TOOL_MCP`, en `client_mcp` list y en `eurus mcp test`, sin afectar al resto. Al conectarlo
+  en la app, Eurus lo conecta y publica sus herramientas sin reiniciar la sesión; al
+  desconectarlo, las retira.
+- **Por voz:** la acción `connect` de `client_mcp` abre el navegador del Mac. Eurus nunca pide
+  tokens.
+- **`config.yaml`:** no admite OAuth (`auth` se rechaza con un mensaje), porque sin la app no
+  hay tokens. Eurus en consola sin la app ve esos servidores en `needs_auth`.
+- **Agentes de código:** reciben la URL del servidor, nunca los tokens de la app.
 
 ## Ejemplo local listo para ejecutar
 

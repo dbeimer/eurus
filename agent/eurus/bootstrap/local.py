@@ -4,7 +4,15 @@ from contextlib import asynccontextmanager
 
 
 @asynccontextmanager
-async def open_runtime(settings, *, state=None, audio_factory=None, stopped=None, mcp_servers=None):
+async def open_runtime(
+    settings,
+    *,
+    state=None,
+    audio_factory=None,
+    stopped=None,
+    mcp_servers=None,
+    token_source=None,
+):
     from livekit.agents.llm.tool_context import find_function_tools
 
     from eurus.adapters.livekit.factory import create_session
@@ -20,6 +28,7 @@ async def open_runtime(settings, *, state=None, audio_factory=None, stopped=None
         settings.mcp_servers if mcp_servers is None else mcp_servers,
         reserved_names={tool.id for tool in find_function_tools(EurusVoiceAgent)}
         | {"reading", "sleep", "stay_silent"},
+        token_source=token_source,  # the app's OAuth tokens (adapters/livekit/oauth.py)
     ) as mcp:
         session = await create_session(
             settings.data, settings.engine, interaction=state.interaction_mode

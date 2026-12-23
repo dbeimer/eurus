@@ -28,7 +28,9 @@ tauri-plugin-updater = "2"
 tokio = { version = "1", features = ["full"] }
 futures = "0.3"
 # Official SDKs: MCP (Eurus tools + probes), LiveKit server (access tokens).
-rmcp = { version = "3.10", features = ["server", "client", "transport-io", "transport-child-process", "transport-streamable-http-client-reqwest"] }
+rmcp = { version = "3.10", features = ["server", "client", "transport-io", "transport-child-process", "transport-streamable-http-client-reqwest", "auth"] }
+# rmcp `auth` implements CredentialStore with #[async_trait] (oauth.rs).
+async-trait = "0.1"
 livekit-api = { version = "0.10", default-features = false, features = ["access-token"] }
 livekit-protocol = "0.8"
 notify = "8"
@@ -51,6 +53,8 @@ objc = "0.2"
 # AirPods Press to Mute (app/airpods.rs): ya vienen con tauri, misma versión.
 objc2 = "0.6"
 block2 = "0.6"
+# OAuth tokens in the Keychain (oauth.rs); already in Cargo.lock through the TLS stack.
+security-framework = "3"
 
 
 # Smaller and faster dev builds: line tables for our crate, no debug info for dependencies.

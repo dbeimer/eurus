@@ -45,7 +45,7 @@ class McpManageHook:
         """The arguments to send, or the reply when the client must not be called."""
         action = self._action(name, arguments)
         raw_id = arguments.get("id")
-        if action in ("remove", "enable", "disable") and raw_id is not None:
+        if action in ("remove", "enable", "disable", "connect") and raw_id is not None:
             if client_server_id(raw_id) in self.agent_ids or raw_id in self.agent_ids:
                 await self._event(action, str(raw_id), "agent", "readonly")
                 return json.dumps({"ok": False, "code": "readonly", "error": READONLY})
@@ -72,16 +72,20 @@ class McpManageHook:
             configs = servers_from_client(json.dumps({"mcpServers": [apply["add"]]}))
             status = await mcp.add_server(configs[0]) if configs else "invalid"
             if status != "ready":
-                if configs:
+                if configs and status != "needs_auth":  # kept: `oauthChanged` connects it later
                     await mcp.remove_server(configs[0].id)
                 # A timeout may be passing: the settings keep it and the next session retries.
                 # Only a server that cannot work is switched off again.
-                if status != "timeout":
+                # Nor one that only needs its OAuth sign-in: the user connects it in Ajustes.
+                if status not in ("timeout", "needs_auth"):
                     try:
                         await call("mcpDisable", {"id": server})
                     except Exception as exc:  # the settings keep it; the next session retries
                         logger.warning("MCP manage | undo failed | {} | {}", server, exc)
-                data = {"ok": False, "code": status, "error": f"El servidor no conectó ({status})."}
+                data = {"ok": False, "code": status, "error": (
+                    "Falta iniciar sesión: usa la acción connect o «Conectar» en Ajustes → MCP."
+                    if status == "needs_auth" else f"El servidor no conectó ({status})."
+                )}  # fmt: skip
             await self.refresh()
         elif mcp is not None and apply.get("remove"):
             await mcp.remove_server(client_server_id(apply["remove"]))

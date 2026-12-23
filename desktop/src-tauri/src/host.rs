@@ -722,6 +722,155 @@ fn make_panel(win: &WebviewWindow) {
     let _ = win;
 }
 
+/// Window drag from the page: the window follows the mouse from the press on. Not AppKit's
+/// `performWindowDragWithEvent` (Tauri's `startDragging`): on macOS 27 it takes about a second
+/// to take hold, even with the right event, so a normal, shorter drag never moved the window.
+/// The cost: no tiling at the screen edges while dragging.
+#[cfg(target_os = "macos")]
+mod press {
+    use super::{Display, Rect};
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use std::cell::RefCell;
+    use std::ffi::c_void;
+    use std::ptr::null_mut;
+    use tauri::{LogicalPosition, WebviewWindow};
+
+    const LEFT_DOWN: usize = 1;
+    const LEFT_UP: usize = 2;
+    const LEFT_DRAGGED: usize = 6;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, PartialEq)]
+    pub struct Point { pub x: f64, pub y: f64 }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventGetLocation(event: *const c_void) -> Point;
+    }
+
+    /// The last press: on which NSWindow, where, where the mouse is (or was let go: `up`), and
+    /// what is being dragged, if anything.
+    struct Press { window: *mut AnyObject, at: Point, now: Point, up: bool, drag: Option<Drag> }
+    #[derive(Clone)]
+    struct Drag { win: WebviewWindow, origin: Rect, displays: Vec<Display> }
+
+    thread_local! {
+        // Main thread only: AppKit events and the IPC handlers both land there.
+        static PRESS: RefCell<Option<Press>> = const { RefCell::new(None) };
+    }
+
+    /// Global position, top-left origin like `host::bounds`.
+    unsafe fn location(event: *mut AnyObject) -> Option<Point> {
+        let cg: *const c_void = msg_send![event, CGEvent];
+        (!cg.is_null()).then(|| CGEventGetLocation(cg))
+    }
+
+    pub fn watch() {
+        let on_event = block2::RcBlock::new(|event: *mut AnyObject| -> *mut AnyObject {
+            let kind: usize = unsafe { msg_send![event, type] };
+            let at = unsafe { location(event) };
+            let Some(at) = at else { return event };
+            if kind == LEFT_DOWN {
+                let window: *mut AnyObject = unsafe { msg_send![event, window] };
+                PRESS.with(|p| *p.borrow_mut() = Some(Press { window, at, now: at, up: false, drag: None }));
+                return event;
+            }
+            // Out of the borrow before moving: that runs the window's own handlers.
+            let drag = PRESS.with(|p| {
+                let mut slot = p.borrow_mut();
+                let press = slot.as_mut()?;
+                (press.now, press.up) = (at, kind == LEFT_UP);
+                let drag = (press.at, press.drag.clone()?);
+                if press.up { *slot = None } // done: one press, one drag
+                Some(drag)
+            });
+            let Some((from, drag)) = drag else { return event };
+            drag.to(from, at);
+            if kind == LEFT_UP { event } else { null_mut() } // the page doesn't see the moves: nothing gets selected on the way
+        });
+        let mask: u64 = 1 << LEFT_DOWN | 1 << LEFT_UP | 1 << LEFT_DRAGGED;
+        unsafe {
+            // For the app's whole life: the monitor is never removed.
+            let monitor: Option<Retained<AnyObject>> =
+                msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: mask, handler: &*on_event];
+            std::mem::forget(monitor);
+        }
+    }
+
+    impl Drag {
+        fn to(&self, from: Point, at: Point) {
+            let (x, y) = follow(&self.origin, from, at, &self.displays);
+            let _ = self.win.set_position(LogicalPosition::new(x, y));
+        }
+    }
+
+    /// Drags `win` from the last press on it. The page asks by IPC, and a busy app hears it late:
+    /// the window first catches up with the mouse, also when the button is already up (a short
+    /// drag that is over: dropping it was a window that sometimes didn't move).
+    pub fn drag(win: &WebviewWindow, origin: Rect, displays: Vec<Display>) {
+        let Ok(ns) = win.ns_window() else { return };
+        let drag = Drag { win: win.clone(), origin, displays };
+        let catch_up = PRESS.with(|p| {
+            let mut slot = p.borrow_mut();
+            let press = slot.as_mut().filter(|p| p.window == ns.cast() && p.drag.is_none())?;
+            let (from, now) = (press.at, press.now);
+            if press.up { *slot = None } else { press.drag = Some(drag.clone()) }
+            (from != now).then_some((from, now))
+        });
+        if let Some((from, now)) = catch_up {
+            drag.to(from, now);
+        }
+    }
+
+    /// Where the window goes: as far as the mouse went, its top never under the menu bar.
+    pub fn follow(origin: &Rect, from: Point, at: Point, displays: &[Display]) -> (f64, f64) {
+        let (x, y) = (origin.x + at.x - from.x, origin.y + at.y - from.y);
+        let top = displays.iter().find(|d| {
+            let b = &d.bounds;
+            at.x >= b.x && at.x < b.x + b.width && at.y >= b.y && at.y < b.y + b.height
+        }).map_or(f64::MIN, |d| d.work_area.y);
+        (x, y.max(top))
+    }
+}
+
+/// Once per process, before the first window (see `press`).
+pub fn watch_presses() {
+    #[cfg(target_os = "macos")]
+    press::watch();
+}
+
+/// Moves the window with the mouse, from a press on it that is still held. Main thread.
+pub fn start_drag(app: &AppHandle, win: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    if let Some(origin) = bounds(win) {
+        press::drag(win, origin, displays(app));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        let _ = win.start_dragging();
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod press_tests {
+    use super::{press::{follow, Point}, Display, Rect};
+
+    #[test]
+    fn window_follows_the_mouse_but_not_under_the_menu_bar() {
+        let r = |x, y, width, height| Rect { x, y, width, height };
+        let main = Display { bounds: r(0.0, 0.0, 1440.0, 900.0), work_area: r(0.0, 38.0, 1440.0, 862.0), primary: true };
+        let above = Display { bounds: r(0.0, -1200.0, 1920.0, 1200.0), work_area: r(0.0, -1175.0, 1920.0, 1175.0), primary: false };
+        let all = [main, above];
+        let (o, from) = (r(100.0, 100.0, 600.0, 400.0), Point { x: 300.0, y: 120.0 });
+        assert_eq!(follow(&o, from, Point { x: 250.0, y: 180.0 }, &all), (50.0, 160.0));
+        assert_eq!(follow(&o, from, Point { x: 300.0, y: 10.0 }, &all), (100.0, 38.0));
+        assert_eq!(follow(&o, from, Point { x: 300.0, y: -500.0 }, &all), (100.0, -520.0)); // the display above
+    }
+}
+
 // ── Displays ────────────────────────────────────────────────────────────────
 
 #[derive(Clone, Debug)]
