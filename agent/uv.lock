@@ -596,7 +596,7 @@ wheels = [
 
 [[package]]
 name = "eurus"
-version = "0.2.8"
+version = "0.2.9rc1"
 source = { editable = "." }
 default-groups = ["dev", "voice"]
 dependencies = [

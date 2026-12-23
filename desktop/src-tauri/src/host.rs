@@ -154,6 +154,8 @@ pub fn create(app: &AppHandle, spec: &WindowSpec, on_event: fn(&AppHandle, &str,
     }
     if !spec.label.starts_with("halo-") {
         set_native_grain(&win, crate::app::windows::current_grain()); // every window but the halo (index.css html.eu-native-grain)
+        // The rim light too; its ring follows the window's own corner (system or ours).
+        set_native_rim(&win, if spec.native_titlebar { 16.0 } else { CORNER });
     }
     let (app2, label) = (app.clone(), spec.label.clone());
     win.on_window_event(move |event| {
@@ -409,6 +411,199 @@ pub fn set_native_grain(win: &WebviewWindow, opacity: f64) {
     }
     #[cfg(not(target_os = "macos"))]
     let _ = (win, opacity);
+}
+
+/// The window's rim light, drawn natively (macOS): a 1 px ring just inside the window's rounded
+/// edge, lit by a white glow that follows the cursor (like the cards' CSS rim, `--eu-shine`). A
+/// view on top of the web view that never takes a click (hitTest → nil) and tracks the mouse with
+/// its own tracking area, so it works with the window inactive too and follows a live resize.
+/// Every window but the halo (host::create); the boxes keep their own CSS rim inside.
+/// `radius`: the window's corner, so the ring sits on it.
+pub fn set_native_rim(win: &WebviewWindow, radius: f64) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = win.with_webview(move |wv| unsafe { rim::install(wv.inner() as *mut objc::runtime::Object, radius) });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (win, radius);
+}
+
+#[cfg(target_os = "macos")]
+mod rim {
+    use objc::declare::ClassDecl;
+    use objc::runtime::{Class, Object, Sel, YES};
+    use objc::{class, msg_send, sel, sel_impl, Encode, Encoding};
+    use std::ffi::c_void;
+
+    /// The ring's width and the glow's radius (the CSS ring + its glow, `160px circle`).
+    const LINE: f64 = 1.25; // a touch wider than the cards' 1 px ring: it has no drop-shadow glow
+    const GLOW: f64 = 160.0;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Point { x: f64, y: f64 }
+    unsafe impl Encode for Point {
+        fn encode() -> Encoding { unsafe { Encoding::from_str("{CGPoint=dd}") } }
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Size { w: f64, h: f64 }
+    unsafe impl Encode for Size {
+        fn encode() -> Encoding { unsafe { Encoding::from_str("{CGSize=dd}") } }
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Rect { x: f64, y: f64, w: f64, h: f64 }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGPathCreateWithRoundedRect(rect: Rect, cw: f64, ch: f64, transform: *const c_void) -> *const c_void;
+        fn CGPathRelease(path: *const c_void);
+    }
+
+    unsafe fn ivar(this: &Object, name: &str) -> *mut Object { *this.get_ivar::<*mut c_void>(name) as *mut Object }
+
+    unsafe fn no_actions(f: impl FnOnce()) {
+        let _: () = msg_send![class!(CATransaction), begin];
+        let _: () = msg_send![class!(CATransaction), setDisableActions: YES];
+        f();
+        let _: () = msg_send![class!(CATransaction), commit];
+    }
+
+    /// Fits the ring and the glow to the view's current size, the glow at the last cursor point.
+    unsafe fn layout(this: &Object) {
+        let (g, ring) = (ivar(this, "glow"), ivar(this, "ring"));
+        if g.is_null() || ring.is_null() { return; }
+        let b: Rect = msg_send![this, bounds];
+        if b.w <= 0.0 || b.h <= 0.0 { return; }
+        let (px, py) = (*this.get_ivar::<f64>("px"), *this.get_ivar::<f64>("py"));
+        let radius = (*this.get_ivar::<f64>("radius")).min(b.w / 2.0).min(b.h / 2.0).max(LINE);
+        no_actions(|| {
+            let _: () = msg_send![g, setFrame: b];
+            let _: () = msg_send![ring, setFrame: b];
+            let r = Rect { x: LINE / 2.0, y: LINE / 2.0, w: b.w - LINE, h: b.h - LINE };
+            let path = CGPathCreateWithRoundedRect(r, radius - LINE / 2.0, radius - LINE / 2.0, std::ptr::null());
+            let _: () = msg_send![ring, setPath: path];
+            CGPathRelease(path);
+            // Unit space of a non-flipped layer: origin bottom-left, like the view.
+            let c = Point { x: px / b.w, y: py / b.h };
+            let _: () = msg_send![g, setStartPoint: c];
+            let _: () = msg_send![g, setEndPoint: Point { x: c.x + GLOW / b.w, y: c.y + GLOW / b.h }];
+        });
+    }
+
+    extern "C" fn hit_test(_: &Object, _: Sel, _: Point) -> *mut Object { std::ptr::null_mut() }
+
+    #[repr(C)]
+    struct Super { receiver: *mut Object, class: *const Class }
+    extern "C" { fn objc_msgSendSuper(); }
+
+    extern "C" fn set_frame_size(this: &mut Object, _: Sel, size: Size) {
+        // A panic must not unwind into AppKit (abort): caught and logged.
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+            // [super setFrameSize:] through the runtime, typed for this call (arm64 needs the real signature).
+            let sup = Super { receiver: this as *mut Object, class: class!(NSView) as *const Class };
+            let f: extern "C" fn(*const Super, Sel, Size) = std::mem::transmute(objc_msgSendSuper as unsafe extern "C" fn());
+            f(&sup, sel!(setFrameSize:), size);
+            layout(this);
+        }));
+        if let Err(e) = r {
+            let m = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+            eprintln!("[eurus] rim: {m}"); // never unwind out of an Objective-C call
+        }
+    }
+
+    extern "C" fn mouse_moved(this: &mut Object, _: Sel, event: *mut Object) {
+        unsafe {
+            let p: Point = msg_send![event, locationInWindow];
+            let p: Point = msg_send![this, convertPoint: p fromView: std::ptr::null_mut::<Object>()];
+            this.set_ivar::<f64>("px", p.x);
+            this.set_ivar::<f64>("py", p.y);
+            layout(this);
+            let g = ivar(this, "glow");
+            if !g.is_null() { let _: () = msg_send![g, setOpacity: 1.0f32]; }
+        }
+    }
+    extern "C" fn mouse_entered(this: &mut Object, sel: Sel, event: *mut Object) { mouse_moved(this, sel, event) }
+    extern "C" fn mouse_exited(this: &mut Object, _: Sel, _: *mut Object) {
+        unsafe { let g = ivar(this, "glow"); if !g.is_null() { let _: () = msg_send![g, setOpacity: 0.0f32]; } }
+    }
+
+    fn class() -> &'static Class {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| unsafe {
+            let mut d = ClassDecl::new("EuRimView", class!(NSView)).expect("EuRimView");
+            d.add_ivar::<*mut c_void>("glow");
+            d.add_ivar::<*mut c_void>("ring");
+            d.add_ivar::<f64>("px");
+            d.add_ivar::<f64>("py");
+            d.add_ivar::<f64>("radius");
+            d.add_method(sel!(hitTest:), hit_test as extern "C" fn(&Object, Sel, Point) -> *mut Object);
+            d.add_method(sel!(setFrameSize:), set_frame_size as extern "C" fn(&mut Object, Sel, Size));
+            d.add_method(sel!(mouseMoved:), mouse_moved as extern "C" fn(&mut Object, Sel, *mut Object));
+            d.add_method(sel!(mouseEntered:), mouse_entered as extern "C" fn(&mut Object, Sel, *mut Object));
+            d.add_method(sel!(mouseExited:), mouse_exited as extern "C" fn(&mut Object, Sel, *mut Object));
+            d.register();
+        });
+        Class::get("EuRimView").unwrap()
+    }
+
+    unsafe fn white(alpha: f64) -> *const c_void {
+        let c: *mut Object = msg_send![class!(NSColor), colorWithWhite: 1.0f64 alpha: alpha];
+        msg_send![c, CGColor]
+    }
+    unsafe fn ns(s: &str) -> *mut Object {
+        let c = std::ffi::CString::new(s).unwrap();
+        msg_send![class!(NSString), stringWithUTF8String: c.as_ptr()]
+    }
+
+    pub unsafe fn install(webview: *mut Object, radius: f64) {
+        if webview.is_null() { return; }
+        let sup: *mut Object = msg_send![webview, superview];
+        if sup.is_null() { return; }
+        let subs: *mut Object = msg_send![sup, subviews];
+        let n: usize = msg_send![subs, count];
+        for i in 0..n {
+            let v: *mut Object = msg_send![subs, objectAtIndex: i];
+            let is: bool = msg_send![v, isKindOfClass: class()];
+            if is { return; } // once per window
+        }
+        let b: Rect = msg_send![sup, bounds];
+        let view: *mut Object = msg_send![class(), alloc];
+        let view: *mut Object = msg_send![view, initWithFrame: b];
+        let _: () = msg_send![view, setAutoresizingMask: 2u64 | 16u64];
+        let _: () = msg_send![view, setWantsLayer: YES];
+        let layer: *mut Object = msg_send![view, layer];
+
+        // The glow: a radial white gradient, hidden until the cursor is over the window…
+        let g: *mut Object = msg_send![class!(CAGradientLayer), layer];
+        let _: () = msg_send![g, setType: ns("radial")];
+        let colors: *mut Object = msg_send![class!(NSMutableArray), array];
+        let _: () = msg_send![colors, addObject: white(0.7) as *mut Object];
+        let _: () = msg_send![colors, addObject: white(0.0) as *mut Object];
+        let _: () = msg_send![g, setColors: colors];
+        let _: () = msg_send![g, setOpacity: 0.0f32];
+        // …shown only along the edge: masked by the stroke of the window's rounded outline.
+        let ring: *mut Object = msg_send![class!(CAShapeLayer), layer];
+        let _: () = msg_send![ring, setFillColor: std::ptr::null::<c_void>()];
+        let _: () = msg_send![ring, setStrokeColor: white(1.0)];
+        let _: () = msg_send![ring, setLineWidth: LINE];
+        let _: () = msg_send![g, setMask: ring];
+        let _: () = msg_send![layer, addSublayer: g];
+        (*view).set_ivar::<*mut c_void>("glow", g as *mut c_void);
+        (*view).set_ivar::<*mut c_void>("ring", ring as *mut c_void);
+        (*view).set_ivar::<f64>("px", b.w / 2.0);
+        (*view).set_ivar::<f64>("py", 0.0);
+        (*view).set_ivar::<f64>("radius", radius);
+        layout(&*view);
+
+        // Mouse in/out/move, window active or not, over the whole (resizing) view.
+        let opts: u64 = 0x01 | 0x02 | 0x80 | 0x200; // entered+exited, moved, active always, in visible rect
+        let area: *mut Object = msg_send![class!(NSTrackingArea), alloc];
+        let area: *mut Object = msg_send![area, initWithRect: b options: opts owner: view userInfo: std::ptr::null_mut::<Object>()];
+        let _: () = msg_send![view, addTrackingArea: area];
+        let _: () = msg_send![sup, addSubview: view positioned: 1isize relativeTo: std::ptr::null_mut::<Object>()]; // on top
+    }
 }
 
 fn round_corners(win: &WebviewWindow) {
