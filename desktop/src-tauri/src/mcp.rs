@@ -154,13 +154,29 @@ pub fn is_http(c: &Value) -> bool {
 }
 
 /// Settings → "probar": the tools an MCP server offers, `{ tools: [{name, description}] }`.
+/// An OAuth server (`auth: "oauth"`, `id` = its connection) goes with the app's token; without
+/// one, or on a 401, the answer is `{ needsAuth: true }`.
 pub async fn probe(config: &Value) -> Value {
-    let listed = tokio::time::timeout(std::time::Duration::from_secs(10), list_remote_tools(config)).await;
+    let mut config = config.clone();
+    if config["auth"] == "oauth" {
+        let t = crate::oauth::token(config["id"].as_str().unwrap_or(""), false).await;
+        let Some(token) = t["access_token"].as_str() else {
+            return json!({ "needsAuth": true, "error": t["error"] });
+        };
+        config["headers"]["Authorization"] = json!(format!("Bearer {token}"));
+    }
+    let listed = tokio::time::timeout(std::time::Duration::from_secs(10), list_remote_tools(&config)).await;
     match listed {
         Ok(Ok(tools)) => json!({ "tools": tools }),
+        Ok(Err(e)) if is_unauthorized(&e) => json!({ "needsAuth": true, "error": e }),
         Ok(Err(e)) => json!({ "error": e }),
         Err(_) => json!({ "error": "Timeout" }),
     }
+}
+
+fn is_unauthorized(error: &str) -> bool {
+    let e = error.to_ascii_lowercase();
+    e.contains("401") || e.contains("unauthorized") || e.contains("auth required")
 }
 
 async fn list_remote_tools(config: &Value) -> Result<Vec<Value>, String> {
@@ -207,5 +223,7 @@ mod tests {
         assert!(is_http(&json!({ "url": "https://x" })));
         assert!(!is_http(&json!({ "command": "npx", "url": "https://x" })));
         assert!(!is_http(&json!({ "type": "stdio", "url": "https://x" })));
+        assert!(is_unauthorized("HTTP status client error (401 Unauthorized)"));
+        assert!(!is_unauthorized("connection refused"));
     }
 }

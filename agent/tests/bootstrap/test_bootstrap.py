@@ -27,7 +27,7 @@ async def test_worker_uses_shared_lifecycle_and_retains_host_greeting(monkeypatc
     )
 
     @asynccontextmanager
-    async def open_runtime(settings, mcp_servers=None):
+    async def open_runtime(settings, mcp_servers=None, token_source=None):
         try:
             yield runtime
         finally:
@@ -88,6 +88,7 @@ async def test_worker_uses_shared_lifecycle_and_retains_host_greeting(monkeypatc
         "resetContext",
         "skillList",
         "skillSet",
+        "oauthChanged",
         "toolSet",
         "toolGroups",
         "setOutputMode",
@@ -173,7 +174,7 @@ async def test_worker_resumes_only_on_request_with_a_saved_transcript(
     )
 
     @asynccontextmanager
-    async def open_runtime(settings, mcp_servers=None):
+    async def open_runtime(settings, mcp_servers=None, token_source=None):
         yield runtime
 
     settings = Mock(data={}, log_path="unused", mcp_servers=())

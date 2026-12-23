@@ -573,6 +573,22 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
             let config = a(0);
             later(async move { Ok(crate::mcp::probe(&config).await) })
         }
+        // OAuth connections (oauth.rs): sign in, paste the redirect, sign out, status, token.
+        c if c.starts_with("oauth:") => {
+            crate::oauth::set_app(app);
+            let id = s(&a(0)["id"]).unwrap_or_default();
+            match c {
+                "oauth:status" => ok(if id.is_empty() { crate::oauth::status_all() } else { crate::oauth::status(&id) }),
+                "oauth:connect" => later(crate::oauth::connect(id)),
+                "oauth:paste" => ok(crate::oauth::paste(&id, a(0)["url"].as_str().unwrap_or(""))),
+                "oauth:disconnect" => ok(crate::oauth::disconnect(&id)),
+                "oauth:token" => {
+                    let refresh = a(0)["refresh"] == true;
+                    later(async move { Ok(crate::oauth::token(&id, refresh).await) })
+                }
+                _ => Reply::Now(Err(format!("unknown channel {c}"))),
+            }
+        }
         "transcript:get" => ok(Value::Array(st.messages.clone())),
         "windows:get" => ok(st.last_snapshot.clone().unwrap_or_else(|| windows::layer_snapshot(st))),
         "window:action" => ok(windows::window_action(app, st, a(0).as_str().unwrap_or(""), a(1).as_str().unwrap_or(""), &a(2))),

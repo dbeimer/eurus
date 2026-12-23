@@ -226,6 +226,13 @@ export function createApi(asLabel?: string) {
     openSettingsWindow: () => send('settings:open-window'),
     onSettingsChanged: (cb) => on('settings:changed', cb),
     mcpProbe: (config) => invoke('mcp:probe', config),
+    oauthStatus: (id) => invoke('oauth:status', { id }),
+    oauthStatusAll: () => invoke('oauth:status', {}),
+    oauthConnect: (id) => invoke('oauth:connect', { id }),
+    oauthPaste: (id, url) => invoke('oauth:paste', { id, url }),
+    oauthDisconnect: (id) => invoke('oauth:disconnect', { id }),
+    oauthToken: (id, refresh) => invoke('oauth:token', { id, refresh }),
+    onOAuthStatus: (cb) => on('oauth:status', cb),
 
     // Brain config (voice agent's default ACP + selected MCPs)
     getBrainConfig: () => invoke('settings:get-brain-config'),

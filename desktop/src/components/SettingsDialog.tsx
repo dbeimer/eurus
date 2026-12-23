@@ -8,7 +8,7 @@ import UpdatesTab from './UpdatesTab'
 import SessionsViewSetting from './SessionsViewSetting'
 import { EuHeader, EuSplit } from './EuWindow'
 import { Action, hintStyle, SaveButton, Section, Tab, Toggle } from './SettingsSection'
-import type { AgentProfile, AppearanceConfig, AppSettings, BrainConfig, LauncherStatus, LiveKitConfig, LiveKitState, McpServerEntry, VoiceAgent } from '../types/api'
+import type { AgentProfile, AppearanceConfig, AppSettings, BrainConfig, LauncherStatus, LiveKitConfig, LiveKitState, McpServerEntry, McpServerHttp, OAuthStatus, VoiceAgent } from '../types/api'
 
 interface SettingsDialogProps {
   onClose: () => void
@@ -309,6 +309,97 @@ const CONFIG_PLACEHOLDER_HTTP = `{
   "url": "http://localhost:9856"
 }`
 
+const OAUTH_LABEL: Record<OAuthStatus['status'], string> = {
+  connected: 'Conectado',
+  pending: 'Esperando al navegador',
+  needs_auth: 'Necesita conexión',
+  disconnected: 'Sin conectar',
+}
+const OAUTH_DOT: Record<OAuthStatus['status'], string> = { connected: 'connected', pending: 'connecting', needs_auth: 'error', disconnected: 'disconnected' }
+
+/** Sign in for one OAuth server: status, Conectar / Reconectar / Desconectar and, while the
+ *  browser is out, its URL to copy and a field for the redirect URL. Tokens stay in the app. */
+function OAuthPanel({ id, status, clientId, onClientId, persist }: {
+  id: string
+  status: OAuthStatus | undefined
+  clientId: string
+  onClientId: (v: string) => void
+  /** Saves the settings first: the app signs in with what is saved. */
+  persist: () => Promise<void>
+}) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [pasted, setPasted] = useState('')
+  const [copied, setCopied] = useState(false)
+  const state = status?.status ?? 'disconnected'
+  const shownError = error ?? status?.error ?? null
+
+  const connect = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await persist()
+      await window.eurus?.oauthConnect(id)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const paste = async () => {
+    const r = await window.eurus?.oauthPaste(id, pasted)
+    if (r?.ok) setPasted('')
+    else setError('Esa URL no corresponde a un inicio de sesión en curso.')
+  }
+  const copy = () => {
+    if (!status?.url) return
+    navigator.clipboard.writeText(status.url).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1400) })
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 24 }}>
+        <span className="eu-dot" data-state={OAUTH_DOT[state]} />
+        <span style={{ flex: 1, fontSize: 12, color: 'var(--color-fg-2)' }} aria-live="polite">{OAUTH_LABEL[state]}</span>
+        {state === 'connected' && (
+          <button type="button" className="eu-text-btn" style={{ fontSize: 11 }} onClick={() => window.eurus?.oauthDisconnect(id)}>Desconectar</button>
+        )}
+        {state === 'pending' ? (
+          <button type="button" className="eu-text-btn" style={{ fontSize: 11 }} onClick={() => window.eurus?.oauthDisconnect(id)}>Cancelar</button>
+        ) : (
+          <button type="button" className="eu-outline-btn" disabled={busy} onClick={connect}>
+            {busy ? 'Abriendo…' : state === 'disconnected' ? 'Conectar' : 'Reconectar'}
+          </button>
+        )}
+      </div>
+
+      {state === 'pending' && status?.url && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span style={hintStyle}>Termina de iniciar sesión en el navegador. Si no se abrió, copia el enlace; si al volver no llega aquí, pega la dirección a la que te llevó.</span>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <input className="eu-field" readOnly value={status.url} aria-label="Enlace de inicio de sesión" style={{ fontFamily: 'ui-monospace, monospace', fontSize: 11, color: 'var(--color-fg-muted)' }} onFocus={(e) => e.currentTarget.select()} />
+            <button type="button" className="eu-outline-btn" style={{ height: 'auto' }} onClick={copy}>{copied ? 'Copiado' : 'Copiar'}</button>
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <input className="eu-field" value={pasted} onChange={(e) => setPasted(e.target.value)} placeholder="http://127.0.0.1:…/callback?code=…" aria-label="Dirección de vuelta" style={{ fontFamily: 'ui-monospace, monospace', fontSize: 11 }} />
+            <button type="button" className="eu-outline-btn" style={{ height: 'auto' }} disabled={!pasted.trim()} onClick={paste}>Usar</button>
+          </div>
+        </div>
+      )}
+
+      {shownError && state !== 'pending' && <span role="alert" style={{ ...hintStyle, color: 'var(--color-danger)' }}>{shownError}</span>}
+
+      <details>
+        <summary style={{ ...hintStyle, cursor: 'pointer', width: 'fit-content' }}>Cliente registrado a mano</summary>
+        <label className="eu-field-label" style={{ marginTop: 6 }}>
+          client_id
+          <input className="eu-field" value={clientId} onChange={(e) => onClientId(e.target.value)} placeholder="Solo si el servidor no permite el registro automático" spellCheck={false} />
+        </label>
+      </details>
+    </div>
+  )
+}
+
 function McpServerItem({
   name,
   config,
@@ -317,7 +408,9 @@ function McpServerItem({
   onRename,
   forEurus,
   onEurus,
-  inputStyle,
+  oauth,
+  persist,
+  startOpen,
 }: {
   name: string
   config: McpServerEntry
@@ -327,18 +420,33 @@ function McpServerItem({
   /** Also sent to Eurus with each room. */
   forEurus: boolean
   onEurus: (on: boolean) => void
-  inputStyle: React.CSSProperties
+  oauth: OAuthStatus | undefined
+  persist: () => Promise<void>
+  /** A server just added opens with its form. */
+  startOpen?: boolean
 }) {
-  const [expanded, setExpanded] = useState(false)
-  const [configText, setConfigText] = useState(() => {
-    const { disabled: _, ...rest } = config as McpServerEntry & { disabled?: boolean }
+  const [expanded, setExpanded] = useState(!!startOpen)
+  const toText = (c: McpServerEntry) => {
+    const { disabled: _, ...rest } = c as McpServerEntry & { disabled?: boolean }
     return JSON.stringify(rest, null, 2)
-  })
+  }
+  const [configText, setConfigText] = useState(() => toText(config))
   const [parseError, setParseError] = useState<string | null>(null)
   const [probing, setProbing] = useState(false)
   const [tools, setTools] = useState<{ name: string; description: string }[] | null>(null)
   const [probeError, setProbeError] = useState<string | null>(null)
   const enabled = !config.disabled
+  const isHttp = ('type' in config && config.type === 'http') || ('url' in config && !('command' in config))
+  const http = config as McpServerHttp
+  const usesOAuth = isHttp && http.auth === 'oauth'
+  const summary = isHttp ? http.url : [(config as { command?: string }).command, ...((config as { args?: string[] }).args ?? [])].filter(Boolean).join(' ')
+
+  // A change made outside the JSON (auth, client_id) rewrites the text too.
+  const setConfig = (next: McpServerEntry) => {
+    onUpdate(next)
+    setConfigText(toText(next))
+    setParseError(null)
+  }
 
   const handleConfigChange = (text: string) => {
     setConfigText(text)
@@ -353,8 +461,13 @@ function McpServerItem({
     }
   }
 
-  const handleToggle = () => {
-    onUpdate({ ...config, disabled: enabled })
+  const setAuth = (on: boolean) => {
+    const { auth: _a, oauth: _o, ...rest } = http
+    setConfig(on ? { ...rest, auth: 'oauth' } : rest)
+  }
+  const setClientId = (v: string) => {
+    const { oauth: _o, ...rest } = http
+    setConfig(v.trim() ? { ...rest, oauth: { ...http.oauth, clientId: v } } : rest)
   }
 
   const probe = async () => {
@@ -363,12 +476,10 @@ function McpServerItem({
     setTools(null)
     try {
       const { disabled: _, ...clean } = config as McpServerEntry & { disabled?: boolean }
-      const result = await window.eurus?.mcpProbe(clean)
-      if (result?.error) {
-        setProbeError(result.error)
-      } else {
-        setTools(result?.tools || [])
-      }
+      const result = await window.eurus?.mcpProbe({ ...clean, id: name })
+      if (result?.needsAuth) setProbeError(usesOAuth ? 'Necesita conexión: pulsa Conectar.' : 'El servidor pide iniciar sesión: elige OAuth en Autenticación.')
+      else if (result?.error) setProbeError(result.error)
+      else setTools(result?.tools || [])
     } catch (e) {
       setProbeError((e as Error).message)
     } finally {
@@ -376,102 +487,142 @@ function McpServerItem({
     }
   }
 
-  const isHttp = ('type' in config && config.type === 'http') || ('url' in config && !('command' in config))
+  // The row's one status word: sign-in state first, then the last probe.
+  const oauthState = usesOAuth ? oauth?.status ?? 'disconnected' : null
+  const status = probing ? 'probando…'
+    : oauthState && oauthState !== 'connected' ? OAUTH_LABEL[oauthState]
+    : probeError ? 'no responde'
+    : tools ? `${tools.length} tools` : null
 
   return (
-    <div style={{ borderRadius: '6px', border: '0.5px solid rgb(var(--ink) / 0.14)', background: 'rgb(var(--ink) / 0.04)', overflow: 'hidden' }}>
+    <div style={{ borderTop: '0.5px solid rgb(var(--ink) / 0.08)', opacity: enabled ? 1 : 0.55, transition: 'opacity 0.2s' }}>
       <div
-        style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 10px', cursor: 'pointer' }}
+        role="button"
+        tabIndex={0}
+        aria-expanded={expanded}
+        style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 2px', cursor: 'pointer' }}
         onClick={() => setExpanded(!expanded)}
+        onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setExpanded(!expanded) } }}
       >
-        <Toggle on={enabled} onChange={handleToggle} label={enabled ? 'Desactivar' : 'Activar'} />
-        <span style={{ flex: 1, fontSize: '12px', color: 'var(--color-fg-2)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {name || 'sin nombre'}
-        </span>
-        <span style={{ fontSize: '9px', color: 'var(--color-fg-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', background: 'rgb(var(--ink) / 0.072)', padding: '2px 6px', borderRadius: '3px' }}>
-          {isHttp ? 'http' : 'stdio'}
-        </span>
+        <Toggle on={enabled} onChange={() => onUpdate({ ...config, disabled: enabled })} label={enabled ? 'Desactivar' : 'Activar'} />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
+            <span style={{ fontSize: 12, color: 'var(--color-fg-2)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name || 'sin nombre'}</span>
+            <span style={{ fontSize: 10, color: 'var(--color-fg-muted)', flexShrink: 0 }}>{isHttp ? (usesOAuth ? 'http · OAuth' : 'http') : 'stdio'}</span>
+          </div>
+          <div style={{ fontSize: 10.5, color: 'var(--color-fg-placeholder)', fontFamily: 'ui-monospace, monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: 1 }}>
+            {summary || 'sin configurar'}
+          </div>
+        </div>
+        {status && (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 10.5, flexShrink: 0, color: probeError && !oauthState ? 'var(--color-danger)' : 'var(--color-fg-muted)' }}
+            title={probeError ?? tools?.map((t) => t.name).join(', ')}>
+            {oauthState && oauthState !== 'connected' && <span className="eu-dot" data-state={OAUTH_DOT[oauthState]} style={{ width: 6, height: 6 }} />}
+            {status}
+          </span>
+        )}
         <button
           type="button"
           disabled={!enabled}
           aria-pressed={forEurus}
           title={forEurus ? 'Eurus lo recibe con cada sala; clic para quitárselo' : 'Dárselo también a Eurus'}
           onClick={(e) => { e.stopPropagation(); onEurus(!forEurus); if (!forEurus) probe() }}
-          style={{
-            display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '10px', padding: '2px 8px', borderRadius: '10px',
-            border: `0.5px solid ${forEurus ? 'rgb(var(--ink) / 0.5)' : 'rgb(var(--ink) / 0.14)'}`,
-            background: forEurus ? 'rgb(var(--ink) / 0.12)' : 'transparent',
-            color: forEurus ? 'var(--color-fg-2)' : 'var(--color-fg-muted)', opacity: enabled ? 1 : 0.4,
-          }}>
-          {forEurus && <span className="eu-dot" data-state="connected" />}Eurus
+          className="eu-tab"
+          data-active={forEurus}
+          style={{ height: 22, fontSize: 10.5, padding: '0 9px', borderRadius: 999, border: '0.5px solid rgb(var(--ink) / 0.14)', flexShrink: 0 }}>
+          {forEurus && <span className="eu-dot" data-state="connected" style={{ width: 6, height: 6 }} />}Eurus
         </button>
-        {(probing || tools || probeError) && (
-          <span style={{ fontSize: '10px', color: probeError ? 'var(--color-danger)' : 'var(--color-fg-muted)' }} title={probeError ?? tools?.map((t) => t.name).join(', ')}>
-            {probing ? 'probando…' : probeError ? 'no responde' : `${tools!.length} tools`}
-          </span>
-        )}
         <button
+          type="button"
+          aria-label={`Quitar ${name}`}
+          title="Quitar"
+          className="eu-text-btn"
           onClick={(e) => { e.stopPropagation(); onRemove() }}
-          style={{ color: 'var(--color-fg-muted)', background: 'transparent', border: 'none', cursor: 'pointer', padding: '0 4px', display: 'flex' }}
+          style={{ display: 'flex', padding: 4 }}
         >
-          <Trash2 size={11} strokeWidth={1.5} />
+          <Trash2 size={12} strokeWidth={1.5} />
         </button>
       </div>
 
       {expanded && (
-        <div style={{ padding: '0 10px 10px', display: 'flex', flexDirection: 'column', gap: '8px', borderTop: '0.5px solid rgb(var(--ink) / 0.1)' }}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '8px' }}>
-            <label style={{ fontSize: '10px', color: 'var(--color-fg-tertiary)' }}>Nombre</label>
-            <input
-              value={name}
-              onChange={(e) => onRename(e.target.value)}
-              placeholder="ej. neovim, my-server"
-              style={inputStyle}
-            />
+        <div style={{ padding: '2px 2px 14px 38px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <label className="eu-field-label">
+            Nombre
+            <input className="eu-field" value={name} onChange={(e) => onRename(e.target.value)} placeholder="ej. linear, notion" spellCheck={false} />
+          </label>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ flex: 1, fontSize: 11, color: 'var(--color-fg-secondary)' }}>Tipo</span>
+            <div className="eu-tabs" role="radiogroup" aria-label="Tipo de servidor">
+              {([[false, 'Comando'], [true, 'URL']] as const).map(([url, label]) => (
+                <button key={label} type="button" role="radio" aria-checked={isHttp === url} className="eu-tab" data-active={isHttp === url}
+                  onClick={() => { if (isHttp !== url) setConfig(url ? { type: 'http', url: '', disabled: config.disabled } : { command: '', args: [], disabled: config.disabled }) }}>
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-            <label style={{ fontSize: '10px', color: 'var(--color-fg-tertiary)' }}>Configuracion (JSON)</label>
+          {isHttp ? (
+            <label className="eu-field-label">
+              URL
+              <input className="eu-field" value={http.url ?? ''} onChange={(e) => setConfig({ ...http, type: 'http', url: e.target.value.trim() })}
+                placeholder="https://mcp.linear.app/mcp" spellCheck={false} style={{ fontFamily: 'ui-monospace, monospace', fontSize: 11.5 }} />
+            </label>
+          ) : (
+            <span style={hintStyle}>Un programa local que se lanza con su comando; edítalo en la configuración de abajo. Para un servidor en internet (y OAuth) elige URL.</span>
+          )}
+
+          {isHttp && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ flex: 1, fontSize: 11, color: 'var(--color-fg-secondary)' }}>Autenticación</span>
+                <div className="eu-tabs" role="radiogroup" aria-label="Autenticación">
+                  {([[false, 'Ninguna'], [true, 'OAuth']] as const).map(([on, label]) => (
+                    <button key={label} type="button" role="radio" aria-checked={usesOAuth === on} className="eu-tab" data-active={usesOAuth === on} onClick={() => setAuth(on)}>{label}</button>
+                  ))}
+                </div>
+              </div>
+              {usesOAuth ? (
+                <OAuthPanel id={name} status={oauth} clientId={http.oauth?.clientId ?? ''} onClientId={setClientId} persist={persist} />
+              ) : (
+                <span style={hintStyle}>Para servidores que piden iniciar sesión (Linear, Notion, GitHub…) elige OAuth: la app abre el navegador y guarda el acceso en el Llavero.</span>
+              )}
+            </div>
+          )}
+
+          <label className="eu-field-label">
+            Configuración (JSON)
             <textarea
+              className="eu-field"
               value={configText}
               onChange={(e) => handleConfigChange(e.target.value)}
               placeholder={isHttp ? CONFIG_PLACEHOLDER_HTTP : CONFIG_PLACEHOLDER_STDIO}
               spellCheck={false}
-              style={{
-                ...inputStyle,
-                fontFamily: 'monospace', fontSize: '11px', resize: 'vertical', minHeight: '80px',
-                lineHeight: '1.5', tabSize: 2,
-                borderColor: parseError ? 'var(--color-danger)' : undefined,
-              }}
+              aria-invalid={!!parseError}
+              style={{ fontFamily: 'ui-monospace, monospace', fontSize: 11, minHeight: 80, tabSize: 2 }}
             />
-            {parseError && <span style={{ fontSize: '10px', color: 'var(--color-danger)' }}>{parseError}</span>}
-          </div>
+            {parseError && <span role="alert" style={{ ...hintStyle, color: 'var(--color-danger)' }}>{parseError}</span>}
+          </label>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <button
-              onClick={probe}
-              disabled={probing || !!parseError}
-              style={{
-                padding: '4px 12px', fontSize: '11px', fontWeight: 600, borderRadius: '6px', border: '0.5px solid rgb(var(--ink) / 0.14)', cursor: probing || parseError ? 'not-allowed' : 'pointer',
-                background: 'transparent', color: 'rgb(var(--ink))', opacity: probing || parseError ? 0.4 : 1,
-              }}
-            >
-              {probing ? 'Conectando...' : 'Ver tools'}
-            </button>
-            {probeError && <span style={{ fontSize: '10px', color: 'var(--color-danger)' }}>{probeError}</span>}
-          </div>
-
-          {tools && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <span style={{ fontSize: '10px', color: 'var(--color-fg-tertiary)', fontWeight: 600 }}>{tools.length} tool{tools.length !== 1 ? 's' : ''}</span>
-              {tools.map((t) => (
-                <div key={t.name} style={{ display: 'flex', gap: '6px', padding: '4px 8px', borderRadius: '4px', background: 'rgb(var(--ink) / 0.072)', fontSize: '11px' }}>
-                  <span style={{ color: 'var(--color-fg-2)', fontFamily: 'monospace', fontWeight: 600, flexShrink: 0 }}>{t.name}</span>
-                  {t.description && <span style={{ color: 'var(--color-fg-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.description}</span>}
-                </div>
-              ))}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <button type="button" className="eu-outline-btn" onClick={probe} disabled={probing || !!parseError}>
+                {probing ? 'Conectando…' : 'Ver tools'}
+              </button>
+              {probeError && <span role="alert" style={{ ...hintStyle, color: 'var(--color-danger)' }}>{probeError}</span>}
             </div>
-          )}
+            {tools && (tools.length === 0 ? <span style={hintStyle}>El servidor no publica herramientas.</span> : (
+              <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column' }}>
+                {tools.map((t) => (
+                  <li key={t.name} style={{ display: 'flex', gap: 8, padding: '4px 0', fontSize: 11, borderTop: '0.5px solid rgb(var(--ink) / 0.06)' }}>
+                    <span style={{ color: 'var(--color-fg-2)', fontFamily: 'ui-monospace, monospace', flexShrink: 0 }}>{t.name}</span>
+                    {t.description && <span style={{ color: 'var(--color-fg-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={t.description}>{t.description}</span>}
+                  </li>
+                ))}
+              </ul>
+            ))}
+          </div>
         </div>
       )}
     </div>
@@ -506,19 +657,23 @@ function McpServersEditor({
   onSave,
   saving,
   savedOk,
-  inputStyle,
 }: {
   servers: Record<string, McpServerEntry>
   /** App servers that travel to Eurus with each room (`brainConfig.mcpServerIds`). */
   eurusIds: string[]
   onEurusIds: (ids: string[]) => void
   onChange: (s: Record<string, McpServerEntry>) => void
-  onSave: () => void
+  onSave: () => void | Promise<void>
   saving: boolean
   savedOk: boolean
-  inputStyle: React.CSSProperties
 }) {
   const [items, setItems] = useState<McpInternalItem[]>(() => recordToItems(servers))
+  // Sign-in state of the OAuth servers (src-tauri/src/oauth.rs), kept fresh by `oauth:status`.
+  const [oauth, setOauth] = useState<Record<string, OAuthStatus>>({})
+  useEffect(() => {
+    window.eurus?.oauthStatusAll().then((all) => setOauth(Object.fromEntries(all.map((x) => [x.id, x]))))
+    return window.eurus?.onOAuthStatus((x) => setOauth((m) => ({ ...m, [x.id]: x })))
+  }, [])
 
   // Sync from external changes (e.g. after save/reload), but preserve stable IDs where names match
   useEffect(() => {
@@ -536,12 +691,15 @@ function McpServersEditor({
     onChange(itemsToRecord(next))
   }
 
+  const [added, setAdded] = useState<string | null>(null)
   const add = (forEurus = false) => {
     let key = 'new-server'
     let i = 1
     const names = new Set(items.map((it) => it.name))
     while (names.has(key)) { key = `new-server-${i++}` }
-    emitChange([...items, { stableId: crypto.randomUUID(), name: key, config: { command: '', args: [] } }])
+    const stableId = crypto.randomUUID()
+    setAdded(stableId)
+    emitChange([...items, { stableId, name: key, config: { command: '', args: [] } }])
     if (forEurus) onEurusIds([...eurusIds, key])
   }
 
@@ -569,9 +727,12 @@ function McpServersEditor({
       <Section key="servers" title="Servidores MCP" state={items.length ? `${active} de ${items.length} activos` : null}
         actions={<Action onClick={() => add()}><Plus size={11} strokeWidth={1.5} /> Agregar</Action>}>
         <span style={hintStyle}>Los agentes de código los reciben al abrir sesión; el MCP de Eurus (UI) va siempre. Marca «Eurus» para dárselo también a Eurus.</span>
+        {items.length === 0 && <span style={{ ...hintStyle, padding: '10px 0' }}>Aún no hay servidores. Agrega uno con su comando (stdio) o su URL (http).</span>}
+        <div>
         {items.map((item) => (
           <McpServerItem
             key={item.stableId}
+            startOpen={item.stableId === added}
             name={item.name}
             config={item.config}
             onUpdate={(c) => update(item.stableId, c)}
@@ -579,9 +740,11 @@ function McpServersEditor({
             onRename={(newName) => rename(item.stableId, newName)}
             forEurus={eurusIds.includes(item.name)}
             onEurus={(on) => onEurusIds(on ? [...eurusIds, item.name] : eurusIds.filter((id) => id !== item.name))}
-            inputStyle={inputStyle}
+            oauth={oauth[item.name]}
+            persist={async () => { await onSave() }}
           />
         ))}
+        </div>
       </Section>
       <EurusMcpSection key="eurus" fromApp={items.filter((it) => eurusIds.includes(it.name)).map((it) => it.name)} onAdd={() => add(true)} />
     </Tab>
@@ -612,17 +775,17 @@ function EurusMcpSection({ fromApp, onAdd }: { fromApp: string[]; onAdd: () => v
 
   const ownList = Array.isArray(own) ? own : []
   const ownOn = ownList.filter((s) => s.enabled).length
-  const rowStyle: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', border: '0.5px solid rgb(var(--ink) / 0.1)', borderRadius: 6 }
+  const rowStyle: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 2px', borderTop: '0.5px solid rgb(var(--ink) / 0.08)' }
   const text = (id: string, summary: string) => (
     <div style={{ flex: 1, minWidth: 0 }}>
-      <div style={{ fontSize: 11, color: 'var(--color-fg-2)', fontWeight: 600 }}>{id}</div>
-      <div style={{ fontSize: 10, color: 'var(--color-fg-placeholder)', fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{summary}</div>
+      <div style={{ fontSize: 12, color: 'var(--color-fg-2)', fontWeight: 600 }}>{id}</div>
+      <div style={{ fontSize: 10.5, color: 'var(--color-fg-placeholder)', fontFamily: 'ui-monospace, monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{summary}</div>
     </div>
   )
   const ownRow = (s: EurusServer) => (
     <div key={`own-${s.id}`} style={{ ...rowStyle, opacity: s.enabled ? 1 : 0.5 }}>
       {text(s.id, s.summary)}
-      <span style={{ fontSize: 9, padding: '1px 6px', borderRadius: 4, border: '0.5px solid rgb(var(--ink) / 0.14)', color: 'var(--color-fg-muted)' }}>config.yaml</span>
+      <span style={{ fontSize: 10, color: 'var(--color-fg-muted)' }}>config.yaml</span>
       <span className="eu-dot" data-state={s.enabled ? 'connected' : 'disconnected'} title={s.enabled ? 'Activo' : 'Desactivado'} />
     </div>
   )
@@ -638,7 +801,7 @@ function EurusMcpSection({ fromApp, onAdd }: { fromApp: string[]; onAdd: () => v
       {ownList.length > ownOn && (
         <details>
           <summary style={{ ...hintStyle, cursor: 'pointer' }}>{ownList.length - ownOn} desactivados en config.yaml</summary>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>{ownList.filter((s) => !s.enabled).map(ownRow)}</div>
+          <div style={{ marginTop: 6 }}>{ownList.filter((s) => !s.enabled).map(ownRow)}</div>
         </details>
       )}
     </Section>
@@ -1045,7 +1208,6 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
             }}
             saving={saving}
             savedOk={savedOk}
-            inputStyle={inputStyle}
           />
         )}
 

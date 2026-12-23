@@ -309,6 +309,20 @@ export interface McpServerHttp {
   url: string
   headers?: Record<string, string>
   disabled?: boolean
+  /** Sign in with OAuth in the app (`oauth.rs`); tokens live in the Keychain, never here. */
+  auth?: 'oauth'
+  /** Only for servers without dynamic registration: a client registered by hand. */
+  oauth?: { clientId?: string; scopes?: string[] }
+}
+
+/** One OAuth connection (an MCP server with `auth: 'oauth'`). */
+export interface OAuthStatus {
+  id: string
+  status: 'connected' | 'pending' | 'needs_auth' | 'disconnected'
+  /** While pending: the authorization page, to copy if the browser did not open. */
+  url?: string | null
+  /** The last sign-in failure. */
+  error?: string | null
 }
 
 export type McpServerEntry = McpServerStdio | McpServerHttp
@@ -523,7 +537,16 @@ export interface EurusAPI {
   /** The main window stops showing a code agent's session. */
   agentViewEnd: () => void
   panelShow: (panelId: string) => void
-  mcpProbe: (config: McpServerEntry) => Promise<{ tools?: { name: string; description: string }[]; error?: string }>
+  mcpProbe: (config: McpServerEntry & { id?: string }) => Promise<{ tools?: { name: string; description: string }[]; error?: string; needsAuth?: boolean }>
+  oauthStatus: (id: string) => Promise<OAuthStatus>
+  /** Every OAuth server of the settings. */
+  oauthStatusAll: () => Promise<OAuthStatus[]>
+  oauthConnect: (id: string) => Promise<OAuthStatus>
+  oauthPaste: (id: string, url: string) => Promise<{ ok: boolean }>
+  oauthDisconnect: (id: string) => Promise<OAuthStatus>
+  /** A current access token; never the refresh token. */
+  oauthToken: (id: string, refresh?: boolean) => Promise<{ ok: true; access_token: string; expires_at: number | null } | { ok: false; code: 'needs_auth' | 'error'; error?: string }>
+  onOAuthStatus: (callback: (status: OAuthStatus) => void) => () => void
 
   // LiveKit
   livekitGetConnectionDetails: () => Promise<{ serverUrl: string; participantToken: string }>

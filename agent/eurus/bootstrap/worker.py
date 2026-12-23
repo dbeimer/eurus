@@ -57,7 +57,11 @@ async def entrypoint(ctx):
     servers = settings.mcp_servers + tuple(
         s for s in extra if s.id not in {c.id for c in settings.mcp_servers}
     )
-    async with open_runtime(settings, mcp_servers=servers) as runtime:
+    from eurus.adapters.livekit.oauth import room_token_source
+
+    async with open_runtime(
+        settings, mcp_servers=servers, token_source=room_token_source(ctx.room)
+    ) as runtime:
         await runtime.bus.emit("ROOM_CONNECTED", {"room": ctx.room.name})
         images = _register_images(ctx.room, runtime)  # before typed turns can wait on it
         await runtime.start(
@@ -117,6 +121,7 @@ async def entrypoint(ctx):
         _register_rpc(
             ctx.room.local_participant, runtime, on_reset=on_reset, voice=voice, config=config
         )
+        _register_oauth(ctx.room.local_participant, runtime, servers)
         from eurus.adapters.livekit import conversation_history
 
         # The «Conversaciones» window: saved conversations, apart from the live context view.
@@ -864,6 +869,31 @@ async def _on_text(
         wake.user_turn()
     extra = {"instructions": TEXT_INSTRUCTIONS} if runtime.state.interaction_mode == "text" else {}
     runtime.session.generate_reply(user_input=text, **extra)
+
+
+def _register_oauth(participant, runtime, servers) -> None:
+    """`oauthChanged` from the app: an OAuth server signed in (connect it now and publish its
+    tools) or signed out / expired (its tools leave). docs/oauth.md."""
+    import json
+
+    async def oauth_changed(data) -> str:
+        payload = json.loads(data.payload or "{}")
+        connection, status = str(payload.get("id")), payload.get("status")
+        mcp = runtime.mcp
+        known = [*(mcp.configs.values() if mcp is not None else ()), *servers]
+        config = next((c for c in known if c.oauth == connection), None)
+        if config is None or mcp is None:
+            return json.dumps({"ok": False, "code": "not_found"})
+        if status == "connected":
+            code = await mcp.add_server(config)
+        else:
+            await mcp.remove_server(config.id)
+            code = "removed"
+        runtime.agent.mcp_tools = list(mcp.tools)
+        await runtime.agent.rebuild()
+        return json.dumps({"ok": code in ("ready", "removed"), "code": code})
+
+    participant.register_rpc_method("oauthChanged", oauth_changed)
 
 
 def _register_rpc(participant, runtime, on_reset=None, voice=None, config=None) -> None:

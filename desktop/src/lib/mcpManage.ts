@@ -1,11 +1,12 @@
 // Eurus manages its own MCP servers in the app's settings (add-agent-mcp-management D1):
 // the registry is `settings.mcpServers`, "active for Eurus" is `brainConfig.mcpServerIds`.
 // Secrets never travel here: `add` has no env/headers, and replies show only their names.
-import type { McpServerEntry } from '../types/api'
+import type { McpServerEntry, McpServerHttp } from '../types/api'
 
 const ID = /^[a-z][a-z0-9_-]{0,63}$/
 type Reply = Record<string, unknown>
 const fail = (code: string, error: string): Reply => ({ ok: false, code, error })
+const NEEDS_AUTH = 'Falta iniciar sesión (OAuth): usa la acción connect, o el usuario pulsa «Conectar» en Ajustes → MCP.'
 
 const api = () => {
   if (!window.eurus) throw new Error('window.eurus no disponible')
@@ -21,6 +22,7 @@ function describe(id: string, e: McpServerEntry, active: boolean): Reply {
     ...(http ? { url: (e as { url: string }).url } : { command: (e as { command: string }).command, args: (e as { args?: string[] }).args ?? [] }),
     envNames: Object.keys((!http && (e as { env?: Record<string, string> }).env) || {}),
     headerNames: Object.keys((http && (e as { headers?: Record<string, string> }).headers) || {}),
+    ...(http && (e as McpServerHttp).auth === 'oauth' ? { auth: 'oauth' } : {}),
     activeForEurus: active,
     disabled: !!e.disabled,
   }
@@ -83,7 +85,8 @@ export async function mcpTest(a: { id?: string }): Promise<Reply> {
   const id = String(a.id ?? '')
   const { eurus, servers } = await load()
   if (!servers[id]) return fail('not_found', 'id: no existe en los MCPs de la aplicación')
-  const r = await eurus.mcpProbe(servers[id])
+  const r = await eurus.mcpProbe({ ...servers[id], id })
+  if (r.needsAuth) return fail('needs_auth', NEEDS_AUTH)
   if (r.error) return fail('unavailable', r.error)
   return { ok: true, id, tools: (r.tools ?? []).map((t) => ({ name: t.name, description: t.description })) }
 }
@@ -93,11 +96,24 @@ export async function mcpEnable(a: { id?: string }): Promise<Reply> {
   const { eurus, servers } = await load()
   const entry = servers[id]
   if (!entry) return fail('not_found', 'id: no existe en los MCPs de la aplicación')
-  const r = await eurus.mcpProbe(entry)
+  const r = await eurus.mcpProbe({ ...entry, id })
+  if (r.needsAuth) return fail('needs_auth', NEEDS_AUTH)
   if (r.error) return fail('unavailable', r.error)
   await setActive(id, true)
   // Same shape bridge.rs puts in the room metadata: Eurus applies it with servers_from_client.
   return { ok: true, id, tools: (r.tools ?? []).map((t) => t.name), apply: { add: { id, ...entry } } }
+}
+
+/** `connect`: starts the OAuth sign-in of an app server; the browser opens on this Mac. When it
+ *  ends the app tells Eurus (`oauthChanged`) and, if it is active for Eurus, its tools come. */
+export async function mcpConnect(a: { id?: string }): Promise<Reply> {
+  const id = String(a.id ?? '')
+  const { eurus, servers } = await load()
+  const entry = servers[id] as McpServerHttp | undefined
+  if (!entry) return fail('not_found', 'id: no existe en los MCPs de la aplicación')
+  if (entry.auth !== 'oauth') return fail('invalid', 'Este servidor no usa OAuth: el usuario lo cambia en Ajustes → MCP (Autenticación).')
+  const st = await eurus.oauthConnect(id)
+  return { ok: true, id, status: st.status, note: 'Se abrió el navegador del Mac: el usuario inicia sesión allí.' }
 }
 
 export async function mcpDisable(a: { id?: string }): Promise<Reply> {

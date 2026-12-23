@@ -183,7 +183,7 @@ def resolve_result(context):
     return {"content": content, "structuredContent": result.structured_content}
 
 
-def create_client(config):
+def create_client(config, auth=None):
     common = dict(
         # The session timeout also covers `initialize`: a short call timeout must not cut a
         # server that is still starting. `call()` enforces the call timeout on its own.
@@ -196,6 +196,18 @@ def create_client(config):
         return _QuietStdio(
             config.command, list(config.args), env=config.env, cwd=config.cwd, **common
         )
+    if auth is not None:
+        from eurus.adapters.mcp.oauth import OAuthHTTP
+
+        return OAuthHTTP(
+            config.url,
+            auth=auth,
+            transport_type=config.transport,
+            headers=config.headers,
+            timeout=config.connect_timeout_seconds,
+            sse_read_timeout=max(config.connect_timeout_seconds, config.call_timeout_seconds),
+            **common,
+        )
     return MCPServerHTTP(
         config.url,
         transport_type=config.transport,
@@ -206,13 +218,36 @@ def create_client(config):
     )
 
 
+def _needs_login(exc: BaseException) -> bool:
+    """An OAuth sign-in is missing somewhere in `exc` (also inside transport task groups)."""
+    from eurus.adapters.mcp.oauth import OAuthNeedsLogin
+
+    seen, stack = set(), [exc]
+    while stack:
+        e = stack.pop()
+        if e is None or id(e) in seen:
+            continue
+        seen.add(id(e))
+        if isinstance(e, OAuthNeedsLogin):
+            return True
+        stack += [e.__cause__, e.__context__, *getattr(e, "exceptions", ())]
+    return False
+
+
 class MCPManager:
     def __init__(
-        self, configs, *, event_context=None, reserved_names=(), client_factory=create_client
+        self,
+        configs,
+        *,
+        event_context=None,
+        reserved_names=(),
+        client_factory=create_client,
+        token_source=None,
     ):
         self.configs: dict[str, ServerConfig] = {c.id: c for c in configs if c.enabled}
         self.event_context = event_context
         self.client_factory = client_factory
+        self.token_source = token_source  # app OAuth tokens by RPC (adapters/mcp/oauth.py)
         self.reserved_names = set(reserved_names)
         self.clients = {}
         self.catalog: dict[tuple[str, str], RemoteTool] = {}
@@ -260,7 +295,16 @@ class MCPManager:
         this server's client (start() decides about the rest)."""
         token = _sdk_operation.set(True)
         try:
-            client = self.client_factory(config)
+            if config.oauth:
+                from eurus.adapters.mcp.oauth import AppTokenAuth
+
+                # Ask for the token first: without a sign-in the server is `needs_auth` at once
+                # instead of failing deep inside the transport.
+                auth = AppTokenAuth(config.oauth, self.token_source)
+                await auth.current()
+                client = self.client_factory(config, auth=auth)
+            else:
+                client = self.client_factory(config)
             self.clients[server_id] = client
             async with asyncio.timeout(config.connect_timeout_seconds):
                 await client.initialize()
@@ -291,7 +335,13 @@ class MCPManager:
             self.defaults[server_id] = _fill(config.default_arguments, label)
             init_calls = _fill(config.init_calls, label)
         except Exception as exc:
-            code = "timeout" if isinstance(exc, TimeoutError) else "unavailable"
+            code = (
+                "timeout"
+                if isinstance(exc, TimeoutError)
+                else "needs_auth"
+                if _needs_login(exc)
+                else "unavailable"
+            )
             self.status[server_id] = code
             await self._close_client(server_id)
         except asyncio.CancelledError:
@@ -392,7 +442,8 @@ class MCPManager:
             )
 
     async def add_server(self, config: ServerConfig) -> str:
-        """Connect one more server mid-session; its status: ready | timeout | unavailable.
+        """Connect one more server mid-session; its status: ready | timeout | needs_auth |
+        unavailable.
         One already connected stays as it is; one that failed before is reconnected."""
         async with self._changing:
             if self._closed:

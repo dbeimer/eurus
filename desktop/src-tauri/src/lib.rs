@@ -14,6 +14,7 @@ mod content;
 mod git;
 mod host;
 mod mcp;
+mod oauth;
 mod store;
 mod launcher;
 mod setup;

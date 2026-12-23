@@ -1,7 +1,7 @@
 import { useRef, useState, useCallback, useEffect } from "react";
 import { ConnectionState, Room, RoomEvent, RpcInvocationData, RemoteParticipant } from "livekit-client";
 import pkg from "../../package.json";
-import { mcpAdd, mcpDisable, mcpEnable, mcpList, mcpRemove, mcpTest } from "../lib/mcpManage";
+import { mcpAdd, mcpConnect, mcpDisable, mcpEnable, mcpList, mcpRemove, mcpTest } from "../lib/mcpManage";
 import { CONTENT_TYPES as ADVERTISED_CONTENT_TYPES, desktopClient, desktopContexts, desktopTools, desktopWindowTypes } from "../client-capabilities";
 import type { ContentWindowType } from "../types/content";
 import type { SharedTool, SharedToolsState } from "../types/capabilities";
@@ -327,11 +327,17 @@ export function useLiveKit() {
         return JSON.stringify({ ok: false, code: "error", error: String((err as Error)?.message || err) });
       }
     };
+    // OAuth connections (src-tauri/src/oauth.rs, ../agent/docs/oauth.md): Eurus asks for a current
+    // access token when it uses a server, or asks the app to start signing in (the browser opens here).
+    room.localParticipant.registerRpcMethod("oauthToken", mcpRpc(async ({ id, refresh }) =>
+      window.eurus?.oauthToken(String(id ?? ""), refresh === true)));
+    room.localParticipant.registerRpcMethod("oauthConnect", mcpRpc(async ({ id }) =>
+      window.eurus?.oauthConnect(String(id ?? ""))));
     room.localParticipant.registerRpcMethod("mcpAdd", mcpRpc(mcpAdd));
     room.localParticipant.registerRpcMethod("mcpDisable", mcpRpc(mcpDisable));
     // `client_mcp(action, id)`: every action but add, which brings data of its own.
     const mcpActions: Record<string, (a: Record<string, unknown>) => Promise<unknown>> = {
-      list: mcpList, test: mcpTest, enable: mcpEnable, disable: mcpDisable, remove: mcpRemove,
+      list: mcpList, test: mcpTest, enable: mcpEnable, disable: mcpDisable, remove: mcpRemove, connect: mcpConnect,
     };
     room.localParticipant.registerRpcMethod("mcpDo", mcpRpc(async ({ action, ...a }) => {
       const run = mcpActions[String(action)];
@@ -736,6 +742,11 @@ export function useLiveKit() {
       room.off(RoomEvent.Disconnected, onLeft);
     };
   }, [room]);
+
+  // A connection changed (signed in, out or expired): Eurus connects or drops that server's tools.
+  useEffect(() => window.eurus?.onOAuthStatus((st) => {
+    if (st.status !== "pending") notifyAgent("oauthChanged", { id: st.id, status: st.status }).catch(() => null);
+  }), [notifyAgent]);
 
   // `agent:rpc` from any window: Eurus RPC through this room, the answer goes back to main.
   useEffect(() => {

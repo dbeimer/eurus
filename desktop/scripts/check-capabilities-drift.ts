@@ -40,6 +40,8 @@ const NON_TOOL_HANDLERS = new Set<string>([
   'closePanel',
   'closeWindow', // Eurus closes a session's PDF window itself (acp_rpc); the model uses client_window
   'mcpDisable', // Eurus undoes an activation that did not connect (mcp_manage); the model uses client_mcp
+  'oauthToken', // Eurus asks for an OAuth access token (eurus-agent/docs/oauth.md)
+  'oauthConnect', // Eurus starts an OAuth sign-in (client_mcp action connect, mcp_manage)
 ])
 
 // The handshake handler itself is not declared as a tool.
