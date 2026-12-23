@@ -138,7 +138,7 @@ macOS will ask for **microphone** permission the first time.
 
 To build the app yourself: `pnpm tauri build` (unsigned `.app` / `.dmg` in
 `desktop/src-tauri/target/release/bundle`). Releases are built, signed and notarized by
-[`.github/workflows/release.yml`](.github/workflows/release.yml) when a `v*` tag is pushed.
+[`.github/workflows/release.yml`](.github/workflows/release.yml) when a `v*` tag is pushed. It starts as a pre-release; once tested, `gh release edit vX.Y.Z --prerelease=false --latest` publishes the same files to everyone.
 
 ### Configuration
 
