@@ -75,4 +75,4 @@ jobs:
           releaseName: Eurus ${{ github.ref_name }}
           releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: false
-          prerelease: false
+          prerelease: ${{ contains(github.ref_name, '-') }} # v0.2.9-rc.1 → prerelease: queda fuera de releases/latest y del updater
