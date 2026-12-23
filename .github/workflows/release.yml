@@ -7,6 +7,10 @@
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD (llavero de macOS: eurus-updater-key-password).
 # tauri-action sube el .app.tar.gz firmado y latest.json, que la app consulta al arrancar.
 # La versión sale de desktop/src-tauri/tauri.conf.json: súbela antes de crear el tag.
+# Todo sale primero como pre-release: ni la portada de GitHub ni la app lo ofrecen. Se prueba el .dmg
+# y, si va bien, se publica para todos con los mismos archivos, sin compilar otra vez:
+#   gh release edit vX.Y.Z --prerelease=false --latest
+# Si falla, se corrige y se saca el número siguiente. Sin sufijos -rc: la versión va dentro de la app.
 name: release
 on:
   push:
@@ -75,4 +79,4 @@ jobs:
           releaseName: Eurus ${{ github.ref_name }}
           releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: false
-          prerelease: ${{ contains(github.ref_name, '-') }} # v0.2.9-rc.1 → prerelease: queda fuera de releases/latest y del updater
+          prerelease: true # se promueve a mano tras probarlo, ver arriba
