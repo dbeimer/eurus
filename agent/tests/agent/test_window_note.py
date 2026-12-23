@@ -73,10 +73,14 @@ async def test_dictation_transcribes_without_answering():
     agent = EurusVoiceAgent()
     participant = SimpleNamespace(register_rpc_method=lambda n, fn: registered.__setitem__(n, fn))
     worker._register_rpc(participant, SimpleNamespace(agent=agent))
-    await registered["setDictation"](SimpleNamespace(payload='{"active": true}'))
+    await registered["setDictation"](
+        SimpleNamespace(payload='{"active": true}', caller_identity="app")
+    )
     with pytest.raises(StopResponse):
         await agent.on_user_turn_completed(None, SimpleNamespace(text_content="hola"))
-    await registered["setDictation"](SimpleNamespace(payload='{"active": false}'))
+    await registered["setDictation"](
+        SimpleNamespace(payload='{"active": false}', caller_identity="app")
+    )
     message = SimpleNamespace(text_content="hola", content=["hola"])
     await agent.on_user_turn_completed(None, message)
     assert message.content == ["hola"]
