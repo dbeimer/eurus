@@ -135,10 +135,15 @@ async fn route(app: &AppHandle, method: &str, path: &str, b: Value) -> (u16, Val
     }
 }
 
+/// A room (and who joins it) nobody has used: Eurus starts a new session there.
+pub fn fresh_room() -> (String, String) {
+    (format!("voice_room_{}", fastrand::u32(..10_000)), format!("voice_user_{}", fastrand::u32(..10_000)))
+}
+
 /// `livekit:get-connection-details`: a 15-minute token for a fresh room, with the brain's
 /// runtime config (selected MCPs + ACP profile/cwd/model) as room metadata. `resume` goes only
-/// on the first connection after a self-restart.
-pub fn livekit_connection_details(resume: bool) -> Result<Value, String> {
+/// on the first connection after a self-restart. `room`: the room and identity to join.
+pub fn livekit_connection_details(resume: bool, (room, identity): (String, String)) -> Result<Value, String> {
     use livekit_api::access_token::{AccessToken, VideoGrants};
     let settings = crate::store::read();
     let lk = &settings["livekit"];
@@ -148,8 +153,6 @@ pub fn livekit_connection_details(resume: bool) -> Result<Value, String> {
     if url.is_empty() || key.is_empty() || secret.is_empty() {
         return Err("LiveKit no está configurado (Ajustes → LiveKit).".into());
     }
-    let identity = format!("voice_user_{}", fastrand::u32(..10_000));
-    let room = format!("voice_room_{}", fastrand::u32(..10_000));
     let brain = &settings["brainConfig"];
     let registry = &settings["mcpServers"];
     let mcp_servers: Vec<Value> = brain["mcpServerIds"].as_array().into_iter().flatten().filter_map(|id| {
@@ -200,13 +203,14 @@ pub fn livekit_connection_details(resume: bool) -> Result<Value, String> {
 mod tests {
     #[test]
     fn token_carries_room_and_metadata() {
-        let token = super::livekit_connection_details(true).expect("defaults have keys");
+        let token = super::livekit_connection_details(true, super::fresh_room()).expect("defaults have keys");
         let jwt = token["participantToken"].as_str().unwrap();
         let claims = jwt.split('.').nth(1).unwrap();
         use base64::Engine;
         let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(claims).unwrap();
         let claims: serde_json::Value = serde_json::from_slice(&raw).unwrap();
         assert_eq!(claims["video"]["roomJoin"], true);
+        assert!(claims["video"]["room"].as_str().unwrap().starts_with("voice_room_"));
         assert!(claims["roomConfig"]["metadata"].as_str().unwrap().contains("\"resume\":true"));
     }
 }

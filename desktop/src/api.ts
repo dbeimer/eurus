@@ -150,6 +150,7 @@ export function createApi(asLabel?: string) {
     // 'reconnect' = fresh room (new Eurus session, `session` settings apply), conversation resumed
     livekitStatus: (state) => send('livekit:status', state),
     launcherStatus: () => invoke('launcher:status'),
+    launcherEnsure: () => invoke('launcher:ensure'),
     onLauncherLog: (cb) => on('launcher:log', cb),
     launcherCommand: (target, action) => send('launcher:command', target, action),
     // First-run setup (setup.rs): requirements, installs, the agent's pipeline, the end.
@@ -243,7 +244,7 @@ export function createApi(asLabel?: string) {
     panelShow: (panelId) => send('panel:show', panelId),
 
     // LiveKit
-    livekitGetConnectionDetails: () => invoke('livekit:get-connection-details'),
+    livekitGetConnectionDetails: (resume) => invoke('livekit:get-connection-details', resume),
 
     // Active window tracking
     onActiveWindowUpdated: (cb) => on('active-window:updated', cb),

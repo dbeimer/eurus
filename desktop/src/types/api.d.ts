@@ -484,6 +484,8 @@ export interface EurusAPI {
   livekitStatus: (state: LiveKitState) => void
   // Startup of the local LiveKit server and the voice agent (launcher.rs): one line per step.
   launcherStatus: () => Promise<LauncherStatus>
+  // Starts the server and the chosen agent if needed; whether the agent is connected to LiveKit.
+  launcherEnsure: () => Promise<boolean>
   onLauncherLog: (callback: (status: LauncherStatus) => void) => () => void
   launcherCommand: (target: 'server' | 'agent', action: 'start' | 'restart' | 'stop') => void
   setupCheck: (dir?: string | null) => Promise<SetupCheck>
@@ -556,7 +558,9 @@ export interface EurusAPI {
   onOAuthStatus: (callback: (status: OAuthStatus) => void) => () => void
 
   // LiveKit
-  livekitGetConnectionDetails: () => Promise<{ serverUrl: string; participantToken: string }>
+  // `rejoined`: the token goes back to the call open before a self-relaunch. `resume`: ask Eurus
+  // to resume the conversation in the (fresh) room.
+  livekitGetConnectionDetails: (resume?: boolean) => Promise<{ serverUrl: string; participantToken: string; rejoined?: boolean }>
 
   // Content windows
   contentShow: (data: Omit<import('./content').ContentWindowData, 'id' | 'state' | 'createdAt'>) => Promise<string | null>

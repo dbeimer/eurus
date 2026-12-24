@@ -565,6 +565,12 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
         }
         "settings:get" => ok(store::read()),
         "launcher:status" => ok(crate::launcher::status()),
+        "launcher:ensure" => {
+            let launch = app.clone();
+            later(async move {
+                tauri::async_runtime::spawn_blocking(move || json!(crate::launcher::ensure(launch))).await.map_err(|e| e.to_string())
+            })
+        }
         "settings:save" => {
             let before = windows::current_vibrancy();
             let grain_before = windows::current_grain();
@@ -689,8 +695,16 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
         "shared:get-state" => ok(if st.shared_tools.is_null() { json!({ "tools": null, "enabled": [] }) } else { st.shared_tools.clone() }),
         "livekit:get-status" => ok(if st.livekit_status.is_null() { json!({ "status": "disconnected", "error": null }) } else { st.livekit_status.clone() }),
         "livekit:get-connection-details" => {
-            let resume = std::mem::take(&mut st.resume_next);
-            Reply::Now(crate::bridge::livekit_connection_details(resume))
+            // `true`: the room to rejoin had no agent left, so resume in a fresh one.
+            let resume = std::mem::take(&mut st.resume_next) || a(0) == json!(true);
+            let rejoin = st.rejoin.take();
+            let rejoined = rejoin.is_some();
+            let room = rejoin.unwrap_or_else(crate::bridge::fresh_room);
+            st.room = Some(room.clone());
+            Reply::Now(crate::bridge::livekit_connection_details(resume, room).map(|mut details| {
+                details["rejoined"] = json!(rejoined);
+                details
+            }))
         }
         other => Reply::Now(Err(format!("No handler registered for '{other}'"))),
     }

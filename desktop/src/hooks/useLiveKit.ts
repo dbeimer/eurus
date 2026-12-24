@@ -10,6 +10,8 @@ const APP_VERSION: string = (pkg as { version: string }).version;
 // Single source of truth: the same list the capabilities manifest advertises.
 const CONTENT_TYPES: ReadonlySet<ContentWindowType> = new Set(ADVERTISED_CONTENT_TYPES);
 
+const REJOIN = "eurus.rejoin";
+
 export type LiveKitStatus =
   | "disconnected"
   | "connecting"
@@ -786,9 +788,21 @@ export function useLiveKit() {
     setError(null);
     setStatus("connecting");
     try {
-      const details = await window.eurus?.livekitGetConnectionDetails();
+      let details = await window.eurus?.livekitGetConnectionDetails();
       if (!details) throw new Error("No se pudo obtener detalles de conexión");
       await room.connect(details.serverUrl, details.participantToken);
+      // Back in the call open before a self-relaunch, unless its agent is gone: then a fresh room.
+      if (details.rejoined && !Array.from(room.remoteParticipants.values()).some((p) => p.isAgent)) {
+        await room.disconnect();
+        setStatus("connecting");
+        details = await window.eurus?.livekitGetConnectionDetails(true);
+        if (!details) throw new Error("No se pudo obtener detalles de conexión");
+        await room.connect(details.serverUrl, details.participantToken);
+      }
+      // Leaving without clearing it (a relaunch) keeps Eurus's session open for a moment
+      // (../agent/docs/conversation-resume.md).
+      await room.localParticipant.setAttributes({ [REJOIN]: "1" })
+        .catch((err) => console.warn("[LiveKit] rejoin attribute failed:", err));
       // Connection is independent of mic — caller enables mic separately
       // via setMicEnabled(true) when entering hearing mode.
       setStatus("connected");
@@ -803,6 +817,10 @@ export function useLiveKit() {
   };
 
   const disconnect = useCallback(async () => {
+    // Hanging up is not a relaunch: Eurus ends its session.
+    if (room.state === ConnectionState.Connected) {
+      await room.localParticipant.setAttributes({ [REJOIN]: "" }).catch(() => {});
+    }
     await room.disconnect();
     setStatus("disconnected");
     setError(null);

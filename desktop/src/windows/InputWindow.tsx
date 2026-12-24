@@ -602,7 +602,8 @@ const InputWindow: React.FC = () => {
     return () => clearTimeout(t)
   }, [launchLines, launch?.running, launch?.failed]) // eslint-disable-line react-hooks/exhaustive-deps
   const voiceConnect = async () => {
-    while ((await window.eurus?.launcherStatus())?.running) await new Promise((r) => setTimeout(r, 300))
+    // Only with the agent connected to LiveKit: a room created before never gets it.
+    if (!(await window.eurus?.launcherEnsure())) return false
     return connectRoom()
   }
   const { room, status: voiceStatus, error: voiceError, connect: connectRoom, disconnect: voiceDisconnect, setMicEnabled, setOutputMode, setDictation, setAwake, brainEvents, resetVoiceContext, clearBrainEvents } = useLiveKit()
