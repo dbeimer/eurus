@@ -40,6 +40,7 @@ from eurus.agent.guidance import (
     SKILLS_GUIDANCE,
     SPECS_CODE_AGENTS_GUIDANCE,
     SPECS_GUIDANCE,
+    TASKS_GUIDANCE,
     TERMINAL_GUIDANCE,
     TOOL_CONTEXTS_GUIDANCE,
     TOOL_SCRIPTS_GUIDANCE,
@@ -271,6 +272,7 @@ GUIDANCE_BY_TOOL: dict[str, tuple[str, str]] = {
     "flow_run": ("FLOWS_GUIDANCE", FLOWS_GUIDANCE),
     "client_canvas_write": ("CANVAS_GUIDANCE", CANVAS_GUIDANCE),  # a design window is open
     "project": ("PROJECTS_GUIDANCE", PROJECTS_GUIDANCE),
+    "task": ("TASKS_GUIDANCE", TASKS_GUIDANCE),
     "client_window": ("CONTEXT_VIEW_GUIDANCE", CONTEXT_VIEW_GUIDANCE),
 }
 PROJECTS_LIST_NOTE = (

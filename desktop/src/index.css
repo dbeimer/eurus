@@ -668,6 +668,8 @@ html.eu-framed #root > .eu-card { background: none; }
 }
 .eu-thread .eu-msg { flex-shrink: 0; align-self: stretch; max-width: 100% !important; }
 .eu-thread .eu-msg-user { max-width: 84% !important; }
+/* The live end has its real height from the first frame, not content-visibility's 120 px guess (MessageBubble). */
+.eu-thread .eu-msg:nth-last-child(-n + 4) { content-visibility: visible !important; }
 .eu-thread .eu-msg-who { display: none; }
 .eu-thread .eu-msg-user { align-self: flex-end; }
 /* No bubbles: plain text; the replies (Eurus, agents) without a line, the user dimmer with a thin one on the right. */
@@ -785,9 +787,14 @@ html.eu-framed #root > .eu-card { background: none; }
   .eu-voice-wave { animation: eu-voice-wave-in 420ms cubic-bezier(0.2, 0, 0, 1); }
 }
 @keyframes eu-voice-wave-in { from { opacity: 0; transform: scaleX(0.5); } }
-/* Compact view: only the normal window's bottom pill. */
-.eu-compact { display: flex; flex-direction: column; justify-content: center; height: 100%; cursor: grab; }
-.eu-compact.eu-dock > .eu-pill { margin: 0 12px; }
+/* Compact view: only the normal window's bottom pill, in a box like every framed window: --eu-gap
+   from the window to the box and from the box to its 36 px row (72 px in all, INPUT_COMPACT; more when the content grows). */
+.eu-compact { display: flex; flex-direction: column; height: 100%; cursor: grab; }
+.eu-compact > .eu-box { flex: 1; min-height: 0; justify-content: flex-end; }
+.eu-compact > .eu-dock > .eu-pill { flex-shrink: 0; margin: 0 var(--eu-gap) var(--eu-gap); }
+/* No room over the box for the `/` and `@` menus: they take their own, and the window grows (inputFit). */
+.eu-compact :is(.eu-slash-wrap, .eu-slash-preview) { position: static; }
+.eu-compact .eu-slash-preview { width: fit-content; margin-bottom: 6px; }
 /* The main window's sidebar: shortcuts, two scrolling lists and the settings at the bottom. */
 .eu-side-row {
   width: 100%; height: 30px; flex-shrink: 0; padding: 0 8px;
@@ -1569,11 +1576,12 @@ mark strong, mark em, mark code { color: inherit !important; }
 .eu-dock.eu-dock-panel { --eu-column: var(--eu-gap); }
 /* Voice mode keeps the text box's height (its 36 px row), so switching moves nothing: the bar was
    53 px tall and its buttons sat higher, further from the box's edge. The wave still overflows. */
-.eu-dock:not(.eu-compact) .eu-voice-bar { min-height: 36px; }
-.eu-dock:not(.eu-compact) .eu-voice-bar .eu-voice-wave { margin: calc((36px - 85px) / 2) 0; }
+.eu-dock .eu-voice-bar { min-height: 36px; }
+.eu-dock .eu-voice-bar .eu-voice-wave { margin: calc((36px - 85px) / 2) 0; }
+.eu-compact .eu-dock .eu-voice-bar .eu-voice-wave { height: calc(36px + 2 * var(--eu-gap)); margin: calc(-1 * var(--eu-gap)) 0; } /* its glow fades inside the box */
 /* A dashed grey line between the conversation and its text box (every .eu-dock but the compact view):
    inset to the column like the row under it, --eu-gap above the row. */
-.eu-dock:not(.eu-compact)::before {
+:not(.eu-compact) > .eu-dock::before {
   content: ''; display: block; height: 1px; margin: 0 var(--eu-column) var(--eu-gap);
   background: repeating-linear-gradient(90deg, rgb(var(--ink) / 0.2) 0 6px, transparent 6px 10px); /* dashed: 6 on, 4 off */
 }

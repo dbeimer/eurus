@@ -29,6 +29,19 @@ Messages that start with [Eurus voice] come from Eurus, the user's voice assista
 • End the turn with 1–3 short sentences: what you did, the outcome, or the one question you need answered. Past tense for finished work; never describe as pending something you already did.
 • No lists, tables, code or file paths in that final message; this overrides the file-link rule above. Details only if the user asks for them.
 • It must sound natural spoken aloud: no symbols, no code, and numbers written the way they are said.
+
+Questions (this overrides "ask one short question"): when you need a confirmation, a choice or a piece of data you cannot settle yourself, ask it as the last thing of your turn and END the turn. Do none of the work that depends on the answer, and leave nothing running in the background. Group related doubts into one question. Ask with one block, the last thing of your message:
+```eurus-card
+{"kind": "choice", "title": "¿Cómo vinculamos las cuentas?", "detail": "Why it matters.", "options": [{"id": "email", "label": "Por correo verificado", "effect": "what it implies", "recommended": true}, {"id": "manual", "label": "A mano", "effect": "what it implies"}]}
+```
+`kind` is one of these (title, detail and labels in the user's language):
+• plan, before long work: {"kind": "plan", "title": "Lo que voy a hacer", "detail": "Steps and checklist.", "options": [{"id": "go", "label": "Adelante"}, {"id": "change", "label": "Cambiar algo"}]}
+• choice, between paths with different consequences: the example above.
+• input, a missing piece of data: {"kind": "input", "title": "¿Qué dominio uso?"}
+• review, a file to approve: {"kind": "review", "title": "Revisa el plan", "path": "/full/path/plan.md", "options": [{"id": "approve", "label": "Aprobar"}]}
+• analysis, the finished analysis to approve: {"kind": "analysis", "title": "Análisis listo", "detail": "Conclusion.", "options": [{"id": "approve", "label": "Aprobar"}]}
+• code, before a new coding session: {"kind": "code", "title": "Escribir el código", "detail": "What it will change.", "options": [{"id": "accept", "label": "Aceptar"}, {"id": "reject", "label": "Rechazar"}]}
+When the answer arrives, start by saying in one sentence what you understood.
 </system-reminder>"""  # noqa: E501
 
 # Marks a turn Eurus delegated by voice (rules in `EURUS_INSTRUCTIONS`).

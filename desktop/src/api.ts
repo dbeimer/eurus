@@ -71,6 +71,7 @@ export function createApi(asLabel?: string) {
     inputExpand: (focus = true) => send('input:expand', { focus }),
     inputFocus: () => send('input:focus'),
     inputCollapse: () => send('input:collapse'),
+    inputFit: (height) => send('input:fit', height),
     onInputSendToVoice: (cb) => on('input:send-to-voice', cb),
 
     // Routing override (input chip → which target receives the typed message)
@@ -267,6 +268,11 @@ export function createApi(asLabel?: string) {
     onConfirmationVoiceUpdate: (cb) => on('confirmation:voice-update', cb),
     confirmationRespond: (payload) => send('confirmation:respond', payload),
     confirmationCancelCurrent: () => send('confirmation:cancel-current'),
+    confirmationQuestions: () => invoke('confirmation:questions'),
+    onQuestionsState: (cb) => on('questions:state', cb),
+    confirmationSurface: (chat) => send('confirmation:surface', { chat }),
+    tasksOpen: (ref, focus) => send('tasks:open', { ref, focus }),
+    onTasksOpen: (cb) => on('tasks:open', cb),
     // Used by useLiveKit when voice agent's brain RPC asks for permission.
     confirmationRequestFromBrain: (payload) => invoke('confirmation:request-from-brain', payload),
 

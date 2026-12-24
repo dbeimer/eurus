@@ -26,6 +26,7 @@ from eurus.config.settings import (
     reading_options,
     screen_options,
     settings_from_dict,
+    tasks_options,
     tool_search_options,
 )
 
@@ -38,6 +39,7 @@ NORMALIZERS: dict[str, Callable[[Any], dict]] = {
     "files": files_options,
     "reading": reading_options,
     "screen": screen_options,
+    "tasks": tasks_options,
     "tool_search": tool_search_options,
     "pipeline": dict,  # the engines (`stt_provider`, `tts_provider`): the whole section
     "pipeline.endpointing": endpointing_options,

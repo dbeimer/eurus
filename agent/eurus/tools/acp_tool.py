@@ -27,6 +27,17 @@ SPECS: tuple[tuple[str, str, str, dict, list[str]], ...] = (
         {
             "message": {"type": "string", "description": "Instruction or question for the agent."},
             "session": _SESSION,
+            "purpose": {
+                "type": "string",
+                "enum": ["answer", "same_work", "code", "other"],
+                "description": "answer: replies to what it asked; same_work: goes on with what "
+                "it is doing; code: an order to write code; other. A code order to a session "
+                "with conversation returns needs_new_session: use code_start.",
+            },
+            "user_named": {
+                "type": "boolean",
+                "description": "Only when the user named this session in this turn.",
+            },
             "waitForResponse": {
                 "type": "boolean",
                 "description": "Inline mode: block until the agent answers and return the reply. "

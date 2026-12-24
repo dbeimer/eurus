@@ -111,7 +111,7 @@ async fn route(app: &AppHandle, method: &str, path: &str, b: Value) -> (u16, Val
         }
         ("POST", "/surface/confirm") => {
             let Some(q) = s("question") else { return bad("question required") };
-            (200, json!({ "confirmed": crate::host::confirm(app, &q) }))
+            (200, json!({ "confirmed": app::confirm::ask(app, q).await }))
         }
         ("GET", "/editor/context") => (200, app::main(app, |app, st| sessions::editor_get_context(app, st)).await),
         ("GET", "/clipboard/read") => (200, json!({ "items": app::main(app, |_, st| st.clipboard.clone()).await })),

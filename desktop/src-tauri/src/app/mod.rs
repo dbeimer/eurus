@@ -132,6 +132,8 @@ pub struct State {
     pub window_seq: u64,
 
     pub confirmation_queue: Vec<Value>,
+    /// The main window's chat is in view: question cards go there (`confirm.rs`).
+    pub chat_surface: bool,
     pub confirmation_lookup: HashMap<String, Resolver>,
     pub voice_agent_active: bool,
     /// Agent file edits shown as a diff card: core requestId → panel.

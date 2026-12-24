@@ -252,6 +252,36 @@ async def test_restart_restores_sessions_and_announces_the_cut_turn(core_home):
 
 
 @pytest.mark.asyncio
+async def test_a_question_survives_a_host_restart_and_resumes_the_session(core_home):
+    home, procs = core_home
+    client, events = await connect(home)
+    sid = (await client.call("open", cwd=str(home / "work"), isolate=False))["session"]
+    await client.call("prompt", id=sid, content="preguntar")
+    question = (await wait_event(events, "request"))["request"]
+    assert question["kind"] == "question" and question["card"]["title"] == "¿A o B?"
+    client.close()
+
+    stop(procs[0])
+    (home / ".eurus/acp.sock").unlink(missing_ok=True)
+    procs.append(start_host(home))
+    client, events = await connect(home)
+    for _ in range(50):
+        listed = (await client.call("list"))["sessions"]
+        if listed and listed[0]["connected"]:
+            break
+        await asyncio.sleep(0.1)
+    assert listed[0]["state"] == "waiting_answer"
+    assert (await client.call("requests"))["requests"] == [question]
+    blocked = await client.call("prompt", id=sid, content="sigue", turnId="turn-x")
+    assert blocked["error"] == "waiting_answer"
+    done = await client.call("respond", request=question["id"], option="a")
+    assert done["ok"]
+    await wait_event(events, "resolved", request=question["id"])
+    assert (await client.call("requests"))["requests"] == []
+    client.close()
+
+
+@pytest.mark.asyncio
 async def test_write_waits_for_the_card(core_home, tmp_path):
     home, _ = core_home
     client, events = await connect(home)

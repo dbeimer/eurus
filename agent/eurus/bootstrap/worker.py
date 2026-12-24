@@ -2,9 +2,12 @@
 
 import asyncio
 import itertools
+import json
 import os
 import time
+import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 
 async def entrypoint(ctx):
@@ -74,6 +77,7 @@ async def entrypoint(ctx):
                 ),
             ),
         )
+        rejoin = _keep_for_rejoin(ctx.room, runtime)
         voice = acp_rpc.register(
             ctx.room.local_participant,
             ctx.room,
@@ -102,6 +106,7 @@ async def entrypoint(ctx):
             runs_dir=FLOW_RUNS_DIR,
         )
         flows.register(ctx.room.local_participant)  # the «Flujos» window (D9)
+        task_engine = _register_tasks(ctx.room, runtime, voice, flows, settings)
         # Clients watch Eurus's terminals (the shells live in the terminal host).
         TerminalRelay(ctx.room, terminals_client.get()).register()
         terminal_notice.register(runtime, terminals_client.get())  # `done` → notice
@@ -118,6 +123,7 @@ async def entrypoint(ctx):
         runtime.on_reset = on_reset  # the model's new_conversation shares the RPC hook
         gate_preemptive_generation()  # bridged turns never start a preemptive reply
         config = _agent_config(runtime, voice, screen, settings.data)
+        config.appliers["tasks"] = task_engine.options.update
         _register_rpc(
             ctx.room.local_participant, runtime, on_reset=on_reset, voice=voice, config=config
         )
@@ -136,6 +142,7 @@ async def entrypoint(ctx):
         _wire_listening(ctx.room.local_participant, runtime, runtime.wake)
         participant = await ctx.wait_for_participant()
         _gate_backlog(ctx, runtime, participant)
+        rejoin.on_back = voice.queue.poke  # notices that waited for the client go now
         await _attach_client_tools(
             ctx.room,
             runtime,
@@ -163,6 +170,10 @@ async def entrypoint(ctx):
         publisher.cancel()
         screen.close()
         flows.close()  # its runs are free for the next call to restore
+        task_engine.close()
+    # The session is over (hung up, or the model failed): Eurus leaves the room, so an app that
+    # restarts does not come back to a call nobody attends.
+    ctx.shutdown(reason="session closed")
 
 
 GREETING = "Greet the user in one sentence, in character and in the user's language."
@@ -255,6 +266,59 @@ def _start_wake_word(settings, bridge):
     return wake, asyncio.create_task(asyncio.to_thread(wakeword.load, options, on_detect))
 
 
+REJOIN_ATTRIBUTE = "eurus.rejoin"  # set by a client that restarts into the same room
+
+
+def _keep_for_rejoin(room, runtime):
+    """A client with `eurus.rejoin` that leaves without clearing it (its app restarts) finds the
+    session as it was: only then the SDK does not close it. Hanging up clears it first. If nobody
+    comes back, LiveKit closes the empty room (20 s) and the job ends with it.
+
+    While it is away `runtime.client_away` holds the notices (`LiveKitVoice.is_safe`).
+    """
+    from loguru import logger
+
+    state = SimpleNamespace(on_back=None)
+    left: set[str] = set()
+
+    def marked(participant) -> bool:
+        return bool((participant.attributes or {}).get(REJOIN_ATTRIBUTE))
+
+    def update(participant) -> None:
+        # The SDK reads this option when the participant leaves; it has no public setter.
+        runtime.session.room_io._options.close_on_disconnect = not marked(participant)
+
+    def linked(participant) -> bool:
+        return participant.identity == runtime.session.room_io._participant_identity
+
+    def on_attributes(changed, participant) -> None:
+        if REJOIN_ATTRIBUTE in changed and linked(participant):
+            update(participant)
+
+    def on_left(participant) -> None:
+        if linked(participant) and marked(participant):
+            left.add(participant.identity)
+            runtime.client_away = True
+            logger.info("Cliente fuera | se espera su regreso | room={}", room.name)
+
+    def on_joined(participant) -> None:
+        if participant.identity not in left:
+            return
+        left.discard(participant.identity)
+        runtime.client_away = False
+        logger.info("Cliente de vuelta en la misma sala | room={}", room.name)
+        if state.on_back is not None:
+            state.on_back()
+
+    room.on("participant_attributes_changed", on_attributes)
+    room.on("participant_disconnected", on_left)
+    room.on("participant_connected", on_joined)
+    for participant in (getattr(room, "remote_participants", None) or {}).values():
+        if marked(participant):  # it was set while the models loaded
+            update(participant)
+    return state
+
+
 LISTENING_ATTRIBUTE = "eurus.listening"
 FLOOR_ATTRIBUTE = "eurus.floor"  # here | elsewhere: another client holds the floor
 TURN_ATTRIBUTE = "eurus.turn"
@@ -312,6 +376,11 @@ def _gate_backlog(ctx, runtime, participant) -> None:
             logger.info("Micrófono | activado | room={}", room.name)
             claim_floor(room.name)
 
+    def on_rejoined(who) -> None:
+        # The same client after its app restarted: a new object, with the microphone it has now.
+        if who.identity == participant.identity:
+            stt.policy = backlog_policy(who, runtime.wake, room.name)
+
     async def release(*_) -> None:
         release_floor(room.name)
 
@@ -333,6 +402,7 @@ def _gate_backlog(ctx, runtime, participant) -> None:
     runtime._spawn(publish_floor())
     room.on("track_muted", on_muted)
     room.on("track_unmuted", on_mic_opened)
+    room.on("participant_connected", on_rejoined)
     room.on("track_published", lambda publication, who: on_mic_opened(who, publication))
     ctx.add_shutdown_callback(release)
 
@@ -355,6 +425,57 @@ def _wire_listening(participant, runtime, wake) -> None:
     runtime.agent.on_turn = lambda heard: runtime._spawn(
         publish(TURN_ATTRIBUTE, f"{next(turns)}:{'heard' if heard else 'dropped'}")
     )
+
+
+def _register_tasks(room, runtime, voice, flows, settings):
+    """Task tracking: the `task` and `code_start` tools, its RPCs and its due notices."""
+    from eurus.adapters.livekit.task_rpc import TaskEngine, users_turn
+    from eurus.code_agents import client as code_agents_client
+
+    def user_ordering() -> bool:
+        """The turn is the user's, not a notice or an agent's answer being told."""
+        if voice.queue.playing or voice._answerable is not None:
+            return False
+        return users_turn(runtime.session.history.items)
+
+    async def ask_user(question: str, options: list[dict]) -> str | None:
+        """A card in the client's confirmation window; None if nobody chose."""
+        title, _, detail = question.partition("\n")
+        kinds = {"accept": "allow_once", "reject": "reject_once"}
+        payload = {
+            "requestId": f"task-{uuid.uuid4().hex[:8]}",
+            "question": title,
+            # With a card the client asks inside its chat while that is in view.
+            "card": {"title": title, "detail": detail},
+            "options": [
+                {"optionId": o["id"], "name": o["label"], "kind": kinds.get(o["id"], "")}
+                for o in options
+            ],
+        }
+        raw = await room.local_participant.perform_rpc(
+            destination_identity=voice._client_identity(),
+            method="requestPermissionFromBrain",
+            payload=json.dumps(payload, ensure_ascii=False),
+            response_timeout=3600.0,
+        )
+        return json.loads(raw).get("optionId")
+
+    engine = TaskEngine(
+        settings.projects_dir,
+        code_agents_client.get(),
+        options=dict(settings.tasks),
+        queue=voice.queue,
+        publish=lambda attrs: room.local_participant.set_attributes(attrs),
+        user_ordering=user_ordering,
+        flows=flows,
+        voice_llm=lambda: runtime.session.llm,
+        connected=lambda: bool(room.remote_participants),
+        ask_user=ask_user,
+        active_card=lambda: runtime.agent.active_project,
+    )
+    engine.register(room.local_participant)
+    runtime.agent.base_tools += engine.tools  # published by the `rebuild` that follows
+    return engine
 
 
 def _agent_config(runtime, voice, screen, base: dict | None = None):

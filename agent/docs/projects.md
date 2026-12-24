@@ -59,6 +59,11 @@ Misma carpeta, mismas secciones, sin frontmatter. Metas y notas que quieres que 
 cuenta aunque no pertenezcan a ningún proyecto. No se activa ni se desactiva ni sale en el índice:
 va siempre en el prompt (capa volátil, tope de 2200 chars). Si falta, se considera vacía.
 
+### Tareas
+
+Cada línea de `## Tareas` es una tarea con claves opcionales, su carpeta y sus sesiones; el
+formato y la tool `task` están en [tasks.md](tasks.md).
+
 ## Qué va en el prompt
 
 - Capa estable: `<available_projects>` con una línea por ficha no cerrada:

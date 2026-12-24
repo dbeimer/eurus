@@ -25,16 +25,18 @@ Una línea JSON por mensaje. Petición `{"req": n, "op": "...", ...}` → respue
 
 | `op` | Argumentos | Respuesta |
 |---|---|---|
-| `hello` | `role?` (`"voice"` = recibe avisos de fin de turno), `eurusMcp?` (entrada ACP `mcpServers` del MCP `eurus`) | `{ok, pid, host: "python"}` (si falta `host`, es un host antiguo, como el `eurus-acp` de Rust: Eurus lo detiene con SIGTERM y arranca el de Python, que restaura las sesiones) |
+| `hello` | `role?` (`"voice"` = recibe avisos de fin de turno), `questions?` (`true` = sabe mostrar tarjetas de pregunta), `eurusMcp?` (entrada ACP `mcpServers` del MCP `eurus`) | `{ok, pid, host: "python"}` (si falta `host`, es un host antiguo, como el `eurus-acp` de Rust: Eurus lo detiene con SIGTERM y arranca el de Python, que restaura las sesiones) |
 | `list` | — | `{sessions: [Resumen]}` |
 | `requests` | — | `{requests: [Petición]}` pendientes |
 | `active` | `id` | `{ok}`. La sesión que el usuario tiene enfocada (escritorio) |
-| `open` | `id?`, `cwd?`, `profile?` (id o nombre), `model?`, `mode?`, `isolate?` (por defecto sí, salvo `default`), `worktree?`, `default?`, `hidden?`, `message?`, `turnId?`, `resume?` (sessionId a cargar), `llm?`, `mcpServers?` (con `llm`) | `{session, existed, init, cwd, isolated?, branch?, turnId?}`. Si `id` ya existe, o se pide `default` sin `id` y ya hay una, la devuelve tal cual (`existed: true`) |
+| `open` | `id?`, `cwd?`, `profile?` (id o nombre), `model?`, `mode?`, `isolate?` (por defecto sí, salvo `default`), `worktree?`, `default?`, `hidden?`, `message?`, `turnId?`, `resume?` (sessionId a cargar), `llm?`, `mcpServers?` (con `llm`), `kind?` (`task` o `code`), `task?` (`<proyecto>/<id>`), `writable?` y `protected?` (rutas; sesión de tarea, abajo) | `{session, existed, init, cwd, isolated?, branch?, turnId?, modelError?}`. Si `id` ya existe, o se pide `default` sin `id` y ya hay una, la devuelve tal cual (`existed: true`) |
 | `attach` | `id`, `sub` (nombre del visor dentro de la conexión) | `{session, init, busy, replay, replayTrimmed, commands, title, requests}` (`busy` también es `true` durante un turno de otro cliente) y empiezan los eventos de sesión para ese `(conexión, sub)` |
 | `detach` | `id`, `sub` | `{ok}` |
-| `prompt` | `id?`, `content` (texto o bloques ACP), `turnId?`, `sub?` (visor que lo envía: no recibe su propia burbuja), `wait?` (s) | `{session, turnId}`; con `wait`, al terminar el turno `{…, response}` o `{…, timeout: true}`; ocupada → `{session, error: "busy"}`; con un turno de otro cliente en curso → `{session, error: "busy", external: true}` |
+| `prompt` (con pregunta abierta: `{session, error: "waiting_answer", question}`) | `id?`, `content` (texto o bloques ACP), `turnId?`, `sub?` (visor que lo envía: no recibe su propia burbuja), `wait?` (s) | `{session, turnId}`; con `wait`, al terminar el turno `{…, response}` o `{…, timeout: true}`; ocupada → `{session, error: "busy"}`; con un turno de otro cliente en curso → `{session, error: "busy", external: true}` |
 | `cancel` | `id` | `{success}` |
-| `respond` | `request`, permiso: `option` (optionId o nada = cancelar); escritura: `accepted`, `content?` | `{ok}` (`false` si ya estaba resuelta) |
+| `respond` | `request`, permiso: `option` (optionId o nada = cancelar); escritura: `accepted`, `content?`; pregunta: `option?`, `text?`, `by?` (`user` por defecto, o `eurus`), `source?` | `{ok}` (`false` si ya estaba resuelta); pregunta: `{ok, session, turnId}` o `{ok: false, error: already_answered\|user_only\|empty_answer\|busy\|…}` |
+| `dismiss` | `request`, `message` | `{ok}`: retira una pregunta que aún no puede ofrecerse y le manda ese texto al agente |
+| `question` | `id`, `card`, `turnId?` | `{question}`: pausa esa sesión con una tarjeta (lo usa el motor de flujos) |
 | `options` | `id?` | `{session, profileName, cwd, options, profiles}` |
 | `set_option` | `id?`, `configId` (`model`, `effort`, `agent`, `mode`…), `value` | `{session, options}` o `{session, error}` |
 | `mcp` | `id` | `{servers: [{name, on}]}`: los servidores MCP que recibe la sesión (los del perfil y el `eurus`) |
@@ -72,11 +74,52 @@ sequenceDiagram
   H-->>P: update, turn_ended
 ```
 
-**Resumen** (`list`): `{session, title, cwd, profileName, profileId, connected, busy, external, state (starting|idle|working|needs_permission|error), plan ({done,total}|null), stopReason, isActive, default, hidden, worktree, repo?, branch?}`.
+**Resumen** (`list`): `{session, title, cwd, profileName, profileId, connected, busy, external, state (starting|idle|working|needs_permission|waiting_answer|error), plan ({done,total}|null), stopReason, isActive, default, hidden, worktree, kind, task, question, repo?, branch?}`.
 
 **Turnos de otro cliente**: el host sigue el historial de Claude Code de cada sesión. Si otro cliente (Warp, una terminal) trabaja en la misma sesión del agente, la sesión sale `working` con `external: true` y `busy: true`, su progreso llega a los visores como actualizaciones normales y `prompt` responde `{error: "busy", external: true}`. Al terminar ese turno (o tras 60 s sin escrituras) el host vuelve a cargar la sesión (`session/load`) para que el siguiente prompt parta de ese historial.
 
 **Petición** (permiso o escritura pendiente): `{id, session, kind: "permission", task, toolCall, options}` o `{id, session, kind: "write", path, oldText, newText, isNew}`.
+
+### Sesión de tarea (`kind: "task"`)
+
+Lee el proyecto y no puede escribir en él: su agente se lanza con `sandbox-exec` de macOS (`code_agents/host/confine.py`), así que lo que lance hereda la protección, sea cual sea su modo de permisos.
+
+- Exige `cwd` y `writable`. Sin `sandbox-exec`, `open` responde `task_confine_unavailable` y no arranca nada.
+- Protegido: `cwd`, el repositorio git que la contiene, la carpeta cuyo `openspec/` la gobierna, todos los worktrees y lo que venga en `protected`.
+- Escribible dentro de eso: las carpetas de `writable`, salvo su `estado.json` y la propia carpeta (tampoco se puede mover ella ni sus carpetas superiores).
+- No usa worktree (`isolate` se ignora). `fs/write_text_file`, que escribe el host, sigue las mismas reglas sin tarjeta: dentro de `writable` se guarda, en lo protegido se rechaza.
+- Su entrada MCP `eurus` lleva `EURUS_SESSION_KIND=task`: no publica `eurus_create_session`, `eurus_send_to_session` ni `eurus_cancel_session`.
+- `kind`, `task`, `writable` y `protected` se guardan en `code-agents.json`; una sesión sin `kind` se comporta como siempre.
+- `~/.eurus/task-conversations.json` recuerda las conversaciones de tareas: `load` y `open{resume}` las abren siempre protegidas, y una sesión de tarea no carga otra conversación (`load_failed`, `task_session`). Antes de volver a una versión anterior de Eurus hay que cerrar estas sesiones.
+- No detiene a un agente hostil: evita errores y desobediencia.
+
+**Qué escribe sin pasar por el host** (comprobado el 23-12-2026): Claude en `auto` y `acceptEdits` y OpenCode en `build` crean archivos sin ninguna petición; en `default`, las reglas `allow` del usuario tampoco llegan al host.
+
+| Agente comprobado con la protección | Resultado |
+|---|---|
+| Claude (`auto`) | No escribe en el proyecto; sí en la carpeta de la tarea |
+| OpenCode (`build`) | No escribe en el proyecto; sí en la carpeta de la tarea |
+| Codex | **Sin comprobar**: su modelo configurado no está disponible con la cuenta actual |
+
+Para repetirlo: `EURUS_REAL_AGENTS=claude,opencode uv run python -m pytest tests/code_agents/test_real_confine.py -s`.
+
+### Preguntas que detienen
+
+Una sesión pregunta terminando su turno con un bloque (la regla va en `EURUS_INSTRUCTIONS`, con un ejemplo por clase):
+
+````
+```eurus-card
+{"kind": "choice", "title": "¿Cómo vinculamos las cuentas?", "detail": "…",
+ "options": [{"id": "email", "label": "Por correo verificado", "effect": "…", "recommended": true}]}
+```
+````
+
+- **Clases:** `plan`, `choice`, `input`, `review`, `analysis`, `code`. Las respuestas a `plan`, `review`, `analysis` y `code` son solo del usuario (`userOnly`, lo decide el host). Un JSON ilegible o una clase desconocida pausan igual, como `input` con el texto del bloque.
+- **Pregunta** (en `request`, `requests` y `attach`, solo para clientes con `questions: true`): `{id, session, kind: "question", card, userOnly, task, turn}`. El bloque se quita del texto del aviso y de `wait`; el aviso lleva `question` con su id.
+- **Pausa:** no caduca, se guarda en `code-agents.json` y sobrevive a los reinicios. `prompt` responde `waiting_answer`, salvo un turno `direct-` (lo escrito por el usuario es la respuesta). Permisos y escrituras se rechazan, y un `tool_call` sin turno (trabajo en segundo plano) se cancela. `cancel` la conserva; `end` y `reset` la borran.
+- **Una sola respuesta:** la primera cierra la pregunta (`resolved` con `by` y `text`) y manda al agente un turno con la opción, las palabras y quién respondió. Si no se puede enviar, sigue abierta. La respuesta de un turno `flow-` es `flow-answer-…`, que el motor de flujos evalúa aunque la ejecución esté en pausa.
+- **Voz:** Eurus la pregunta una vez y la saca de su cola (los demás avisos siguen). La tool `question_answer` decide `by` por los turnos del usuario; como `eurus` exige `source` y respeta `code_agents.auto_reply_limit`.
+- El relé del iPhone no reenvía preguntas todavía.
 
 ### Eventos globales (a todas las conexiones)
 
@@ -138,3 +181,9 @@ no ve la cola: llega a las sesiones por el relé y le basta con `busy`.
 ## Confianza
 
 La sala es la frontera, igual que con las terminales: quien está en ella controla agentes que escriben código. El socket solo lo abre el usuario.
+
+Comprobado con agentes reales (2026-12-23): las preguntas como tarjeta, Claude 5/5 y OpenCode 5/5
+(`tests/code_agents/test_real_questions.py`); Codex sin comprobar (su modelo no estaba
+disponible). Una sesión de tarea real con Claude deja `resumen.md` y `plan.md` y no toca el código
+(`tests/code_agents/test_real_task_session.py`, 35 s).
+

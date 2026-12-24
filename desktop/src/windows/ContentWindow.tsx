@@ -1,3 +1,5 @@
+import { CompleteButton } from '../components/TasksBar'
+import ReviewBar from '../components/content/ReviewBar'
 import { useState, useEffect, useCallback, lazy, Suspense } from 'react'
 import type { ReactNode } from 'react'
 import { Loader2, Copy, Check, Eye, Pencil, Save, SaveAll } from 'lucide-react'
@@ -154,11 +156,14 @@ export default function ContentWindow({ contentId }: ContentWindowProps) {
         </div>
       </div>
 
+      {data.task && data.path && <ReviewBar taskRef={data.task.ref} file={data.path} content={data.content ?? ''} />}
+
       {/* One bottom bar: path, then the editor's Vim, then copy and save. */}
       {(data.path || isText || isMarkdown) && (
         <div className="eu-footer">
           <span title={data.path} style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{data.path}</span>
           <div ref={setFooterSlot} style={{ display: 'contents' }} />
+          {data.task && <CompleteButton task={data.task} />}
           {(isText || isMarkdown) && (
             <button className="eu-ghost" onClick={handleCopy} title="Copiar" data-active={copied}>
               {copied ? <Check size={15} strokeWidth={1.5} /> : <Copy size={15} strokeWidth={1.5} />}

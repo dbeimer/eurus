@@ -6,24 +6,44 @@ use std::time::Duration;
 
 // ── Queue ───────────────────────────────────────────────────────────────────
 
-/// Adds a request; the window shows the head. `resolver` gets the chosen option id (None = cancelled).
+/// Cards (an agent's question, or a confirmation of Eurus that brings one) are answered in the main
+/// window's chat while it is in view; everything else, and those with no chat to show them, here.
+fn head(queue: &[Value], chat: bool) -> Option<usize> {
+    queue.iter().position(|r| !(in_chat(r) && (chat || r["putAway"] == true)))
+}
+
+fn in_chat(r: &Value) -> bool {
+    r["source"] == "question" || r["card"].is_object()
+}
+
+/// Adds a request; `resolver` gets the chosen option id (None = cancelled).
 pub fn enqueue(app: &AppHandle, st: &mut State, request: Value, resolver: Resolver) {
     let id = request["id"].as_str().unwrap_or("").to_string();
     st.confirmation_queue.push(request);
     sessions::notify_panels_changed(app);
     st.confirmation_lookup.insert(id, resolver);
-    if st.confirmation_queue.len() == 1 {
+    notify_questions(app, st);
+    if head(&st.confirmation_queue, st.chat_surface) == Some(st.confirmation_queue.len() - 1) {
         show_window(app, st);
     } else {
         send_current(app, st);
     }
 }
 
+pub fn questions(st: &State) -> Vec<Value> {
+    st.confirmation_queue.iter().filter(|r| in_chat(r)).cloned().collect()
+}
+
+pub fn notify_questions(app: &AppHandle, st: &State) {
+    emit(app, "input", "questions:state", vec![json!(questions(st))]);
+}
+
 pub fn send_current(app: &AppHandle, st: &State) {
-    let Some(current) = st.confirmation_queue.first() else { return };
+    let Some(i) = head(&st.confirmation_queue, st.chat_surface) else { return };
     if win(app, "confirmation").is_none() {
         return;
     }
+    let current = &st.confirmation_queue[i];
     emit(app, "confirmation", "confirmation:enqueue", vec![json!({ "request": current, "index": 1, "total": st.confirmation_queue.len() })]);
 }
 
@@ -37,67 +57,119 @@ fn show_window(app: &AppHandle, st: &mut State) {
     send_current(app, st);
 }
 
-pub fn hide_if_empty(app: &AppHandle, st: &State) {
-    if st.confirmation_queue.is_empty() {
-        if let Some(w) = win(app, "confirmation").filter(|w| w.is_visible().unwrap_or(false)) {
-            let _ = w.hide();
-        }
+fn hide(app: &AppHandle) {
+    if let Some(w) = win(app, "confirmation").filter(|w| w.is_visible().unwrap_or(false)) {
+        let _ = w.hide();
     }
 }
 
-/// Resolves the head request with `option` and moves to the next one (or hides).
-pub fn resolve_current(app: &AppHandle, st: &mut State, option: Option<String>) {
-    if st.confirmation_queue.is_empty() {
-        return;
+pub fn has_head(st: &State) -> bool {
+    head(&st.confirmation_queue, st.chat_surface).is_some()
+}
+
+/// After the queue changed: shows what is left, or hides.
+fn settle(app: &AppHandle, st: &State) {
+    notify_questions(app, st);
+    if has_head(st) {
+        send_current(app, st);
+    } else {
+        hide(app);
     }
-    let current = st.confirmation_queue.remove(0);
+}
+
+fn take(app: &AppHandle, st: &mut State, id: &str) -> Option<Resolver> {
+    let i = st.confirmation_queue.iter().position(|r| r["id"] == id)?;
+    st.confirmation_queue.remove(i);
     sessions::notify_panels_changed(app);
-    let id = current["id"].as_str().unwrap_or("").to_string();
-    if let Some(resolve) = st.confirmation_lookup.remove(&id) {
-        resolve(option);
-    }
-    if st.confirmation_queue.is_empty() {
-        hide_if_empty(app, st);
-    } else {
-        send_current(app, st);
-    }
+    st.confirmation_lookup.remove(id)
 }
 
-/// `confirmation:respond`: the user's choice for a request (normally the head).
+/// Cancels what the window shows. A question is only put away: silence never answers it.
+pub fn resolve_current(app: &AppHandle, st: &mut State) {
+    let Some(current) = head(&st.confirmation_queue, st.chat_surface).map(|i| st.confirmation_queue[i].clone()) else { return };
+    if current["source"] == "question" {
+        return put_away(app, st, current["id"].as_str().unwrap_or(""));
+    }
+    respond(app, st, current["id"].as_str().unwrap_or(""), None);
+}
+
+/// `confirmation:respond`: the user's choice for a request.
 pub fn respond(app: &AppHandle, st: &mut State, request_id: &str, option: Option<String>) {
-    if request_id.is_empty() {
-        return;
+    let Some(resolve) = take(app, st, request_id) else { return };
+    resolve(option);
+    settle(app, st);
+}
+
+/// «Cancelar» on a question: it stays open, out of the window until the view changes.
+pub fn put_away(app: &AppHandle, st: &mut State, id: &str) {
+    if let Some(r) = st.confirmation_queue.iter_mut().find(|r| r["id"] == id) {
+        r["putAway"] = json!(true);
     }
-    if st.confirmation_queue.first().map_or(false, |h| h["id"] == request_id) {
-        resolve_current(app, st, option);
-        return;
-    }
-    // Out of order (e.g. voice resolved meanwhile): resolve it anyway so nothing is stranded.
-    if let Some(resolve) = st.confirmation_lookup.remove(request_id) {
-        if let Some(i) = st.confirmation_queue.iter().position(|r| r["id"] == request_id) {
-            st.confirmation_queue.remove(i);
-            sessions::notify_panels_changed(app);
+    settle(app, st);
+}
+
+/// The answer to a question card goes to the ACP host; its `resolved` event closes it
+/// everywhere. One the host refuses stays open.
+pub fn answer_question(app: &AppHandle, request_id: String, option: Option<String>, text: Option<String>) {
+    let app = app.clone();
+    spawn(async move {
+        let sent = core_link::call("respond", json!({ "request": request_id, "option": option, "text": text, "by": "user" })).await;
+        if !matches!(&sent, Ok(r) if r["ok"] != false) {
+            eprintln!("[acp-host] respond: {sent:?}");
+            on_main(&app, |app, st| settle(app, st));
         }
-        resolve(option);
+    });
+}
+
+/// The main window says whether its chat is in view: questions move between it and this window.
+pub fn set_surface(app: &AppHandle, st: &mut State, chat: bool) {
+    if std::mem::replace(&mut st.chat_surface, chat) == chat {
+        return;
     }
-    if st.confirmation_queue.is_empty() {
-        hide_if_empty(app, st);
+    for r in st.confirmation_queue.iter_mut().filter(|r| r["putAway"] == true) {
+        r["putAway"] = json!(false);
+    }
+    if has_head(st) {
+        show_window(app, st);
     } else {
-        send_current(app, st);
+        hide(app);
     }
+    notify_questions(app, st);
 }
 
 /// Request `id` was answered elsewhere: it leaves the queue without answering again.
 pub fn drop_request(app: &AppHandle, st: &mut State, id: &str) {
-    let Some(i) = st.confirmation_queue.iter().position(|r| r["id"] == id) else { return };
-    st.confirmation_queue.remove(i);
-    st.confirmation_lookup.remove(id);
-    sessions::notify_panels_changed(app);
-    if st.confirmation_queue.is_empty() {
-        hide_if_empty(app, st);
-    } else if i == 0 {
-        send_current(app, st);
+    if take(app, st, id).is_some() {
+        settle(app, st);
     }
+}
+
+pub fn build_question_request(request: &Value) -> Value {
+    json!({
+        "id": request["id"], "source": "question", "panelId": request["session"],
+        "question": request["card"]["title"], "card": request["card"], "details": Value::Null,
+        "options": request["card"]["options"].as_array().into_iter().flatten().map(|o| json!({
+            "id": o["id"], "label": o["label"], "effect": o["effect"], "recommended": o["recommended"], "intent": "neutral",
+        })).collect::<Vec<_>>(),
+        "voice": null,
+    })
+}
+
+fn yes_no(id: &str, question: &str) -> Value {
+    build_voice_agent_request(id, &json!(question), &Value::Null, &json!([
+        { "optionId": "yes", "name": "Sí", "kind": "allow_once" },
+        { "optionId": "no", "name": "No", "kind": "reject_once" },
+    ]))
+}
+
+/// `eurus_confirm`: a yes/no in the same queue as every other card.
+pub async fn ask(app: &AppHandle, question: String) -> bool {
+    let (tx, rx) = oneshot::channel();
+    main(app, move |app, st| {
+        let req = yes_no(&format!("confirm-{}-{}", now_ms(), rand36(4)), &question);
+        enqueue(app, st, req, Box::new(move |o| { let _ = tx.send(o); }));
+    }).await;
+    rx.await.ok().flatten().as_deref() == Some("yes")
 }
 
 fn intent(kind: &str) -> &'static str {
@@ -156,4 +228,46 @@ pub async fn ask_input(app: &AppHandle, channel: &'static str, args: Vec<Value>,
         return Value::Null;
     }
     tokio::time::timeout(Duration::from_secs(secs), rx).await.ok().and_then(|r| r.ok()).unwrap_or(Value::Null)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn questions_wait_in_the_chat_while_it_is_in_view() {
+        let queue = vec![json!({ "source": "question" }), json!({ "source": "acp-tool" })];
+        assert_eq!(head(&queue, true), Some(1)); // permissions still open the window
+        assert_eq!(head(&queue[..1], true), None);
+        assert_eq!(head(&queue[..1], false), Some(0)); // minimised: the window takes it
+    }
+
+    #[test]
+    fn a_confirmation_with_a_card_is_asked_in_the_chat() {
+        let queue = vec![json!({ "source": "voice-agent", "card": { "title": "Completar" } })];
+        assert_eq!(head(&queue, true), None);
+        assert_eq!(head(&queue, false), Some(0));
+    }
+
+    #[test]
+    fn a_question_put_away_lets_the_next_request_through() {
+        let queue = vec![json!({ "source": "question", "putAway": true }), json!({ "source": "acp-tool" })];
+        assert_eq!(head(&queue, false), Some(1));
+    }
+
+    #[test]
+    fn a_question_card_keeps_its_options() {
+        let built = build_question_request(&json!({ "id": "q-1", "session": "acp-2", "card": {
+            "title": "¿Cómo?", "kind": "choice", "options": [{ "id": "a", "label": "A", "recommended": true }] } }));
+        assert_eq!(built["panelId"], "acp-2");
+        assert_eq!(built["options"][0]["recommended"], true);
+    }
+
+    #[test]
+    fn a_confirmation_offers_yes_and_no() {
+        let built = yes_no("c-1", "¿Borro?");
+        assert_eq!(built["question"], "¿Borro?");
+        assert_eq!(built["options"][0]["id"], "yes");
+        assert_eq!(built["options"][1]["intent"], "deny");
+    }
 }

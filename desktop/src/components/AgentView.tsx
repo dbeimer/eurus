@@ -14,7 +14,8 @@ import { AgentEditOverlay, DraftComposer, PlanBlock } from '../windows/PanelWind
 import { getDraft, setDraft } from '../lib/drafts'
 import AttachmentTray from './AttachmentTray'
 import { AgentInfo } from './InfoBar'
-import MessageBubble, { MediaOwners, mediaOwners } from './MessageBubble'
+import MessageBubble, { CardAnswers, cardAnswers, MediaOwners, mediaOwners } from './MessageBubble'
+import OpenQuestions from './OpenQuestions'
 
 interface AgentViewProps {
   agent: PanelInfo
@@ -45,6 +46,7 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot }: AgentVi
   const { shown, showMore, hasMore } = useTurnWindow(acp.messages.length, scrollRef)
   const visible = useMemo(() => visibleSlice(acp.messages, shown), [acp.messages, shown])
   const owners = useMemo(() => mediaOwners(visible), [visible])
+  const answers = useMemo(() => cardAnswers(visible), [visible])
   // A turn started elsewhere (Eurus, the iPhone) only shows in the session's own state.
   const busy = agent.busy || acp.sending
 
@@ -73,11 +75,13 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot }: AgentVi
         ) : (
           <div ref={scrollRef} className="eu-thread">
             {hasMore && <button className="eu-side-resume" style={{ alignSelf: 'center', margin: 0, flexShrink: 0 }} onClick={showMore}>Mostrar anteriores</button>}
+            <CardAnswers.Provider value={answers}>
             <MediaOwners.Provider value={owners}>
 {visible.map((msg) => (
               <MessageBubble key={msg.id} message={msg} agentName={acp.agentName} panelId={agent.session} quiet raw />
             ))}
 </MediaOwners.Provider>
+            </CardAnswers.Provider>
             {busy && (
               <span className="eu-thinking" role="status" aria-label="Trabajando" style={{ alignItems: 'center', flexShrink: 0 }}>
                 <span className="thinking-dot" />
@@ -93,6 +97,7 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot }: AgentVi
             onReject={() => edits.respond(edits.current!.requestId, false)} />
         )}
       </div>
+      <OpenQuestions session={agent.session} />
       <div className="eu-dock">
           {/* Clicking the window doesn't activate Eurus: without the keyboard, ask for it. */}
           <div className="eu-well eu-pill eu-agent-box" onPointerDown={() => { if (!document.hasFocus()) window.eurus?.inputExpand() }}>

@@ -85,7 +85,9 @@ def frames(path: Path) -> list[rtc.AudioFrame]:
     step = int(rate * CHUNK) * 2
     return [
         rtc.AudioFrame(
-            data=data[i : i + step], sample_rate=rate, num_channels=1,
+            data=data[i : i + step],
+            sample_rate=rate,
+            num_channels=1,
             samples_per_channel=len(data[i : i + step]) // 2,
         )
         for i in range(0, len(data), step)
@@ -123,8 +125,13 @@ async def with_interims(whisper, audio, interval: float) -> dict:
     latency, text = await final(whisper, heard)  # waits on the lock if an interim is running
     if running is not None:
         await running
-    return {"final": latency, "text": text, "interims": len(times), "busy": busy,
-            "interim_s": statistics.mean(times) if times else 0.0}
+    return {
+        "final": latency,
+        "text": text,
+        "interims": len(times),
+        "busy": busy,
+        "interim_s": statistics.mean(times) if times else 0.0,
+    }
 
 
 async def main(interval: float, runs: int) -> None:

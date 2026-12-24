@@ -5,6 +5,7 @@ import { openUpdates, useUpdate } from '../hooks/useUpdate'
 import type { PanelInfo } from '../types/api'
 import { dayOf, deleteConversation, hour, nameOf, type Item } from '../hooks/useConversations'
 import { STATE_LABEL } from '../hooks/useAgents'
+import { CompleteButton } from './TasksBar'
 
 // The main window's sidebar: a new conversation and the flows, Eurus' whole history (a click
 // goes back to that conversation, as it was) and the code agents' sessions (a click shows one in
@@ -37,14 +38,16 @@ const EurusSidebar: React.FC<{
           Agentes
           <button className="eu-ghost" onClick={onNewAgent} title="Nueva sesión de agente"><Plus size={14} strokeWidth={1.5} /></button>
         </h4>
-        {agents.length === 0 && <p>Ninguna sesión abierta.</p>}
-        {agents.map((a) => (
+        {agents.every((a) => a.kind === 'task') && <p>Ninguna sesión abierta.</p>}
+        {/* A task's own session is reached from Tasks; its code sessions carry its name. */}
+        {agents.filter((a) => a.kind !== 'task').map((a) => (
           <div key={a.session} className="eu-side-item">
             <button className="eu-side-row" aria-current={a.session === opened} onClick={() => onOpen(a.session)}
               title={[a.title || a.profileName, a.cwd, STATE_LABEL[a.state], a.plan && `plan ${a.plan.done}/${a.plan.total}`].filter(Boolean).join('\n')}>
-              <span>{a.title || a.profileName || 'Sesión'}</span>
+              <span>{a.task?.split('/').pop()?.replace(/-/g, ' ') || a.title || a.profileName || 'Sesión'}</span>
               <i className="eu-side-state" data-state={a.state} role="img" aria-label={STATE_LABEL[a.state]} />
             </button>
+            {a.task && <CompleteButton task={{ ref: a.task, title: 'su tarea' }} />}
             {bin(a.session, 'la sesión', () => { if (a.session === opened) onOpen(null); window.eurus?.endSession(a.session) })}
           </div>
         ))}

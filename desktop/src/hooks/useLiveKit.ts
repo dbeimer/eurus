@@ -157,6 +157,12 @@ export function useLiveKit() {
       }
       return JSON.stringify({ window: id, ...(r ?? { ok: false, code: "unavailable" }) });
     };
+    room.localParticipant.registerRpcMethod("tasksOpen", async (data: RpcInvocationData) => {
+      const { ref, focus } = JSON.parse(data.payload || "{}");
+      if (!ref) return JSON.stringify({ ok: false, code: "invalid_value" });
+      window.eurus?.tasksOpen(ref, focus);
+      return JSON.stringify({ ok: true });
+    });
     room.localParticipant.registerRpcMethod("canvasShow", async (data: RpcInvocationData) => {
       const { name, path } = JSON.parse(data.payload || "{}");
       try {
@@ -431,7 +437,7 @@ export function useLiveKit() {
       "requestPermissionFromBrain",
       async (data: RpcInvocationData) => {
         try {
-          const { requestId, question, options, toolCall } = JSON.parse(data.payload);
+          const { requestId, question, options, toolCall, card } = JSON.parse(data.payload);
           if (!requestId) return JSON.stringify({ decision: "cancelled" });
           // Hand off to main's ConfirmationWindow queue. Main resolves once
           // the user picks an option (or cancels).
@@ -439,6 +445,7 @@ export function useLiveKit() {
             requestId,
             question,
             toolCall,
+            card,
             options: Array.isArray(options) ? options : [],
           });
           return JSON.stringify(result ?? { decision: "cancelled", optionId: null });

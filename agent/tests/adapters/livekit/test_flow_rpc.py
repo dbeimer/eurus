@@ -192,6 +192,7 @@ async def test_acp_new_session_uses_profile_and_cwd(tmp_path):
     session, message = voice.send.call_args.args
     assert session == "s2" and "La meta: correo" in message
     assert voice.send.call_args.kwargs["turn_id"].startswith(f"flow-{run.id}-")
+    assert engine._brief(run)["sessions"] == ["s2"]
     assert engine.takes("s2") and run.session is None
 
 
@@ -260,6 +261,7 @@ async def test_flow_run_event_on_each_change():
         "turn": 1,
         "met": 2,
         "total": 2,
+        "sessions": ["s1"],
     }
 
 
@@ -325,6 +327,43 @@ async def test_build_llm_per_provider(monkeypatch, provider, env):
     assert llm.model == "m"
     monkeypatch.delenv(env)
     assert not factory.provider_available(provider)
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [("claude-sonnet-5-6", {"effort": "low"}), ("claude-haiku-5-5", None)],
+)
+async def test_only_the_voice_sonnet_thinks_with_low_effort(monkeypatch, model, expected):
+    from livekit.agents import APIConnectOptions, llm
+
+    monkeypatch.setenv("EURUS_ANTHROPIC_API_KEY", "test")
+
+    async def sent(brain) -> dict:
+        request = {}
+
+        async def create(**kwargs):
+            request.update(kwargs)
+            raise RuntimeError("no network")
+
+        monkeypatch.setattr(brain._client.messages, "create", create)
+        ctx = llm.ChatContext()
+        ctx.add_message(role="user", content="hola")
+        with pytest.raises(Exception):
+            async with brain.chat(
+                chat_ctx=ctx, conn_options=APIConnectOptions(max_retry=0)
+            ) as stream:
+                async for _ in stream:
+                    pass
+        return request
+
+    config = {
+        "pipeline": {"llm_provider": "anthropic", "llm_model": model, "turn_detection": "vad"}
+    }
+    session = await factory.create_session(config, "pipeline", interaction="text")
+    voice = await sent(session.llm)
+    assert voice["model"] == model and voice.get("output_config") == expected
+    judge = await sent(await factory.build_llm("anthropic", model))  # flows keep the default
+    assert judge["model"] == model and "output_config" not in judge
 
 
 async def test_build_llm_ollama_loads_the_model_when_chosen(monkeypatch):
@@ -1694,3 +1733,26 @@ async def test_flow_tool_adopts_the_active_session(tmp_path):
     assert out["run"] == run.id and engine._stage_session(run, run.flow.stages["spec"]) == "manual"
     out = await engine.rpc_action({"action": "goto", "stage": "spec", "fresh": True})
     assert out["run"] == run.id and voice.send.call_args.args[0] == "s3"
+
+
+async def test_a_paused_session_waits_without_failing_and_the_answer_resumes_the_stage():
+    voice = fake_voice()
+    voice.send = AsyncMock(return_value="waiting")
+    engine = engine_for(Script(), [], voice=voice)
+    run = await engine.launch(goal(), INPUTS, cwd="/tmp")
+    assert run.status == "paused" and "espera tu respuesta" in run.reason
+    assert engine.takes("s1", "flow-answer-1") and not engine.takes("s1", "turn-1")
+    await engine.on_turn("s1", "flow-answer-1", "hice todo\nEstado: listo")
+    assert run.status == "done"
+
+
+async def test_a_doubt_for_the_user_raises_the_same_question_card():
+    voice = fake_voice()
+    voice.core = SimpleNamespace(call=AsyncMock(return_value={}))
+    engine = engine_for(Script(), voice=voice)
+    run = await engine.launch(goal(), INPUTS, cwd="/tmp")
+    await engine.on_turn("s1", "t1", "¿qué cuenta uso?\nEstado: tengo una duda")
+    assert run.status == "paused"
+    call = voice.core.call.await_args
+    assert call.args == ("question",) and call.kwargs["id"] == "s1"
+    assert "¿qué cuenta uso?" in call.kwargs["card"]["detail"]
