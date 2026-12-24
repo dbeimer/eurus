@@ -88,6 +88,11 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
             }
         }
         "input:collapse" => windows::collapse_input(app, st),
+        "input:fit" => {
+            if let Some(height) = a(0).as_f64() {
+                windows::fit_compact(app, st, height);
+            }
+        }
         "input:muted" => super::airpods::set_muted(a(0).as_bool().unwrap_or(false)),
         "input:capture" => super::airpods::set_capture(a(0).as_bool().unwrap_or(false)),
         "window:close" => match panel_of(label).filter(|id| st.hosted.contains(id)) {
@@ -257,9 +262,21 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
         "viewer:focus" => emit(app, "input", "viewer:focus", vec![a(0)]),
         "confirmation:respond" => {
             let id = a(0)["requestId"].as_str().unwrap_or("").to_string();
-            confirm::respond(app, st, &id, s(&a(0)["optionId"]));
+            if confirm::questions(st).iter().any(|q| q["source"] == "question" && q["id"] == id.as_str()) {
+                match (s(&a(0)["optionId"]), s(&a(0)["text"])) {
+                    (None, None) => confirm::put_away(app, st, &id),
+                    (option, text) => confirm::answer_question(app, id, option, text),
+                }
+            } else {
+                confirm::respond(app, st, &id, s(&a(0)["optionId"]));
+            }
         }
-        "confirmation:cancel-current" => confirm::resolve_current(app, st, None),
+        "confirmation:cancel-current" => confirm::resolve_current(app, st),
+        "confirmation:surface" => confirm::set_surface(app, st, a(0)["chat"] == true),
+        "tasks:open" => {
+            windows::show_input(app, st);
+            emit(app, "input", "tasks:open", vec![a(0)]);
+        }
         // Renderer errors land in the terminal running the app (src/api.ts).
         "__renderer-error" => eprintln!("[renderer {label}] {}", a(0).as_str().unwrap_or("")),
         // The slash menu window is retired.
@@ -548,6 +565,12 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
         }
         "settings:get" => ok(store::read()),
         "launcher:status" => ok(crate::launcher::status()),
+        "launcher:ensure" => {
+            let launch = app.clone();
+            later(async move {
+                tauri::async_runtime::spawn_blocking(move || json!(crate::launcher::ensure(launch))).await.map_err(|e| e.to_string())
+            })
+        }
         "settings:save" => {
             let before = windows::current_vibrancy();
             let grain_before = windows::current_grain();
@@ -600,7 +623,10 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
         "confirmation:request-from-brain" => {
             let p = a(0);
             let id = s(&p["requestId"]).unwrap_or_else(|| format!("brain-{}-{}", now_ms(), rand36(4)));
-            let req = confirm::build_voice_agent_request(&id, &p["question"], &p["toolCall"], &p["options"]);
+            let mut req = confirm::build_voice_agent_request(&id, &p["question"], &p["toolCall"], &p["options"]);
+            if p["card"].is_object() {
+                req["card"] = p["card"].clone();
+            }
             let (tx, rx) = oneshot::channel();
             confirm::enqueue(app, st, req, Box::new(move |o| { let _ = tx.send(o); }));
             later(async move {
@@ -608,6 +634,7 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
                 Ok(json!({ "decision": if option.is_some() { "answered" } else { "cancelled" }, "optionId": option }))
             })
         }
+        "confirmation:questions" => ok(json!(confirm::questions(st))),
         "confirm:show" => {
             let q = a(0).as_str().map(String::from).or_else(|| a(0)["question"].as_str().map(String::from)).unwrap_or_default();
             later(async move { Ok(json!(tauri::async_runtime::spawn_blocking(move || host::confirm(&app2, &q)).await.unwrap_or(false))) })
@@ -668,8 +695,16 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
         "shared:get-state" => ok(if st.shared_tools.is_null() { json!({ "tools": null, "enabled": [] }) } else { st.shared_tools.clone() }),
         "livekit:get-status" => ok(if st.livekit_status.is_null() { json!({ "status": "disconnected", "error": null }) } else { st.livekit_status.clone() }),
         "livekit:get-connection-details" => {
-            let resume = std::mem::take(&mut st.resume_next);
-            Reply::Now(crate::bridge::livekit_connection_details(resume))
+            // `true`: the room to rejoin had no agent left, so resume in a fresh one.
+            let resume = std::mem::take(&mut st.resume_next) || a(0) == json!(true);
+            let rejoin = st.rejoin.take();
+            let rejoined = rejoin.is_some();
+            let room = rejoin.unwrap_or_else(crate::bridge::fresh_room);
+            st.room = Some(room.clone());
+            Reply::Now(crate::bridge::livekit_connection_details(resume, room).map(|mut details| {
+                details["rejoined"] = json!(rejoined);
+                details
+            }))
         }
         other => Reply::Now(Err(format!("No handler registered for '{other}'"))),
     }

@@ -27,6 +27,7 @@ from typing import NamedTuple
 
 from eurus.adapters.observability.logging import logger
 from eurus.application import event_types as ET
+from eurus.application import tasks as task_lines
 from eurus.application.events import emit
 from eurus.config import paths
 from eurus.tools.markdown_docs import parse_frontmatter, validate_name
@@ -269,6 +270,17 @@ async def _create(folder: Path, name: str, tipo: str, estado: str, description: 
     return _ok(name=name, path=str(card_path(folder, name)))
 
 
+def _lost_tasks(sections: dict[str, str], content: str) -> list[str]:
+    """Ids of the tasks a rewrite of `Tareas` would drop (their folder and sessions hang on
+    them): those go through the task tool."""
+
+    def ids(body: str) -> set:
+        found = task_lines.read_tasks(body, section=None)
+        return {t.meta["id"] for t in found if t.meta.get("id")}
+
+    return sorted(ids(sections.get(task_lines.SECTION, "")) - ids(content))
+
+
 async def _patch(
     folder: Path, name: str, section: str, content: str, field: str, value: str
 ) -> str:
@@ -285,6 +297,8 @@ async def _patch(
             return _error("unknown_section", section=section, accepts=list(SECTIONS))
         if len(content) > MAX_CONTENT_CHARS:
             return _error("invalid_value", reason=f"section over {MAX_CONTENT_CHARS} chars")
+        if section == task_lines.SECTION and (lost := _lost_tasks(sections, content)):
+            return _error("use_task_tool", lost=lost, reason="these tasks would disappear")
         sections[section] = content.strip()
         what = {"section": section}
     elif field:

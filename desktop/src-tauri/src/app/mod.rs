@@ -95,6 +95,10 @@ pub struct State {
     pub messages: Vec<Value>,
     pub quitting: bool,
     pub resume_next: bool,
+    /// The last LiveKit room and identity handed to the orb.
+    pub room: Option<(String, String)>,
+    /// The call a self-relaunch left open: the first connection goes back to it.
+    pub rejoin: Option<(String, String)>,
     /// `{ status, error }` as the orb last reported its LiveKit room.
     pub livekit_status: Value,
     /// `{ tools, enabled }` as the orb last reported the shared tools (add-shared-client-tools).
@@ -132,6 +136,8 @@ pub struct State {
     pub window_seq: u64,
 
     pub confirmation_queue: Vec<Value>,
+    /// The main window's chat is in view: question cards go there (`confirm.rs`).
+    pub chat_surface: bool,
     pub confirmation_lookup: HashMap<String, Resolver>,
     pub voice_agent_active: bool,
     /// Agent file edits shown as a diff card: core requestId → panel.
@@ -256,6 +262,21 @@ pub fn store_changed(app: &AppHandle, n: store::Notify) {
     if n == store::Notify::Changed {
         broadcast(app, "config:changed", vec![]);
     }
+}
+
+/// The orb is in a LiveKit room.
+pub fn in_call(app: &AppHandle) -> bool {
+    app.state::<Core>().0.lock().unwrap().livekit_status["status"] == "connected"
+}
+
+/// The orb leaves its room for a fresh one: a new Eurus session, with the conversation resumed.
+pub fn reconnect(app: &AppHandle) {
+    on_main(app, |app, st| {
+        if win(app, "input").is_some() {
+            st.resume_next = true;
+            emit(app, "input", "livekit:command", vec![json!("reconnect")]);
+        }
+    });
 }
 
 pub fn panel_label(id: &str) -> String {
@@ -507,6 +528,8 @@ pub fn relaunch(app: &AppHandle, st: &mut State) {
     }
     desktop_state::flush(app, st); // the windows and sessions to bring back
     st.quitting = true;
+    // Read now: the orb reports the room as left while its window closes.
+    let rejoin = if st.livekit_status["status"] == "connected" { st.room.clone() } else { None };
     let app = app.clone();
     spawn(async move {
         main(&app, |app, st| {
@@ -524,7 +547,10 @@ pub fn relaunch(app: &AppHandle, st: &mut State) {
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        main(&app, |_, st| reset(st, true)).await;
+        main(&app, move |_, st| {
+            reset(st, true);
+            st.rejoin = rejoin;
+        }).await;
         start(app, true).await;
     });
 }

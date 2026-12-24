@@ -65,7 +65,8 @@ class CoreClient:
         self._writer = writer
         self._closed.clear()
         asyncio.create_task(self._read(reader, writer))
-        hello = {"req": 0, "op": "hello", **({"role": "voice"} if self.voice else {})}
+        voice = {"role": "voice", "questions": True} if self.voice else {}
+        hello = {"req": 0, "op": "hello", **voice}
         writer.write(json.dumps(hello).encode() + b"\n")
         for cb in list(self.on_connect):
             asyncio.create_task(cb())

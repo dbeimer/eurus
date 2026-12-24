@@ -71,6 +71,7 @@ export function createApi(asLabel?: string) {
     inputExpand: (focus = true) => send('input:expand', { focus }),
     inputFocus: () => send('input:focus'),
     inputCollapse: () => send('input:collapse'),
+    inputFit: (height) => send('input:fit', height),
     onInputSendToVoice: (cb) => on('input:send-to-voice', cb),
 
     // Routing override (input chip → which target receives the typed message)
@@ -149,6 +150,7 @@ export function createApi(asLabel?: string) {
     // 'reconnect' = fresh room (new Eurus session, `session` settings apply), conversation resumed
     livekitStatus: (state) => send('livekit:status', state),
     launcherStatus: () => invoke('launcher:status'),
+    launcherEnsure: () => invoke('launcher:ensure'),
     onLauncherLog: (cb) => on('launcher:log', cb),
     launcherCommand: (target, action) => send('launcher:command', target, action),
     // First-run setup (setup.rs): requirements, installs, the agent's pipeline, the end.
@@ -242,7 +244,7 @@ export function createApi(asLabel?: string) {
     panelShow: (panelId) => send('panel:show', panelId),
 
     // LiveKit
-    livekitGetConnectionDetails: () => invoke('livekit:get-connection-details'),
+    livekitGetConnectionDetails: (resume) => invoke('livekit:get-connection-details', resume),
 
     // Active window tracking
     onActiveWindowUpdated: (cb) => on('active-window:updated', cb),
@@ -267,6 +269,11 @@ export function createApi(asLabel?: string) {
     onConfirmationVoiceUpdate: (cb) => on('confirmation:voice-update', cb),
     confirmationRespond: (payload) => send('confirmation:respond', payload),
     confirmationCancelCurrent: () => send('confirmation:cancel-current'),
+    confirmationQuestions: () => invoke('confirmation:questions'),
+    onQuestionsState: (cb) => on('questions:state', cb),
+    confirmationSurface: (chat) => send('confirmation:surface', { chat }),
+    tasksOpen: (ref, focus) => send('tasks:open', { ref, focus }),
+    onTasksOpen: (cb) => on('tasks:open', cb),
     // Used by useLiveKit when voice agent's brain RPC asks for permission.
     confirmationRequestFromBrain: (payload) => invoke('confirmation:request-from-brain', payload),
 

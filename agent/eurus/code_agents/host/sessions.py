@@ -16,9 +16,20 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from eurus.code_agents.host import acp, store
+from eurus.application import questions as cards
+from eurus.code_agents.host import acp, confine, store
+from eurus.code_agents.host import questions as Q
 from eurus.code_agents.host.acp import AcpError, Conn, dig
-from eurus.code_agents.host.core import CORE, HostError, Pending, Session, now_ms, socket_path
+from eurus.code_agents.host.core import (
+    CORE,
+    HostError,
+    Pending,
+    Session,
+    now_ms,
+    remember_conversation,
+    socket_path,
+    task_conversations,
+)
 
 
 def log(text: str) -> None:
@@ -92,7 +103,8 @@ def list_sessions() -> list[dict]:
         waiting = any(p.request.get("session") == s.id for p in c.pending.values())
         state = (
             "starting" if s.starting else "needs_permission" if waiting
-            else "working" if s.busy or s.external else "error" if s.failed else "idle"
+            else "working" if s.busy or s.external else "waiting_answer" if s.question
+            else "error" if s.failed else "idle"
         )  # fmt: skip
         plan = None
         if s.plan:
@@ -104,7 +116,9 @@ def list_sessions() -> list[dict]:
             "busy": s.busy or s.external, "external": s.external, "state": state, "plan": plan,
             "stopReason": s.last_stop,
             "isActive": c.active == s.id, "default": s.default, "hidden": s.hidden,
-            "worktree": s.worktree,
+            "worktree": s.worktree, "kind": s.kind, "task": s.task,
+            "question": s.question,
+            "used": s.last_stop is not None or bool(s.title),  # has a conversation
         }  # fmt: skip
         if wt := store.worktree_by_path(s.worktree):
             item["repo"], item["branch"] = wt.get("repo"), wt.get("branch")
@@ -149,6 +163,11 @@ class OpenOpts:
     llm: bool = False
     mcp: list | None = None  # ACP `mcpServers` of an `llm` session
     mcp_off: list | None = None  # restored: shared MCP servers switched off in this session
+    kind: str | None = None  # "task" | "code"
+    task: str | None = None
+    writable: list | None = None  # task sessions: the folders inside the project it may write
+    protected: list | None = None  # roots to protect besides the ones derived from `cwd`
+    question: dict | None = None  # restored: it comes back paused
 
     @classmethod
     def from_msg(cls, m: dict) -> OpenOpts:
@@ -160,7 +179,14 @@ class OpenOpts:
             hidden=m.get("hidden") is True, message=m.get("message"), turn_id=text(m.get("turnId")),
             resume=text(m.get("resume")), llm=m.get("llm") is True,
             mcp=m["mcpServers"] if isinstance(m.get("mcpServers"), list) else None,
+            kind=m["kind"] if m.get("kind") in ("task", "code") else None,
+            task=text(m.get("task")), writable=paths(m.get("writable")),
+            protected=paths(m.get("protected")),
         )  # fmt: skip
+
+
+def paths(v) -> list[str]:
+    return [p for p in map(resolve_path, filter(text, v)) if p] if isinstance(v, list) else []
 
 
 def resolve_profile(profile: str | None) -> dict:
@@ -192,6 +218,11 @@ async def open_session(o: OpenOpts) -> dict:
         s = c.sessions.get(o.id) if o.id else None
         if s and s.llm and not s.starting and not s.connected():
             end(o.id)
+    if o.resume and (conv := task_conversations().get(o.resume)):
+        o.kind, o.task, o.cwd = "task", conv.get("task"), conv.get("cwd")
+        o.writable, o.protected = conv.get("writable"), conv.get("protected")
+    if o.kind == "task":
+        o.isolate, o.worktree = False, None  # it reads the real project, uncommitted changes too
     try:
         profile, profile_error = resolve_profile(o.profile), None
     except HostError as exc:
@@ -201,7 +232,15 @@ async def open_session(o: OpenOpts) -> dict:
     if existing is None and o.default and o.id is None:
         existing = next((i for i in c.order if c.sessions[i].default), None)
     if existing is not None:
+        if o.kind == "task" and c.sessions[existing].kind != "task":
+            raise HostError("Session exists without task protection")
         return await _existing(existing, o)
+    if o.kind == "task":
+        # Without a folder it would be $HOME, and nothing inside it could be protected apart.
+        if not base or not o.writable:
+            raise HostError("A task session needs `cwd` and `writable`")
+        if not confine.available():
+            raise HostError("task_confine_unavailable")
     if profile_error:
         raise profile_error
     if base and not os.path.isdir(base):
@@ -213,6 +252,8 @@ async def open_session(o: OpenOpts) -> dict:
     c.sessions[sid] = Session(
         id=sid, profile=profile, cwd=base, default=o.default, hidden=o.hidden, gen=gen,
         starting=True, title=o.title, llm=o.llm, llm_mcp=o.mcp or [], mcp_off=o.mcp_off or [],
+        kind=o.kind, task=o.task, writable=o.writable or [], protected=o.protected or [],
+        question=o.question,
     )  # fmt: skip
     c.order.append(sid)
     c.changed()
@@ -293,7 +334,14 @@ async def start(sid: str, gen: int, o: OpenOpts, profile: dict, base: str) -> di
     worktree = o.worktree or (s.worktree if s else None)
     if s:
         s.cwd, s.worktree = cwd, worktree
-    conn = await Conn.spawn(profile, cwd, _Inbound(sid, gen))
+    launch = profile
+    if s and s.kind == "task":
+        s.deny = await protected_roots(cwd, s.protected)
+        try:
+            launch = confine.wrap(profile, s.deny, s.writable)
+        except confine.ConfineError as exc:
+            raise HostError(str(exc)) from None
+    conn = await Conn.spawn(launch, cwd, _Inbound(sid, gen))
     try:
         init = await conn.request(
             "initialize",
@@ -334,10 +382,13 @@ async def start(sid: str, gen: int, o: OpenOpts, profile: dict, base: str) -> di
     s.model_option = acp.model_option_id(session)
     s.options = options
     s.init = init_state
+    remember_conversation(s)
+    model_error = None
     if o.model:
         try:
             await set_model(sid, o.model)
         except Exception as exc:
+            model_error = str(exc)  # it works with the agent's default; the client says so
             log(f"{sid}: model {o.model}: {exc}")
     if o.mode:
         try:
@@ -359,8 +410,27 @@ async def start(sid: str, gen: int, o: OpenOpts, profile: dict, base: str) -> di
            "isolated": isolated}  # fmt: skip
     if branch is not None:
         out["branch"] = branch
+    if model_error:
+        out["modelError"] = model_error
     CORE.changed()
     return out
+
+
+async def protected_roots(cwd: str, extra: list[str]) -> list[str]:
+    """What a task session may not write: its folder, the git repo around it, the workspace
+    whose `openspec/` governs it, every worktree and what the client adds."""
+    real = realpath(cwd) or cwd
+    roots = [real, str(worktree_root()), *extra]
+    if repo := await store.repo_root(real):
+        roots.append(repo)
+    home = realpath(store.home()) or store.home()
+    for folder in (Path(real), *Path(real).parents):
+        if str(folder) == home:
+            break
+        if (folder / "openspec").is_dir():
+            roots.append(str(folder))
+            break
+    return list(dict.fromkeys(roots))
 
 
 def mcp_servers() -> list[dict]:
@@ -375,7 +445,15 @@ def session_mcp(sid: str) -> tuple[bool, list]:
     if s and s.llm:
         return True, s.llm_mcp
     off = s.mcp_off if s else []
-    return False, [m for m in mcp_servers() if m["name"] not in off]
+    servers = [m for m in mcp_servers() if m["name"] not in off]
+    if s and s.kind == "task":
+        # Eurus' own server would open and drive unprotected sessions: it hides those tools.
+        marker = {"name": "EURUS_SESSION_KIND", "value": "task"}
+        servers = [
+            {**m, "env": [*(m.get("env") or []), marker]} if m["name"] == "eurus" else m
+            for m in servers
+        ]
+    return False, servers
 
 
 def mcp_state(sid: str) -> dict:
@@ -516,7 +594,8 @@ class _Inbound(acp.Inbound):
 
     def permission(self, params: dict, reply: asyncio.Future) -> None:
         s = live(self.sid, self.gen)
-        if s is None or s.cancelled:  # cancelled turn: nobody is asked
+        # Cancelled turn, or work left running while paused: nobody is asked.
+        if s is None or s.cancelled or paused(s):
             reply.set_result(None)
             return
         if s.llm:
@@ -537,9 +616,15 @@ class _Inbound(acp.Inbound):
 
     def write(self, path: str, old: str, is_new: bool, new: str, reply: asyncio.Future) -> None:
         s = live(self.sid, self.gen)
-        if s is None or s.llm:
+        if s is None or s.llm or paused(s):
             reply.set_result(None)
             return
+        if s.kind == "task":
+            # The host itself writes this file, outside the sandbox: same rules here.
+            verdict = confine.writable(path, s.deny, s.writable)
+            if verdict is not None:
+                reply.set_result(new if verdict else None)
+                return
         rid = f"edit-{now_ms()}-{rand36(6)}"
         request = {
             "id": rid, "session": self.sid, "kind": "write", "path": path, "oldText": old,
@@ -556,6 +641,11 @@ class _Inbound(acp.Inbound):
         release_requests(self.sid)
         CORE.to_viewers(s, {"ev": "error", "message": f"Agent process exited ({reason})"})
         CORE.changed()
+
+
+def paused(s: Session) -> bool:
+    """An open question and no turn: the agent should be doing nothing."""
+    return s.question is not None and not s.busy
 
 
 def emit_update(sid: str, update: dict) -> None:
@@ -609,6 +699,10 @@ def on_update(sid: str, gen: int, update: dict) -> None:
             update["models"] = models
         if (st := acp.state_from(update)) is not None:
             s.options = st
+    if kind == "tool_call" and paused(s) and not (s.starting or s.loading or s.external):
+        # A background task or subagent still working: stop it, the question stands.
+        if s.conn is not None and s.session_id is not None:
+            s.conn.notify("session/cancel", {"sessionId": s.session_id})
     emit_update(sid, update)
     if changed:
         CORE.changed()
@@ -713,6 +807,14 @@ async def prompt(
         s = c.sessions.get(sid) or s
     if not s.connected():
         return {"session": sid, "error": "Not connected"}
+    answered = None
+    if s.question:
+        if not is_direct(turn):
+            return {"session": sid, "error": "waiting_answer", "question": s.question}
+        answered, s.question = s.question["id"], None  # typed by the user: that is the answer
+        c.broadcast(
+            {"ev": "resolved", "request": answered, "session": sid, "option": None, "by": "user"}
+        )
     fut = None
     if wait is not None:
         fut = asyncio.get_running_loop().create_future()
@@ -733,7 +835,8 @@ async def prompt(
                         "content": {"type": "text", "text": typed}})  # fmt: skip
     bubbles += [
         {"sessionUpdate": "user_message_chunk", "content": b}
-        for b in blocks if dig(b, "type") in ("image", "resource_link")
+        for b in blocks
+        if dig(b, "type") in ("image", "resource_link")
     ]  # fmt: skip  (files as chips in the bubble, for viewers that open the session later)
     instructed, s.instructed = s.instructed, True
     s.last_task = typed
@@ -756,6 +859,8 @@ async def prompt(
         try:
             done = await asyncio.wait_for(fut, wait)
             out["response"] = done.get("response")
+            if done.get("question"):
+                out["question"] = done["question"]
         except TimeoutError:
             c.waiters.pop(turn, None)
             out["timeout"] = True
@@ -842,15 +947,22 @@ def turn_ended(sid: str, gen: int, turn: str, result: dict | None, error: str | 
         stop = "error"
     s.last_stop = stop
     task = s.last_task
+    if error is None and not s.llm and stop != "cancelled":
+        card, reply = cards.parse(reply)
+        if card:
+            Q.ask(s, card, turn)
+    question = s.question
     response = reply if error is None else f"{reply}{chr(10) * 2 if reply else ''}Error: {error}"
     c.to_viewers(s, {"ev": "turn_ended", "turnId": turn, "stopReason": stop, "error": error})
     c.changed()
     if (fut := c.waiters.pop(turn, None)) is not None:
-        _answer(fut, {"response": response})
+        _answer(fut, {"response": response, "question": question})
         return
     if is_llm(turn):
         return
     notice = {"session": sid, "turnId": turn, "response": response, "stopReason": stop}
+    if question:
+        notice["question"] = question["id"]
     if is_direct(turn):
         notice["direct"] = True
         notice["message"] = task
@@ -872,9 +984,11 @@ def end(sid: str) -> None:
     """Ends the session for every client: agent, requests, notices, worktree."""
     c = CORE
     release_requests(sid)
-    s = c.sessions.pop(sid, None)
+    s = c.sessions.get(sid)
     if s is None:
         return
+    Q.drop(s)
+    c.sessions.pop(sid)
     c.order = [x for x in c.order if x != sid]
     if c.active == sid:
         c.active = None
@@ -1016,8 +1130,12 @@ async def last_turns(p: dict) -> dict:
     if (live := CORE.sessions.get(p.get("id"))) is not None:
         if not live.session_id:  # still starting: the newest transcript would be another's
             return {"success": False, "error": "not_found"}
-        p = {"sessionId": live.session_id, "cwd": live.cwd, "profile": live.profile.get("name"), **{
-            k: v for k, v in p.items() if v is not None and k != "id"}}
+        p = {
+            "sessionId": live.session_id,
+            "cwd": live.cwd,
+            "profile": live.profile.get("name"),
+            **{k: v for k, v in p.items() if v is not None and k != "id"},
+        }
     settings = store.read()
     profiles = [x for x in settings.get("profiles") or [] if isinstance(x, dict)]
     if text(p.get("profile")):
@@ -1075,6 +1193,12 @@ async def load_into(sid: str, session_id: str) -> dict:
         raise LoadError("unsupported", "Not connected")
     if s.capabilities.get("loadSession") is not True:
         raise LoadError("unsupported", "Agent does not support loading sessions")
+    conv = task_conversations().get(session_id)
+    if (s.kind == "task") != bool(conv) or (conv and conv.get("task") != s.task):
+        # A task session never holds another conversation, nor a task's one goes unprotected.
+        raise LoadError("load_failed", "task_session")
+    if s.question and session_id != s.session_id:
+        raise LoadError("load_failed", "waiting_answer")
     conn, caps, cwd, gen = s.conn, s.capabilities, s.cwd, s.gen
     s.plan = None
     s.replay.clear()
@@ -1084,10 +1208,13 @@ async def load_into(sid: str, session_id: str) -> dict:
     )
     llm, mcp = session_mcp(sid)
     params = {"sessionId": session_id, "cwd": cwd, "mcpServers": mcp}
+    s.loading = True
     try:
         await conn.request("session/load", session_params(llm, params, caps))
     except AcpError as exc:
         raise LoadError("load_failed", str(exc)) from None
+    finally:
+        s.loading = False
     if s := live(sid, gen):
         s.session_id = session_id
         s.instructed = True
@@ -1163,6 +1290,7 @@ async def load(session_id: str, cwd: str | None, profile: str | None, model: str
     reuse = next(
         (i for i in CORE.order
          if (s := CORE.sessions[i]).connected() and not s.busy and not s.default and not s.llm
+         and s.kind != "task" and session_id not in task_conversations() and not s.question
          and s.cwd == target_cwd),
         None,
     )  # fmt: skip
@@ -1212,6 +1340,8 @@ async def reset(sid: str) -> dict:
     x.title = None
     x.model_option = acp.model_option_id(fresh)
     x.options = acp.state_from(fresh)
+    Q.drop(x)  # asked in the conversation left behind
+    remember_conversation(x)
     if keep and x.model() != keep:
         try:
             await set_model(sid, keep)
@@ -1319,6 +1449,9 @@ def restore_opts(p: dict) -> OpenOpts:
         resume=text(p.get("sessionId")), title=text(p.get("title")), llm=p.get("llm") is True,
         mcp=p["mcpServers"] if isinstance(p.get("mcpServers"), list) else None,
         mcp_off=[n for n in p.get("mcpOff") or [] if isinstance(n, str)],
+        kind=p.get("kind"), task=text(p.get("task")), writable=paths(p.get("writable")),
+        protected=paths(p.get("protected")),
+        question=p["question"] if isinstance(p.get("question"), dict) else None,
     )  # fmt: skip
 
 

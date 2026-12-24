@@ -122,12 +122,14 @@ export function useEurusMessages(
     const messages: Message[] = []
     let currentAgentId: string | null = null
 
+    // The id is the bubble's React key, and this runs again on every live word: it must come out the
+    // same (from the message it answers), or each word remounts every reply and the chat flickers.
     const ensureAgentMessage = (ts: number): Message => {
       if (currentAgentId) {
         const existing = messages.find((m) => m.id === currentAgentId)
         if (existing) return existing
       }
-      const id = `agent-${messages.length}-${Date.now()}`
+      const id = `agent-after-${messages[messages.length - 1]?.id ?? 'start'}`
       const msg: Message = { id, role: 'agent', parts: [], ts }
       messages.push(msg)
       currentAgentId = id

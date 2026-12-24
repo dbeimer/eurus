@@ -14,7 +14,9 @@ pierde información y el volcado la mete entera en el historial.
 ```python
 from eurus.tools.recall_tool import offload
 
-return offload(output, limit=800)  # corto: tal cual; largo: el corte + "[ref r3: …; the full text is recall('r3') …]"
+return offload(
+    output, limit=800
+)  # corto: tal cual; largo: el corte + "[ref r3: …; the full text is recall('r3') …]"
 ```
 
 ## Momentos clave (hoy cubiertos)

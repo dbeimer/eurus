@@ -64,7 +64,7 @@ mod mac {
                 // El reenvío no cambia nada: macOS vuelve al estado que tiene el orbe.
                 let last = LAST_SET.load(Ordering::SeqCst);
                 if last >= 0 && last != muted as i8 {
-                    set_muted(last == 1);
+                    restore_later();
                 }
             }
             Bool::YES
@@ -90,6 +90,22 @@ mod mac {
                 eprintln!("[eurus] AirPods: manejador registrado"); // DEBUG temporal
             }
         });
+    }
+
+    /// Vuelve a poner `LAST_SET` fuera del manejador: macOS lo llama desde su propio
+    /// `setInputMuted` (también el de WebKit), y otro dentro de ese cierra la app.
+    fn restore_later() {
+        let Some(queue_cls) = AnyClass::get(c"NSOperationQueue") else { return };
+        let restore = RcBlock::new(|| {
+            let last = LAST_SET.load(Ordering::SeqCst);
+            if last >= 0 {
+                set_muted(last == 1);
+            }
+        });
+        unsafe {
+            let main: *mut AnyObject = msg_send![queue_cls, mainQueue];
+            let _: () = msg_send![main, addOperationWithBlock: &*restore];
+        }
     }
 
     pub fn set_muted(muted: bool) {

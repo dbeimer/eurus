@@ -203,6 +203,16 @@ files:
 projects:
   dir: eurus/memory/projects
 
+# Seguimiento de tareas (docs/tasks.md): sesiones de tarea trabajando a la vez (0: sin límite) y
+# «perfil/modelo» por dificultad y para el juez; vacío usa el modelo por defecto del perfil.
+tasks:
+  max_active: 3
+  models:
+    light: ""
+    medium: ""
+    high: ""
+  judge: ""
+
 # Búsqueda web: la búsqueda de Claude con este modelo; sin
 # EURUS_ANTHROPIC_API_KEY o si falla, DuckDuckGo. `country`: ISO de dos letras (p. ej. PE), opcional.
 web_search:

@@ -486,6 +486,32 @@ FIELDS: tuple[Field, ...] = (
         "Comandos que se aprueban sin preguntar; se cambian en config.yaml.",
         "list",
     ),
+    # Tareas
+    _f(
+        "tasks.max_active",
+        "integer",
+        "Tareas",
+        "Sesiones de tarea trabajando a la vez; 0 sin límite.",
+        apply="live",
+        min=0,
+        max=50,
+    ),
+    _f(
+        "tasks.models.light", "text", "Tareas", "Modelo «perfil/modelo» de lo ligero.", apply="live"
+    ),
+    _f(
+        "tasks.models.medium", "text", "Tareas", "Modelo «perfil/modelo» de lo medio.", apply="live"
+    ),
+    _f(
+        "tasks.models.high", "text", "Tareas", "Modelo «perfil/modelo» de lo difícil.", apply="live"
+    ),
+    _f(
+        "tasks.judge",
+        "text",
+        "Tareas",
+        "Modelo «proveedor/modelo» del juez de las tareas.",
+        apply="live",
+    ),
     # Conversación
     _f(
         "conversation.resume_limit",

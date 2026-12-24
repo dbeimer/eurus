@@ -200,9 +200,12 @@ export interface PanelInfo {
   stopReason: string | null
   repo?: string | null
   branch?: string | null
+  /** `task` (analysis, confined) or `code`; `task` is the `<project>/<id>` it belongs to. */
+  kind?: string | null
+  task?: string | null
 }
 
-export type PanelState = 'starting' | 'needs_permission' | 'working' | 'error' | 'idle'
+export type PanelState = 'starting' | 'needs_permission' | 'working' | 'waiting_answer' | 'error' | 'idle'
 
 export interface AgentSessionInfo {
   sessionId: string
@@ -398,6 +401,8 @@ export interface EurusAPI {
   /** The keyboard for the main window without leaving the compact view (typing in it). */
   inputFocus: () => void
   inputCollapse: () => void
+  /** The height the compact view's content needs; ignored in the normal window. */
+  inputFit: (height: number) => void
   onInputSendToVoice: (callback: (text: string) => void) => () => void
   // Whether Eurus can take the orb's typed text (the orb sends it nowhere else).
   routingGet: () => Promise<{ voiceAvailable: boolean }>
@@ -479,6 +484,8 @@ export interface EurusAPI {
   livekitStatus: (state: LiveKitState) => void
   // Startup of the local LiveKit server and the voice agent (launcher.rs): one line per step.
   launcherStatus: () => Promise<LauncherStatus>
+  // Starts the server and the chosen agent if needed; whether the agent is connected to LiveKit.
+  launcherEnsure: () => Promise<boolean>
   onLauncherLog: (callback: (status: LauncherStatus) => void) => () => void
   launcherCommand: (target: 'server' | 'agent', action: 'start' | 'restart' | 'stop') => void
   setupCheck: (dir?: string | null) => Promise<SetupCheck>
@@ -551,7 +558,9 @@ export interface EurusAPI {
   onOAuthStatus: (callback: (status: OAuthStatus) => void) => () => void
 
   // LiveKit
-  livekitGetConnectionDetails: () => Promise<{ serverUrl: string; participantToken: string }>
+  // `rejoined`: the token goes back to the call open before a self-relaunch. `resume`: ask Eurus
+  // to resume the conversation in the (fresh) room.
+  livekitGetConnectionDetails: (resume?: boolean) => Promise<{ serverUrl: string; participantToken: string; rejoined?: boolean }>
 
   // Content windows
   contentShow: (data: Omit<import('./content').ContentWindowData, 'id' | 'state' | 'createdAt'>) => Promise<string | null>
@@ -611,12 +620,19 @@ export interface EurusAPI {
   // Unified ConfirmationWindow queue
   onConfirmationEnqueue: (cb: (payload: { request: ConfirmationRequest; index: number; total: number }) => void) => () => void
   onConfirmationVoiceUpdate: (cb: (payload: ConfirmationVoiceUpdate) => void) => () => void
-  confirmationRespond: (payload: { requestId: string; optionId: string | null }) => void
+  confirmationRespond: (payload: { requestId: string; optionId: string | null; text?: string }) => void
+  confirmationQuestions: () => Promise<ConfirmationRequest[]>
+  onQuestionsState: (cb: (open: ConfirmationRequest[]) => void) => () => void
+  confirmationSurface: (chat: boolean) => void
+  /** Show a task in the main window (`<project>/<id>`). */
+  tasksOpen: (ref: string, focus?: string) => void
+  onTasksOpen: (cb: (payload: { ref: string; focus?: string }) => void) => () => void
   confirmationCancelCurrent: () => void
   confirmationRequestFromBrain: (payload: {
     requestId: string
     question?: string
     toolCall?: PermissionToolCall
+    card?: { title: string; detail?: string }
     options: PermissionOption[]
   }) => Promise<{ decision: 'answered' | 'cancelled'; optionId: string | null }>
 
@@ -697,6 +713,8 @@ export interface ConfirmationOption {
   id: string
   label: string
   intent?: 'allow' | 'deny' | 'neutral'
+  effect?: string
+  recommended?: boolean
 }
 
 export interface ConfirmationRequestDetails {
@@ -715,8 +733,11 @@ export interface UpdateInfo {
 
 export interface ConfirmationRequest {
   id: string
-  source: 'acp-tool' | 'voice-agent'
+  source: 'acp-tool' | 'voice-agent' | 'question'
   question: string
+  /** A question of a code agent: its session and card. */
+  panelId?: string
+  card?: import('../lib/eurusCard').EurusCard
   details?: ConfirmationRequestDetails
   options: ConfirmationOption[]
   voice?: {

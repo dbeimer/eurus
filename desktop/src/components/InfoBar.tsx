@@ -10,7 +10,7 @@ import { Toggle } from './SettingsSection'
 import { useEurusTools, type Tool } from '../hooks/useEurusTools'
 
 // The main window's right bar: what whoever is in view has loaded and is doing. Eurus: context,
-// model, running tasks (flows, agents), tools and skills with their switch, MCPs. A code agent's
+// model, tools and skills with their switch, MCPs. A code agent's
 // session: context and cost, model and options, plan, tools used, MCPs with their switch, commands.
 
 const n = (v: number) => v.toLocaleString('es')
@@ -47,9 +47,8 @@ const Switch = ({ name, on, note, disabled, onChange }: { name: string; on: bool
 // ── Eurus ───────────────────────────────────────────────────────────────────
 
 type Skill = { name: string; description: string; loaded: boolean; off: boolean }
-type Run = { run: string; flow: string; stage: string; status: string; met: number; total: number }
 
-export function EurusInfo({ agents, onAgent }: { agents: PanelInfo[]; onAgent: (session: string) => void }) {
+export function EurusInfo() {
   const { agentAttributes } = useVoiceAssistant()
   const used = contextFill(agentAttributes?.['eurus.context.used'])
   const size = Number(agentAttributes?.['eurus.context.size']) || 0
@@ -58,7 +57,6 @@ export function EurusInfo({ agents, onAgent }: { agents: PanelInfo[]; onAgent: (
   const running = agentAttributes?.['eurus.tool']
   const { tools, switchTools } = useEurusTools()
   const [skills, setSkills] = useState<Skill[] | null>(null)
-  const [runs, setRuns] = useState<Run[]>([])
   const [config, setConfig] = useState<{ model: string; mcp: { id: string; on: boolean }[] } | null>(null)
 
   // Eurus pushes each context change (`contextEvent`, also to this window) and replays it on ask.
@@ -68,10 +66,7 @@ export function EurusInfo({ agents, onAgent }: { agents: PanelInfo[]; onAgent: (
       try { m = JSON.parse(raw) } catch { return }
       if (m.event === 'SKILLS' && m.payload?.skills) setSkills(m.payload.skills)
     })
-    const offRuns = window.eurus?.onFlowsState((raw) => {
-      try { setRuns(raw ? JSON.parse(raw).runs ?? [] : []) } catch { /* not JSON: keep the last */ }
-    })
-    return () => { off?.(); offRuns?.() }
+    return () => { off?.() }
   }, [])
   // Model and MCPs from Eurus's config (read once; they change only with a new session).
   useEffect(() => {
@@ -98,7 +93,6 @@ export function EurusInfo({ agents, onAgent }: { agents: PanelInfo[]; onAgent: (
   // Published first, then the ones waiting for a context, then the ones switched off.
   const rank = (t: Tool) => (t.on ? 0 : t.off ? 2 : 1)
   const sortedTools = [...(tools ?? [])].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))
-  const busy = agents.filter((a) => a.state !== 'idle')
 
   return (
     <aside className="eu-info" aria-label="Detalles de Eurus">
@@ -106,23 +100,6 @@ export function EurusInfo({ agents, onAgent }: { agents: PanelInfo[]; onAgent: (
       <section>
         {config?.model && <Row label="Modelo">{config.model}</Row>}
         {running && <Row label="Ahora">{running.split(',').join(', ')}</Row>}
-      </section>
-      <section>
-        <h4>Tareas<span>{runs.length + busy.length || ''}</span></h4>
-        {runs.length + busy.length === 0 && <p>Nada en curso.</p>}
-        {runs.map((r) => (
-          <button key={r.run} className="eu-info-task" onClick={() => window.eurus?.openFlowsWindow(undefined, r.run)}
-            title={`${r.run} · ${r.status}`}>
-            <i data-state={r.status === 'running' ? 'working' : 'idle'} />
-            <span>{r.flow}</span><em>{r.stage} · {r.met}/{r.total}</em>
-          </button>
-        ))}
-        {busy.map((a) => (
-          <button key={a.session} className="eu-info-task" onClick={() => onAgent(a.session)}>
-            <i data-state={a.state} />
-            <span>{a.title || a.profileName || 'Sesión'}</span><em>{a.plan ? `plan ${a.plan.done}/${a.plan.total}` : STATE_LABEL[a.state]}</em>
-          </button>
-        ))}
       </section>
       <Fold title="Tools" count={tools ? `${tools.filter((t) => t.on).length}/${tools.length}` : '…'}>
         {!tools && <p>Aparecen al conectar con Eurus.</p>}
@@ -216,7 +193,7 @@ export function AgentInfo({ acp, agent, busy, onCommand }: { acp: Acp; agent: Pa
       </section>
       {plan.length > 0 && (
         <section>
-          <h4>Tareas<span>{plan.filter((e) => e.status === 'completed').length}/{plan.length}</span></h4>
+          <h4>Plan<span>{plan.filter((e) => e.status === 'completed').length}/{plan.length}</span></h4>
           <ol className="eu-info-plan">
             {plan.map((e, i) => <li key={i} data-status={e.status}><i>{icon[e.status] ?? '○'}</i>{e.content}</li>)}
           </ol>

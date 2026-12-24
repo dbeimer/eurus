@@ -1,6 +1,6 @@
 """A tiny ACP agent for the core integration test: answers initialize, session/new|load|list
 and prompt (a prompt containing "permiso" asks for a permission first; "escribir: <path>" asks to
-write that file)."""
+write that file; "preguntar" ends the turn with a question card)."""
 
 import json
 import sys
@@ -92,6 +92,11 @@ for line in sys.stdin:
                     },
                 }
             )
+            continue
+        if "preguntar" in said:
+            card = '{"kind": "choice", "title": "¿A o B?", "options": [{"id": "a", "label": "A"}]}'
+            update(session, text(f"Dudo.\n```eurus-card\n{card}\n```"))
+            out({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
             continue
         update(session, {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "ls"})
         update(session, text("hecho: " + said[-20:]))

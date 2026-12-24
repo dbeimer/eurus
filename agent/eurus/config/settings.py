@@ -339,6 +339,29 @@ def projects_options(value: Any) -> dict:
     return options
 
 
+LEVELS = ("light", "medium", "high")
+
+
+def tasks_options(value: Any) -> dict:
+    """Validate `tasks` (seguimiento-de-tareas): how many task sessions work at once (0: no
+    limit) and `profile/model` per difficulty level and for the judge; empty: the default."""
+    options = {"max_active": 3, "models": {}, "judge": ""}
+    supplied = _mapping(value, "tasks")
+    if supplied.keys() - options.keys():
+        raise ConfigurationError("tasks: clave desconocida")
+    options.update(supplied)
+    if type(options["max_active"]) is not int or options["max_active"] < 0:
+        raise ConfigurationError("tasks.max_active: usa 0 o un entero positivo")
+    models = _mapping(options["models"] or {}, "tasks.models")
+    if models.keys() - set(LEVELS):
+        raise ConfigurationError("tasks.models: usa light, medium y high")
+    options["models"] = {level: models.get(level) or "" for level in LEVELS}
+    options["judge"] = options["judge"] or ""
+    if not all(isinstance(v, str) for v in (*options["models"].values(), options["judge"])):
+        raise ConfigurationError("tasks: cada modelo es un texto «perfil/modelo»")
+    return options
+
+
 def tool_context_options(value: Any) -> dict:
     """`tool_contexts.exclude`: per context, the tools the user handles in the window. A list
     present replaces the default; an empty one re-enables everything (docs/tool-contexts.md)."""
@@ -647,6 +670,10 @@ class Settings:
         return tool_search_options(self.data.get("tool_search", {}))
 
     @property
+    def tasks(self) -> dict:
+        return tasks_options(self.data.get("tasks", {}))
+
+    @property
     def projects_dir(self) -> Path:
         from eurus.config.paths import project_path
 
@@ -763,6 +790,8 @@ def settings_from_dict(
         files_options(data["files"])
     if "projects" in data:
         projects_options(data["projects"])
+    if "tasks" in data:
+        tasks_options(data["tasks"])
     if "reading" in data:
         reading_options(data["reading"])
     if "conversation" in data:

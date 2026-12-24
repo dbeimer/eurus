@@ -318,7 +318,7 @@ pub async fn on_core_connected(app: &AppHandle) {
 
 /// The connection dropped: what the ACP host waited on cannot be answered from here any more.
 pub fn on_core_lost(app: &AppHandle, st: &mut State) {
-    let ids: Vec<String> = st.confirmation_queue.iter().filter(|r| r["source"] == "acp-tool").filter_map(|r| r["id"].as_str().map(String::from)).collect();
+    let ids: Vec<String> = st.confirmation_queue.iter().filter(|r| r["source"] == "acp-tool" || r["source"] == "question").filter_map(|r| r["id"].as_str().map(String::from)).collect();
     for id in ids {
         confirm::drop_request(app, st, &id);
     }
@@ -426,6 +426,10 @@ fn on_request(app: &AppHandle, st: &mut State, request: Value) {
     }
     if st.confirmation_lookup.contains_key(&rid) {
         return;
+    }
+    if request["kind"] == "question" {
+        // Answered through `confirm::answer_question`: no resolver to call.
+        return confirm::enqueue(app, st, confirm::build_question_request(&request), Box::new(|_| {}));
     }
     let card = confirm::build_acp_request(&rid, &request["toolCall"], &request["options"], &session);
     let r2 = rid.clone();

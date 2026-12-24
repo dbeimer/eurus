@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+from functools import partial
 
 from livekit.agents import AgentSession, inference, stt
 from livekit.plugins import openai
@@ -156,6 +157,11 @@ async def create_session(
     pipeline = config.get("pipeline", {})
     provider = pipeline.get("llm_provider", "openai")
     brain = await build_llm(provider, pipeline.get("llm_model"), pipeline.get(provider))
+    if provider == "anthropic" and brain.model.startswith("claude-sonnet"):
+        # Sonnet siempre piensa y su esfuerzo por defecto retrasa la voz. Solo aquí: el juez y las
+        # etapas de los flujos usan build_llm directamente y conservan el suyo.
+        # ponytail: el plugin no tiene opción de esfuerzo; usarla cuando LiveKit la añada.
+        brain.chat = partial(brain.chat, extra_kwargs={"output_config": {"effort": "low"}})
     if provider in LOCAL and _PRELOADS:  # a turn before the model is in memory would fail
         await asyncio.wait(list(_PRELOADS), timeout=300)
     resources = None

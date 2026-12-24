@@ -71,6 +71,25 @@ function windowDo(platform: string): ClientCapability {
   }
 }
 
+// The tasks themselves are Eurus's (`task`); this only shows one.
+const taskActions: ClientCapability[] = [
+  {
+    namespace: 'tasks',
+    name: 'open',
+    description: 'Show a task in the desktop window, at what it waits for. Only when the user accepts going there; offer it with the reason (to answer, to try, to review) and never if they are already on it.',
+    rpc_method: 'tasksOpen',
+    input_schema: {
+      type: 'object',
+      properties: {
+        ref: { type: 'string', description: '<project>/<id> of the task.' },
+        focus: { type: 'string', enum: ['question', 'review', 'try'], description: 'What is pending.' },
+      },
+      required: ['ref'],
+      additionalProperties: false,
+    },
+  },
+]
+
 // General window actions with data of their own, inherited by every window.
 const windowActions: ClientCapability[] = [
   {
@@ -122,7 +141,7 @@ const windowActions: ClientCapability[] = [
 
 // The tools this client declares on `platform` (process.platform).
 export function desktopTools(platform: string): ClientCapability[] {
-  return [...desktopCapabilities, ...canvasCapabilities, windowDo(platform), ...windowActions]
+  return [...desktopCapabilities, ...canvasCapabilities, windowDo(platform), ...windowActions, ...taskActions]
 }
 
 

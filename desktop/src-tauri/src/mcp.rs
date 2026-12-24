@@ -52,6 +52,22 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
     ]
 }
 
+/// Tools a task session does not get: they open, write to or stop other sessions, which are not
+/// write-protected. The ACP host marks those sessions with `EURUS_SESSION_KIND=task`.
+const SESSION_CONTROL: [&str; 3] = ["eurus_create_session", "eurus_send_to_session", "eurus_cancel_session"];
+
+fn allowed(tool: &str, kind: &str) -> bool {
+    kind != "task" || !SESSION_CONTROL.contains(&tool)
+}
+
+pub fn tools_for(kind: &str) -> Vec<(&'static str, &'static str, Value)> {
+    tools().into_iter().filter(|(name, _, _)| allowed(name, kind)).collect()
+}
+
+fn session_kind() -> String {
+    std::env::var("EURUS_SESSION_KIND").unwrap_or_default()
+}
+
 /// (method, path, body) on the bridge for one tool call.
 pub fn bridge_call(tool: &str, a: &Value) -> Option<(&'static str, &'static str, Value)> {
     let source = json!({ "sourceType": "mcp", "sourceId": "eurus" });
@@ -109,7 +125,7 @@ impl ServerHandler for EurusTools {
     }
 
     async fn list_tools(&self, _r: Option<PaginatedRequestParams>, _c: RequestContext<RoleServer>) -> Result<ListToolsResult, rmcp::ErrorData> {
-        let tools = tools().into_iter().map(|(name, desc, schema)| {
+        let tools = tools_for(&session_kind()).into_iter().map(|(name, desc, schema)| {
             Tool::new(name, desc, Arc::new(schema.as_object().cloned().unwrap_or_default()))
         }).collect();
         Ok(ListToolsResult { tools, ..Default::default() })
@@ -117,7 +133,8 @@ impl ServerHandler for EurusTools {
 
     async fn call_tool(&self, r: CallToolRequestParams, _c: RequestContext<RoleServer>) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
         let args = Value::Object(r.arguments.clone().unwrap_or_else(Map::new));
-        let result = match bridge_call(&r.name, &args) {
+        let call = allowed(&r.name, &session_kind()).then(|| bridge_call(&r.name, &args)).flatten();
+        let result = match call {
             None => CallToolResult::error(vec![Content::text(format!("Unknown tool: {}", r.name))]),
             Some((method, path, body)) => match self.call(method, path, body).await {
                 Ok(v) => CallToolResult::success(vec![Content::text(v.to_string())]),
@@ -209,6 +226,18 @@ async fn list_remote_tools(config: &Value) -> Result<Vec<Value>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_task_session_cannot_drive_other_sessions() {
+        let names = |kind| tools_for(kind).into_iter().map(|t| t.0).collect::<Vec<_>>();
+        for tool in SESSION_CONTROL {
+            assert!(names("").contains(&tool), "{tool}");
+            assert!(!names("task").contains(&tool), "{tool}");
+            assert!(!allowed(tool, "task"));
+        }
+        assert_eq!(names("task").len(), names("code").len() - SESSION_CONTROL.len());
+        assert!(names("task").contains(&"eurus_show_markdown"));
+    }
 
     #[test]
     fn every_tool_maps_to_the_bridge() {

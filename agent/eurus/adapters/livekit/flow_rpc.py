@@ -35,6 +35,8 @@ from loguru import logger
 
 from eurus.adapters import flow_file
 from eurus.adapters.livekit.factory import build_llm, provider_available
+from eurus.adapters.livekit.judging import run_commands
+from eurus.adapters.livekit.judging import verdict as judge_verdict
 from eurus.adapters.livekit.llm_text import complete as llm_complete
 from eurus.adapters.livekit.proactive import TextSource
 from eurus.application import event_types as ET
@@ -293,6 +295,7 @@ class FlowEngine:
         cwd: str | None = None,
         stage: str | None = None,
         note: str = "",
+        use: str | None = None,  # an open session that does the first stage (a task's code)
     ) -> F.Run:
         if stage and stage not in flow.stages:
             raise FlowError("unknown_stage", f"{stage}; etapas: {', '.join(flow.stages)}")
@@ -334,6 +337,8 @@ class FlowEngine:
         self._started[run.id] = time.time()
         if session:
             self._sessions[session] = run.id
+        if use:
+            self._keep_session(run, flow.stages[run.stage], use, None)
         logger.info("flow launched | run={} flow={} session={}", run.id, flow.name, session)
         self._record(run, "launched", inputs=inputs, cwd=run.cwd, session=session)
         message = f"{F.stage_message(flow.stages[run.stage], run)}\n\n{note}".strip()
@@ -494,9 +499,9 @@ class FlowEngine:
         run = self.runs.get(run_id)
         return run is not None and run.status == "running"
 
-    def takes(self, session: str) -> bool:
+    def takes(self, session: str, turn_id: str = "") -> bool:
         """El fin de turno de esta sesión es de una etapa en curso: lo evalúa el motor."""
-        run = self._run_of(session, ("running",))
+        run = self._run_of(session, self._statuses(turn_id))
         return (
             run is not None
             and run.flow.stages[run.stage].run == "acp"
@@ -505,13 +510,20 @@ class FlowEngine:
         )
 
     async def on_turn(self, session: str, turn_id: str, text: str) -> None:
-        if (session, turn_id) in self._seen or not self.takes(session):
+        if (session, turn_id) in self._seen or not self.takes(session, turn_id):
             return
         self._seen[(session, turn_id)] = None
         if len(self._seen) > SEEN_TURNS:
             del self._seen[next(iter(self._seen))]
-        run = self._run_of(session, ("running",))
+        run = self._run_of(session, self._statuses(turn_id))
+        if run.status == "paused":  # the answer to what paused it
+            run.status, run.reason = "running", ""
         await self._guarded(run, run.stage, self._after_turn(run, text))
+
+    @staticmethod
+    def _statuses(turn_id: str) -> tuple[str, ...]:
+        answered = turn_id.startswith(F.ANSWER_TURN)
+        return ("running", "paused") if answered else ("running",)
 
     def heard(self, session: str, text: str) -> None:
         """A finished turn the engine does not evaluate (the user wrote to the agent directly):
@@ -635,6 +647,9 @@ class FlowEngine:
         else:  # no hidden judge: the agent's own status line moves the flow
             outcome = F.Outcome(output, verdict=F.status_verdict(output))
         action = F.step(run, outcome)
+        verdict = outcome.verdict
+        if action.kind == "pause" and verdict is not None and verdict.verdict == "question":
+            await self._ask_user(run, stage, run.feedback or verdict.reason)
         logger.info(
             "flow step | run={} stage={} action={} turns={} feedback={}",
             run.id,
@@ -644,6 +659,35 @@ class FlowEngine:
             (run.feedback or "")[:120],
         )
         await self._act(run, action)
+
+    async def _ask_user(self, run: F.Run, stage: F.Stage, doubt: str) -> None:
+        """A doubt for the user in a code agent stage: the same question card any session
+        raises. A session already paused keeps its own."""
+        session = self._current.get(run.id)
+        core = getattr(self.voice, "core", None)
+        if stage.run != "acp" or stage.on_question not in (None, "user") or not session:
+            return
+        if core is None:
+            return
+        card = {"kind": "input", "title": f"Duda de la etapa {stage.id}", "detail": doubt}
+        try:
+            await core.call("question", id=session, card=card, turnId=f"flow-{run.id}")
+        except Exception as exc:
+            logger.warning("flow question not raised | run={} | {}", run.id, exc)
+
+    async def _answer_waiting(self, session: str, message: str) -> bool:
+        """An `eurus` stage answered the doubt of a paused session. False when only the user
+        may (the host refuses) or it was not an answer."""
+        questions = getattr(self.voice, "questions", None)
+        if questions is None or not message.startswith(F.EURUS_ANSWER):
+            return False
+        asked = next((p for p in questions.open.waiting() if p.session == session), None)
+        if asked is None:
+            return False
+        result = await self.voice.core.call(
+            "respond", request=asked.request_id, by="eurus", text=message, source="el flujo"
+        )
+        return bool(result.get("ok"))
 
     async def _llm_task(self, run: F.Run, stage: F.Stage, message: str) -> None:
         try:
@@ -916,6 +960,8 @@ class FlowEngine:
             code = await voice.send(
                 session, message, turn_id=f"flow-{run.id}-{uuid.uuid4().hex[:6]}", run=run.id
             )
+            if code == "waiting" and await self._answer_waiting(session, message):
+                code = "sent"
         except Exception as exc:
             logger.warning("flow acp send failed | run={} | {}", run.id, exc)
             code = "error"
@@ -926,6 +972,12 @@ class FlowEngine:
                 await self._send_acp(run, stage, message, retried=True)
                 return
             run.status, run.reason = "paused", f"no se pudo enviar a la etapa {stage.id}"
+            await self._act(run, F.Action("pause", run.reason, stage.id))
+            return
+        if code == "waiting":  # paused on its question: the user answers, nothing failed
+            self._sessions[session] = run.id
+            self._current[run.id] = session
+            run.status, run.reason = "paused", f"la etapa {stage.id} espera tu respuesta"
             await self._act(run, F.Action("pause", run.reason, stage.id))
             return
         self._rebrief.discard((run.id, stage.id))
@@ -944,16 +996,9 @@ class FlowEngine:
         return bool(target and target.get("busy"))
 
     async def _checks(self, run: F.Run, stage: F.Stage) -> str | None:
-        from eurus.tools.terminal_tool import _shell
-
         log = self._check_log[run.id] = []
-        for command in (F.render(c, run) for c in stage.checks):
-            try:
-                code, output = await _shell(command, CHECK_TIMEOUT, run.cwd)
-            except TimeoutError:
-                code, output = -1, f"tiempo límite de {CHECK_TIMEOUT} s agotado"
-            except Exception as exc:  # no cwd, no shell…: a failed check, not a stuck run
-                code, output = -1, f"no se pudo ejecutar: {exc}"
+        commands = (F.render(c, run) for c in stage.checks)
+        async for command, code, output in run_commands(commands, run.cwd, CHECK_TIMEOUT):
             tail = output[-F.CHECK_OUTPUT_LIMIT :]
             log.append({"command": command, "code": code, "output": tail})
             self._record(run, "check", command=command, code=code, output=tail)
@@ -971,21 +1016,18 @@ class FlowEngine:
         return None
 
     async def _verdict(self, run: F.Run, output: str) -> F.Verdict:
-        judge = run.flow.judge or self._judge
-        ctx = ChatContext.empty()
-        ctx.add_message(role="system", content=F.JUDGE_SYSTEM_PROMPT)
-        prompt = F.judge_prompt(run, output)
-        evidence = file_evidence(output, run.cwd, self._started.get(run.id, 0.0))
-        if evidence:
-            prompt += "\n\nFiles cited by the agent, read from disk by the workflow:\n" + evidence
-        ctx.add_message(role="user", content=prompt)
-        try:
-            model = await self._llm(judge["provider"], judge["model"]) if judge else None
-            raw = await self._complete(model or self._voice_llm(), ctx)
-        except Exception:
-            logger.exception("flow judge failed | run={}", run.id)
-            return F.Verdict("continue", "el juez falló", failed=True)
-        verdict = F.parse_verdict(raw, len(run.current.criteria))
+        verdict, raw = await judge_verdict(
+            spec=run.flow.judge or self._judge,
+            llm_for=self._llm,
+            complete=self._complete,
+            voice_llm=self._voice_llm,
+            prompt=F.judge_prompt(run, output),
+            criteria=len(run.current.criteria),
+            evidence=file_evidence(output, run.cwd, self._started.get(run.id, 0.0)),
+            label=f"run={run.id}",
+        )
+        if raw is None:
+            return verdict
         if verdict.failed:  # whole reply: the history and the log must show why it was unreadable
             logger.warning("flow judge unreadable | run={} raw={!r}", run.id, raw)
         else:
@@ -1002,8 +1044,7 @@ class FlowEngine:
 
     # ─── Avisos y eventos ────────────────────────────────────────────────────
 
-    @staticmethod
-    def _brief(run: F.Run) -> dict:
+    def _brief(self, run: F.Run) -> dict:
         criteria = F.pursued(run)
         return {
             "run": run.id,
@@ -1013,6 +1054,11 @@ class FlowEngine:
             "turn": run.turns,
             "met": sum(c.met for c in criteria),
             "total": len(criteria),
+            # What tells a task that this run is its own: the sessions its stages use.
+            "sessions": sorted(
+                {s for t in (self._own, self._opened) for k, s in t.items() if k[0] == run.id}
+                | ({run.session} if run.session else set())
+            ),
         }
 
     def _record(self, run: F.Run, kind: str, **data: Any) -> None:

@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -33,7 +34,8 @@ async def test_worker_uses_shared_lifecycle_and_retains_host_greeting(monkeypatc
         finally:
             closed.set()
 
-    settings = Mock(data={}, log_path="unused", mcp_servers=())
+    settings = Mock(data={}, log_path="unused", mcp_servers=(), tasks={}, projects_dir=Path())
+    runtime.agent.base_tools = []
     monkeypatch.setattr(local, "open_runtime", open_runtime)
     monkeypatch.setattr("eurus.config.settings.load_settings", Mock(return_value=settings))
     monkeypatch.setattr("eurus.adapters.observability.logging.setup_logger", Mock())
@@ -49,6 +51,7 @@ async def test_worker_uses_shared_lifecycle_and_retains_host_greeting(monkeypatc
             register_byte_stream_handler=Mock(),
         ),
         connect=AsyncMock(),
+        shutdown=Mock(),
         wait_for_participant=AsyncMock(
             return_value=SimpleNamespace(identity="user", attributes={})
         ),
@@ -80,6 +83,7 @@ async def test_worker_uses_shared_lifecycle_and_retains_host_greeting(monkeypatc
     runtime.start.assert_awaited_once()
     assert runtime.start.call_args.kwargs["room"] is ctx.room
     ctx.connect.assert_awaited_once()
+    ctx.shutdown.assert_called_once()  # a closed session does not stay in the room
     assert {call.args[0] for call in participant.register_rpc_method.call_args_list} == {
         "getAgentConfig",
         "notify",
@@ -129,6 +133,9 @@ async def test_worker_uses_shared_lifecycle_and_retains_host_greeting(monkeypatc
         "acpRespond",
         "acpRequests",
         "acpOlder",
+        "taskList",
+        "taskGet",
+        "taskAction",
     }
     runtime.session.generate_reply.assert_called_once()
     assert "Greet" in runtime.session.generate_reply.call_args.kwargs["instructions"]
@@ -177,7 +184,8 @@ async def test_worker_resumes_only_on_request_with_a_saved_transcript(
     async def open_runtime(settings, mcp_servers=None, token_source=None):
         yield runtime
 
-    settings = Mock(data={}, log_path="unused", mcp_servers=())
+    settings = Mock(data={}, log_path="unused", mcp_servers=(), tasks={}, projects_dir=Path())
+    runtime.agent.base_tools = []
     monkeypatch.setattr(local, "open_runtime", open_runtime)
     monkeypatch.setattr("eurus.config.settings.load_settings", Mock(return_value=settings))
     monkeypatch.setattr("eurus.adapters.observability.logging.setup_logger", Mock())
@@ -196,6 +204,7 @@ async def test_worker_resumes_only_on_request_with_a_saved_transcript(
             register_byte_stream_handler=Mock(),
         ),
         connect=AsyncMock(),
+        shutdown=Mock(),
         wait_for_participant=AsyncMock(
             return_value=SimpleNamespace(identity="user", attributes={})
         ),
@@ -778,3 +787,30 @@ async def test_speaker_sees_its_natives_and_the_shared_tools_it_enabled(monkeypa
     assert names() == {"client_clipboard_read"}
     published = json.loads(local.set_attributes.call_args.args[0]["eurus.shared_tools"])
     assert [t["name"] for t in published["tools"]] == ["client_eurus_ios_clipboard_read"]
+
+
+def test_a_client_that_restarts_finds_its_session_and_one_that_hangs_up_closes_it():
+    handlers = {}
+    room = SimpleNamespace(
+        name="room",
+        remote_participants={},
+        on=lambda name, cb: handlers.__setitem__(name, cb),
+    )
+    options = SimpleNamespace(close_on_disconnect=True)
+    room_io = SimpleNamespace(_options=options, _participant_identity="desktop")
+    runtime = SimpleNamespace(session=SimpleNamespace(room_io=room_io))
+    rejoin = worker._keep_for_rejoin(room, runtime)
+    rejoin.on_back = Mock()
+    client = SimpleNamespace(identity="desktop", attributes={"eurus.rejoin": "1"})
+    handlers["participant_attributes_changed"]({"eurus.rejoin": "1"}, client)
+    assert options.close_on_disconnect is False
+
+    handlers["participant_disconnected"](client)
+    assert runtime.client_away is True
+    handlers["participant_connected"](SimpleNamespace(identity="desktop", attributes={}))
+    assert runtime.client_away is False
+    rejoin.on_back.assert_called_once()
+
+    client.attributes = {}  # hanging up clears it before leaving
+    handlers["participant_attributes_changed"]({"eurus.rejoin": ""}, client)
+    assert options.close_on_disconnect is True

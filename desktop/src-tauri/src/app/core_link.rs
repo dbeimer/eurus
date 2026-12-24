@@ -96,7 +96,7 @@ pub fn start(app: AppHandle) {
             spawn(async move {
                 let port = main(&app2, |_, st| st.bridge_port).await;
                 let mcp = port.and_then(crate::acp::eurus_mcp_entry);
-                if let Err(e) = call("hello", json!({ "eurusMcp": mcp })).await {
+                if let Err(e) = call("hello", json!({ "eurusMcp": mcp, "questions": true })).await {
                     eprintln!("[acp-host] hello: {e}");
                 }
                 sessions::on_core_connected(&app2).await;

@@ -91,9 +91,29 @@ pub fn create_input(app: &AppHandle, st: &mut State) {
         host::set_always_on_top(&w, true, "floating");
         st.pinned.insert("input".into());
     }
-    // It opens in the normal window: grow it before its renderer loads (it is shown then), so
-    // the compact view never flashes first.
-    expand_input(app, st);
+    // It opens in the view it was left in (the normal one the first time): grown before its
+    // renderer loads (it is shown then), so the compact view never flashes first.
+    if store::window_position("input").map_or(true, |p| p["compact"] != true) {
+        expand_input(app, st);
+    }
+}
+
+/// The view the window is in, for the next start.
+fn save_view(compact: bool) {
+    let mut p = store::window_position("input").unwrap_or_else(|| json!({}));
+    if p["compact"] != compact {
+        p["compact"] = json!(compact);
+        store::save_window_position("input", p);
+    }
+}
+
+/// The compact view's height follows its content (more lines, attachments, the `/` menu).
+pub fn fit_compact(app: &AppHandle, st: &State, height: f64) {
+    let Some(b) = win(app, "input").and_then(|w| host::bounds(&w)) else { return };
+    let height = height.clamp(INPUT_COMPACT.1, INPUT_NORMAL.1);
+    if !input_is_normal(st) && (b.height - height).abs() >= 1.0 {
+        resize_input_anchored(app, b.width, height);
+    }
 }
 
 /// Resize keeping the bottom edge put: growing goes upward; without room above or on the right
@@ -125,6 +145,7 @@ pub fn expand_input(app: &AppHandle, st: &mut State) {
         host::set_lights(&w, true);
     }
     set_assistant_state(app, st, "listening");
+    save_view(false);
 }
 
 /// The compact view, also what closing the normal window leaves: the call goes on in it.
@@ -141,6 +162,7 @@ pub fn collapse_input(app: &AppHandle, st: &mut State) {
         }
     }
     set_assistant_state(app, st, "idle");
+    save_view(true);
 }
 
 pub fn input_is_normal(st: &State) -> bool {
@@ -161,7 +183,7 @@ fn save_input(app: &AppHandle, st: &mut State) {
     let (width, height) = if input_is_normal(st) { (b.width, b.height) } else { input_size() };
     let y = b.y + b.height - INPUT_COMPACT.1;
     st.last_input_position = Some((b.x, y));
-    store::save_window_position("input", json!({ "x": b.x, "y": y, "width": width, "height": height }));
+    store::save_window_position("input", json!({ "x": b.x, "y": y, "width": width, "height": height, "compact": !input_is_normal(st) }));
 }
 
 pub fn show_input(app: &AppHandle, st: &mut State) {
@@ -389,7 +411,7 @@ pub fn on_loaded(app: &AppHandle, st: &mut State, label: &str, first: bool) {
             host::show_inactive(&w);
         }
     } else if label == "confirmation" {
-        if !st.confirmation_queue.is_empty() {
+        if confirm::has_head(st) {
             show_here(app, st, label, true);
             confirm::send_current(app, st);
         }

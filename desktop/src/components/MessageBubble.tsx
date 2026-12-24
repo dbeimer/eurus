@@ -5,6 +5,10 @@ import type { Message, Part } from '../types/acp'
 import { groupToolRuns, summarizeCounts } from './toolGroups'
 import { toolMedia, type ToolMedia } from './toolMedia'
 import MarkdownRenderer from './MarkdownRenderer'
+import QuestionCard from './QuestionCard'
+import { answerOf, splitCard } from '../lib/eurusCard'
+import { mentionedTask } from '../lib/tasks'
+import { CompleteButton } from './TasksBar'
 import RawDebug from './RawDebug'
 import DiffView from './DiffView'
 import Collapsible from './Collapsible'
@@ -85,6 +89,33 @@ export function mediaOwners(messages: Message[]): Map<string, string> {
 }
 export const MediaOwners = createContext<Map<string, string> | null>(null)
 
+/** Message id → what was chosen for the card it ends with, from the next message. */
+export function cardAnswers(messages: Message[]): Map<string, string> {
+  const answers = new Map<string, string>()
+  for (let i = 0; i + 1 < messages.length; i++) {
+    const reply = messages[i + 1].parts.map((p) => (p.type === 'text' ? p.text : '')).join('')
+    const answer = answerOf(reply)
+    if (answer) answers.set(messages[i].id, answer)
+  }
+  return answers
+}
+export const CardAnswers = createContext<Map<string, string> | null>(null)
+
+/** Agent text, with its `eurus-card` block drawn as the card. */
+function AgentText({ text, answered }: { text: string; answered?: string | null }) {
+  const split = splitCard(text)
+  if (!split) return <MarkdownRenderer content={text} />
+  return (
+    <>
+      {split.before && <MarkdownRenderer content={split.before} />}
+      <div className="eu-well" style={{ padding: 12, margin: '6px 0' }}>
+        <QuestionCard title={split.card.title} detail={split.card.detail} options={split.card.options} answered={answered} />
+      </div>
+      {split.after && <MarkdownRenderer content={split.after} />}
+    </>
+  )
+}
+
 // Horizontal strip of the media some tool calls returned (images, video, audio, local files);
 // a click opens it in a content window.
 function MediaStrip({ parts, panelId }: { parts: ToolCallPart[]; panelId?: string }) {
@@ -132,6 +163,20 @@ function MediaStrip({ parts, panelId }: { parts: ToolCallPart[]; panelId?: strin
   )
 }
 
+// The tasks Eurus named with its `task` tool, each one to complete from the chat.
+function TaskMentions({ parts }: { parts: ToolCallPart[] }) {
+  const tasks = new Map(parts.flatMap((p) => {
+    const task = mentionedTask(p.title, outputOf(p))
+    return task ? [[task.ref, task] as const] : []
+  }))
+  return [...tasks.values()].map((task) => (
+    <div key={task.ref} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+      <CompleteButton task={task} />
+      <span>{task.title}</span>
+    </div>
+  ))
+}
+
 // Memo: the draft lives above the thread, so each keystroke would re-render every bubble.
 export default memo(MessageBubble)
 
@@ -139,6 +184,7 @@ function MessageBubble({ message, agentName, panelId, quiet, raw = !quiet }: Mes
   const eurus = usePanelApi()
   const isUser = message.role === 'user'
   const isAgent = message.role === 'agent'
+  const answered = useContext(CardAnswers)?.get(message.id)
 
   // Tool calls run by a subagent carry `parentToolUseId`; group them under their `Agent`
   // call and hide them from the top level. Orphans (no matching parent) stay flat.
@@ -163,7 +209,7 @@ function MessageBubble({ message, agentName, panelId, quiet, raw = !quiet }: Mes
           {withMentions(part.text, [...(message.files ?? []), ...(message.images ?? []).flatMap((img) => img.name ? [img.name] : [])])}
         </p>
       ) : (
-        <MarkdownRenderer content={part.text} />
+        <AgentText text={part.text} answered={answered} />
       )
     } else if (part.type === 'thought') {
       content = (
@@ -291,7 +337,7 @@ function MessageBubble({ message, agentName, panelId, quiet, raw = !quiet }: Mes
       ? <MediaStrip parts={[part]} panelId={panelId} /> : null
     return (
       <div key={i} className={`eu-part-${part.type}`} style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
-        <div style={{ flex: 1, minWidth: 0 }}>{content}{strip}</div>
+        <div style={{ flex: 1, minWidth: 0 }}>{content}{strip}{part.type === 'tool_call' && !inGroup && <TaskMentions parts={[part]} />}</div>
         {raw && part._raw !== undefined && <RawDebug data={part._raw} chunks={part._chunks} />}
       </div>
     )
@@ -351,6 +397,7 @@ function MessageBubble({ message, agentName, panelId, quiet, raw = !quiet }: Mes
               </div>
             </details>
             <MediaStrip parts={seg.items.map(({ part }) => part)} panelId={panelId} />
+            <TaskMentions parts={seg.items.map(({ part }) => part)} />
             </div>
           )
         })}

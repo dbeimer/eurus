@@ -2369,3 +2369,24 @@ async def test_session_tool_cancels_like_acp_cancel_and_lists_with_queued():
         {"action": "list"},
         {"action": "end", "session": "acp-2"},
     ]
+
+
+def _send_probe(monkeypatch, used: bool):
+    runtime, _ = make_runtime()
+    voice = AcpVoice(make_room(), runtime)
+    monkeypatch.setattr(voice, "_resolve", AsyncMock(return_value={"session": "a", "used": used}))
+    return wrapped_send(voice)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "used, extra, refused",
+    [(True, {}, True), (False, {}, False), (True, {"user_named": True}, False)],
+)
+async def test_a_code_order_does_not_go_into_a_used_session(monkeypatch, used, extra, refused):
+    send, sent = _send_probe(monkeypatch, used)
+    args = {"message": "arregla", "session": "a", "purpose": "code", **extra}
+    out = json.loads(await send(raw_arguments=args))
+    assert (out.get("error") == "needs_new_session") is refused
+    assert bool(sent) is not refused
+    assert not sent or set(sent[0]) == {"message", "session"}

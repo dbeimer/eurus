@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef } from 'react'
 import {
   useVoiceAssistant,
   useLocalParticipant,
@@ -6,6 +6,7 @@ import {
 } from '@livekit/components-react'
 import { Track } from 'livekit-client'
 import MessageBubble, { MediaOwners, mediaOwners } from './MessageBubble'
+import OpenQuestions from './OpenQuestions'
 import { visibleSlice } from '../lib/turnWindow'
 import { useTurnWindow } from '../hooks/useTurnWindow'
 import type { BrainEvent } from '../hooks/useLiveKit'
@@ -52,18 +53,20 @@ function EurusTranscript({ userMessages, brainEvents, agentName = 'Eurus', spoke
   )
 
   const scrollRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const el = scrollRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [messages])
-
   const { shown, showMore, hasMore } = useTurnWindow(messages.length, scrollRef)
   const visible = useMemo(() => visibleSlice(messages, shown), [messages, shown])
   const owners = useMemo(() => mediaOwners(visible), [visible])
   const lastMsg = messages[messages.length - 1]
+  // Speaking, the dots only wait for the first words: under a reply being written they push it around.
   const showAgentStatus =
-    (agentState === 'thinking' || agentState === 'speaking') &&
-    !(lastMsg?.role === 'agent' && !lastMsg.stopReason)
+    (agentState === 'thinking' && !(lastMsg?.role === 'agent' && !lastMsg.stopReason)) ||
+    (agentState === 'speaking' && lastMsg?.role !== 'agent')
+
+  // Before painting: after it, each new line shows once cut off and then jumps up.
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [messages, showAgentStatus])
 
   if (messages.length === 0 && !showAgentStatus) return null
 
@@ -87,6 +90,7 @@ function EurusTranscript({ userMessages, brainEvents, agentName = 'Eurus', spoke
           <span className="thinking-dot" />
         </span>
       )}
+      <OpenQuestions bubble />
     </div>
   )
 }

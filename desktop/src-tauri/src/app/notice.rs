@@ -49,10 +49,19 @@ fn clicked(app: &AppHandle, st: &mut State, payload: Value) {
     if let Some(w) = win(app, "input") {
         let _ = w.set_focus();
     }
-    if payload["source"] == "acp" {
+    // A task's own session is reached through its task.
+    let task = st.core_sessions.iter()
+        .find(|s| s["session"] == payload["ref"] && s["kind"] == "task")
+        .map(|s| s["task"].clone());
+    if let Some(task) = task {
+        emit(app, "input", "tasks:open", vec![json!({ "ref": task, "focus": "question" })]);
+    } else if payload["source"] == "acp" {
         if let Some(id) = payload["ref"].as_str().filter(|id| st.panels.contains_key(*id)) {
             sessions::show_panel(app, st, id, true);
         }
+    }
+    if let Some(task) = payload["ref"].as_str().and_then(|r| r.strip_prefix("task:")) {
+        emit(app, "input", "tasks:open", vec![json!({ "ref": task, "focus": "question" })]);
     }
     emit(app, "input", "notice:opened", vec![payload]);
 }

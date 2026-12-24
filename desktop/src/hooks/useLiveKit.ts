@@ -10,6 +10,8 @@ const APP_VERSION: string = (pkg as { version: string }).version;
 // Single source of truth: the same list the capabilities manifest advertises.
 const CONTENT_TYPES: ReadonlySet<ContentWindowType> = new Set(ADVERTISED_CONTENT_TYPES);
 
+const REJOIN = "eurus.rejoin";
+
 export type LiveKitStatus =
   | "disconnected"
   | "connecting"
@@ -157,6 +159,12 @@ export function useLiveKit() {
       }
       return JSON.stringify({ window: id, ...(r ?? { ok: false, code: "unavailable" }) });
     };
+    room.localParticipant.registerRpcMethod("tasksOpen", async (data: RpcInvocationData) => {
+      const { ref, focus } = JSON.parse(data.payload || "{}");
+      if (!ref) return JSON.stringify({ ok: false, code: "invalid_value" });
+      window.eurus?.tasksOpen(ref, focus);
+      return JSON.stringify({ ok: true });
+    });
     room.localParticipant.registerRpcMethod("canvasShow", async (data: RpcInvocationData) => {
       const { name, path } = JSON.parse(data.payload || "{}");
       try {
@@ -431,7 +439,7 @@ export function useLiveKit() {
       "requestPermissionFromBrain",
       async (data: RpcInvocationData) => {
         try {
-          const { requestId, question, options, toolCall } = JSON.parse(data.payload);
+          const { requestId, question, options, toolCall, card } = JSON.parse(data.payload);
           if (!requestId) return JSON.stringify({ decision: "cancelled" });
           // Hand off to main's ConfirmationWindow queue. Main resolves once
           // the user picks an option (or cancels).
@@ -439,6 +447,7 @@ export function useLiveKit() {
             requestId,
             question,
             toolCall,
+            card,
             options: Array.isArray(options) ? options : [],
           });
           return JSON.stringify(result ?? { decision: "cancelled", optionId: null });
@@ -779,9 +788,21 @@ export function useLiveKit() {
     setError(null);
     setStatus("connecting");
     try {
-      const details = await window.eurus?.livekitGetConnectionDetails();
+      let details = await window.eurus?.livekitGetConnectionDetails();
       if (!details) throw new Error("No se pudo obtener detalles de conexión");
       await room.connect(details.serverUrl, details.participantToken);
+      // Back in the call open before a self-relaunch, unless its agent is gone: then a fresh room.
+      if (details.rejoined && !Array.from(room.remoteParticipants.values()).some((p) => p.isAgent)) {
+        await room.disconnect();
+        setStatus("connecting");
+        details = await window.eurus?.livekitGetConnectionDetails(true);
+        if (!details) throw new Error("No se pudo obtener detalles de conexión");
+        await room.connect(details.serverUrl, details.participantToken);
+      }
+      // Leaving without clearing it (a relaunch) keeps Eurus's session open for a moment
+      // (../agent/docs/conversation-resume.md).
+      await room.localParticipant.setAttributes({ [REJOIN]: "1" })
+        .catch((err) => console.warn("[LiveKit] rejoin attribute failed:", err));
       // Connection is independent of mic — caller enables mic separately
       // via setMicEnabled(true) when entering hearing mode.
       setStatus("connected");
@@ -796,6 +817,10 @@ export function useLiveKit() {
   };
 
   const disconnect = useCallback(async () => {
+    // Hanging up is not a relaunch: Eurus ends its session.
+    if (room.state === ConnectionState.Connected) {
+      await room.localParticipant.setAttributes({ [REJOIN]: "" }).catch(() => {});
+    }
     await room.disconnect();
     setStatus("disconnected");
     setError(null);
