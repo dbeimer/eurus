@@ -13,6 +13,7 @@ import Model3DContent from '../components/content/Model3DContent'
 import MediaContent from '../components/content/MediaContent'
 import type { ContentWindowData, EditorContextState } from '../types/content'
 import PinButton from '../components/PinButton'
+import ShareButton from '../components/ShareButton'
 
 // Excalidraw only loads for design windows (add-architecture-canvas).
 const CanvasWindow = lazy(() => import('./CanvasWindow'))
@@ -27,6 +28,7 @@ export default function ContentWindow({ contentId }: ContentWindowProps) {
   const [copied, setCopied] = useState(false)
   const [reading, setReading] = useState(true) // Markdown opens drawn; the title bar's icon switches to the editor
   const [footerSlot, setFooterSlot] = useState<HTMLDivElement | null>(null)
+  const [openImage, setOpenImage] = useState<string | null>(null) // of a gallery
   const drag = useNativeDrag()
 
   const isText = data?.type === 'text'
@@ -124,8 +126,9 @@ export default function ContentWindow({ contentId }: ContentWindowProps) {
       <ImageWindow
         data={data}
         drag={drag}
+        openImage={openImage}
       >
-        {data.type === 'gallery' && <GalleryContent images={data.images ?? []} />}
+        {data.type === 'gallery' && <GalleryContent images={data.images ?? []} onOpenChange={setOpenImage} />}
         {(data.type === 'audio' || data.type === 'video') && data.content != null && (
           <MediaContent
             kind={data.type}
@@ -188,11 +191,13 @@ export default function ContentWindow({ contentId }: ContentWindowProps) {
 interface ImageWindowProps {
   data: ContentWindowData
   drag: ReturnType<typeof useNativeDrag>
+  /** The gallery image open at full size: sharing takes only that one. */
+  openImage: string | null
   /** Audio/video player; images render from `data`. */
   children?: ReactNode
 }
 
-function ImageWindow({ data, drag, children }: ImageWindowProps) {
+function ImageWindow({ data, drag, openImage, children }: ImageWindowProps) {
   const [hover, setHover] = useState(false)
   const src = /^(data:|https?:)/.test(data.content || '')
     ? data.content!
@@ -248,6 +253,12 @@ function ImageWindow({ data, drag, children }: ImageWindowProps) {
           {data.title}
         </span>
 
+        {(data.type === 'image' || data.type === 'gallery') && (
+          <ShareButton
+            images={data.type === 'image' ? (data.content ? [src] : []) : openImage ? [openImage] : [...new Set(data.images ?? [])]}
+            name={data.type === 'image' ? data.path?.split('/').pop() : undefined}
+          />
+        )}
         <PinButton size={14} style={{ padding: '3px', borderRadius: '4px', background: 'rgba(255,255,255,0.12)', backdropFilter: 'blur(8px)' }} />
       </div>
 

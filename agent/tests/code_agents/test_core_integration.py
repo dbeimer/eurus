@@ -152,7 +152,10 @@ async def test_an_mcp_server_is_switched_off_for_one_session_and_stays_off(core_
     home, procs = core_home
     settings = next(home.rglob("acp-settings.json"))
     stored = json.loads(settings.read_text())
-    servers = {"docs": {"command": "x"}, "web": {"type": "http", "url": "http://x"}}
+    servers = {
+        "docs": {"command": "x", "codeAgents": True},
+        "web": {"type": "http", "url": "http://x", "codeAgents": True},
+    }
     settings.write_text(json.dumps({**stored, "mcpServers": servers}))
     client, _ = await connect(home)
     sid = (await client.call("open", cwd=str(home / "work"), isolate=False))["session"]

@@ -466,14 +466,14 @@ export default function SetupWindow() {
           )}
 
           {error && <p className="su-error">{error}</p>}
+        </div>
 
-          <div className="su-nav">
-            {index > 0 ? <button className="eu-text-btn" onClick={back} disabled={saving}><ArrowLeft size={13} /> Atrás</button> : <span />}
-            <div className="su-dots">{STAGES.slice(1).map((s) => <i key={s} data-on={s === stage} data-seen={visited.has(s)} />)}</div>
-            {stage === 'done'
-              ? <button className="eu-primary" onClick={finish} disabled={saving}>{saving ? <Loader2 size={14} className="su-spin" /> : <Check size={14} />} Empezar</button>
-              : <button className="eu-primary" onClick={next} disabled={!canNext}>{stage === 'welcome' ? 'Empezar' : 'Siguiente'} <ArrowRight size={14} /></button>}
-          </div>
+        <div className="su-nav">
+          {index > 0 ? <button className="eu-text-btn" onClick={back} disabled={saving}><ArrowLeft size={13} /> Atrás</button> : <span />}
+          <div className="su-dots">{STAGES.slice(1).map((s) => <i key={s} data-on={s === stage} data-seen={visited.has(s)} />)}</div>
+          {stage === 'done'
+            ? <button className="eu-primary" onClick={finish} disabled={saving}>{saving ? <Loader2 size={14} className="su-spin" /> : <Check size={14} />} Empezar</button>
+            : <button className="eu-primary" onClick={next} disabled={!canNext}>{stage === 'welcome' ? 'Empezar' : 'Siguiente'} <ArrowRight size={14} /></button>}
         </div>
       </div>
     </EuCard>

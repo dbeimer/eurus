@@ -305,6 +305,8 @@ export interface McpServerStdio {
   args?: string[]
   env?: Record<string, string>
   disabled?: boolean
+  /** Also given to the code agents; an active server is always Eurus's. */
+  codeAgents?: boolean
 }
 
 export interface McpServerHttp {
@@ -312,6 +314,8 @@ export interface McpServerHttp {
   url: string
   headers?: Record<string, string>
   disabled?: boolean
+  /** Also given to the code agents; an active server is always Eurus's. */
+  codeAgents?: boolean
   /** Sign in with OAuth in the app (`oauth.rs`); tokens live in the Keychain, never here. */
   auth?: 'oauth'
   /** Only for servers without dynamic registration: a client registered by hand. */
@@ -334,7 +338,6 @@ export interface BrainConfig {
   acpProfileId: string | null
   modelId: string | null
   cwd: string | null
-  mcpServerIds: string[]
 }
 
 export type VibrancyMode =
@@ -538,7 +541,8 @@ export interface EurusAPI {
 
   // Settings
   getSettings: () => Promise<AppSettings>
-  saveSettings: (settings: AppSettings) => Promise<void>
+  /** Merges these keys over the stored ones. */
+  saveSettings: (settings: Partial<AppSettings>) => Promise<void>
   openSettingsWindow: () => void
   getBrainConfig: () => Promise<BrainConfig>
   setBrainConfig: (value: BrainConfig) => Promise<{ success: boolean }>
@@ -624,6 +628,8 @@ export interface EurusAPI {
   confirmationQuestions: () => Promise<ConfirmationRequest[]>
   onQuestionsState: (cb: (open: ConfirmationRequest[]) => void) => () => void
   confirmationSurface: (chat: boolean) => void
+  /** Whether a session's panel is in view: its questions are answered there. */
+  confirmationPanel: (session: string, inView: boolean) => void
   /** Show a task in the main window (`<project>/<id>`). */
   tasksOpen: (ref: string, focus?: string) => void
   onTasksOpen: (cb: (payload: { ref: string; focus?: string }) => void) => () => void

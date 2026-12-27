@@ -313,7 +313,7 @@ const components: Components = {
     <mark style={{ background: 'var(--color-highlight)', color: 'var(--color-highlight-fg)', padding: '0 3px', boxDecorationBreak: 'clone', WebkitBoxDecorationBreak: 'clone' }}>{children}</mark>
   ),
   hr: () => (
-    <hr style={{ border: 'none', borderTop: '1px solid var(--color-edge-soft)', margin: '12px 0' }} />
+    <hr style={{ border: 'none', borderTop: '1px solid transparent', borderImage: 'var(--eu-line)', margin: '12px 0' }} />
   ),
   table: ({ children }) => (
     <div style={{ overflowX: 'auto', margin: '8px 0' }}>

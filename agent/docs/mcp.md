@@ -11,21 +11,22 @@ confianza: una herramienta puede modificar sistemas externos.
 
 | Fuente | Dónde vive | Quién la cambia |
 | --- | --- | --- |
-| Aplicación | Ajustes → MCP del cliente de escritorio (`mcpServers` y la selección «MCPs de Eurus») | El usuario en Ajustes, o Eurus desde la conversación |
+| Aplicación | Ajustes → MCP del cliente de escritorio (`mcpServers`) | El usuario en Ajustes, o Eurus desde la conversación |
 | Agente | `mcp.servers` de `eurus/config/config.yaml` | Solo a mano; es de solo lectura para Eurus y para el RPC de configuración |
 
-La aplicación envía los servidores seleccionados en los metadatos de la sala y el agente los
-suma a los suyos. Si un id coincide, gana `config.yaml`.
+La aplicación envía sus servidores activos en los metadatos de la sala y el agente los
+suma a los suyos. Los agentes de código (ACP) solo reciben los marcados «Agentes de código»
+(`codeAgents: true`), al abrir sesión. Si un id coincide, gana `config.yaml`.
 
 Eurus gestiona sus propios MCPs **solo en la aplicación**, con las herramientas del cliente
 `client_mcp` (`action`: `list`, `test`, `enable`, `disable`, `remove`; `id` salvo en `list`) y
 `client_mcp_add`, que lleva sus propios datos. Están en el contexto `admin`.
 
-- **Alta:** `add` registra el servidor sin activarlo.
-- **Activación:** `enable` lo prueba y lo marca para Eurus. Ese mismo turno se conecta en la sesión
+- **Alta:** `add` registra el servidor desactivado.
+- **Activación:** `enable` lo prueba y lo activa. Ese mismo turno se conecta en la sesión
   (`MCPManager.add_server`) y sus herramientas quedan disponibles.
 - **Baja:** `disable` y `remove` cierran el servidor en la sesión (`remove_server`) y retiran sus
-  herramientas.
+  herramientas. `disable` lo apaga también para los agentes de código.
 - **Secretos:** nunca se dictan. Tokens, cabeceras y variables de entorno se añaden a mano en
   Ajustes → MCP, y las respuestas muestran solo sus nombres.
 - **Servidores del agente:** se listan con origen `agent`, pero `remove`, `enable` y `disable`

@@ -15,7 +15,9 @@ const EurusSidebar: React.FC<{
   onOpen: (session: string | null) => void; onConversation: (id: string) => void; onNew: () => void; onNewAgent: () => void
   /** A conversation was deleted: read the list again. */
   onDeleted: () => void
-}> = ({ agents, open: opened, conversations, opening, onOpen, onConversation, onNew, onNewAgent, onDeleted }) => {
+  /** The call with Eurus, while something else is in view. */
+  call?: React.ReactNode
+}> = ({ agents, open: opened, conversations, opening, onOpen, onConversation, onNew, onNewAgent, onDeleted, call }) => {
   const [update] = useUpdate()
   // Deleting takes two clicks on the bin: the first arms it (red), the second deletes.
   const [armed, setArmed] = useState<string | null>(null)
@@ -73,6 +75,7 @@ const EurusSidebar: React.FC<{
           )
         })}
       </div>
+      {call}
       <div className="eu-side-foot" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <button className="eu-side-row" style={{ flex: 1 }} onClick={() => window.eurus?.openSettingsWindow()}><Settings size={15} strokeWidth={1.5} /><span>Ajustes</span></button>
         {update

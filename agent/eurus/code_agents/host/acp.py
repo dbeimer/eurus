@@ -388,7 +388,7 @@ def is_http(c: dict) -> bool:
 
 
 def mcp_servers(settings: dict) -> list[dict]:
-    """ACP `mcpServers`: the user's enabled servers."""
+    """ACP `mcpServers`: the user's enabled servers marked for the code agents (`codeAgents`)."""
 
     def pairs(v) -> list[dict]:
         if not isinstance(v, dict):
@@ -397,7 +397,7 @@ def mcp_servers(settings: dict) -> list[dict]:
 
     servers = []
     for name, mcp in (settings.get("mcpServers") or {}).items():
-        if not isinstance(mcp, dict) or mcp.get("disabled") is True:
+        if not isinstance(mcp, dict) or mcp.get("disabled") or not mcp.get("codeAgents"):
             continue
         if is_http(mcp):
             servers.append(

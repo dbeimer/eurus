@@ -368,15 +368,19 @@ const VoiceBar: React.FC<{ micOn: boolean; voiceStatus: string; onText: () => vo
   )
 }
 
-// The call with Eurus goes on while an agent's session is in view: its controls, in the header.
-const CallControls: React.FC<{ micOn: boolean; voiceStatus: string; onEnd: () => void }> = ({ micOn, voiceStatus, onEnd }) => {
+// The call with Eurus goes on while an agent's session is in view. Its controls stay out of the
+// session's header: at the sidebar's foot or, with it hidden, in a pill over the text box.
+const CallControls: React.FC<{ micOn: boolean; voiceStatus: string; onOpen: () => void; onEnd: () => void }> = ({ micOn, voiceStatus, onOpen, onEnd }) => {
   const label = useVoiceLabel(micOn, voiceStatus)
   return (
-    <>
-      <span className="eu-hint" role="status">Eurus · {label}</span>
+    <div className="eu-call" role="group" aria-label="Llamada con Eurus">
+      <button className="eu-side-row" onClick={onOpen} title="Volver a Eurus">
+        <i className="eu-dot" data-state={voiceStatus} />
+        <span>Eurus <small role="status">{label}</small></span>
+      </button>
       <MuteButton micOn={micOn} className="eu-ghost" size={15} />
       <button className="eu-ghost" onClick={onEnd} title="Terminar la llamada con Eurus"><Square size={11} strokeWidth={0} fill="currentColor" /></button>
-    </>
+    </div>
   )
 }
 
@@ -1097,6 +1101,8 @@ const InputWindow: React.FC = () => {
       </button>
     </>
   )
+  const callControls = inCall && (agent || taskRef)
+    ? <CallControls micOn={micOn} voiceStatus={voiceStatus} onOpen={() => openSession(null)} onEnd={endCall} /> : null
   const taskView = taskRef ? <TaskView key={taskRef} taskRef={taskRef} agents={agents} onSession={openSession} onDone={() => { setTaskRef(null); setAgentId(null) }} /> : null
 
   return (
@@ -1133,7 +1139,7 @@ const InputWindow: React.FC = () => {
         <EuSplit
           sideLabel="Conversaciones y agentes"
           side={sideOpen ? <EurusSidebar agents={agents} open={agent?.session ?? null} onOpen={openSession} onNew={commands['/new']}
-            conversations={conversations} opening={opening} onConversation={openConversation} onNewAgent={newAgent} onDeleted={loadConversations} /> : null}
+            conversations={conversations} opening={opening} onConversation={openConversation} onNewAgent={newAgent} onDeleted={loadConversations} call={callControls} /> : null}
           sideBar={sideToggle}
           // A task's session shows the task beside its chat; its details come with «Detalles».
           aside={tasksOpen ? <TasksBar current={taskRef} onOpen={(t) => openTask(t.ref, agents.some((a) => a.session === t.session) ? t.session : null)} />
@@ -1167,7 +1173,6 @@ const InputWindow: React.FC = () => {
             >
               {agent ? (
                 <>
-                {inCall && <CallControls micOn={micOn} voiceStatus={voiceStatus} onEnd={endCall} />}
                 <button className="eu-ghost" onClick={() => window.eurus?.panelShow(agent.session)} title="Abrir en su ventana">
                   <ArrowUpRight size={16} strokeWidth={1.5} />
                 </button>
@@ -1181,7 +1186,7 @@ const InputWindow: React.FC = () => {
         >
           {agent ? (
             <Suspense fallback={<div className="eu-talk" />}>
-              <AgentView key={agent.session} agent={agent} attachRef={agentAttach} onBack={() => openSession(null)} infoSlot={detailsOpen ? infoSlot : null}
+              <AgentView key={agent.session} agent={agent} call={sideOpen ? null : callControls} attachRef={agentAttach} onBack={() => openSession(null)} infoSlot={detailsOpen ? infoSlot : null}
                 dictation={{ on: dictating, available: isConnected, interim, controls: dictationControls, start: dictateToAgent, finish: finishDictation, cancel: cancelDictation }} />
             </Suspense>
           ) : taskRef ? (

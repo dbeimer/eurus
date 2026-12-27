@@ -4,12 +4,17 @@ import ImageContent from './ImageContent'
 interface GalleryContentProps {
   /** data: URLs, already loaded by main (same as ImageContent's `content`). */
   images: string[]
+  /** The image open at full size, or null in the grid: what the window's share button takes. */
+  onOpenChange?: (src: string | null) => void
 }
 
 /** Grid of images; a click opens one with ImageContent's zoom and pan, Esc or ← → navigate. */
-export default function GalleryContent({ images: all }: GalleryContentProps) {
+export default function GalleryContent({ images: all, onOpenChange }: GalleryContentProps) {
   const images = [...new Set(all)] // the same image twice is shown once
   const [open, setOpen] = useState<number | null>(null)
+
+  const shown = open == null ? null : images[open]
+  useEffect(() => { onOpenChange?.(shown) }, [shown, onOpenChange])
 
   useEffect(() => {
     if (open == null) return

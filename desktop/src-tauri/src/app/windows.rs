@@ -293,7 +293,7 @@ fn open_app_window(app: &AppHandle, st: &mut State, label: &str, query: &str, ke
 }
 
 pub fn create_settings(app: &AppHandle, st: &mut State) {
-    open_app_window(app, st, "settings", "window=settings", "settings", (420.0, 520.0), (360.0, 400.0), false);
+    open_app_window(app, st, "settings", "window=settings", "settings", (860.0, 620.0), (640.0, 440.0), true);
 }
 
 /// First-run setup: requirements, then the voice pipeline block by block (`setup.rs`).
@@ -510,6 +510,7 @@ pub fn on_closed(app: &AppHandle, st: &mut State, label: &str) {
     }
     st.loaded.remove(label);
     st.pinned.remove(label);
+    confirm::window_gone(app, st, label);
     if let Some(cwd) = st.git_subs.remove(label) {
         crate::git::unsubscribe(&cwd, label);
     }
@@ -675,7 +676,7 @@ pub fn layer_changed(app: &AppHandle, st: &mut State) {
 
 fn min_size(label: &str) -> (f64, f64) {
     match label {
-        "settings" => (360.0, 400.0),
+        "settings" => (640.0, 440.0),
         "flows" | "context" => (720.0, 480.0),
         "setup" => (860.0, 560.0),
         _ => (280.0, 180.0),

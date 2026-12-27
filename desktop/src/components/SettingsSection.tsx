@@ -27,9 +27,9 @@ export function Section({ title, dot, state, actions, children }: {
   )
 }
 
-export const Divider = () => <div style={{ height: 0.5, background: 'rgb(var(--ink) / 0.08)' }} />
+export const Divider = () => <div style={{ height: 1, background: 'var(--eu-dashes)' }} />
 
-/** A tab: sections with dividers between them, and its footer (Guardar) at the end. */
+/** A tab: sections with dividers between them, and its footer at the end. */
 export function Tab({ children, footer }: { children: React.ReactNode; footer?: React.ReactNode }) {
   const parts = Children.toArray(children)
   return (
@@ -57,14 +57,6 @@ export function Toggle({ on, onChange, disabled, label }: { on: boolean; onChang
       }}
     >
       <span style={{ width: 12, height: 12, borderRadius: '50%', background: on ? 'rgb(var(--paper))' : '#fff', position: 'absolute', top: 2, left: on ? 14 : 2, transition: 'left 0.2s' }} />
-    </button>
-  )
-}
-
-export function SaveButton({ onClick, saving, savedOk, disabled }: { onClick: () => void; saving: boolean; savedOk?: boolean; disabled?: boolean }) {
-  return (
-    <button disabled={saving || disabled} onClick={onClick} className="eu-primary" style={{ alignSelf: 'flex-end', height: 28, fontSize: '12px' }}>
-      {saving ? 'Guardando...' : savedOk ? '¡Guardado!' : 'Guardar'}
     </button>
   )
 }

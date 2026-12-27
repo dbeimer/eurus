@@ -272,6 +272,11 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
             }
         }
         "confirmation:cancel-current" => confirm::resolve_current(app, st),
+        "confirmation:panel" => {
+            if let Some(id) = a(0)["session"].as_str() {
+                confirm::set_panel_in_view(app, st, label, id, a(0)["inView"] == true);
+            }
+        }
         "confirmation:surface" => confirm::set_surface(app, st, a(0)["chat"] == true),
         "tasks:open" => {
             windows::show_input(app, st);

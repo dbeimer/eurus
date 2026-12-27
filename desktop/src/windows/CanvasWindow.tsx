@@ -270,8 +270,10 @@ export default function CanvasWindow({ data }: { data: ContentWindowData }) {
               value={panel} onChange={(e) => setPanel(e.target.value)} spellCheck={false}
               style={{ flex: 1, resize: 'none', background: 'transparent', color: 'rgb(var(--ink))', border: 'none', outline: 'none', font: '12px ui-monospace, monospace' }}
             />
-            {panelError && <span style={{ color: 'var(--color-danger)', fontSize: 12 }}>{panelError}</span>}
-            <button className="eu-primary" onClick={applyPanel}>Aplicar</button>
+            <div className="eu-save-bar" style={{ margin: 0, paddingBottom: 0 }}>
+              <span role="alert" data-error title={panelError || undefined}>{panelError}</span>
+              <button className="eu-primary" onClick={applyPanel}>Aplicar</button>
+            </div>
           </div>
         )}
       </div>

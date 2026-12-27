@@ -71,15 +71,15 @@ export function EurusInfo() {
   // Model and MCPs from Eurus's config (read once; they change only with a new session).
   useEffect(() => {
     let alive = true
-    Promise.all([fetchConfig(), window.eurus?.getBrainConfig?.().catch(() => null)]).then(([c, brain]) => {
+    Promise.all([fetchConfig(), window.eurus?.getSettings().catch(() => null)]).then(([c, settings]) => {
       if (!alive || !c || typeof c === 'string') return
       const v = c.values
-      // Eurus's own servers (`mcp.servers.<id>.enabled`), then the app's ones it was given.
+      // Eurus's own servers (`mcp.servers.<id>.enabled`), then the app's active ones.
       const own = Object.entries(v).flatMap(([path, value]) => {
         const id = path.match(/^mcp\.servers\.([^.]+)\.enabled$/)?.[1]
         return id ? [{ id, on: value === true }] : []
       })
-      const fromApp = (brain?.mcpServerIds ?? []).map((id: string) => ({ id, on: true }))
+      const fromApp = Object.entries(settings?.mcpServers ?? {}).filter(([, e]) => !e.disabled).map(([id]) => ({ id, on: true }))
       setConfig({ model: [v['pipeline.llm_provider'], v['pipeline.llm_model']].filter(Boolean).join(' · '), mcp: [...own, ...fromApp] })
     })
     return () => { alive = false }

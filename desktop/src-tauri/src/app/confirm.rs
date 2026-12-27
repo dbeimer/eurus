@@ -7,9 +7,11 @@ use std::time::Duration;
 // ── Queue ───────────────────────────────────────────────────────────────────
 
 /// Cards (an agent's question, or a confirmation of Eurus that brings one) are answered in the main
-/// window's chat while it is in view; everything else, and those with no chat to show them, here.
-fn head(queue: &[Value], chat: bool) -> Option<usize> {
-    queue.iter().position(|r| !(in_chat(r) && (chat || r["putAway"] == true)))
+/// window's chat while it is in view, or in their session's panel while that is; everything else,
+/// and those with no chat to show them, here. `panels`: session → window that has it in view.
+fn head(queue: &[Value], chat: bool, panels: &HashMap<String, String>) -> Option<usize> {
+    let in_panel = |r: &Value| r["source"] == "question" && r["panelId"].as_str().map_or(false, |id| panels.contains_key(id));
+    queue.iter().position(|r| !(in_chat(r) && (chat || in_panel(r) || r["putAway"] == true)))
 }
 
 fn in_chat(r: &Value) -> bool {
@@ -23,7 +25,7 @@ pub fn enqueue(app: &AppHandle, st: &mut State, request: Value, resolver: Resolv
     sessions::notify_panels_changed(app);
     st.confirmation_lookup.insert(id, resolver);
     notify_questions(app, st);
-    if head(&st.confirmation_queue, st.chat_surface) == Some(st.confirmation_queue.len() - 1) {
+    if head(&st.confirmation_queue, st.chat_surface, &st.panels_in_view) == Some(st.confirmation_queue.len() - 1) {
         show_window(app, st);
     } else {
         send_current(app, st);
@@ -35,11 +37,11 @@ pub fn questions(st: &State) -> Vec<Value> {
 }
 
 pub fn notify_questions(app: &AppHandle, st: &State) {
-    emit(app, "input", "questions:state", vec![json!(questions(st))]);
+    broadcast(app, "questions:state", vec![json!(questions(st))]);
 }
 
 pub fn send_current(app: &AppHandle, st: &State) {
-    let Some(i) = head(&st.confirmation_queue, st.chat_surface) else { return };
+    let Some(i) = head(&st.confirmation_queue, st.chat_surface, &st.panels_in_view) else { return };
     if win(app, "confirmation").is_none() {
         return;
     }
@@ -64,7 +66,7 @@ fn hide(app: &AppHandle) {
 }
 
 pub fn has_head(st: &State) -> bool {
-    head(&st.confirmation_queue, st.chat_surface).is_some()
+    head(&st.confirmation_queue, st.chat_surface, &st.panels_in_view).is_some()
 }
 
 /// After the queue changed: shows what is left, or hides.
@@ -86,7 +88,7 @@ fn take(app: &AppHandle, st: &mut State, id: &str) -> Option<Resolver> {
 
 /// Cancels what the window shows. A question is only put away: silence never answers it.
 pub fn resolve_current(app: &AppHandle, st: &mut State) {
-    let Some(current) = head(&st.confirmation_queue, st.chat_surface).map(|i| st.confirmation_queue[i].clone()) else { return };
+    let Some(current) = head(&st.confirmation_queue, st.chat_surface, &st.panels_in_view).map(|i| st.confirmation_queue[i].clone()) else { return };
     if current["source"] == "question" {
         return put_away(app, st, current["id"].as_str().unwrap_or(""));
     }
@@ -126,13 +128,41 @@ pub fn set_surface(app: &AppHandle, st: &mut State, chat: bool) {
     if std::mem::replace(&mut st.chat_surface, chat) == chat {
         return;
     }
+    view_changed(app, st);
+}
+
+/// A panel says whether its session is in view in `window`: its question is answered there.
+pub fn set_panel_in_view(app: &AppHandle, st: &mut State, window: &str, session: &str, seen: bool) {
+    let had = st.panels_in_view.contains_key(session);
+    if seen {
+        st.panels_in_view.insert(session.to_string(), window.to_string());
+    } else if st.panels_in_view.get(session).map_or(false, |w| w == window) {
+        st.panels_in_view.remove(session); // not if another window took the session meanwhile
+    }
+    if st.panels_in_view.contains_key(session) != had {
+        view_changed(app, st);
+    }
+}
+
+/// A window is gone, and with it the sessions it had in view.
+pub fn window_gone(app: &AppHandle, st: &mut State, window: &str) {
+    let before = st.panels_in_view.len();
+    st.panels_in_view.retain(|_, w| w != window);
+    if st.panels_in_view.len() != before && !st.quitting {
+        view_changed(app, st);
+    }
+}
+
+fn view_changed(app: &AppHandle, st: &mut State) {
     for r in st.confirmation_queue.iter_mut().filter(|r| r["putAway"] == true) {
         r["putAway"] = json!(false);
     }
-    if has_head(st) {
-        show_window(app, st);
-    } else {
+    if !has_head(st) {
         hide(app);
+    } else if visible(app, "confirmation") {
+        send_current(app, st); // already up: another panel coming or going never takes the focus
+    } else {
+        show_window(app, st);
     }
     notify_questions(app, st);
 }
@@ -237,22 +267,33 @@ mod tests {
     #[test]
     fn questions_wait_in_the_chat_while_it_is_in_view() {
         let queue = vec![json!({ "source": "question" }), json!({ "source": "acp-tool" })];
-        assert_eq!(head(&queue, true), Some(1)); // permissions still open the window
-        assert_eq!(head(&queue[..1], true), None);
-        assert_eq!(head(&queue[..1], false), Some(0)); // minimised: the window takes it
+        let none = HashMap::new();
+        assert_eq!(head(&queue, true, &none), Some(1)); // permissions still open the window
+        assert_eq!(head(&queue[..1], true, &none), None);
+        assert_eq!(head(&queue[..1], false, &none), Some(0)); // minimised: the window takes it
+    }
+
+    #[test]
+    fn a_question_waits_in_its_panel_while_it_is_in_view() {
+        let queue = vec![json!({ "source": "question", "panelId": "acp-1" }), json!({ "source": "question", "panelId": "acp-2" })];
+        let seen = HashMap::from([("acp-1".to_string(), "agents".to_string())]);
+        assert_eq!(head(&queue[..1], false, &seen), None);
+        assert_eq!(head(&queue, false, &seen), Some(1)); // the other session's has no chat in view
+        let permission = vec![json!({ "source": "acp-tool", "panelId": "acp-1" })];
+        assert_eq!(head(&permission, false, &seen), Some(0)); // the panel does not show permissions
     }
 
     #[test]
     fn a_confirmation_with_a_card_is_asked_in_the_chat() {
         let queue = vec![json!({ "source": "voice-agent", "card": { "title": "Completar" } })];
-        assert_eq!(head(&queue, true), None);
-        assert_eq!(head(&queue, false), Some(0));
+        assert_eq!(head(&queue, true, &HashMap::new()), None);
+        assert_eq!(head(&queue, false, &HashMap::new()), Some(0));
     }
 
     #[test]
     fn a_question_put_away_lets_the_next_request_through() {
         let queue = vec![json!({ "source": "question", "putAway": true }), json!({ "source": "acp-tool" })];
-        assert_eq!(head(&queue, false), Some(1));
+        assert_eq!(head(&queue, false, &HashMap::new()), Some(1));
     }
 
     #[test]

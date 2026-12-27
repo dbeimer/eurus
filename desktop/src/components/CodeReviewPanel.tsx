@@ -130,7 +130,7 @@ export default function CodeReviewPanel({ cwd, onSendChunkToAgent }: Props) {
         <div style={{
           width: '220px',
           flexShrink: 0,
-          borderRight: '1px solid var(--color-edge-faint)',
+          borderRight: '1px solid transparent', borderImage: 'var(--eu-line-y)',
           overflowY: 'auto',
           scrollbarWidth: 'thin',
         }}>

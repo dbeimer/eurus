@@ -474,7 +474,7 @@ function NodeDetailPanel({
       <div
         style={{
           padding: '12px 14px',
-          borderBottom: '1px solid rgb(var(--ink) / 0.12)',
+          borderBottom: '1px solid transparent', borderImage: 'var(--eu-line)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -739,7 +739,7 @@ function ToolCallCard({ tc }: { tc: import('../types/conversation').ToolCall }) 
 
       {/* Expanded: full input/output */}
       {open && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 4, borderTop: '1px solid rgb(var(--ink) / 0.06)' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 4, borderTop: '1px solid transparent', borderImage: 'var(--eu-line)' }}>
           {tc.paths && tc.paths.length > 1 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
               <div style={{ fontSize: 9, color: 'rgb(var(--ink) / 0.6)', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase' }}>

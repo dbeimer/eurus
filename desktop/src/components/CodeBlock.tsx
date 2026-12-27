@@ -43,7 +43,7 @@ export default function CodeBlock({ code, lang, bare }: CodeBlockProps) {
         alignItems: 'center',
         justifyContent: 'space-between',
         padding: '4px 10px',
-        borderBottom: '1px solid var(--color-edge-faint)',
+        borderBottom: '1px solid transparent', borderImage: 'var(--eu-line)',
         fontSize: '11px',
         color: 'var(--color-fg-muted)',
       }}

@@ -25,9 +25,11 @@ export default function QuestionCard({ title, detail, options, onAnswer, freeTex
       {options.map((o) => (
         <button key={o.id} type="button" className="eu-option" data-intent={o.intent} disabled={!onAnswer}
           onClick={() => onAnswer?.(o.id, text.trim() || undefined)}>
-          {o.label}
-          {o.recommended ? <em style={{ fontStyle: 'normal', opacity: 0.6 }}> · recomendada</em> : null}
-          {o.effect ? <span style={{ display: 'block', fontSize: 11, opacity: 0.65 }}>{o.effect}</span> : null}
+          <span style={{ flex: 1, minWidth: 0, padding: '7px 0' }}>
+            {o.label}
+            {o.effect ? <span style={{ display: 'block', marginTop: 2, fontSize: 11, lineHeight: 1.35, opacity: 0.65 }}>{o.effect}</span> : null}
+          </span>
+          {o.recommended ? <span style={{ flexShrink: 0, marginLeft: 12, padding: '2px 8px', borderRadius: 999, border: '0.5px solid currentColor', fontSize: 10, opacity: 0.6 }}>Recomendada</span> : null}
         </button>
       ))}
       {freeText && onAnswer ? (
