@@ -330,7 +330,7 @@ export const desktopCapabilities: ClientCapability[] = [
     namespace: 'mcp',
     name: '',
     context: 'admin',
-    description: 'Manage Eurus\'s MCP servers. list: the app ones (active for Eurus or not) and, read-only, the ones from its config.yaml, with origin, session status and tool count (secret values never shown). By `id` of an app server: test (connect and list its tools without calling any; run before enable and name them to the user), enable (only after test and the user confirms; its tools become usable now), disable (keeps it registered; its tools leave now), remove (delete it from the settings, only when the user asks), connect (an OAuth server whose status is needs_auth: opens the browser on the Mac for the user to sign in; never ask for tokens).',
+    description: 'Manage Eurus\'s MCP servers. list: the app ones (active for Eurus or not) and, read-only, the ones from its config.yaml, with origin, session status and tool count (secret values never shown). By `id` of an app server: test (connect and list its tools without calling any; run before enable and name them to the user), enable (only after test and the user confirms; its tools become usable now), disable (keeps it registered but off, for the code agents too; its tools leave now), remove (delete it from the settings, only when the user asks), connect (an OAuth server whose status is needs_auth: opens the browser on the Mac for the user to sign in; never ask for tokens).',
     rpc_method: 'mcpDo',
     input_schema: {
       type: 'object',

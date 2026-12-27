@@ -13,7 +13,7 @@ import {
   type NodeChange,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { ChevronRight, Copy, Pause, Play, Plus, Save, Square, Trash2, Workflow } from 'lucide-react'
+import { ChevronRight, Copy, Pause, Play, Plus, Square, Trash2, Workflow } from 'lucide-react'
 import { EuCard, EuHeader, EuSplit } from '../components/EuWindow'
 import { RUNNER_META, nodeTypes, type NodeData } from '../components/flows/FlowNodes'
 import { StageInspector, StartInspector, type FlowOptions, type ProfileModels } from '../components/flows/FlowInspector'
@@ -187,7 +187,7 @@ function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted
     })
   }, [rev]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const change = () => { setDirty(true); setConfirmDelete(false) }
+  const change = () => { setDirty(true); setConfirmDelete(false); setMessage('') }
   const onNodesChange = (c: NodeChange[]) => {
     setNodes((ns) => applyNodeChanges(c, ns))
     if (c.some((x) => x.type === 'remove' || (x.type === 'position' && x.dragging === false))) change()
@@ -264,7 +264,7 @@ function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted
       <EuHeader
         lights={false}
         title={name}
-        subtitle={message || (dirty ? 'Cambios sin guardar' : `${stages} ${stages === 1 ? 'etapa' : 'etapas'}`)}
+        subtitle={`${stages} ${stages === 1 ? 'etapa' : 'etapas'}`}
         tabs={
           <>
             <button className="eu-tab" data-active={view === 'canvas'} onClick={() => setView('canvas')}>Lienzo</button>
@@ -277,7 +277,6 @@ function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted
           style={confirmDelete ? { color: 'var(--color-danger)' } : undefined}>
           <Trash2 size={15} strokeWidth={1.5} />
         </button>
-        <button className="eu-ghost" onClick={save} title="Guardar" disabled={!dirty} data-active={dirty}><Save size={15} strokeWidth={1.5} /></button>
       </EuHeader>
       {stale && (
         <div className="eu-flow-note">
@@ -349,6 +348,12 @@ function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted
         )}
         </div>
       </div>
+      {(dirty || message) && (
+        <div className="eu-save-bar">
+          <span role="status" title={message || undefined}>{message || 'Cambios sin guardar'}</span>
+          {dirty && <button className="eu-primary" onClick={save}>Guardar</button>}
+        </div>
+      )}
     </>
   )
 }

@@ -6,7 +6,8 @@ import { groupToolRuns, summarizeCounts } from './toolGroups'
 import { toolMedia, type ToolMedia } from './toolMedia'
 import MarkdownRenderer from './MarkdownRenderer'
 import QuestionCard from './QuestionCard'
-import { answerOf, splitCard } from '../lib/eurusCard'
+import { answerOf, splitCard, type EurusCard } from '../lib/eurusCard'
+import { useQuestions } from './OpenQuestions'
 import { mentionedTask } from '../lib/tasks'
 import { CompleteButton } from './TasksBar'
 import RawDebug from './RawDebug'
@@ -101,16 +102,25 @@ export function cardAnswers(messages: Message[]): Map<string, string> {
 }
 export const CardAnswers = createContext<Map<string, string> | null>(null)
 
+/** The card in the history. While it is still open it is the live one over the text box: not twice. */
+function HistoryCard({ card, session, answered }: { card: EurusCard; session?: string; answered?: string | null }) {
+  const open = useQuestions().some((q) => q.panelId === session && q.source === 'question' && q.card?.title === card.title)
+  if (open && !answered) return null
+  return (
+    <div className="eu-well" style={{ padding: 12, margin: '6px 0' }}>
+      <QuestionCard title={card.title} detail={card.detail} options={card.options} answered={answered} />
+    </div>
+  )
+}
+
 /** Agent text, with its `eurus-card` block drawn as the card. */
-function AgentText({ text, answered }: { text: string; answered?: string | null }) {
+function AgentText({ text, session, answered }: { text: string; session?: string; answered?: string | null }) {
   const split = splitCard(text)
   if (!split) return <MarkdownRenderer content={text} />
   return (
     <>
       {split.before && <MarkdownRenderer content={split.before} />}
-      <div className="eu-well" style={{ padding: 12, margin: '6px 0' }}>
-        <QuestionCard title={split.card.title} detail={split.card.detail} options={split.card.options} answered={answered} />
-      </div>
+      <HistoryCard card={split.card} session={session} answered={answered} />
       {split.after && <MarkdownRenderer content={split.after} />}
     </>
   )
@@ -209,7 +219,7 @@ function MessageBubble({ message, agentName, panelId, quiet, raw = !quiet }: Mes
           {withMentions(part.text, [...(message.files ?? []), ...(message.images ?? []).flatMap((img) => img.name ? [img.name] : [])])}
         </p>
       ) : (
-        <AgentText text={part.text} answered={answered} />
+        <AgentText text={part.text} session={panelId} answered={answered} />
       )
     } else if (part.type === 'thought') {
       content = (

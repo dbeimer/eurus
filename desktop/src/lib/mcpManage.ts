@@ -1,5 +1,5 @@
 // Eurus manages its own MCP servers in the app's settings (add-agent-mcp-management D1):
-// the registry is `settings.mcpServers`, "active for Eurus" is `brainConfig.mcpServerIds`.
+// the registry is `settings.mcpServers`; every server there is Eurus's unless `disabled`.
 // Secrets never travel here: `add` has no env/headers, and replies show only their names.
 import type { McpServerEntry, McpServerHttp } from '../types/api'
 
@@ -14,7 +14,7 @@ const api = () => {
 }
 
 /** `{id, ...entry}` without secret values: env and header names only. */
-function describe(id: string, e: McpServerEntry, active: boolean): Reply {
+function describe(id: string, e: McpServerEntry): Reply {
   const http = 'type' in e && e.type === 'http'
   return {
     id,
@@ -23,15 +23,15 @@ function describe(id: string, e: McpServerEntry, active: boolean): Reply {
     envNames: Object.keys((!http && (e as { env?: Record<string, string> }).env) || {}),
     headerNames: Object.keys((http && (e as { headers?: Record<string, string> }).headers) || {}),
     ...(http && (e as McpServerHttp).auth === 'oauth' ? { auth: 'oauth' } : {}),
-    activeForEurus: active,
-    disabled: !!e.disabled,
+    activeForEurus: !e.disabled,
+    codeAgents: !!e.codeAgents,
   }
 }
 
 async function load() {
   const eurus = api()
-  const [settings, brain] = await Promise.all([eurus.getSettings(), eurus.getBrainConfig()])
-  return { eurus, settings, brain, servers: { ...(settings.mcpServers ?? {}) } as Record<string, McpServerEntry> }
+  const settings = await eurus.getSettings()
+  return { eurus, settings, servers: { ...(settings.mcpServers ?? {}) } as Record<string, McpServerEntry> }
 }
 
 function urlWithCredentials(url: string): boolean {
@@ -44,9 +44,8 @@ function urlWithCredentials(url: string): boolean {
 }
 
 export async function mcpList(): Promise<Reply> {
-  const { servers, brain } = await load()
-  const active = new Set(brain.mcpServerIds ?? [])
-  return { ok: true, servers: Object.entries(servers).map(([id, e]) => describe(id, e, active.has(id))) }
+  const { servers } = await load()
+  return { ok: true, servers: Object.entries(servers).map(([id, e]) => describe(id, e)) }
 }
 
 export async function mcpAdd(a: { id?: string; type?: string; command?: string; args?: unknown; url?: string; agentIds?: string[] }): Promise<Reply> {
@@ -70,15 +69,13 @@ export async function mcpAdd(a: { id?: string; type?: string; command?: string; 
   } else {
     return fail('invalid', 'type: usa stdio o http')
   }
-  await eurus.saveSettings({ ...settings, mcpServers: { ...servers, [id]: entry } })
+  await eurus.saveSettings({ ...settings, mcpServers: { ...servers, [id]: { ...entry, disabled: true } } })
   return { ok: true, id, activeForEurus: false }
 }
 
 async function setActive(id: string, on: boolean) {
-  const eurus = api()
-  const brain = await eurus.getBrainConfig() // read right before writing (D risks: last write wins)
-  const ids = (brain.mcpServerIds ?? []).filter((x) => x !== id)
-  await eurus.setBrainConfig({ ...brain, mcpServerIds: on ? [...ids, id] : ids })
+  const { eurus, settings, servers } = await load() // read right before writing (D risks: last write wins)
+  if (servers[id]) await eurus.saveSettings({ ...settings, mcpServers: { ...servers, [id]: { ...servers[id], disabled: !on } } })
 }
 
 export async function mcpTest(a: { id?: string }): Promise<Reply> {
@@ -94,8 +91,8 @@ export async function mcpTest(a: { id?: string }): Promise<Reply> {
 export async function mcpEnable(a: { id?: string }): Promise<Reply> {
   const id = String(a.id ?? '')
   const { eurus, servers } = await load()
-  const entry = servers[id]
-  if (!entry) return fail('not_found', 'id: no existe en los MCPs de la aplicación')
+  if (!servers[id]) return fail('not_found', 'id: no existe en los MCPs de la aplicación')
+  const entry = { ...servers[id], disabled: false }
   const r = await eurus.mcpProbe({ ...entry, id })
   if (r.needsAuth) return fail('needs_auth', NEEDS_AUTH)
   if (r.error) return fail('unavailable', r.error)
@@ -126,12 +123,9 @@ export async function mcpDisable(a: { id?: string }): Promise<Reply> {
 
 export async function mcpRemove(a: { id?: string }): Promise<Reply> {
   const id = String(a.id ?? '')
-  const { eurus, servers } = await load()
+  const { eurus, settings, servers } = await load()
   if (!servers[id]) return fail('not_found', 'id: no existe en los MCPs de la aplicación')
-  await setActive(id, false)
-  const settings = await eurus.getSettings() // after setActive, so its brainConfig is kept
-  const rest = { ...(settings.mcpServers ?? {}) }
-  delete rest[id]
+  const { [id]: _, ...rest } = servers
   await eurus.saveSettings({ ...settings, mcpServers: rest })
   return { ok: true, id, apply: { remove: id } }
 }

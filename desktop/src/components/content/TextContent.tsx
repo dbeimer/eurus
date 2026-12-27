@@ -160,7 +160,7 @@ export default function TextContent({ content, path, preview = false, onChange, 
         padding: '3px 12px',
         fontSize: '10px',
         color: 'var(--color-fg-muted)',
-        borderTop: '1px solid var(--color-edge-faint)',
+        borderTop: '1px solid transparent', borderImage: 'var(--eu-line)',
         flexShrink: 0,
       }}>
         <div ref={statusRef} style={{ flex: footer ? undefined : 1, fontFamily: 'ui-monospace, monospace', fontSize: '10px' }} />

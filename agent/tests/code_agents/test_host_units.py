@@ -137,9 +137,10 @@ def test_replay_merges_chunks():
 def test_mcp_list_has_user_servers_only_when_enabled():
     settings = {
         "mcpServers": {
-            "web": {"type": "http", "url": "http://x", "headers": {"A": "1"}},
-            "off": {"command": "x", "disabled": True},
-            "local": {"command": "npx", "args": ["y"], "env": {"K": "V"}},
+            "web": {"type": "http", "url": "http://x", "headers": {"A": "1"}, "codeAgents": True},
+            "off": {"command": "x", "disabled": True, "codeAgents": True},
+            "only_eurus": {"command": "x"},
+            "local": {"command": "npx", "args": ["y"], "env": {"K": "V"}, "codeAgents": True},
         }
     }
     listed = {s["name"]: s for s in acp.mcp_servers(settings)}

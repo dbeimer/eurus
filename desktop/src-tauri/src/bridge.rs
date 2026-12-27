@@ -154,10 +154,9 @@ pub fn livekit_connection_details(resume: bool, (room, identity): (String, Strin
         return Err("LiveKit no está configurado (Ajustes → LiveKit).".into());
     }
     let brain = &settings["brainConfig"];
-    let registry = &settings["mcpServers"];
-    let mcp_servers: Vec<Value> = brain["mcpServerIds"].as_array().into_iter().flatten().filter_map(|id| {
-        let id = id.as_str()?;
-        let entry = registry[id].as_object()?;
+    // The app's active servers are Eurus's; `codeAgents` only adds them to the ACP sessions.
+    let mcp_servers: Vec<Value> = settings["mcpServers"].as_object().into_iter().flatten().filter_map(|(id, entry)| {
+        let entry = entry.as_object()?;
         if entry.get("disabled") == Some(&json!(true)) {
             return None;
         }

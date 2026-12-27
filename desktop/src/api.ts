@@ -272,6 +272,7 @@ export function createApi(asLabel?: string) {
     confirmationQuestions: () => invoke('confirmation:questions'),
     onQuestionsState: (cb) => on('questions:state', cb),
     confirmationSurface: (chat) => send('confirmation:surface', { chat }),
+    confirmationPanel: (session, inView) => send('confirmation:panel', { session, inView }),
     tasksOpen: (ref, focus) => send('tasks:open', { ref, focus }),
     onTasksOpen: (cb) => on('tasks:open', cb),
     // Used by useLiveKit when voice agent's brain RPC asks for permission.

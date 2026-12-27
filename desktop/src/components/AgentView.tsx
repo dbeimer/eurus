@@ -26,6 +26,8 @@ interface AgentViewProps {
   onBack: () => void
   /** The right bar, when open: this session's details go there. */
   infoSlot: HTMLElement | null
+  /** The call with Eurus, floating over the text box (the sidebar is hidden). */
+  call: ReactNode
 }
 
 /** A code agent's session in the main window, looking like Eurus' conversation. It is one more
@@ -37,7 +39,7 @@ export default function AgentView(props: AgentViewProps) {
   return <PanelApiProvider value={{ api, boxed: true }}>{ready && <Conversation {...props} />}</PanelApiProvider>
 }
 
-function Conversation({ agent, dictation, attachRef, onBack, infoSlot }: AgentViewProps) {
+function Conversation({ agent, dictation, attachRef, onBack, infoSlot, call }: AgentViewProps) {
   const info = !!infoSlot
   const api = usePanelApi()
   const acp = useAcp()
@@ -54,6 +56,12 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot }: AgentVi
     const el = scrollRef.current
     if (el) el.scrollTop = el.scrollHeight
   }, [acp.messages, busy])
+  // The pill's room comes at the end of the thread: who was reading the end stays there.
+  const floating = !!call
+  useEffect(() => {
+    const el = scrollRef.current
+    if (el && floating && el.scrollHeight - el.scrollTop - el.clientHeight < 80) el.scrollTop = el.scrollHeight
+  }, [floating])
 
   const attach = (paths?: string[]) => { api.filesAttach(paths).then((a) => { if (a.length) acp.addAttachments(a) }).catch(() => {}) }
   useEffect(() => {
@@ -68,7 +76,7 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot }: AgentVi
   return (
     <div className="eu-body">
     <div className="eu-col">
-      <div className="eu-talk">
+      <div className="eu-talk" data-call={floating || undefined}>
         {!info && !!acp.plan?.length && <div className="eu-agent-plan"><PlanBlock entries={acp.plan} /></div>}
         {acp.messages.length === 0 && !busy ? (
           <p className="eu-pane-empty">{acp.connected ? 'Esta sesión aún no tiene mensajes.' : 'Abriendo la sesión…'}</p>
@@ -92,10 +100,13 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot }: AgentVi
           </div>
         )}
         {edits.current && (
-          <AgentEditOverlay current={edits.current} pending={edits.pending}
-            onAccept={() => edits.respond(edits.current!.requestId, true)}
-            onReject={() => edits.respond(edits.current!.requestId, false)} />
+          <div className="eu-talk-edit">
+            <AgentEditOverlay current={edits.current} pending={edits.pending}
+              onAccept={() => edits.respond(edits.current!.requestId, true)}
+              onReject={() => edits.respond(edits.current!.requestId, false)} />
+          </div>
         )}
+        {call}
       </div>
       <OpenQuestions session={agent.session} />
       <div className="eu-dock">

@@ -71,7 +71,7 @@ export default function AgentEditCard({ request, pending, onAccept, onReject }: 
     <div style={{
       display: 'flex',
       flexDirection: 'column',
-      borderTop: '1px solid var(--color-edge-faint)',
+      borderTop: '1px solid transparent', borderImage: 'var(--eu-line)',
       background: 'var(--eu-glass), var(--color-surface)',
       width: '100%',
       maxHeight: '50vh',
@@ -82,7 +82,7 @@ export default function AgentEditCard({ request, pending, onAccept, onReject }: 
         alignItems: 'center',
         gap: '8px',
         padding: '6px 10px',
-        borderBottom: '1px solid var(--color-edge-faint)',
+        borderBottom: '1px solid transparent', borderImage: 'var(--eu-line)',
         flexShrink: 0,
         fontSize: '12px',
       }}>

@@ -323,7 +323,7 @@ export default function ConversationTranscript({ userMessages, brainEvents = [] 
           display: 'flex',
           flexDirection: 'column',
           gap: 8,
-          borderTop: '1px solid var(--color-edge-soft)',
+          borderTop: '1px solid transparent', borderImage: 'var(--eu-line)',
         }}
       >
         {hasMore && <button onClick={showMore} style={{ alignSelf: 'center', background: 'transparent', border: '1px solid var(--color-edge-secondary)', color: 'var(--color-fg-muted)', fontSize: '11px', padding: '2px 10px', borderRadius: '4px', cursor: 'pointer' }}>

@@ -16,7 +16,7 @@ export default function SessionsViewSetting() {
 
   return (
     <Section title="Sesiones" actions={
-      <div style={{ display: 'flex', gap: '2px' }}>
+      <div className="eu-tabs">
         {OPTIONS.map(([key, label]) => (
           <button key={key} className="eu-tab" style={{ height: 24, fontSize: 11 }} data-active={mode === key} onClick={() => choose(key)}>{label}</button>
         ))}

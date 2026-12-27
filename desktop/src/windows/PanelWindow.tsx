@@ -16,7 +16,8 @@ import { usePanelApi, usePanelBoxed } from '../hooks/usePanelApi'
 import { useTheme } from '../hooks/useTheme'
 import { visibleSlice } from '../lib/turnWindow'
 import { useTurnWindow } from '../hooks/useTurnWindow'
-import MessageBubble, { MediaOwners, mediaOwners } from '../components/MessageBubble'
+import OpenQuestions, { usePanelInView } from '../components/OpenQuestions'
+import MessageBubble, { CardAnswers, cardAnswers, MediaOwners, mediaOwners } from '../components/MessageBubble'
 import PinButton from '../components/PinButton'
 import { useAgentColor } from '../lib/agentColor'
 import { EuCard, EuHeader } from '../components/EuWindow'
@@ -118,6 +119,8 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
   const { shown, showMore, hasMore } = useTurnWindow(acp.messages.length, messagesScrollRef)
   const visible = useMemo(() => visibleSlice(acp.messages, shown), [acp.messages, shown])
   const owners = useMemo(() => mediaOwners(visible), [visible])
+  const answers = useMemo(() => cardAnswers(visible), [visible])
+  usePanelInView(cardRef, panelId)
 
   // Auto-scroll on new messages
   useEffect(() => {
@@ -301,7 +304,7 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
             overflowY: 'auto',
             scrollbarWidth: 'thin',
             background: 'var(--eu-glass), var(--color-surface)',
-            borderBottom: '1px solid var(--color-edge-faint)',
+            borderBottom: '1px solid transparent', borderImage: 'var(--eu-line)',
             boxShadow: 'var(--eu-shadow-pop)',
           }}>
             <div style={{ fontSize: '10px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--color-fg-muted)', marginBottom: '6px' }}>
@@ -411,11 +414,13 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
           </button>
         )}
 
+        <CardAnswers.Provider value={answers}>
         <MediaOwners.Provider value={owners}>
 {visible.map((msg) => (
           <MessageBubble key={msg.id} message={msg} agentName={acp.agentName} panelId={panelId} quiet raw />
         ))}
 </MediaOwners.Provider>
+        </CardAnswers.Provider>
 
         {acp.isAgentTyping && (
           <span className="eu-thinking" role="status" aria-label="Trabajando" style={{ alignItems: 'center', flexShrink: 0 }}>
@@ -434,7 +439,7 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
         <div style={{
           flex: '0 0 55%',
           minWidth: 0,
-          borderLeft: '1px solid var(--color-edge-faint)',
+          borderLeft: '1px solid transparent', borderImage: 'var(--eu-line-y)',
           overflow: 'hidden',
           display: 'flex',
           flexDirection: 'column',
@@ -456,6 +461,7 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
 
       {/* Same text box as the main window's (AgentView): a pill with attach, text, usage and send.
           The only way to write straight to the agent: Eurus is not involved, the reply stays here. */}
+      <OpenQuestions session={panelId} own />
       <div className="eu-dock eu-dock-panel">
         <div className="eu-well eu-pill eu-agent-box">
           <AttachmentTray items={acp.attachments} onRemove={acp.removeAttachment} onClear={acp.clearAttachments} />
@@ -699,7 +705,7 @@ export function PlanBlock({ entries }: { entries: PlanEntry[] }) {
         margin: '-16px -16px 0',
         padding: '6px 16px',
         background: 'var(--color-surface-alt)',
-        borderBottom: '1px solid var(--color-edge-soft)',
+        borderBottom: '1px solid transparent', borderImage: 'var(--eu-line)',
         fontSize: '11px',
         color: 'var(--color-fg-secondary)',
       }}

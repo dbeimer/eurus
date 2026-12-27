@@ -68,14 +68,23 @@ const ELSEWHERE = new Set(['tool_search.core'])
 // Sections used often; the rest of the agent's settings fold under «Avanzado».
 const COMMON = ['Turnos', 'Activación', 'Búsqueda de tools']
 
-export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPending, restartSignal = 0 }: {
-  inputStyle: React.CSSProperties
-  /** The brain's section (app-side settings), saved with the same Guardar. */
-  brain?: { node: React.ReactNode; dirty: boolean; save: () => Promise<void> }
-  onDirty?: (dirty: boolean) => void
+export interface EditorState {
+  changes: number
   /** Saved settings in use that wait for a new session, by name. */
-  onPending?: (names: string[]) => void
-  /** Bumped by Settings' «Aplicar ahora»: reconnect and wait for Eurus. */
+  pending: string[]
+  /** News of a restart, or an error. */
+  result: string | null
+  saving: boolean
+}
+export const NO_STATE: EditorState = { changes: 0, pending: [], result: null, saving: false }
+
+export default function AgentConfigEditor({ inputStyle, onState, saveRef, restartSignal = 0 }: {
+  inputStyle: React.CSSProperties
+  /** What Settings' save bar shows of this tab, told when it changes. */
+  onState?: (state: EditorState) => void
+  /** Saves the draft, for the bar's Guardar: null, or why it could not. */
+  saveRef?: React.RefObject<(() => Promise<string | null>) | null>
+  /** Bumped by the bar's «Reiniciar»: reconnect and wait for Eurus. */
   restartSignal?: number
 }) {
   const [config, setConfig] = useState<Config | null | 'loading'>('loading')
@@ -132,15 +141,19 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [restartSignal])
 
-  // Reported upwards (dirty dot, pending banner) after each render; computed below.
-  const out = useRef({ dirty: false, pending: [] as string[] })
-  const told = useRef({ dirty: false, pending: '' })
+  // Reported upwards (dirty dot, save bar) after each render; computed below.
+  const out = useRef(NO_STATE)
+  const told = useRef(JSON.stringify(NO_STATE))
   useEffect(() => {
-    const { dirty, pending } = out.current
-    if (told.current.dirty !== dirty) { told.current.dirty = dirty; onDirty?.(dirty) }
-    const key = pending.join('|')
-    if (told.current.pending !== key) { told.current.pending = key; onPending?.(pending) }
+    const key = JSON.stringify(out.current)
+    if (told.current !== key) { told.current = key; onState?.(out.current) }
   })
+  // The news leave the bar on their own.
+  useEffect(() => {
+    if (!result || saving) return
+    const t = setTimeout(() => setResult(null), 5000)
+    return () => clearTimeout(t)
+  }, [result, saving])
 
   const sections = useMemo(() => {
     if (!config || config === 'loading') return []
@@ -160,55 +173,48 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
     return order.map((name) => [name, by[name]] as const)
   }, [config])
 
-  // Without Eurus, the brain (app-side) still saves.
-  const brainFooter = brain && (
-    <button className="eu-primary" style={{ height: 28, fontSize: '12px', alignSelf: 'flex-end' }} disabled={saving || !brain.dirty}
-      onClick={async () => { setSaving(true); try { await brain.save() } finally { setSaving(false) } }}>
-      {saving ? 'Guardando...' : 'Guardar'}
-    </button>
-  )
-
-  if (config === 'loading' || !config) out.current = { dirty: false, pending: [] }
+  if (saveRef) saveRef.current = null
+  if (config === 'loading' || !config) out.current = { ...NO_STATE, result, saving }
   if (config === 'loading') {
-    return <Tab footer={brainFooter}><Section title="Eurus" dot="connecting" state="Consultando…" />{brain?.node}</Tab>
+    return <Tab><Section title="Eurus" dot="connecting" state="Consultando…" /></Tab>
   }
   if (!config) {
     return (
-      <Tab footer={brainFooter}>
+      <Tab>
         <Section title="Eurus" dot="error" state={failure ? 'No respondió' : 'No conectado'} actions={<Action onClick={load}>Reintentar</Action>}>
           <span style={hintStyle}>{failure ?? 'Abre la voz para que Eurus entre en la sala; si ya está, puede que esta versión no admita configuración remota.'}</span>
         </Section>
-        {brain?.node}
       </Tab>
     )
   }
 
   const value = (path: string): Value => (path in draft ? draft[path] : (config.values[path] ?? null))
   const changes = Object.fromEntries(Object.entries(draft).filter(([p, v]) => !sameValue(v, config.values[p])))
-  const configDirty = Object.keys(changes).length > 0
-  const dirty = configDirty || !!brain?.dirty
 
-  const saveAll = async () => {
-    if (brain?.dirty) await brain.save()
-    if (configDirty) await send(changes)
-  }
-  const send = async (payload: Record<string, Value>) => {
+  const send = async (payload: Record<string, Value>): Promise<string | null> => {
     setSaving(true)
     setResult(null)
     try {
       const reply = (await window.eurus?.agentRpc('setAgentConfig', { changes: payload })) as SetReply | null
-      if (!reply) { setConfig(null); return }
+      if (!reply) return 'Eurus no respondió: los cambios siguen sin guardar.'
       if (!reply.ok) {
-        setErrors({ [reply.setting]: reply.message ?? reply.error })
-        return
+        const why = reply.message ?? reply.error ?? 'Eurus no respondió: los cambios siguen sin guardar.'
+        setErrors({ [reply.setting]: why })
+        const f = config.schema.find((x) => x.path === reply.setting)
+        return f ? `${label(f.path)}: ${why}` : why
       }
-      // What waits for a restart is shown from `pendingRestart`; only live changes are news here.
-      setResult(reply.pendingRestart.length ? null : `Aplicado: ${reply.applied.length}`)
+      // The rest of the draft stays: undoing one setting must not lose the others being edited.
+      const kept = Object.fromEntries(Object.entries(draft).filter(([p]) => !(p in payload)))
       await load()
+      setDraft(kept)
+      return null
+    } catch (e) {
+      return String((e as Error)?.message ?? e)
     } finally {
       setSaving(false)
     }
   }
+  if (saveRef) saveRef.current = () => send(changes)
 
   const isAcp = value('pipeline.llm_provider') === 'acp'
   // The models are the open session's: shown while its profile is the saved one.
@@ -311,10 +317,10 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
   // A setting of an unused engine doesn't need a restart.
   const pendingInUse = config.pendingRestart.filter((p) => { const f = config.schema.find((x) => x.path === p); return !f || inUse(f) })
   const label = (p: string) => config.schema.find((f) => f.path === p)?.description.replace(/\.$/, '') ?? p
-  out.current = { dirty: configDirty, pending: pendingInUse.map(label) }
+  out.current = { changes: Object.keys(changes).length, pending: pendingInUse.map(label), result, saving }
 
   const reset = (f: Field) => config.origin[f.path] === 'client' && !f.readonly && (
-    <button className="eu-ghost" style={{ width: 22, height: 22 }} title="Restablecer al valor de config.yaml" disabled={saving} onClick={() => send({ [f.path]: null })}>
+    <button className="eu-ghost" style={{ width: 22, height: 22 }} title="Restablecer al valor de config.yaml" disabled={saving} onClick={() => send({ [f.path]: null }).then((why) => why && setResult(why))}>
       <RotateCcw size={11} strokeWidth={1.5} />
     </button>
   )
@@ -361,7 +367,7 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
                 style={{
                   flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, padding: '6px 10px', borderRadius: 8,
                   border: `0.5px solid ${c === view ? 'rgb(var(--ink) / 0.45)' : 'rgb(var(--ink) / 0.1)'}`,
-                  background: c === view ? 'rgb(var(--ink) / 0.08)' : 'transparent', color: 'var(--color-fg-2)', fontSize: 11,
+                  background: c === view ? 'var(--color-surface-active)' : 'transparent', color: 'var(--color-fg-2)', fontSize: 11,
                 }}>
                 <span style={{ fontFamily: 'monospace' }}>{String(c)}</span>
                 <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 9, color: active ? 'var(--color-fg-2)' : 'var(--color-fg-muted)' }}>
@@ -459,7 +465,7 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
     )
   })
   const modeSwitch = modeField?.choices && (
-    <div style={{ display: 'flex', gap: '2px' }} title={modeField.description}>
+    <div className="eu-tabs" title={modeField.description}>
       {modeField.choices.map((c) => (
         <button key={String(c)} className="eu-tab" style={{ height: 24, fontSize: 11 }} data-active={mode === c} disabled={saving}
           onClick={() => setDraft({ ...draft, 'voice.mode': c })}>{String(c)}</button>
@@ -469,20 +475,13 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
   const rest = sections.filter(([name, fields]) => !stageSections.some(([s]) => s === name) && !fields.every((f) => f.path === 'voice.mode'))
 
   return (
-    <Tab footer={<>
-      {errors[''] && <span style={{ fontSize: '10px', color: '#ef4444' }}>{errors['']}</span>}
-      {result && <span style={{ ...hintStyle, alignSelf: 'flex-end' }}>{result}</span>}
-      <button className="eu-primary" style={{ height: 28, fontSize: '12px', alignSelf: 'flex-end' }} disabled={saving || !dirty} onClick={saveAll}>
-        {saving ? 'Guardando...' : 'Guardar'}
-      </button>
-    </>}>
+    <Tab>
       <Section key="eurus" title="Eurus" dot={pendingInUse.length ? 'connecting' : 'connected'} state={pendingInUse.length ? 'Reinicio pendiente' : 'Conectado'}
         actions={modeSwitch}>
         {pipeline}
         <span style={hintStyle}>Motores y voz se aplican al reiniciar Eurus. En cada etapa, el motor activo lleva el punto; toca otro para configurarlo.</span>
         {stagePanels}
       </Section>
-      {brain?.node}
       {rest.filter(([name]) => COMMON.includes(name)).map(([name, fields]) => section(name, fields))}
       <details key="advanced">
         <summary style={{ fontSize: '10px', color: 'var(--color-fg-tertiary)', textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600, cursor: 'pointer' }}>

@@ -15,7 +15,7 @@ flowchart LR
 
 - **Host ACP** (`eurus/code_agents/host/`): el proceso `python -m eurus.code_agents.host`, sin ventanas: `server.py` (socket y ops), `sessions.py` (sesiones, turnos, permisos, worktrees, restauración), `acp.py` (JSON-RPC por stdio con el agente), `store.py` (ajustes, git, transcripciones). Un proceso para todos; socket `~/.eurus/acp.sock` (solo el usuario), log `~/.eurus/acp.log`, estado `~/.eurus/code-agents.json`. Al arrancar, restaura las sesiones guardadas con `session/load`. Vive hasta que se le mata: cerrar la app no mata los agentes.
 - **Arranque:** lo arranca Eurus (`eurus/code_agents/client.py`, con el mismo Python) cuando no responde; antes de escuchar toma el `PATH` de la shell de login. La app de escritorio solo se conecta y reintenta hasta que exista. Tras cambiar su código hay que matar el host en marcha: si ya hay uno escuchando en el socket, el nuevo sale.
-- **Ajustes:** perfiles de agente, servidores MCP del usuario y registro de worktrees se leen del mismo `acp-settings.json` que el escritorio. El MCP `eurus` (tools de pantalla) lo anuncia el escritorio al conectarse (`hello.eurusMcp`); sin escritorio, las sesiones nuevas no lo tienen.
+- **Ajustes:** perfiles de agente, servidores MCP del usuario (solo los activos con `codeAgents: true`) y registro de worktrees se leen del mismo `acp-settings.json` que el escritorio. El MCP `eurus` (tools de pantalla) lo anuncia el escritorio al conectarse (`hello.eurusMcp`); sin escritorio, las sesiones nuevas no lo tienen.
 
 ## Protocolo del socket
 
@@ -138,7 +138,7 @@ Llevan `id` y `sub`. `update` (`update`: el JSON de `session/update` sin tipar, 
 
 ## Clientes
 
-- **Escritorio:** un cliente del socket desde Rust. Cada panel o caja es un visor (`sub` = id del panel); la sesión abierta en la ventana principal es otro (`sub` = `view`). Muestra todas las sesiones del host ACP; cerrar un panel es `hide`: la sesión sigue trabajando y Eurus puede volver a mostrarla (`acp.show`); solo `acp_session` end de Eurus (o `acpEnd` del iPhone) hace `end`. Las tarjetas de permiso y de diff responden con `respond`.
+- **Escritorio:** un cliente del socket desde Rust. Cada panel o caja es un visor (`sub` = id del panel); la sesión abierta en la ventana principal es otro (`sub` = `view`). Muestra todas las sesiones del host ACP; cerrar un panel es `hide`: la sesión sigue trabajando y Eurus puede volver a mostrarla (`acp.show`); solo `acp_session` end de Eurus (o `acpEnd` del iPhone) hace `end`. Las tarjetas de permiso y de diff responden con `respond`. Una pregunta se contesta en el chat que esté a la vista (la ventana principal o el panel de su sesión); la ventana flotante solo sale si no hay ninguno.
 - **Eurus** (`agent/eurus/code_agents`): conexión `voice`. Sus tools `acp_*` llaman al host ACP, el puente de voz escribe con `prompt`, los permisos por voz responden con `respond` y los avisos llegan por `notice`. Funciona igual desde cualquier llamada y en la consola.
 - **iPhone:** a través del relé de su llamada (abajo).
 
