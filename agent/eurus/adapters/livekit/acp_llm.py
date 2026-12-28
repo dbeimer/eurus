@@ -1,15 +1,7 @@
-"""`pipeline.llm_provider: acp`: a code agent of the ACP host as the voice brain.
-
-A LiveKit `LLM` that only translates: `chat()` becomes a turn of the host session `eurus-llm`
-and its events become `ChatChunk`s. Turns, history, interruptions, retries and tool execution
-stay LiveKit's. The agent reaches Eurus's tools through a local MCP server announced when the
-session opens; a tool call there becomes a `function_call` that LiveKit runs, and its output
-answers the pending MCP call on the next `chat()`. Contract: docs/acp.md.
-"""
-
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 import secrets
@@ -19,19 +11,25 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+import httpx2
 from aiohttp import web
 from livekit.agents import APIConnectionError, APITimeoutError, llm
 from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS, NOT_GIVEN, APIConnectOptions
 from loguru import logger
 
 from eurus.adapters.livekit.tool_server import schema_of
+from eurus.adapters.mcp.oauth import OAuthNeedsLogin
+from eurus.agent.tool_search import ATTACHED
 from eurus.code_agents import client as acp_client
-from eurus.config.paths import ACP_LLM_PATH, SKILLS_DIR
+from eurus.config.paths import ACP_LLM_PATH, ACP_SKILLS_DIR
+from eurus.config.reasoning import resolve, thinking_off
+from eurus.tools.skills_tool import link_skills
 
 SESSION = "eurus-llm"
 MCP_NAME = "eurus-llm"
 SUB = "llm"
 BUSY_WAIT = 10.0  # seconds for a cancelled turn to close before the new prompt
+RELAYED = ("accept", "content-type", "last-event-id", "mcp-protocol-version", "mcp-session-id")
 CANCELLED = "Cancelada: el usuario volvió a hablar antes de que terminara."
 
 
@@ -49,15 +47,12 @@ class _Call:
 
 
 class McpBridge:
-    """Streamable-HTTP MCP on 127.0.0.1 with a per-process token: `tools/list` gives the
-    tools of the last `chat()`, `tools/call` waits for LiveKit's result, skills are resources.
-    When the tools change, the agent's GET stream gets `notifications/tools/list_changed`."""
-
-    def __init__(self, on_call, skills_dir: Path = SKILLS_DIR) -> None:
+    def __init__(self, on_call) -> None:
         self._tools: dict[str, Any] = {}
         self._listed = "[]"  # the `tools/list` the agent was last told about
         self._streams: set[asyncio.Queue] = set()  # open GET streams (server → agent)
-        self._on_call, self._skills = on_call, skills_dir
+        self._on_call = on_call
+        self.relays: dict[str, tuple] = {}
         self.token = secrets.token_urlsafe(32)
         self.url = ""
         self._runner: web.AppRunner | None = None
@@ -79,8 +74,29 @@ class McpBridge:
     @property
     def entry(self) -> dict:
         """The ACP `mcpServers` entry."""
+        return self._entry(MCP_NAME, self.url)
+
+    def _entry(self, name: str, url: str) -> dict:
         auth = {"name": "Authorization", "value": f"Bearer {self.token}"}
-        return {"type": "http", "name": MCP_NAME, "url": self.url, "headers": [auth]}
+        return {"type": "http", "name": name, "url": url, "headers": [auth]}
+
+    def entries(self, servers: dict[str, tuple]) -> list[dict]:
+
+        def pairs(values: dict) -> list[dict]:
+            return [{"name": k, "value": v} for k, v in values.items()]
+
+        self.relays = {i: s for i, s in servers.items() if s[1] is not None}
+        out = [self.entry]
+        for name, (config, auth) in servers.items():
+            if auth is not None:
+                out.append(self._entry(name, self.url.replace("/mcp", f"/relay/{name}")))
+            elif config.transport == "stdio":
+                stdio = {"command": config.command, "args": list(config.args)}
+                out.append({"name": name, **stdio, "env": pairs(config.env)})
+            else:
+                http = {"type": "http", "url": config.url}
+                out.append({"name": name, **http, "headers": pairs(config.headers)})
+        return out
 
     async def start(self) -> None:
         if self._runner is not None:
@@ -88,6 +104,7 @@ class McpBridge:
         app = web.Application()
         app.router.add_post("/mcp", self._post)
         app.router.add_get("/mcp", self._get)
+        app.router.add_route("*", "/relay/{id}", self._relay)
         self._runner = web.AppRunner(app, access_log=None)
         await self._runner.setup()
         site = web.TCPSite(self._runner, "127.0.0.1", 0)
@@ -124,6 +141,38 @@ class McpBridge:
             self._streams.discard(queue)
         return response
 
+    async def _relay(self, request: web.Request) -> web.StreamResponse:
+        if not self._authorized(request):
+            return web.Response(status=401)
+        config, auth = self.relays.get(request.match_info["id"], (None, None))
+        if config is None:
+            return web.Response(status=404)
+        headers = {k: v for k, v in request.headers.items() if k.lower() in RELAYED}
+        timeout = httpx2.Timeout(config.connect_timeout_seconds, read=None)
+        out = None
+        try:
+            async with (
+                httpx2.AsyncClient(auth=auth, timeout=timeout) as client,
+                client.stream(
+                    request.method,
+                    config.url,
+                    headers={**config.headers, **headers},
+                    content=await request.read(),
+                ) as answer,
+            ):
+                back = {k: v for k, v in answer.headers.items() if k.lower() in RELAYED}
+                out = web.StreamResponse(status=answer.status_code, headers=back)
+                await out.prepare(request)
+                async for chunk in answer.aiter_bytes():
+                    await out.write(chunk)
+        except ConnectionError:
+            pass
+        except (httpx2.HTTPError, OAuthNeedsLogin) as exc:
+            logger.warning("ACP LLM | relay {} | {}", config.id, type(exc).__name__)
+            if out is None or not out.prepared:
+                return web.Response(status=502, text="needs the user to sign in, or unreachable")
+        return out
+
     async def _post(self, request: web.Request) -> web.Response:
         if not self._authorized(request):
             return web.Response(status=401)
@@ -148,7 +197,7 @@ class McpBridge:
         if method == "initialize":
             return {
                 "protocolVersion": params.get("protocolVersion", "2025-06-18"),
-                "capabilities": {"tools": {"listChanged": True}, "resources": {}},
+                "capabilities": {"tools": {"listChanged": True}},
                 "serverInfo": {"name": MCP_NAME, "version": "1"},
             }
         if method == "ping":
@@ -161,34 +210,22 @@ class McpBridge:
                 raise LookupError(f"unknown tool: {name}")
             call = _Call(f"acp-{secrets.token_hex(6)}", name, params.get("arguments") or {})
             self._on_call(call)
-            output, is_error = await call.reply
-            return {"content": [{"type": "text", "text": output}], "isError": is_error}
-        if method == "resources/list":
-            return {"resources": [self._resource(p) for p in self._skill_files()]}
-        if method == "resources/read":
-            uri = params.get("uri", "")
-            path = next((p for p in self._skill_files() if self._uri(p) == uri), None)
-            if path is None:
-                raise LookupError(f"unknown resource: {uri}")
-            text = path.read_text(encoding="utf-8")
-            return {"contents": [{"uri": uri, "mimeType": "text/markdown", "text": text}]}
+            output, is_error, *attached = await call.reply
+            content = [{"type": "text", "text": output}, *attached]
+            return {"content": content, "isError": is_error}
         raise LookupError(f"unknown method: {method}")
 
     def _list(self) -> list[dict]:
         schemas = [schema_of(t) for t in self._tools.values()]
         return [
-            {"name": s["name"], "description": s["description"], "inputSchema": s["parameters"]}
+            {
+                "name": s["name"],
+                "description": s["description"],
+                "inputSchema": s["parameters"],
+                "_meta": {"anthropic/alwaysLoad": True},
+            }
             for s in schemas
         ]
-
-    def _skill_files(self) -> list[Path]:
-        return sorted(self._skills.rglob("SKILL.md")) if self._skills.is_dir() else []
-
-    def _uri(self, path: Path) -> str:
-        return f"skill://{path.parent.relative_to(self._skills).as_posix()}"
-
-    def _resource(self, path: Path) -> dict:
-        return {"uri": self._uri(path), "name": path.parent.name, "mimeType": "text/markdown"}
 
 
 # ── Persistent mark ─────────────────────────────────────────────────────────
@@ -231,28 +268,59 @@ def _line(item) -> str | None:
     return None
 
 
-def full_prompt(items: list) -> str:
+def _images(item) -> list[llm.ImageContent]:
+    if item.type != "message":
+        return []
+    return [c for c in item.content if isinstance(c, llm.ImageContent)]
+
+
+def _image_block(image: llm.ImageContent) -> dict:
+    raw = llm.utils.serialize_image(image)
+    data = base64.b64encode(raw.data_bytes or b"").decode()
+    return {"type": "image", "data": data, "mimeType": raw.mime_type}
+
+
+def _content(parts: list, sep: str, sees: bool = True) -> str | list[dict]:
+    if not sees:
+        blind = "[Sistema] Hay una imagen que no puedes ver: díselo al usuario si hace falta."
+        parts = [p if isinstance(p, str) else blind for p in parts]
+    blocks, text = [], []
+    for p in [*parts, None]:
+        if isinstance(p, str):
+            text.append(p)
+            continue
+        if text:
+            blocks.append({"type": "text", "text": sep.join(text)})
+            text = []
+        if p is not None:
+            blocks.append(_image_block(p))
+    if len(blocks) == 1 and blocks[0]["type"] == "text":
+        return blocks[0]["text"]
+    return blocks or ""
+
+
+def full_prompt(items: list, sees: bool = True) -> str | list[dict]:
     """Clean start: the instructions and the whole conversation."""
     head = [i for i in items if i.type == "message" and i.role in ("system", "developer")]
-    rest = [line for i in items if i not in head and (line := _line(i))]
+    rest = []
+    for i in items:
+        if i not in head:
+            rest += [line] if (line := _line(i)) else []
+            rest += _images(i)
     parts = []
     if head:
-        parts.append(
-            "<instrucciones>\n" + "\n\n".join(_text(i) for i in head) + "\n</instrucciones>"
-        )
+        parts += ["<instrucciones>", "\n\n".join(_text(i) for i in head), "</instrucciones>\n"]
     if rest:
-        parts.append("<conversacion>\n" + "\n".join(rest) + "\n</conversacion>")
-    parts.append("Responde al último mensaje del usuario.")
-    return "\n\n".join(parts)
+        parts += ["<conversacion>", *rest, "</conversacion>\n"]
+    return _content([*parts, "Responde al último mensaje del usuario."], "\n", sees)
 
 
-def new_items(items: list, delivered: set[str]) -> list[str]:
-    """What the session did not generate: user and system messages, interrupted replies (what
-    the user heard) and tool outputs it never received."""
+def new_items(items: list, delivered: set[str]) -> list:
     out = []
     for i in items:
-        if i.type == "message" and i.role == "user" and _text(i):
-            out.append(_text(i))
+        if i.type == "message" and i.role == "user" and (_text(i) or _images(i)):
+            out += [_text(i)] if _text(i) else []
+            out += _images(i)
         elif i.type == "message" and i.role in ("system", "developer") and _text(i):
             out.append(f"[Sistema] {_text(i)}")
         elif i.type == "message" and i.role == "assistant" and i.interrupted:
@@ -271,16 +339,33 @@ class AcpLLM(llm.LLM):
         *,
         profile: str = "Claude Code",
         model: str | None = None,
+        effort: str | None = None,
+        max_tokens: int | None = None,
+        verbosity: str | None = None,
         timeout: float = 30.0,
         client=None,
+        session: str = SESSION,
         mark_path: Path = ACP_LLM_PATH,
-        skills_dir: Path = SKILLS_DIR,
+        skills_dir: Path = ACP_SKILLS_DIR,
     ) -> None:
         super().__init__()
         self._profile, self._model, self._timeout = profile, model, timeout
-        self._client, self._mark_path = client, mark_path
+        effort = resolve(model, effort)
+        self._effort = "low" if effort == "none" else effort
+        self._effort_on: str | None = None
+        tuning = {
+            "thinking": thinking_off(model) if effort == "none" else None,
+            "maxTokens": max_tokens,
+            "verbosity": verbosity,
+        }
+        self._tuning = {k: v for k, v in tuning.items() if v}
+        self._client, self._mark_path, self._session = client, mark_path, session
         self._mark = _load_mark(mark_path)
-        self._bridge = McpBridge(self._on_mcp_call, skills_dir)
+        self._bridge = McpBridge(self._on_mcp_call)
+        self._skills_dir = skills_dir
+        self.mcp = None
+        self.state = None
+        self._servers: list[dict] = []
         self._inbox: deque[dict] = deque()
         self._wake = asyncio.Event()
         self._pending: dict[str, _Call] = {}  # MCP calls LiveKit runs, by call_id
@@ -292,6 +377,7 @@ class AcpLLM(llm.LLM):
         self._seen: set[str] = set()
         self._turn: str | None = None  # ACP turn in progress
         self._attached = False
+        self._sees = True
         self._listening = False
         self._lock = asyncio.Lock()
         self._unused = False  # opened by `warm` and nothing sent yet: the first turn is fresh
@@ -324,7 +410,15 @@ class AcpLLM(llm.LLM):
         if self._listening:
             with contextlib.suppress(ValueError):
                 self._core().listeners.remove(self._on_event)
+            with contextlib.suppress(ValueError):
+                self._core().on_connect.remove(self._reattach)
         await super().aclose()
+
+    async def end(self) -> None:
+        """Closes the agent session too, for one that is not worth resuming."""
+        if self._listening:
+            await self._call("end", id=self._session)
+        self._mark_path.unlink(missing_ok=True)
 
     # ── plumbing ─────────────────────────────────────────────────────────────
 
@@ -338,10 +432,18 @@ class AcpLLM(llm.LLM):
         self._wake.set()
 
     def _on_event(self, msg: dict) -> None:
-        if msg.get("id") == SESSION and msg.get("sub") == SUB:
+        if msg.get("id") == self._session and msg.get("sub") == SUB:
             if msg.get("ev") in ("error", "closed"):
                 self._attached = False
+            self._measure(msg.get("update") or {})
             self._push(msg)
+
+    def _measure(self, update: dict) -> None:
+        if self.state is None or update.get("sessionUpdate") != "usage_update":
+            return
+        used, size = update.get("used"), update.get("size")
+        if isinstance(used, int) and isinstance(size, int) and size > 0:
+            self.state.context_tokens, self.state.context_window = used, size
 
     def _on_mcp_call(self, call: _Call) -> None:
         self._push({"ev": "mcp_call", "call": call})
@@ -382,7 +484,7 @@ class AcpLLM(llm.LLM):
             raise APIConnectionError(f"host ACP: {exc}") from exc
 
     async def _open(self) -> tuple[str, bool]:
-        """Opens (or reuses) `eurus-llm`; returns its sessionId and whether it was a brand new
+        """Opens (or reuses) its session; returns its sessionId and whether it was a brand new
         agent session (nothing to reset)."""
         core = self._core()
         if not self._listening:
@@ -391,16 +493,23 @@ class AcpLLM(llm.LLM):
             self._listening = True
         await self._bridge.start()
         mark = self._mark
-        if mark.get("profile", self._profile) != self._profile or mark.get("model") != self._model:
-            # Another agent or model configured: the old session goes (D2).
-            await self._call("end", id=SESSION)
+        wanted = {"profile": self._profile, "model": self._model, "tuning": self._tuning}
+        if mark and any(mark.get(k) != v for k, v in wanted.items()):
+            await self._call("end", id=self._session)
             self._mark = mark = {}
             self._attached = False
+        servers = self._bridge.entries(getattr(self.mcp, "direct", None) or {})
+        if servers != self._servers:
+            self._servers, self._effort_on = servers, None
+        if not self._attached:
+            self._link_skills()
         args = {
-            "id": SESSION,
+            "id": self._session,
             "llm": True,
             "profile": self._profile,
-            "mcpServers": [self._bridge.entry],
+            "tuning": self._tuning,
+            "mcpServers": servers,
+            "skills": str(self._skills_dir),
         }
         if self._model:
             args["model"] = self._model
@@ -416,15 +525,37 @@ class AcpLLM(llm.LLM):
             if "Unknown profile" in str(exc):
                 raise APIConnectionError(f"pipeline.acp.profile: {exc}", retryable=False) from exc
             raise APIConnectionError(f"host ACP: {exc}") from exc
-        sid = (out.get("init") or {}).get("sessionId") or ""
+        init = out.get("init") or {}
+        sid = init.get("sessionId") or ""
+        self._sees = (init.get("capabilities") or {}).get("image") is not False
         fresh = not out.get("existed") and not mark.get("sessionId")
         if not out.get("existed"):
             self._attached = False
+            self._effort_on = None
         if not self._attached:
-            await self._call("attach", id=SESSION, sub=SUB)
+            await self._call("attach", id=self._session, sub=SUB)
             self._attached = True
-        self._save(profile=self._profile, model=self._model)
+        self._save(**wanted)
+        await self._set_effort(sid)
         return sid, fresh
+
+    def _link_skills(self) -> None:
+        try:
+            link_skills(self._skills_dir)
+        except OSError as exc:
+            logger.warning("ACP LLM | skills no enlazadas | {}", exc)
+
+    async def _set_effort(self, sid: str) -> None:
+        if self._effort_on == sid:
+            return
+        self._effort_on = sid
+        for option in ("effort", "reasoning_effort"):
+            out = await self._call(
+                "set_option", id=self._session, configId=option, value=self._effort
+            )
+            if not out.get("error"):
+                return
+        logger.debug("ACP LLM | esfuerzo {} no aplicado: {}", self._effort, out["error"])
 
     def _since(self, items: list) -> list | None:
         """Items after the newest one the agent session has; None when it has none of them."""
@@ -451,7 +582,7 @@ class AcpLLM(llm.LLM):
     def _cancel(self) -> None:
         self._turn = None
         self._fail_pending()
-        task = asyncio.ensure_future(self._call("cancel", id=SESSION))
+        task = asyncio.ensure_future(self._call("cancel", id=self._session))
         task.add_done_callback(lambda t: t.cancelled() or t.exception())
 
 
@@ -500,18 +631,22 @@ class AcpLLMStream(llm.LLMStream):
                 raise
 
     async def _continue(self, items: list) -> bool:
-        """With MCP calls pending: when the context only adds their outputs, they answer the
-        open ACP turn. Anything else (the user spoke) cancels them for a new turn."""
         acp = self._acp
         if not acp._pending or acp._turn is None:
             return False
         since = acp._since(items) or []
         outputs = {i.call_id: i for i in since if i.type == "function_call_output"}
         answered = set(acp._pending) <= set(outputs)
-        if answered and not new_items(_others(since, acp._pending), acp._delivered):
+        others = _others(since, acp._pending)
+        attached = [i for i in others if i.type == "message" and (i.extra or {}).get(ATTACHED)]
+        if answered and not new_items([i for i in others if i not in attached], acp._delivered):
+            blocks = _content(new_items(attached, acp._delivered), "\n")
+            if isinstance(blocks, str):
+                blocks = [{"type": "text", "text": blocks}] if blocks else []
             for call_id, call in list(acp._pending.items()):
                 out = outputs[call_id]
-                call.reply.set_result((str(out.output), bool(out.is_error)))
+                call.reply.set_result((str(out.output), bool(out.is_error), *blocks))
+                blocks = []
                 acp._delivered.add(call_id)
             acp._pending.clear()
             return True
@@ -526,25 +661,27 @@ class AcpLLMStream(llm.LLMStream):
         since = acp._since(items) if mark.get("sessionId") == sid else None
         if since is None:
             if not fresh:
-                reset = await acp._call("reset", id=SESSION)
+                acp._link_skills()
+                reset = await acp._call("reset", id=acp._session)
                 sid = reset.get("sessionId") or sid
-            content = full_prompt(items)
+                await acp._set_effort(sid)
+            content = full_prompt(items, acp._sees)
             acp._seen = set()
         else:
-            content = "\n\n".join(new_items(since, acp._delivered))
+            content = _content(new_items(since, acp._delivered), "\n\n", acp._sees)
             if not content:
-                content = full_prompt(items)  # nothing new is still a turn to answer
+                content = full_prompt(items, acp._sees)
         acp._save(sessionId=sid)
         acp._seen.update(i.id for i in items)
         acp._inbox.clear()  # what was left of an earlier turn or a load replay
         turn = f"llm-{secrets.token_hex(6)}"
-        out = await acp._call("prompt", id=SESSION, content=content, turnId=turn, sub=SUB)
+        out = await acp._call("prompt", id=acp._session, content=content, turnId=turn, sub=SUB)
         if out.get("error") == "busy":
             # The turn before (a preemptive one the user cut) is still closing in the agent:
             # `cancel` does not wait for it, so wait for its end and send once more.
-            await acp._call("cancel", id=SESSION)
+            await acp._call("cancel", id=acp._session)
             await acp._settle(BUSY_WAIT)
-            out = await acp._call("prompt", id=SESSION, content=content, turnId=turn, sub=SUB)
+            out = await acp._call("prompt", id=acp._session, content=content, turnId=turn, sub=SUB)
         if out.get("error"):
             if out["error"] != "busy":
                 acp._attached = False
@@ -568,7 +705,7 @@ class AcpLLMStream(llm.LLMStream):
 
     async def _read_loop(self, stats: dict, start: float) -> None:
         acp = self._acp
-        first = True
+        first, gap = True, False
         while True:
             try:
                 ev = await acp._next(self._conn_options.timeout if first else None)
@@ -587,17 +724,19 @@ class AcpLLMStream(llm.LLMStream):
                 content = update.get("content") or {}
                 if update.get("sessionUpdate") == "agent_thought_chunk":
                     stats["thoughts"] += 1
+                elif update.get("sessionUpdate") == "tool_call":
+                    gap = stats["first_text"] is not None
                 if (
                     update.get("sessionUpdate") == "agent_message_chunk"
                     and content.get("type") == "text"
                 ):
                     stats["first_text"] = stats["first_text"] or time.monotonic()
+                    said = (" " if gap else "") + content.get("text", "")
+                    gap = False
                     self._event_ch.send_nowait(
                         llm.ChatChunk(
                             id=acp._turn or "",
-                            delta=llm.ChoiceDelta(
-                                role="assistant", content=content.get("text", "")
-                            ),
+                            delta=llm.ChoiceDelta(role="assistant", content=said),
                         )
                     )
             elif kind == "turn_ended" and ev.get("turnId") == acp._turn:

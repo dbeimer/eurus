@@ -18,6 +18,7 @@ mod oauth;
 mod store;
 mod launcher;
 mod setup;
+mod voice_agents;
 
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -113,6 +114,10 @@ pub fn run() {
     let _ = rustls::crypto::ring::default_provider().install_default();
     if std::env::args().any(|a| a == "--eurus-mcp") {
         mcp::run_server();
+        return;
+    }
+    if std::env::args().any(|a| a == "--eurus-voice-hook") {
+        mcp::run_voice_hook();
         return;
     }
     adopt_shell_path();

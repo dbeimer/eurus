@@ -1,6 +1,6 @@
 // Check for src/lib/agentsLayout.ts. Run: node scripts/check-agents-layout.ts
 import assert from 'node:assert/strict'
-import { arrange, gridFor, ordered, projectOf, resize, rowsFor, swap, tabsOf } from '../src/lib/agentsLayout.ts'
+import { arrange, gridFor, ordered, projectGroups, projectOf, resize, rowsFor, swap, tabsOf } from '../src/lib/agentsLayout.ts'
 
 const b = (session: string, cwd: string, repo?: string) => ({ session, cwd, repo })
 const ids = (xs: { session: string }[]) => xs.map((x) => x.session).join(',')
@@ -37,5 +37,8 @@ assert.deepEqual(resize([1, 1], 0, 100, 300, 200), [1, 1]) // no room for both m
 // User order: swapped boxes keep their places; a new session goes last.
 assert.deepEqual(swap(['1', '2', '3'], '1', '3'), ['3', '2', '1'])
 assert.equal(ids(ordered([...three, b('4', '/a')], ['3', '1', '2'])), '3,1,2,4')
+
+const groups = projectGroups([b('1', '/u/me'), b('2', '/w/zeta'), b('3', '/tmp/wt', '/w/alfa/'), { session: '4', cwd: null }, b('5', '/x/web'), b('6', '/y/web'), b('7', '/w/alfa')], '/u/me/')
+assert.deepEqual(groups.map((g) => `${g.name}:${ids(g.sessions)}`), ['alfa:3,7', 'x/web:5', 'y/web:6', 'zeta:2', 'General:1,4'])
 
 console.log('agentsLayout ok')

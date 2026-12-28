@@ -8,7 +8,15 @@ from livekit.agents import llm
 
 from eurus.agent import prompts
 from eurus.agent.agent import EurusVoiceAgent
-from eurus.agent.tool_search import ATTACHED, BLOCK_TAG, render, strip_old_tool_calls, unwrap
+from eurus.agent.tool_search import (
+    ATTACHED,
+    BLOCK_TAG,
+    STILL_RUNNING,
+    render,
+    strip_old_tool_calls,
+    unwrap,
+    with_running_calls,
+)
 from eurus.config.settings import ConfigurationError, tool_search_options
 
 
@@ -110,6 +118,43 @@ def test_old_tool_calls_leave_the_request_but_the_current_turn_keeps_its_own():
     assert ("function_call", "a") not in kinds and ("function_call_output", "a") not in kinds
     assert ("function_call", "b") in kinds
     assert len(ctx.items) == 6  # the original is untouched
+
+
+def _opened(ctx, call_id):
+    ctx.items.append(llm.FunctionCall(call_id=call_id, name="acp_create_session", arguments="{}"))
+
+
+def _open_result(ctx, call_id):
+    ctx.items.append(
+        llm.FunctionCallOutput(
+            call_id=call_id, name="acp_create_session", output="s1", is_error=False
+        )
+    )
+
+
+def test_a_call_from_an_interrupted_reply_stays_until_eurus_speaks():
+    ctx = llm.ChatContext.empty()
+    ctx.add_message(role="user", content="abre una sesión en MiTurno")
+    _opened(ctx, "a")
+    ctx.add_message(role="user", content="con la landing")
+    _open_result(ctx, "a")
+    ctx.add_message(role="user", content="y que evalúe el SEO")
+    kinds = [(i.type, getattr(i, "call_id", None)) for i in strip_old_tool_calls(ctx).items]
+    assert ("function_call", "a") in kinds and ("function_call_output", "a") in kinds
+    ctx.add_message(role="assistant", content="Ya está en ello.")
+    ctx.add_message(role="user", content="gracias")
+    assert all(i.type == "message" for i in strip_old_tool_calls(ctx).items)
+
+
+def test_a_call_still_running_is_shown_before_the_users_last_message():
+    ctx = llm.ChatContext.empty()
+    ctx.add_message(role="user", content="abre una sesión en MiTurno")
+    ctx.add_message(role="user", content="con la landing")
+    assert with_running_calls(ctx, []) is ctx
+    out = with_running_calls(ctx, [("acp_create_session", {"cwd": "/m"})]).items
+    assert [i.type for i in out] == ["message", "function_call", "function_call_output", "message"]
+    assert out[2].output == STILL_RUNNING and out[3].text_content == "con la landing"
+    assert len(ctx.items) == 2
 
 
 def test_an_attached_image_starts_no_turn_and_keeps_the_call_that_returned_it():

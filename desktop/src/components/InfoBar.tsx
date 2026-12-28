@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { ArrowUpRight } from 'lucide-react'
+import { ArrowUpRight, Eraser, GitBranch } from 'lucide-react'
 import { useVoiceAssistant } from '@livekit/components-react'
 import type { useAcp } from '../hooks/useAcp'
 import type { PanelInfo, EffortState } from '../types/api'
 import { STATE_LABEL } from '../hooks/useAgents'
+import { dayOf, hour } from '../hooks/useConversations'
 import { contextFill } from '../lib/contextFill'
 import { fetchConfig } from './AgentConfigEditor'
 import { Toggle } from './SettingsSection'
@@ -143,7 +144,31 @@ function Choice({ label, state, onPick }: { label: string; state: EffortState | 
   )
 }
 
-export function AgentInfo({ acp, agent, busy, onCommand }: { acp: Acp; agent: PanelInfo; busy: boolean; onCommand: (name: string) => void }) {
+function Earlier({ acp, busy }: { acp: Acp; busy: boolean }) {
+  const [asked, setAsked] = useState(false)
+  if (!acp.capabilities?.listSessions) return null
+  const canLoad = !!acp.capabilities.loadSession && !busy && !acp.loadingSession
+  const note = !acp.capabilities.loadSession ? 'Este agente no puede cargarlas' : busy ? 'Espera a que termine el turno' : undefined
+  return (
+    <details className="eu-info-fold" onToggle={(e) => { if (e.currentTarget.open) void acp.listAgentSessions().then(() => setAsked(true)) }}>
+      <summary>Sesiones anteriores<span>{asked ? acp.agentSessions.length : ''}</span></summary>
+      {asked && acp.agentSessions.length === 0 && <p>No hay sesiones guardadas.</p>}
+      {acp.agentSessions.map((s) => {
+        const at = s.updatedAt ? Date.parse(s.updatedAt) / 1000 : NaN
+        return (
+          <button key={s.sessionId} className="eu-info-task" disabled={!canLoad} title={note ?? s.title ?? s.sessionId} onClick={() => void acp.loadSession(s.sessionId)}>
+            <span>{s.title || s.sessionId}</span><em>{Number.isNaN(at) ? s.cwd?.split('/').pop() : `${dayOf(at)}, ${hour(at)}`}</em>
+          </button>
+        )
+      })}
+    </details>
+  )
+}
+
+export function AgentInfo({ acp, agent, busy, onCommand, reviewing, onReview }: {
+  acp: Acp; agent: PanelInfo; busy: boolean; onCommand: (name: string) => void
+  reviewing: boolean; onReview: () => void
+}) {
   const [mcp, setMcp] = useState<{ name: string; on: boolean }[] | null>(null)
   const [mcpError, setMcpError] = useState<string | null>(null)
   const [switching, setSwitching] = useState(false)
@@ -190,6 +215,13 @@ export function AgentInfo({ acp, agent, busy, onCommand }: { acp: Acp; agent: Pa
         {agent.profileName && <Row label="Perfil">{agent.profileName}</Row>}
         {acp.cwd && <Row label="Carpeta" title={acp.cwd}>{acp.cwd.split('/').pop()}</Row>}
         {agent.branch && <Row label="Rama" title={agent.repo ?? undefined}>{agent.branch}</Row>}
+        <button className="eu-info-link" aria-pressed={reviewing} disabled={!acp.cwd} onClick={onReview}>
+          <GitBranch size={12} strokeWidth={1.5} /> {reviewing ? 'Volver a la conversación' : 'Code Review'}
+        </button>
+        <button className="eu-info-link" disabled={busy || acp.messages.length === 0} title={busy ? 'Espera a que termine el turno' : undefined}
+          onClick={async () => { if (await confirm('¿Limpiar la conversación de esta sesión?')) await acp.resetSession() }}>
+          <Eraser size={12} strokeWidth={1.5} /> Limpiar conversación
+        </button>
       </section>
       {plan.length > 0 && (
         <section>
@@ -211,6 +243,7 @@ export function AgentInfo({ acp, agent, busy, onCommand }: { acp: Acp; agent: Pa
         ))}
         {mcpError && <p className="eu-info-error">{mcpError === 'busy' ? 'La sesión está trabajando: prueba al terminar.' : mcpError}</p>}
       </Fold>
+      <Earlier acp={acp} busy={busy} />
       <Fold title="Comandos y skills" count={acp.availableCommands.length}>
         {acp.availableCommands.map((c) => (
           <button key={c.name} className="eu-info-task" onClick={() => onCommand(c.name)} title={c.description}>

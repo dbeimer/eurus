@@ -86,7 +86,9 @@ async def add(engine, title="Arreglar login", **p):
 
 async def test_add_update_list_complete_reopen_and_their_errors(engine, host):
     ref = await add(engine, type="analizar", due="2026-01-01")
-    listed = (await engine.rpc_list({}))["tasks"]
+    listing = await engine.rpc_list({})
+    assert listing["projects"] == ["general", "demo"]
+    listed = listing["tasks"]
     assert listed[0]["ref"] == ref == "demo/arreglar-login" and listed[0]["overdue"]
     assert (await act(engine, "add", title="x", due="mañana"))["code"] == "invalid_value"
     assert (await act(engine, "update", ref=ref, title="Login Google"))["ok"]
@@ -560,7 +562,79 @@ async def test_a_changed_command_asks_the_user_to_accept_it(engine, host, root):
 @pytest.mark.parametrize("users_turn", [True, False])
 async def test_a_task_by_voice_goes_to_the_active_card(engine, users_turn):
     engine.active_card, engine.user_ordering = lambda: "demo", lambda: users_turn
-    new = {"action": "add", "title": "Renovar el dominio"}
+    new = {"action": "add", "title": "Renovar el dominio", "detail": "Vence pronto"}
     assert json.loads(await engine._task_tool(new))["task"]["project"] == "demo"
     by_hand = await engine.rpc_action({**new, "title": "Otra"})
     assert by_hand["task"]["project"] == "general"
+
+
+async def test_project_work_needs_a_task_and_leaves_its_progress(engine, host, root):
+    repo = str(root.parent.parent)
+    host.sessions.append({"session": "s1", "cwd": repo, "isActive": True})
+    refused = await engine.gate("acp_send", {"message": "haz"})
+    assert refused["error"] == "task_required" and refused["project"] == "demo"
+    assert await engine.gate("acp_send", {"message": "haz", "task": "none"}) is None
+    assert await engine.gate("acp_send", {"message": "?", "waitForResponse": True}) is None
+    ref = await add(engine)
+    assert (await engine.gate("acp_send", {"message": "haz"}))["openTasks"] == [
+        f"{ref}: Arreglar login"
+    ]
+    args = {"message": "haz", "task": ref}
+    assert await engine.gate("acp_send", args) is None
+    await engine.track("acp_send", args, {"success": True, "session": "s1"})
+    assert await engine.gate("acp_send", {"message": "sigue"}) is None
+    notice = {"session": "s1", "turnId": "t1", "response": "Login arreglado",
+              "stopReason": "end_turn"}  # fmt: skip
+    await engine._finished(notice)
+    await engine._finished(notice)
+    got = await engine.rpc_get({"ref": ref})
+    assert got["codeSessions"] == ["s1"]
+    assert (engine.files.folder("demo", "arreglar-login") / "avance.md").read_text().count(
+        "Login arreglado"
+    ) == 1
+    assert engine.queue.post.await_args.args[0].kind == "task_cover"
+
+
+async def test_a_session_moves_between_tasks_when_linked(engine, host):
+    host.sessions.append({"session": "s1"})
+    first, second = await add(engine), await add(engine, "Otra")
+    assert (await act(engine, "link", ref=first, session="s1"))["ok"]
+    assert (await act(engine, "link", ref=second, session="s1"))["ok"]
+    assert (await engine.rpc_get({"ref": first}))["codeSessions"] == []
+    assert (await engine.rpc_get({"ref": second}))["codeSessions"] == ["s1"]
+    assert (await act(engine, "link", ref=first, session="nope"))["code"] == "invalid_value"
+
+
+async def test_context_goes_to_the_session_and_completing_ends_it(engine, host, root):
+    host.sessions.append({"session": "s1", "sessionId": "c1", "isActive": True})
+    ref = await add(engine, detail="Falla con Google", files=["/tmp/log.txt"])
+    got = await engine.rpc_get({"ref": ref})
+    assert got["detail"] == "Falla con Google" and got["contextFiles"] == ["/tmp/log.txt"]
+    args = {"message": "haz", "task": ref}
+    assert await engine.gate("acp_send", args) is None
+    assert args["files"][0].endswith("contexto.md") and args["files"][1] == "/tmp/log.txt"
+    await engine.track("acp_send", args, {"success": True, "session": "s1"})
+    assert (await act(engine, "complete", ref=ref))["ok"]
+    assert host.of("end") == [{"id": "s1"}]
+    assert (await engine.rpc_get({"ref": ref}))["history"][0]["conversation"] == "c1"
+    refused = json.loads(await engine._task_tool({"action": "add", "title": "x"}))
+    assert refused["code"] == "detail_required"
+
+
+async def test_a_flow_needs_a_task_and_shows_in_it(engine):
+    ref = await add(engine)
+    runs = {}
+    flows = SimpleNamespace(
+        runs=runs, _brief=lambda run: {"sessions": [run.session]},
+        cancel=AsyncMock(),
+    )  # fmt: skip
+    engine.flows = flows
+    assert engine.require_for_flow(None)["error"] == "task_required"
+    assert engine.require_for_flow("nada")["error"] == "unknown_task"
+    assert engine.require_for_flow(ref) is None
+    runs["r1"] = SimpleNamespace(id="r1", status="running", session="f1")
+    engine.attach_run_to(ref, "r1")
+    assert (await engine.rpc_get({"ref": ref}))["runs"] == ["r1"]
+    assert engine.linked_task("f1")[1].id == "arreglar-login"
+    assert (await act(engine, "complete", ref=ref))["ok"]
+    flows.cancel.assert_awaited_once_with("r1")

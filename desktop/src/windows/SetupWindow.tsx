@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, AudioLines, AudioWaveform, Check, FolderOpen, Lo
 import { EuCard, EuHeader } from '../components/EuWindow'
 import { Toggle } from '../components/SettingsSection'
 import VoiceWave from '../components/VoiceWave'
+import BrainAccount, { BRAINS, BrainLogo, type Brain } from '../components/BrainAccount'
 import type { SetupCheck, SetupConfig } from '../types/api'
 
 // First-run setup: a canvas with the voice pipeline (mic → LiveKit → turns → STT → LLM → TTS →
@@ -84,7 +85,8 @@ const OPTIONS: Record<'turn' | 'stt' | 'llm' | 'tts', { path: string; options: O
     { id: 'openai', title: 'OpenAI', note: 'Los modelos GPT.', tags: ['Nube', 'De pago'], key: 'EURUS_OPENAI_API_KEY' },
     { id: 'openrouter', title: 'OpenRouter', note: 'Muchos modelos, una clave.', tags: ['Nube', 'De pago'], key: 'EURUS_OPENROUTER_API_KEY' },
     { id: 'ollama', title: 'Ollama', note: 'Modelos abiertos. Necesita Ollama.', tags: ['En tu Mac', 'Gratis'] },
-    { id: 'acp', title: 'Claude Code u OpenCode', note: 'Tu suscripción, sin clave. Más lento.', tags: ['Tu suscripción'] },
+    { id: 'claude', title: 'Claude', note: 'Con tu cuenta de Claude, sin clave.', tags: ['Tu suscripción'] },
+    { id: 'chatgpt', title: 'ChatGPT', note: 'Con tu cuenta de ChatGPT, sin clave.', tags: ['Tu suscripción'] },
   ] },
   tts: { path: 'pipeline.tts_provider', options: [
     { id: 'phonon', title: 'Phonon', note: 'Natural; admite voces propias.', tags: ['En tu Mac', 'Gratis', 'Recomendado'], key: 'HF_TOKEN', optional: true },
@@ -93,7 +95,7 @@ const OPTIONS: Record<'turn' | 'stt' | 'llm' | 'tts', { path: string; options: O
     { id: 'openai', title: 'OpenAI', note: 'Natural, pocas voces.', tags: ['Nube', 'De pago'], key: 'EURUS_OPENAI_API_KEY' },
   ] },
 }
-const MODELS: Record<string, string> = { anthropic: 'claude-haiku-5-5', openrouter: 'anthropic/claude-haiku-5.5', ollama: 'qwen3:4b', acp: 'haiku', openai: '' }
+const MODELS: Record<string, string> = { anthropic: 'claude-haiku-5-5', openrouter: 'anthropic/claude-haiku-5.5', ollama: 'qwen3:4b', claude: BRAINS.claude.model, chatgpt: BRAINS.chatgpt.model, openai: '' }
 const KEY_NAMES: Record<string, string> = {
   EURUS_ANTHROPIC_API_KEY: 'Clave de Anthropic', EURUS_OPENAI_API_KEY: 'Clave de OpenAI', EURUS_OPENROUTER_API_KEY: 'Clave de OpenRouter',
   EURUS_ELEVENLABS_API_KEY: 'Clave de ElevenLabs', HF_TOKEN: 'Token de Hugging Face',
@@ -186,15 +188,22 @@ export default function SetupWindow() {
   const next = () => go(STAGES[Math.min(index + 1, STAGES.length - 1)])
   const back = () => go(STAGES[Math.max(index - 1, 0)])
 
+  const [brainModels, setBrainModels] = useState<{ id: string; name: string }[]>([])
   const pickOption = (block: keyof typeof OPTIONS, id: string) => {
     setValues((v) => {
-      const out = { ...v, [OPTIONS[block].path]: id }
+      const brain = block === 'llm' && id in BRAINS ? BRAINS[id as Brain] : null
+      const out: typeof v = { ...v, [OPTIONS[block].path]: brain ? 'acp' : id, ...(brain && { 'pipeline.acp.profile': brain.profile }) }
       // A new provider gets its usual model unless the user typed one of their own.
       if (block === 'llm' && (!v['pipeline.llm_model'] || Object.values(MODELS).includes(String(v['pipeline.llm_model'])))) out['pipeline.llm_model'] = MODELS[id] ?? ''
       return out
     })
   }
-  const optionOf = (block: keyof typeof OPTIONS) => OPTIONS[block].options.find((o) => o.id === values[OPTIONS[block].path])
+  const picked = (block: keyof typeof OPTIONS) => {
+    const v = String(values[OPTIONS[block].path] ?? '')
+    if (block !== 'llm' || v !== 'acp') return v
+    return values['pipeline.acp.profile'] === BRAINS.chatgpt.profile ? 'chatgpt' : 'claude'
+  }
+  const optionOf = (block: keyof typeof OPTIONS) => OPTIONS[block].options.find((o) => o.id === picked(block))
   const keyMissing = (block: keyof typeof OPTIONS) => {
     const o = optionOf(block)
     return !!o?.key && !o.optional && !config?.keys[o.key] && !keys[o.key]?.trim()
@@ -448,11 +457,17 @@ export default function SetupWindow() {
           {(stage === 'stt' || stage === 'llm') && (
             <>
               <Lead {...LEADS[stage]!} />
-              <Choices value={String(values[OPTIONS[stage].path] ?? '')} onPick={(id) => pickOption(stage, id)} options={OPTIONS[stage].options} />
+              <Choices value={picked(stage)} onPick={(id) => pickOption(stage, id)} options={OPTIONS[stage].options} />
               <div className="su-fields">
-                {stage === 'llm' && (
+                {stage === 'llm' && (values['pipeline.llm_provider'] === 'acp' && brainModels.length ? (
+                  <select className="eu-field" aria-label="Modelo" value={String(values['pipeline.llm_model'] ?? '')} onChange={(e) => setValues({ ...values, 'pipeline.llm_model': e.target.value })}>
+                    {!brainModels.some((m) => m.id === values['pipeline.llm_model']) && <option value={String(values['pipeline.llm_model'] ?? '')}>{String(values['pipeline.llm_model'] || 'Elige un modelo')}</option>}
+                    {brainModels.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                  </select>
+                ) : (
                   <input className="eu-field" placeholder="nombre del modelo" value={String(values['pipeline.llm_model'] ?? '')} onChange={(e) => setValues({ ...values, 'pipeline.llm_model': e.target.value })} />
-                )}
+                ))}
+                {stage === 'llm' && values['pipeline.llm_provider'] === 'acp' && <BrainAccount profile={BRAINS[picked('llm') as Brain].profile} onModels={setBrainModels} />}
                 {keyField(stage)}
               </div>
             </>
@@ -496,7 +511,7 @@ function Choices({ value, onPick, options }: { value: string; onPick: (id: strin
     <div className="su-choices" role="radiogroup">
       {options.map((o) => (
         <button key={o.id} role="radio" aria-checked={value === o.id} className="su-choice" disabled={o.disabled} onClick={() => onPick(o.id)}>
-          <b>{o.title}</b>
+          <b style={{ display: 'flex', alignItems: 'center', gap: 6 }}>{o.id in BRAINS && <BrainLogo brain={o.id as Brain} />}{o.title}</b>
           <small>{o.note}</small>
           {o.tags && <span className="su-tags">{o.tags.map((t) => <i key={t} data-strong={t === 'Recomendado'}>{t}</i>)}</span>}
         </button>

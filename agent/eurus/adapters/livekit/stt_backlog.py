@@ -66,16 +66,19 @@ def release_floor(room: str) -> None:
 
 
 def backlog_policy(
-    participant: rtc.RemoteParticipant, wake=None, room: str | None = None
+    participant: rtc.RemoteParticipant,
+    wake=None,
+    room: str | None = None,
+    attending: Callable[[], bool] = lambda: False,
 ) -> Callable[[], str]:
     """Another client holding the floor drops everything, asleep or muted keeps the newest
-    phrase, awake keeps them all."""
+    phrase, awake (or `attending`: an outside agent has the voice) keeps them all."""
 
     def policy() -> str:
         holder = floor_holder()
         if room and holder and holder != room:
             return NONE
-        if mic_muted(participant) or (wake is not None and not wake.awake):
+        if mic_muted(participant) or (wake is not None and not wake.awake and not attending()):
             return LATEST
         return ALL
 

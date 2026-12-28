@@ -143,22 +143,14 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
             }
             st.voice_agent_active = next;
             for id in st.panel_order.clone() {
-                emit(app, &panel_label(&id), "voice:active-changed", vec![json!(next)]);
+                if ready(st, &panel_label(&id)) {
+                    emit(app, &panel_label(&id), "voice:active-changed", vec![json!(next)]);
+                }
             }
             broadcast_routing(app, st);
         }
         "brain:event" => emit(app, "input", "brain:event", vec![a(0)]),
-        "chat:new" => {
-            let id = sessions::generate_chat_id(st);
-            let mut data = json!({ "id": id, "isChat": true });
-            if let Some(cwd) = s(&a(0)) {
-                data["cwd"] = json!(cwd); // the project in view in `agents`
-            }
-            if label == "agents" {
-                data["fromAgents"] = json!(true); // stays there: its box takes the keyboard, the main window stays put
-            }
-            sessions::create_panel_window(app, st, &id, data, true);
-        }
+        "chat:new" => sessions::new_chat(app, st, s(&a(0)), label == "agents"),
         "acp:edit-respond" => {
             let p = a(0);
             let Some(id) = s(&p["requestId"]) else { return };
@@ -198,7 +190,11 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
         "agent-view:end" => sessions::end_view(app, st),
         "panel:show" => {
             if let Some(id) = s(&a(0)) {
-                sessions::show_panel(app, st, &id, false);
+                if a(1) == true {
+                    sessions::show_in_mosaic(app, st, &id);
+                } else {
+                    sessions::show_panel(app, st, &id, false);
+                }
             }
         }
         "content:update" => {
@@ -314,8 +310,6 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
             }
             ok(json!({ "panels": hosted, "bridge": st.bridge_session }))
         }
-        "sessions-view:get" => ok(json!(store::sessions_view())),
-        "sessions-view:set" => ok(sessions::apply_sessions_view(app, st, a(0).as_str().unwrap_or(""))),
         "panel:get-data" => ok(s(&a(0)).and_then(|id| st.panels.get(&id).map(|p| p.data.clone())).unwrap_or(Value::Null)),
         "window:set-pinned" => ok(json!(windows::set_pinned(app, st, label, a(0).as_bool().unwrap_or(false)))),
         "window:get-pinned" => ok(json!(IS_MAC && st.pinned.contains(label))),
@@ -466,6 +460,10 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
             let (id, config, value) = (s(&a(0)), a(1).as_str().unwrap_or("").to_string(), a(2));
             later(async move { core_link::call("set_option", json!({ "id": id, "configId": config, "value": value })).await })
         }
+        "acp:auth" => {
+            let (profile, login) = (s(&a(0)), a(1));
+            later(async move { core_link::call("auth", json!({ "profile": profile, "login": login })).await })
+        }
         // The MCP servers of one session, and switching one for it (the agent loads it again).
         "acp:getSessionMcp" => {
             let id = s(&a(0));
@@ -605,6 +603,11 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
         "mcp:probe" => {
             let config = a(0);
             later(async move { Ok(crate::mcp::probe(&config).await) })
+        }
+        "voice-agents:list" => later(crate::voice_agents::list()),
+        "voice-agents:set" => {
+            let (id, on) = (a(0).as_str().unwrap_or("").to_string(), a(1) == true);
+            later(async move { crate::voice_agents::set(&id, on).await })
         }
         // OAuth connections (oauth.rs): sign in, paste the redirect, sign out, status, token.
         c if c.starts_with("oauth:") => {

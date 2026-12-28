@@ -234,6 +234,10 @@ def _needs_login(exc: BaseException) -> bool:
     return False
 
 
+def passes(config: ServerConfig) -> bool:
+    return config.transport != "sse" and not (config.cwd or config.disabled_tools or config.context)
+
+
 class MCPManager:
     def __init__(
         self,
@@ -243,7 +247,9 @@ class MCPManager:
         reserved_names=(),
         client_factory=create_client,
         token_source=None,
+        direct=False,
     ):
+        self.direct = {} if direct else None
         self.configs: dict[str, ServerConfig] = {c.id: c for c in configs if c.enabled}
         self.event_context = event_context
         self.client_factory = client_factory
@@ -293,6 +299,9 @@ class MCPManager:
     async def _connect(self, server_id, config):
         """Connect one server and publish its tools; sets its status. Cancelled, it closes only
         this server's client (start() decides about the rest)."""
+        if self.direct is not None and passes(config):
+            await self._pass(server_id, config)
+            return
         token = _sdk_operation.set(True)
         try:
             if config.oauth:
@@ -355,6 +364,19 @@ class MCPManager:
                 await self.call(server_id, tool, arguments)
             except Exception:  # a failed setup call leaves the server usable; call() logs it
                 pass
+
+    async def _pass(self, server_id, config):
+        from eurus.adapters.mcp.oauth import AppTokenAuth, OAuthNeedsLogin
+
+        auth = AppTokenAuth(config.oauth, self.token_source) if config.oauth else None
+        try:
+            if auth is not None:
+                await auth.current()
+            self.direct[server_id] = (config, auth)
+            self.status[server_id] = "ready"
+        except OAuthNeedsLogin:
+            self.status[server_id] = "needs_auth"
+        await self._event(self._context(), server_id, "connect", self.status[server_id])
 
     def _wrapper(self, remote):
         async def invoke(raw_arguments: dict, context: RunContext = None):
@@ -476,6 +498,7 @@ class MCPManager:
         self.tools = [t for t in self.tools if t.id not in names]
         self.status.pop(server_id, None)
         self.defaults.pop(server_id, None)
+        (self.direct or {}).pop(server_id, None)
         del self.configs[server_id]
         await self._event(self._context(), server_id, "disconnect", "removed")
 

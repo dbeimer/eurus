@@ -14,6 +14,7 @@ FLOWS_DIR = PACKAGE_DIR / "flows"
 SKILL_APPROVALS_PATH = PACKAGE_DIR / "storage/skill_approvals.json"
 # Voice brain over ACP: its agent session and the last chat item it was sent.
 ACP_LLM_PATH = PACKAGE_DIR / "storage/acp_llm.json"
+ACP_SKILLS_DIR = PACKAGE_DIR / "storage/acp_skills"
 TOOL_SCRIPTS_DIR = PACKAGE_DIR / "storage/tool_scripts"
 # Voice switches (`settings` tool), applied over config.yaml at startup.
 SETTINGS_OVERLAY_PATH = PROJECT_DIR / "storage/settings.json"

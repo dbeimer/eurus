@@ -58,17 +58,14 @@ pub fn state_from(result: &Value) -> Option<Value> {
     }
 }
 
-/// The `eurus` MCP server: this executable in MCP mode, calling the desktop's bridge.
-pub fn eurus_mcp_entry(port: u16) -> Option<Value> {
+pub fn eurus_mcp_entry() -> Option<Value> {
     let exe = std::env::current_exe().ok()?;
     Some(json!({
         "name": "eurus",
         "command": exe.to_string_lossy(),
         "args": ["--eurus-mcp"],
-        "env": [
-            { "name": "EURUS_BRIDGE_PORT", "value": port.to_string() },
-            { "name": "EURUS_BRIDGE_TOKEN", "value": crate::bridge::token() },
-        ],
+        // Eurus already speaks for the sessions it hosts: they do not get the voice tools.
+        "env": [{ "name": "EURUS_HOSTED", "value": "1" }],
     }))
 }
 

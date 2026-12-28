@@ -35,6 +35,8 @@ es solo el nombre, las dimensiones y si se redujo; los bytes nunca van a logs ni
   `files.max_file_mb` MB se rechazan.
 - PDF y otros documentos no se leen aquí: sin visor PDF en el cliente, la guía le indica a Eurus delegarlos a un agente
   de código.
+- Con un agente ACP como cerebro, el proveedor (`acp_llm.py`) le pasa la imagen: en el resultado
+  MCP de la tool si la pidió él, o como bloque `image` del prompt si la adjuntó el usuario.
 - Con un motor sin soporte de imágenes (p. ej. OpenAI Realtime según el modelo) pasa lo mismo
   que con la pantalla compartida.
 - Cada imagen se reenvía al proveedor en todos los turnos siguientes de la conversación; por

@@ -174,15 +174,6 @@ pub fn set_presentation(mode: &str) -> Notify {
     with("presentation", json!(mode), Notify::Quiet)
 }
 
-/// `"agents"` (boxes in one window, the default) or `"floating"` (one window per session).
-pub fn sessions_view() -> String {
-    read()["sessionsView"].as_str().unwrap_or("agents").to_string()
-}
-
-pub fn set_sessions_view(mode: &str) -> Notify {
-    with("sessionsView", json!(mode), Notify::Quiet)
-}
-
 // ── Profiles ────────────────────────────────────────────────────────────────
 
 fn generate_profile_id(name: &str) -> String {

@@ -44,7 +44,9 @@ se cargan (docs/agent-config.md). Al cambiar las otras opciones, un modelo ya ca
    Buscar cuesta una llamada más al modelo y ~730 tokens del resultado, solo en ese turno.
 3. **Resultado.** El modelo responde. Las llamadas a tools de turnos anteriores no viajan en
    las peticiones siguientes (`strip_old_tool_calls`): el modelo ve lo que se pidió y lo que se
-   respondió, no cómo se hizo. Las llamadas del turno en curso sí viajan.
+   respondió, no cómo se hizo. Las llamadas del turno en curso sí viajan, y también las que
+   Eurus hizo después de sus últimas palabras: si el usuario habla encima, nada más dice que ya
+   se hicieron. Una llamada `acp_*` que sigue en marcha se muestra como tal (`with_running_calls`).
 
 Cuándo buscar lo decide el modelo (`TOOL_SEARCH_GUIDANCE`): solo para una acción que sus tools
 no cubren, nunca para conversación. No hay umbral de similitud: con e5 el parecido de un saludo

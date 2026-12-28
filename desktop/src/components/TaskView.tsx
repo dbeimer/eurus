@@ -16,6 +16,12 @@ function openDocument(task: TaskDetail, path: string) {
   })
 }
 
+async function openFile(task: TaskDetail, path: string) {
+  const content = await window.eurus?.acpReadFile(path)
+  if (content == null) return
+  window.eurus?.contentShow({ type: 'text', title: name(path), path, content, source: { sourceType: 'panel', sourceId: task.ref } })
+}
+
 /** Stage, checklist, documents and code sessions of a task; beside its chat, or in its place
  *  while it has no session. */
 export default function TaskView({ taskRef, agents, onSession, onDone }: {
@@ -36,8 +42,13 @@ export default function TaskView({ taskRef, agents, onSession, onDone }: {
   }
   const closed = !!(task.done || task.discarded)
   const code = agents.filter((a) => task.codeSessions.includes(a.session))
-  const documents = [...new Set([...task.documents, ...task.review.map((r) => r.file)])]
+  const documents = [...new Set([...task.documents, ...task.review.map((r) => r.file)])].filter((p) => name(p) !== 'contexto.md')
+  const attach = async () => {
+    const files = (await window.eurus?.filesAttach())?.flatMap((a) => a.path ?? [])
+    if (files?.length) await act({ action: 'update', files })
+  }
   const session = agents.find((a) => a.session === task.session)
+  const linkable = agents.filter((a) => a.kind !== 'task' && a.session !== task.session && !task.codeSessions.includes(a.session))
   return (
     <aside className="eu-info" aria-label={`Tarea ${task.title}`}>
       <section>
@@ -54,6 +65,15 @@ export default function TaskView({ taskRef, agents, onSession, onDone }: {
         )}
         {!!task.deferred && <button className="eu-outline-btn" onClick={() => void act({ action: 'program' })}>Programar</button>}
         {error && <p className="eu-info-error" role="alert">{error}</p>}
+      </section>
+      <section>
+        <h4>Contexto</h4>
+        <textarea className="eu-field" key={task.detail} defaultValue={task.detail} readOnly={closed} aria-label="Contexto de la tarea" placeholder="Qué se quiere, por qué y qué se sabe…"
+          onBlur={(e) => { if (e.target.value.trim() !== (task.detail ?? '')) void act({ action: 'update', detail: e.target.value }) }} />
+        {task.contextFiles?.map((path) => (
+          <button key={path} className="eu-info-link" title={path} onClick={() => void openFile(task, path)}>{name(path)}</button>
+        ))}
+        {!closed && <button className="eu-info-link" onClick={() => void attach()}>Adjuntar archivos…</button>}
       </section>
       {task.checklist.length > 0 && (
         <section>
@@ -80,16 +100,30 @@ export default function TaskView({ taskRef, agents, onSession, onDone }: {
           })}
         </section>
       )}
-      {runs.filter((r) => r.sessions?.some((s) => task.codeSessions.includes(s))).map((r) => <RunRow key={r.run} run={r} />)}
+      {runs.filter((r) => task.runs?.includes(r.run) || r.sessions?.some((s) => task.codeSessions.includes(s))).map((r) => <RunRow key={r.run} run={r} />)}
+      {task.files && task.files.length > 0 && (
+        <section>
+          <h4>Archivos<span>{task.files.length}</span></h4>
+          {task.files.map((path) => (
+            <button key={path} className="eu-info-link" title={path} onClick={() => void openFile(task, path)}>{name(path)}</button>
+          ))}
+        </section>
+      )}
       {code.length > 0 && (
         <section>
-          <h4>Sesiones de código</h4>
+          <h4>Sesiones</h4>
           {code.map((a) => (
             <button key={a.session} className="eu-info-task" onClick={() => onSession(a.session)}>
               <i data-state={a.state} /><span>{a.title || a.profileName || 'Sesión'}</span><em>{STATE_LABEL[a.state]}</em>
             </button>
           ))}
         </section>
+      )}
+      {!closed && linkable.length > 0 && (
+        <select className="eu-field" value="" aria-label="Ligar una sesión abierta a esta tarea" onChange={(e) => void act({ action: 'link', session: e.target.value })}>
+          <option value="" disabled>Ligar una sesión abierta…</option>
+          {linkable.map((a) => <option key={a.session} value={a.session}>{a.title || a.profileName || a.session}</option>)}
+        </select>
       )}
     </aside>
   )

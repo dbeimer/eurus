@@ -599,6 +599,20 @@ html.eu-framed #root > .eu-card { background: none; }
 }
 .eu-ghost:hover:not(:disabled) { background: rgb(var(--ink) / 0.07); color: rgb(var(--ink) / 0.95); }
 .eu-ghost[data-active="true"] { background: rgb(var(--ink) / 0.1); color: rgb(var(--ink)); }
+/* «Hablar con este agente»: in voice mode it is filled; it rings while Eurus hears you, fades asleep. */
+.eu-talk-btn[data-voice="listening"] { box-shadow: 0 0 0 1.5px rgb(var(--ink) / 0.7); animation: eu-breathe 1.6s ease-in-out infinite; }
+.eu-talk-btn[data-voice="speaking"] { background: rgb(var(--ink) / 0.18); }
+.eu-talk-btn[data-voice="asleep"], .eu-talk-btn[data-voice="disconnected"] { opacity: 0.45; }
+/* The panel's foot in voice mode: bars that move with what the call is doing. */
+.eu-voice-dock { flex-direction: row; align-items: center; justify-content: center; min-height: 40px; }
+.eu-voice-bars { display: flex; align-items: center; gap: 3.5px; height: 24px; }
+.eu-voice-bars i { width: 2px; height: 3px; border-radius: 1px; background: rgb(var(--ink) / 0.85); }
+.eu-voice-dock[data-voice="listening"] i { animation: eu-voice-bar 0.9s ease-in-out infinite; }
+.eu-voice-dock[data-voice="speaking"] i { animation: eu-voice-bar 0.6s ease-in-out infinite; --eu-bar: 20px; }
+.eu-voice-dock[data-voice="thinking"] i { animation: eu-breathe 1.2s ease-in-out infinite; }
+.eu-voice-dock:is([data-voice="asleep"], [data-voice="disconnected"]) i { opacity: 0.35; }
+@keyframes eu-voice-bar { 50% { height: var(--eu-bar, 12px); } }
+@media (prefers-reduced-motion: reduce) { .eu-voice-dock i, .eu-talk-btn { animation: none !important; } }
 .eu-ghost:disabled { opacity: 0.35; }
 /* Bare icon, no container in any state: the icon itself shows it (Mic / MicOff). */
 .eu-plain:hover:not(:disabled), .eu-plain[data-active="true"] { background: transparent; }
@@ -844,6 +858,9 @@ html.eu-framed #root > .eu-card { background: none; }
   border: 0.5px solid var(--color-edge); background: var(--color-surface); box-shadow: var(--eu-shadow-pop);
 }
 .eu-talk > .eu-call > .eu-side-row { border-radius: 999px; }
+.eu-talk-review { position: absolute; inset: 0; z-index: 4; padding-top: 34px; background: var(--eu-glass), var(--color-surface); }
+.eu-talk-review > .eu-ghost { position: absolute; top: 4px; right: var(--eu-gap); z-index: 1; }
+.eu-talk[data-call] > .eu-talk-review { bottom: calc(32px + 2 * var(--eu-gap)); }
 .eu-talk-edit { position: absolute; inset: auto 0 0; z-index: 7; } /* a file edit to accept: over the pill's place */
 .eu-talk[data-call] > .eu-talk-edit { bottom: calc(32px + 2 * var(--eu-gap)); }
 .eu-talk[data-call] > .eu-thread { padding-bottom: calc(32px + 2 * var(--eu-gap) + 32px); }
@@ -860,6 +877,23 @@ html.eu-framed #root > .eu-card { background: none; }
 .eu-side-del[data-armed] { color: var(--color-danger); }
 .eu-side-row[aria-busy="true"] { animation: eu-breathe 1.2s ease-in-out infinite; }
 @keyframes eu-breathe { 50% { opacity: 0.45; } }
+.eu-side-group + .eu-side-group { margin-top: 4px; }
+.eu-side-group-head {
+  width: 100%; height: 26px; padding: 0 8px; display: flex; align-items: center; gap: 6px;
+  border: 0; border-radius: 8px; background: transparent; text-align: left;
+  font-size: 12px; color: rgb(var(--ink) / 0.55); transition: background 0.15s, color 0.15s;
+}
+.eu-side-group-head:hover { background: rgb(var(--ink) / 0.06); color: rgb(var(--ink) / 0.85); }
+.eu-side-group-head:focus-visible { outline: 1.5px solid rgb(var(--ink) / 0.6); outline-offset: -1px; }
+.eu-side-group-head > svg { flex-shrink: 0; transition: transform 0.18s ease; }
+.eu-side-group-head[aria-expanded="true"] > svg { transform: rotate(90deg); }
+.eu-side-group-head > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eu-side-group-head > small { font-size: 11px; font-variant-numeric: tabular-nums; color: rgb(var(--ink) / 0.35); }
+.eu-side-group-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.18s ease; }
+.eu-side-group-body[inert] { grid-template-rows: 0fr; }
+.eu-side-group-body > div { min-height: 0; overflow: hidden; }
+.eu-side-group-body .eu-side-row { padding-left: 26px; }
+@media (prefers-reduced-motion: reduce) { .eu-side-group-body, .eu-side-group-head > svg { transition: none; } }
 /* An agent's state without colour: working turns, waiting for the user shines, the rest is a dim dot. */
 .eu-side-state { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--ink) / 0.3); }
 .eu-side-state:is([data-state="working"], [data-state="starting"]) {
@@ -957,7 +991,8 @@ html.eu-framed #root > .eu-card { background: none; }
   display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; margin-top: 4px; padding: 0;
   border: 0; background: none; font: inherit; font-size: 11px; color: rgb(var(--ink) / 0.5);
 }
-.eu-info-link:hover { color: rgb(var(--ink)); }
+.eu-info-link:disabled { opacity: 0.45; cursor: default; }
+.eu-info-link:hover:not(:disabled) { color: rgb(var(--ink)); }
 .eu-info-error { color: var(--color-danger) !important; }
 .eu-text-btn {
   background: none;
@@ -1611,8 +1646,6 @@ mark strong, mark em, mark code { color: inherit !important; }
 /* Same as the header: no fill behind them; hover and on are the icon's own colour. */
 .eu-dock :is(.eu-ghost, .eu-btn) { background: transparent !important; border-color: transparent !important; color: rgb(var(--ink) / 0.55); }
 .eu-dock :is(.eu-ghost, .eu-btn):is(:hover:not(:disabled), [data-active="true"], [aria-pressed="true"]) { color: rgb(var(--ink)); }
-/* In a panel (agent box or floating panel) the messages use the whole width at --eu-gap; its text
-   box follows them instead of the main window's centred column. */
 .eu-dock.eu-dock-panel { --eu-column: var(--eu-gap); }
 /* Voice mode keeps the text box's height (its 36 px row), so switching moves nothing: the bar was
    53 px tall and its buttons sat higher, further from the box's edge. The wave still overflows. */
@@ -1625,6 +1658,8 @@ mark strong, mark em, mark code { color: inherit !important; }
   content: ''; display: block; height: 1px; margin: 0 var(--eu-column) var(--eu-gap);
   background: var(--eu-dashes);
 }
+/* A panel in voice mode has no text box to set off: no line. */
+.eu-dock:has(> .eu-voice-dock)::before { display: none; }
 /* Resizing: each box lays out and paints on its own (a change inside doesn't relayout the window),
    so the webview keeps up with the native resize and the --eu-gap margin doesn't flicker shut. */
 .eu-split-main, .eu-box, .eu-agents [data-box], .eu-split-side { contain: layout paint; }

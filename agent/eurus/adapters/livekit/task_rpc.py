@@ -30,6 +30,9 @@ from eurus.code_agents.host import confine
 from eurus.tools.projects_tool import iter_cards
 
 RESUME = "resumen.md"
+PROGRESS = "avance.md"
+CONTEXT = "contexto.md"
+PROGRESS_CAP = 600
 STATE = "estado.json"
 TICK = 2.0  # hand edits of a card reach the clients within this
 DUE_EVERY = 30.0
@@ -62,7 +65,7 @@ TASK_TOOL = {
         "session without asking), update (ref, title, type, due), complete (only on the user's "
         "yes; stop=true when a session works on it), discard (same rules: close it without doing "
         "it, for old or dropped tasks), reopen, start (open or return its "
-        "session), check (run its checklist), check_point (ref, index: the user validates it), "
+        "session), check (run its checklist), link (ref, session), check_point (ref, index), "
         "review_part (ref, file, part, verdict ok|change|explain, text), approve_rest (the "
         "user says the rest is fine), program (open a postponed code session). ref is "
         "'<project>/<id>', an id or words of the title. Errors: unknown_task, ambiguous (ask "
@@ -77,12 +80,23 @@ TASK_TOOL = {
             "action": {
                 "type": "string",
                 "enum": ["list", "show", "add", "update", "complete", "discard", "reopen", "start",
-                         "check", "check_point", "review_part", "approve_rest", "program"],
+                         "check", "link", "check_point", "review_part", "approve_rest", "program"],
             },
             "ref": {"type": "string"},
+            "session": {"type": "string", "description": "Agent session id, for link."},
             "query": {"type": "string"},
             "done": {"type": "boolean"},
             "title": {"type": "string"},
+            "detail": {
+                "type": "string",
+                "description": "Context to pick the task up later without the conversation: what "
+                "is wanted, why, what is known and decided. Required on add.",
+            },
+            "files": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Paths of the files that give it context (add, update).",
+            },
             "project": {
                 "type": "string",
                 "description": "Omit for the active card. 'general' only if unrelated to it.",
@@ -349,12 +363,17 @@ class TaskEngine:
                 question=kind,
             )
         due = T.due(task.meta.get("para"))
+        linked = {x["id"] for x in state.get("sessions") or []} - {task.meta.get("sesion")}
         out = {
             "ref": ref, "title": task.title, "type": task.meta.get("tipo", ""), "project": project,
             "due": task.meta.get("para") if due else None,
             "overdue": bool(due and not done and due <= datetime.now()),
             "stage": stage, "waiting": question, "session": task.meta.get("sesion"),
-            "codeSessions": [s.get("session") for s in code],
+            "runs": state.get("runs") or [],
+            "codeSessions": list(dict.fromkeys(
+                [s.get("session") for s in code]
+                + [s.get("session") for s in sessions if s.get("session") in linked]
+            )),
         }  # fmt: skip
         if session and session.get("busy"):
             out["busy"] = True
@@ -371,10 +390,11 @@ class TaskEngine:
         done = payload.get("done") is True
         query = str(payload.get("query") or "").casefold().split()
         sessions = await self._sessions()
-        return {"tasks": [
+        tasks = [
             self.brief(p, t, sessions, done) for p, t in self._all(done)
             if all(w in f"{p} {t.text}".casefold() for w in query)
-        ]}  # fmt: skip
+        ]  # fmt: skip
+        return {"tasks": tasks, "projects": self.files.projects()}
 
     async def rpc_get(self, payload: dict) -> dict:
         ref = str(payload.get("ref") or "")
@@ -407,6 +427,10 @@ class TaskEngine:
             "change": str(change) if change else None,
             "review": review,
             "deferred": state.get("deferred"),
+            "files": state.get("files") or [],
+            "detail": _read(folder / CONTEXT),
+            "contextFiles": state.get("context_files") or [],
+            "history": state.get("sessions") or [],
         }
 
     # ── Actions ─────────────────────────────────────────────────────────────
@@ -443,8 +467,18 @@ class TaskEngine:
             raise TaskError("invalid_value")
         meta = {"tipo": p.get("type"), "para": p.get("due")}
         task = self.files.add(project, str(p.get("title") or ""), **meta)
+        self._set_context(project, task.id, p)
         if p.get("start"):
             return await self._do_start({**p, "ref": f"{project}/{task.id}"}, by_user)
+        return await self._result(project, task)
+
+    async def _do_link(self, p: dict, by_user: bool) -> dict:
+        project, task = self.resolve(p.get("ref"))
+        sid = p.get("session")
+        session = next((s for s in await self._sessions() if s.get("session") == sid), None)
+        if session is None:
+            raise TaskError("invalid_value")
+        self.link(project, task.id, session)
         return await self._result(project, task)
 
     async def _do_update(self, p: dict, by_user: bool) -> dict:
@@ -454,7 +488,34 @@ class TaskEngine:
         task = self.files.update(
             project, task.id, title=p.get("title"), tipo=p.get("type"), para=p.get("due")
         )
+        self._set_context(project, task.id, p)
         return await self._result(project, task)
+
+    def _set_context(self, project: str, task_id: str, p: dict) -> None:
+        if isinstance(detail := p.get("detail"), str):
+            folder = self.files.folder(project, task_id)
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / CONTEXT).write_text(detail.strip(), encoding="utf-8")
+        if paths := [str(Path(f).expanduser()) for f in p.get("files") or [] if f]:
+            with self.editing(project, task_id) as state:
+                state["context_files"] = list(
+                    dict.fromkeys([*(state.get("context_files") or []), *paths])
+                )
+
+    def context_paths(self, project: str, task_id: str) -> list[str]:
+        own = self.files.folder(project, task_id) / CONTEXT
+        listed = self.state(project, task_id).get("context_files") or []
+        return ([str(own)] if _read(own) else []) + listed
+
+    def _sessions_of(self, project: str, task: T.Task, sessions: list[dict]) -> list[dict]:
+        ref = f"{project}/{task.id}"
+        ids = {x["id"] for x in self.state(project, task.id).get("sessions") or []}
+        ids.add(task.meta.get("sesion"))
+        ids |= self._run_sessions(project, task.id)
+        return [
+            s for s in sessions
+            if not s.get("default") and (s.get("session") in ids or s.get("task") == ref)
+        ]  # fmt: skip
 
     async def _do_discard(self, p: dict, by_user: bool) -> dict:
         return await self._do_complete(p, by_user, discard=True)
@@ -465,10 +526,8 @@ class TaskEngine:
             raise TaskError("needs_confirmation")
         ref = f"{project}/{task.id}"
         sessions = await self._sessions()
-        working = [
-            s["session"] for s in sessions
-            if s.get("busy") and (s.get("task") == ref or s["session"] == task.meta.get("sesion"))
-        ]  # fmt: skip
+        owned = self._sessions_of(project, task, sessions)
+        working = [s["session"] for s in owned if s.get("busy")]
         if not by_user:  # not the user's turn: they decide on a card, without holding the reply
             if ref not in self._closing:
                 self._closing.add(ref)
@@ -482,7 +541,15 @@ class TaskEngine:
         with self.editing(project, task.id) as state:
             for key in ("queued_at", "proposal", "deferred"):
                 state.pop(key, None)
+        for run in self._runs_of(project, task.id):
+            if run.status in ("running", "paused"):
+                with contextlib.suppress(Exception):
+                    await self.flows.cancel(run.id)
+        for session in owned:
+            self.link(project, task.id, session)
         task = self.files.complete(project, task.id, discard=discard)
+        for session in owned:
+            await self.core.call("end", id=session["session"])
         return await self._result(project, task)
 
     async def _ask_close(self, ref: str, title: str, discard: bool, working: bool) -> None:
@@ -672,6 +739,9 @@ class TaskEngine:
                 f"\nContinúas una tarea empezada en otra sesión. Resumen:\n"
                 f"{_read(folder / RESUME)}\nDocumentos:\n{listed or '- ninguno'}"
             )
+        if context := self.context_paths(project, task.id):
+            message += "\nContexto de la tarea (léelo antes de empezar):\n"
+            message += "\n".join(f"- {p}" for p in context)
         return message
 
     async def pump(self) -> list[str]:
@@ -767,10 +837,12 @@ class TaskEngine:
             session = opened["session"]
             if launch:
                 stage = "build" if "build" in launch.stages else None
-                await self.flows.launch(
+                run = await self.flows.launch(
                     launch, {"objective": handoff["objective"]}, cwd=opened.get("cwd") or cwd,
                     stage=stage, note=T.handoff_message(handoff), use=session,
                 )  # fmt: skip
+                if task is not None:
+                    self.attach_run(project, task.id, run.id)
         except Exception as exc:
             logger.warning("coding session not started | {}", exc)
             if session:  # opened but its flow did not start: nothing would ever run in it
@@ -945,11 +1017,181 @@ class TaskEngine:
                 state["approved_at"] = time.time()
         await self.changed()
 
+    # ── Work tracking ───────────────────────────────────────────────────────
+
+    def link(self, project: str, task_id: str, session: dict) -> None:
+        sid = session["session"]
+        for other, task in self._all():
+            if (other, task.id) != (project, task_id) and self._linked_entry(other, task.id, sid):
+                with self.editing(other, task.id) as state:
+                    state["sessions"] = [x for x in state["sessions"] if x["id"] != sid]
+        with self.editing(project, task_id) as state:
+            entries = state.setdefault("sessions", [])
+            entry = next((x for x in entries if x["id"] == sid), None)
+            if entry is None:
+                entries.append(entry := {"id": sid, "since": time.time()})
+            for key, source in (("cwd", "cwd"), ("conversation", "sessionId")):
+                if session.get(source):
+                    entry[key] = session[source]
+
+    def _linked_entry(self, project: str, task_id: str, sid: str) -> dict | None:
+        entries = self.state(project, task_id).get("sessions") or []
+        return next((x for x in entries if x["id"] == sid), None)
+
+    def require_for_flow(self, ref: str | None) -> dict | None:
+        if not ref:
+            return {"error": "task_required", "openTasks": self._open_tasks(None)}
+        try:
+            self.resolve(ref)
+        except TaskError as exc:
+            return {"error": exc.code, "matches": exc.matches}
+        return None
+
+    def attach_run(self, project: str, task_id: str, run_id: str) -> None:
+        with self.editing(project, task_id) as state:
+            runs = state.setdefault("runs", [])
+            if run_id not in runs:
+                runs.append(run_id)
+
+    def attach_run_to(self, ref: str, run_id: str) -> None:
+        project, task = self.resolve(ref)
+        self.attach_run(project, task.id, run_id)
+
+    def _runs_of(self, project: str, task_id: str) -> list:
+        runs = getattr(self.flows, "runs", {})
+        return [runs[r] for r in self.state(project, task_id).get("runs") or [] if r in runs]
+
+    def _run_sessions(self, project: str, task_id: str) -> set[str]:
+        return {
+            s for run in self._runs_of(project, task_id) for s in self.flows._brief(run)["sessions"]
+        }
+
+    def linked_task(self, sid: str) -> tuple[str, T.Task] | None:
+        return next(
+            (x for x in self._all()
+             if x[1].meta.get("sesion") == sid or self._linked_entry(x[0], x[1].id, sid)
+             or sid in self._run_sessions(x[0], x[1].id)),
+            None,
+        )  # fmt: skip
+
+    def project_of(self, *folders: str | None) -> str | None:
+        routes = sorted(self._card_routes().items(), key=lambda r: -len(r[1]))
+        for folder in filter(None, folders):
+            path = Path(folder).expanduser().resolve()
+            for name, route in routes:
+                if path.is_relative_to(Path(route).resolve()):
+                    return name
+        return None
+
+    def _open_tasks(self, project: str | None) -> list[str]:
+        return [f"{p}/{t.id}: {t.title}" for p, t in self._all()
+                if project is None or p == project]  # fmt: skip
+
+    async def _target(self, name: str, args: dict) -> dict:
+        if name == "acp_create_session":
+            return {"cwd": args.get("cwd")}
+        sid = args.get("session")
+        return next(
+            (s for s in await self._sessions()
+             if (s.get("session") == sid if sid else s.get("isActive"))),
+            {},
+        )  # fmt: skip
+
+    async def gate(self, name: str, args: dict) -> dict | None:
+        if name == "acp_create_session" and not args.get("message"):
+            return None
+        if name == "acp_send" and (args.get("waitForResponse") or args.get("purpose") == "answer"):
+            return None
+        target = await self._target(name, args)
+        ref = args.get("task")
+        if ref and ref != "none":
+            try:
+                project, task = self.resolve(ref)
+            except TaskError as exc:
+                return {"success": False, **_error(exc)}
+            sid = target.get("session")
+            if not (sid and self._linked_entry(project, task.id, sid)):
+                _hand_context(name, args, self.context_paths(project, task.id))
+            return None
+        if target.get("session") and self.linked_task(target["session"]):
+            return None
+        if target.get("kind") in ("task", "code") and target.get("task"):
+            return None
+        project = self.project_of(target.get("repo"), target.get("cwd"))
+        if ref == "none":
+            return None
+        return {"success": False, "error": "task_required", "project": project,
+                "openTasks": self._open_tasks(project)}  # fmt: skip
+
+    async def track(self, name: str, args: dict, result: dict) -> None:
+        ref = args.get("task")
+        if not ref or ref == "none" or result.get("success") is False or result.get("error"):
+            return
+        sid = result.get("session") or args.get("session")
+        if not sid:
+            sid = (await self._target(name, args)).get("session")
+        session = next((s for s in await self._sessions() if s.get("session") == sid), None)
+        if session is None:
+            return
+        project, task = self.resolve(ref)
+        self.link(project, task.id, session)
+        await self.changed()
+
+    async def _record(self, project: str, task: T.Task, session: dict, turn, text: str) -> bool:
+        sid = session.get("session")
+        entry = self._linked_entry(project, task.id, sid) or {}
+        files = []
+        if entry.get("since") or session.get("kind") == "code":
+            files = await _changed_files(session.get("cwd"), entry.get("since") or 0)
+        with self.editing(project, task.id) as state:
+            recorded = state.setdefault("recorded", [])
+            if turn in recorded:
+                return False
+            recorded.append(turn)
+            if files:
+                state["files"] = sorted({*(state.get("files") or []), *files})
+        folder = self.files.folder(project, task.id)
+        folder.mkdir(parents=True, exist_ok=True)
+        summary = text.strip()
+        if len(summary) > PROGRESS_CAP:
+            summary = summary[:PROGRESS_CAP].rstrip() + "…"
+        with open(folder / PROGRESS, "a", encoding="utf-8") as log:
+            log.write(f"\n## {datetime.now():%Y-%m-%d %H:%M} · {sid}\n\n{summary}\n")
+        return True
+
+    async def _track_turn(self, notice: dict, session: dict) -> None:
+        sid, turn = session.get("session"), notice.get("turnId")
+        response = str(notice.get("response") or "")
+        found = self.linked_task(sid)
+        if found is None and session.get("task"):
+            with contextlib.suppress(TaskError):
+                found = self.resolve(session["task"])
+        if found and not await self._record(*found, session, turn, response):
+            return
+        if found:
+            await self.changed()
+        if notice.get("question") or notice.get("stopReason") != "end_turn":
+            return
+        if session.get("kind") == "task":
+            return
+        project = found[0] if found else self.project_of(session.get("repo"), session.get("cwd"))
+        if not project or not (pending := self._open_tasks(project)):
+            return
+        await self._notify(
+            "task_cover", f"cover-{turn}",
+            f"La sesión {sid} terminó un trabajo en {project}: {response[:PROGRESS_CAP]}\n"
+            "Tareas abiertas del proyecto:\n" + "\n".join(pending) + "\n"
+            "Si el resultado cubre por completo alguna, propón completarla con `task` "
+            "complete. Si no cubre ninguna, no digas nada.",
+        )  # fmt: skip
+
     async def _finished(self, notice: dict) -> None:
         """A coding session of a task ended its turn: its result goes back to the task, once."""
         sid, turn = notice.get("session"), notice.get("turnId")
         sessions = await self._sessions()
         code = next((s for s in sessions if s.get("session") == sid), None)
+        if code:
+            await self._track_turn(notice, code)
         done = F.status_verdict(str(notice.get("response") or "")).verdict == "done"
         if code and code.get("kind") == "task" and done and not notice.get("question"):
             if found := await self._task_of(sid):
@@ -1159,13 +1401,64 @@ class TaskEngine:
         else:
             # Who speaks is the turns' word: validations and approvals only in the user's.
             # Eurus' tasks go to the card in use, whoever's turn it is; the app says its own.
+            if action == "add" and not str(p.get("detail") or "").strip():
+                return json.dumps({"ok": False, "code": "detail_required"})
             if p.get("action") == "add" and not p.get("project"):
                 p = {**p, "project": self.active_card()}
             out = await self.act(p, by_user=self.user_ordering())
         return json.dumps(out, ensure_ascii=False)
 
     async def _code_tool(self, raw_arguments: dict) -> str:
-        return json.dumps(await self.code_start(dict(raw_arguments)), ensure_ascii=False)
+        p = dict(raw_arguments)
+        if not p.get("task") and (project := self.project_of(p.get("cwd"))):
+            refused = {"ok": False, "code": "task_required", "project": project,
+                       "openTasks": self._open_tasks(project)}  # fmt: skip
+            return json.dumps(refused, ensure_ascii=False)
+        if p.get("task") and not p.get("context_file"):
+            with contextlib.suppress(TaskError):
+                project, task = self.resolve(p["task"])
+                if _read(path := self.files.folder(project, task.id) / CONTEXT):
+                    p["context_file"] = str(path)
+        return json.dumps(await self.code_start(p), ensure_ascii=False)
+
+
+def _hand_context(name: str, args: dict, paths: list[str]) -> None:
+    if not paths:
+        return
+    if name == "acp_send":
+        args["files"] = [*(args.get("files") or []), *paths]
+    elif args.get("message"):
+        listed = "\n".join(f"- {p}" for p in paths)
+        args["message"] += f"\n\nContexto de la tarea (léelo antes de empezar):\n{listed}"
+
+
+async def _git(folder: Path, *args: str) -> str | None:
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "git", "-C", str(folder), *args,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+        )  # fmt: skip
+        out, _ = await asyncio.wait_for(proc.communicate(), 10)
+    except (OSError, TimeoutError):
+        return None
+    return out.decode(errors="replace") if proc.returncode == 0 else None
+
+
+async def _changed_files(cwd: str | None, since: float) -> list[str]:
+    if not cwd or not Path(cwd).is_dir():
+        return []
+    root = await _git(Path(cwd), "rev-parse", "--show-toplevel")
+    repos = [Path(root.strip())] if root else [p.parent for p in Path(cwd).glob("*/.git")]
+    found = []
+    for repo in repos:
+        status = await _git(repo, "status", "--porcelain", "-z", "--untracked-files=all")
+        for line in (status or "").split("\0"):
+            if len(line) < 4 or line[2] != " ":
+                continue
+            path = repo / line[3:]
+            if path.is_file() and path.stat().st_mtime >= since:
+                found.append(str(path))
+    return found
 
 
 def _error(exc: TaskError) -> dict:

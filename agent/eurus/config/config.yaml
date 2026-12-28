@@ -85,7 +85,7 @@ pipeline:
 
 # Puente de voz con un agente de código (docs/code-agents.md, «Modo puente»): en puente solo
 # llega a Eurus lo que empieza por `name`, un alias o algo parecido por encima del umbral; el
-# resto va directo al agente. Las frases fijas (`phrases`: enter, exit, queued, empty, more)
+# resto va directo al agente. Las frases fijas (`phrases`: enter, exit, empty, more)
 # tienen defaults en español.
 bridge:
   name: Eurus

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, Circle, ListTodo, RotateCcw, X } from 'lucide-react'
+import { Check, Circle, ListTodo, Plus, RotateCcw, X } from 'lucide-react'
 import { taskRpc, useTasks, useTasksState, type Task } from '../hooks/useTasks'
 import { groupTasks, looseRuns, searchDone, taskStatus } from '../lib/tasks'
 
@@ -56,11 +56,50 @@ export function RunRow({ run }: { run: Run }) {
   )
 }
 
+function ProjectSection({ project, count, onAdded, children }: { project: string; count: number; onAdded?: () => void; children: React.ReactNode }) {
+  const [adding, setAdding] = useState(false)
+  const [title, setTitle] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const name = project === 'general' ? 'General' : project
+  const close = () => { setAdding(false); setTitle(''); setFailed(false) }
+  const add = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!title.trim() || busy) return
+    setBusy(true)
+    const r = await taskRpc('taskAction', { action: 'add', title, project })
+    setBusy(false)
+    setFailed(!r?.ok)
+    if (r?.ok) { close(); onAdded?.() }
+  }
+  return (
+    <section>
+      <h4 style={{ alignItems: 'center', gap: 6 }}>
+        {name}<span style={{ marginLeft: 'auto' }}>{count || ''}</span>
+        {onAdded && (
+          <button className="eu-ghost" style={{ height: 22, margin: '-4px 0' }} aria-label={`Agregar tarea en ${name}`} title={`Agregar tarea en ${name}`}
+            aria-expanded={adding} onMouseDown={(e) => e.preventDefault()} onClick={() => (adding ? close() : setAdding(true))}>
+            <Plus size={14} strokeWidth={1.5} />
+          </button>
+        )}
+      </h4>
+      {adding && (
+        <form onSubmit={(e) => void add(e)}>
+          <input className="eu-field" autoFocus value={title} onChange={(e) => setTitle(e.target.value)} aria-label={`Nueva tarea en ${name}`} placeholder="Nueva tarea…"
+            onBlur={() => { if (!title.trim()) close() }} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); close() } }} />
+        </form>
+      )}
+      {failed && <p role="alert">No se pudo agregar la tarea.</p>}
+      {children}
+    </section>
+  )
+}
+
 export default function TasksBar({ onOpen, current }: { onOpen: (task: Task) => void; current: string | null }) {
   const [tab, setTab] = useState<'active' | 'done'>('active')
   const [query, setQuery] = useState('')
   const { connected } = useTasksState()
-  const { tasks, reload } = useTasks(tab === 'done')
+  const { tasks, projects, reload } = useTasks(tab === 'done')
   const flowRuns = useFlowRuns()
 
   const row = (t: Task) => (
@@ -81,6 +120,8 @@ export default function TasksBar({ onOpen, current }: { onOpen: (task: Task) => 
 
   const groups = tasks && tab === 'active' ? groupTasks(tasks) : null
   const runs = looseRuns(flowRuns, tasks ?? [])
+  const pending = new Map(groups?.pending)
+  const sections = [...new Set([...projects.slice(0, 1), ...pending.keys(), ...projects])]
   return (
     <aside className="eu-info" aria-label="Tareas">
       <div role="tablist" aria-label="Tareas" style={{ display: 'flex', gap: 12 }}>
@@ -99,9 +140,14 @@ export default function TasksBar({ onOpen, current }: { onOpen: (task: Task) => 
               {runs.map((r) => <RunRow key={r.run} run={r} />)}
             </section>
           )}
-          {groups.pending.map(([project, list]) => (
-            <section key={project}><h4>{project}<span>{list.length}</span></h4>{list.map(row)}</section>
-          ))}
+          {sections.map((project) => {
+            const list = pending.get(project) ?? []
+            return (
+              <ProjectSection key={project} project={project} count={list.length} onAdded={projects.includes(project) ? reload : undefined}>
+                {list.map(row)}
+              </ProjectSection>
+            )
+          })}
           {tasks?.length === 0 && <p>No hay tareas pendientes.</p>}
         </>
       )}

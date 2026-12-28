@@ -5,7 +5,7 @@ import AgentConfigEditor, { fetchConfig, NO_STATE, type EditorState } from './Ag
 import AgentSwitches from './AgentSwitches'
 import SharedToolsSection from './SharedToolsSection'
 import UpdatesTab from './UpdatesTab'
-import SessionsViewSetting from './SessionsViewSetting'
+import VoiceAgentsSection from './VoiceAgentsSection'
 import { EuHeader, EuSplit } from './EuWindow'
 import { Action, hintStyle, Section, Tab, Toggle } from './SettingsSection'
 import type { AgentProfile, AppearanceConfig, AppSettings, LauncherStatus, LiveKitConfig, LiveKitState, McpServerEntry, McpServerHttp, OAuthStatus, VoiceAgent } from '../types/api'
@@ -637,10 +637,14 @@ function itemsToRecord(items: McpInternalItem[]): Record<string, McpServerEntry>
 
 function McpServersEditor({
   servers,
+  eurusTools,
+  onEurusTools,
   onChange,
   onSave,
 }: {
   servers: Record<string, McpServerEntry>
+  eurusTools: boolean
+  onEurusTools: (on: boolean) => void
   onChange: (s: Record<string, McpServerEntry>) => void
   /** Signing in with OAuth needs the server saved. */
   onSave: () => Promise<unknown>
@@ -717,6 +721,11 @@ function McpServersEditor({
         ))}
         </div>
       </Section>
+      <Section key="tools" title="Herramientas de Eurus para los agentes"
+        actions={<Toggle on={eurusTools} onChange={onEurusTools} label="Dar las herramientas de Eurus a los agentes de código" />}>
+        <span style={hintStyle}>Los agentes de código pueden mostrar imágenes, texto, diffs o vídeo en ventanas, pedirte confirmación, leer el portapapeles y hablar con otras sesiones. El cambio vale al abrir sesión.</span>
+      </Section>
+      <VoiceAgentsSection key="voice" />
       <EurusMcpSection key="eurus" fromApp={active} />
     </Tab>
   )
@@ -965,7 +974,7 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
   const dirty: Record<string, boolean> = {
     agents: !!was && (!same(settings.profiles, was.profiles) || !same(settings.activeProfileId, was.activeProfileId)),
     voice: !!was && !same(settings.livekit, was.livekit),
-    mcp: !!was && !same(settings.mcpServers, was.mcpServers),
+    mcp: !!was && (!same(settings.mcpServers, was.mcpServers) || (settings.eurusTools !== false) !== (was.eurusTools !== false)),
     eurus: eurus.changes > 0,
   }
   const pendingAll = [...reconnect, ...eurus.pending]
@@ -983,7 +992,7 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
     const patch: Partial<AppSettings> = {
       ...(dirty.agents && { profiles: settings.profiles, activeProfileId: settings.activeProfileId }),
       ...(dirty.voice && { livekit: settings.livekit }),
-      ...(dirty.mcp && { mcpServers: settings.mcpServers }),
+      ...(dirty.mcp && { mcpServers: settings.mcpServers, eurusTools: settings.eurusTools !== false }),
     }
     if (Object.keys(patch).length && !(await save(patch))) return setSaveError('No se pudieron guardar los ajustes de la app.')
     const failed = dirty.eurus ? await saveEurus.current?.() : null
@@ -1057,7 +1066,6 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
         {/* ── Tab: Agentes ── */}
         {(profilesOnly || activeTab === 'agents') && (
           <Tab>
-            {!profilesOnly && <SessionsViewSetting key="sessions" />}
             <Section key="profiles" title="Perfiles ACP"
               state={`${settings.profiles.length} · activo: ${settings.profiles.find((p) => p.id === settings.activeProfileId)?.name || '—'}`}
               actions={<Action onClick={addProfile}><Plus size={11} strokeWidth={1.5} /> Nuevo perfil</Action>}>
@@ -1158,6 +1166,8 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
         {activeTab === 'mcp' && !profilesOnly && (
           <McpServersEditor
             servers={settings.mcpServers ?? {}}
+            eurusTools={settings.eurusTools !== false}
+            onEurusTools={(eurusTools) => setSettings({ ...settings, eurusTools })}
             onChange={(mcpServers) => setSettings({ ...settings, mcpServers })}
             onSave={() => save({ mcpServers: settingsRef.current?.mcpServers })}
           />

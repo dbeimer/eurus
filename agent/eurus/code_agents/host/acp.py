@@ -298,8 +298,7 @@ def model_option_id(session) -> str | None:
 
 
 def extract_models(session):
-    """Model catalog: legacy `session.models` or the "model" config option."""
-    if isinstance(dig(session, "models"), dict):
+    if model_option_id(session) is None and isinstance(dig(session, "models"), dict):
         m = session["models"]
         available = m.get("availableModels") if isinstance(m.get("availableModels"), list) else []
         return {
@@ -434,4 +433,6 @@ def capabilities(init: dict) -> dict:
         "audio": dig(a, "promptCapabilities", "audio") is True,
         "embeddedContext": dig(a, "promptCapabilities", "embeddedContext") is True,
         "systemPrompt": dig(a, "sessionCapabilities", "systemPrompt") is not None,
+        "folders": dig(a, "sessionCapabilities", "additionalDirectories") is not None,
+        "mcpHttp": dig(a, "mcpCapabilities", "http") is True,
     }

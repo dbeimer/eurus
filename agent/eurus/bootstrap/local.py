@@ -24,8 +24,14 @@ async def open_runtime(
     state.context_window = settings.context_window
     from eurus.bootstrap.mcp import open_mcp
 
+    pipeline = settings.data.get("pipeline", {})
+    native = settings.engine == "pipeline" and pipeline.get("llm_provider") == "acp"
+    servers = settings.mcp_servers if mcp_servers is None else mcp_servers
+    if native:
+        servers = tuple(s for s in servers if s.id != "filesystem")
     async with open_mcp(
-        settings.mcp_servers if mcp_servers is None else mcp_servers,
+        servers,
+        direct=native,
         reserved_names={tool.id for tool in find_function_tools(EurusVoiceAgent)}
         | {"reading", "sleep", "stay_silent"},
         token_source=token_source,  # the app's OAuth tokens (adapters/livekit/oauth.py)
@@ -33,6 +39,8 @@ async def open_runtime(
         session = await create_session(
             settings.data, settings.engine, interaction=state.interaction_mode
         )
+        if native:
+            session.llm.mcp, session.llm.state = mcp, state
         runtime = None
         try:
             runtime = SessionRuntime(session, state, stopped=stopped, mcp=mcp)
@@ -92,6 +100,7 @@ async def open_runtime(
                 embedder_factory=_embedder_factory(settings.tool_search),
                 projects_dir=settings.projects_dir,
                 only_tools=_only_tools(settings.data.get("pipeline", {})),
+                native_tools=native,
             )
             _bind_switches(settings, runtime)
             contexts = getattr(runtime.agent.registry, "contexts", None)

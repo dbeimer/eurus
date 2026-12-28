@@ -19,6 +19,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from livekit.agents import llm
+
 from eurus.adapters.observability.logging import logger
 from eurus.application.capability_index import (
     STATE_KEYS,
@@ -164,10 +166,6 @@ ATTACHED = "eurus_attached"  # `extra` key of a user-role message Eurus adds (an
 
 
 def strip_old_tool_calls(chat_ctx):
-    """A copy without the function calls and outputs of earlier user turns: each request
-    carries what was asked and answered, not how. The current turn keeps its own calls; an
-    attached image is part of it (it used to start a "turn" and wiped the call that returned
-    it: cua-driver's window elements vanished and the model read the window again forever)."""
     items = chat_ctx.items
     last_user = next(
         (
@@ -181,16 +179,58 @@ def strip_old_tool_calls(chat_ctx):
     )
     if last_user is None:
         return chat_ctx
+    told = next(
+        (
+            i
+            for i in range(last_user - 1, -1, -1)
+            if items[i].type == "message" and items[i].role == "assistant"
+        ),
+        0,
+    )
+    untold = {i.call_id for i in items[told:last_user] if i.type == "function_call_output"}
     old = [
         i
         for i, item in enumerate(items[:last_user])
-        if item.type in ("function_call", "function_call_output")
+        if item.type in ("function_call", "function_call_output") and item.call_id not in untold
     ]
     if not old:
         return chat_ctx
     chat_ctx = chat_ctx.copy()
     drop = set(old)
     chat_ctx.items[:] = [item for i, item in enumerate(chat_ctx.items) if i not in drop]
+    return chat_ctx
+
+
+STILL_RUNNING = (
+    "still running: you started it in the reply the user just interrupted; its result comes later"
+)
+
+
+def with_running_calls(chat_ctx, running):
+    if not running:
+        return chat_ctx
+    chat_ctx = chat_ctx.copy()
+    items = chat_ctx.items
+    at = next(
+        (
+            i
+            for i in range(len(items) - 1, -1, -1)
+            if items[i].type == "message" and items[i].role == "user"
+        ),
+        len(items),
+    )
+    calls, outputs = [], []
+    for n, (name, args) in enumerate(running):
+        call_id = f"running_{n}"
+        calls.append(
+            llm.FunctionCall(
+                call_id=call_id, name=name, arguments=json.dumps(args, ensure_ascii=False)
+            )
+        )
+        outputs.append(
+            llm.FunctionCallOutput(call_id=call_id, name=name, output=STILL_RUNNING, is_error=False)
+        )
+    items[at:at] = calls + outputs
     return chat_ctx
 
 

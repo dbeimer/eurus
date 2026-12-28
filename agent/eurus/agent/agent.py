@@ -8,6 +8,7 @@ from typing import Literal
 
 from livekit.agents import Agent, RunContext, StopResponse, function_tool, llm
 
+from eurus.adapters.livekit.speech_stream import unwritten
 from eurus.adapters.observability.logging import logger
 from eurus.agent import dataset
 from eurus.agent.contexts import (
@@ -30,6 +31,7 @@ from eurus.agent.tool_search import (
     META_TOOLS,
     ToolSearch,
     strip_old_tool_calls,
+    with_running_calls,
 )
 from eurus.agent.windows import WindowState
 from eurus.application import event_types as ET
@@ -39,7 +41,7 @@ from eurus.config import paths
 from eurus.config.settings import files_options, tool_scripts_options, tool_search_options
 from eurus.tools import projects_tool
 from eurus.tools import terminal_tool as terminal_tools
-from eurus.tools.acp_tool import acp_tools
+from eurus.tools.acp_tool import RUNNING, acp_tools
 from eurus.tools.files_tool import FileError, load_image, resolve_allowed
 from eurus.tools.memory_tool import memory as _memory_action
 from eurus.tools.pdf_comments_tool import (
@@ -60,6 +62,23 @@ from eurus.tools.terminal_tool import terminal
 from eurus.tools.time_tool import get_time
 from eurus.tools.tool_scripts import ToolScripts
 from eurus.tools.web_search_tool import web_search
+
+NATIVE_TOOLS = frozenset(
+    {
+        "terminal",
+        "terminal_open",
+        "terminal_read",
+        "terminal_manage",
+        "web_search",
+        "get_time",
+        "script_run",
+        "skill_run",
+        "skill_view",
+        "skills_list",
+        "skill_manage",
+        "skill_build",
+    }
+)
 
 
 def _reading_tool(agent):
@@ -159,6 +178,7 @@ class EurusVoiceAgent(Agent):
     _noted: tuple[str | None, ...] = ()  # user message ids already through the turn hook
     preflight_lead: float | None = None  # seconds the last adopted-looking preflight ran early
     wake = None  # WakeState, set by enable_wake when the asleep state applies
+    external = None  # ExternalVoice: an agent outside Eurus that may borrow the call
     resume_offer = None  # ResumeOffer while the startup offer to resume is open
     projects_dir = None  # project cards folder (None = the default); set by __init__
     active_project: str | None = None
@@ -179,12 +199,11 @@ class EurusVoiceAgent(Agent):
         only_tools=None,
         tool_search=None,
         embedder_factory=None,
+        native_tools=False,
     ):
         self.event_context = event_context
-        # Tool search (docs/tool-search.md): core tools published, the rest found per request.
-        self.search = ToolSearch(
-            tool_search or tool_search_options({}), embedder_factory=embedder_factory
-        )
+        self.native_tools = native_tools
+        self.search = self._new_search(tool_search or tool_search_options({}), embedder_factory)
         self.search.on_ready = self._search_ready
         self._ready_task = None
         # Only these tools, whatever the contexts say (`pipeline.<llm_provider>.tools`): a small
@@ -213,6 +232,7 @@ class EurusVoiceAgent(Agent):
             "screen_share": False,
             "specs": False,  # a client with the Specs window (client_specs_* tools)
             "windows": False,  # a client that declared window types (WINDOWS_GUIDANCE)
+            "native_tools": native_tools,
         }
         self.spec_focus = None  # dict from the client's `eurus.state.specs`, set by the worker
         self.client = None  # the manifest's `client` block, set by the worker
@@ -270,9 +290,14 @@ class EurusVoiceAgent(Agent):
         self.screen = None  # ScreenWatch, set by the worker; holds the last shared frame
         self.conversation = None  # ConversationState, set by SessionRuntime.start
 
+    def _new_search(self, options: dict, embedder_factory) -> ToolSearch:
+        if self.native_tools:
+            options = {**options, "enabled": False}
+        return ToolSearch(options, embedder_factory=embedder_factory)
+
     def _gated(self, tool) -> bool:
-        """`script_run` exists only with the code mode on; `tool_call` and `tool_find` only
-        with tool search ready."""
+        if self.native_tools and tool.id in NATIVE_TOOLS:
+            return False
         if tool.id in META_TOOLS:
             return self.search.ready
         return tool.id != "script_run" or self.tool_scripts["enabled"]
@@ -395,7 +420,7 @@ class EurusVoiceAgent(Agent):
         options, published in the same turn. A model already loaded is kept if unchanged."""
         old = self.search
         old.close()
-        self.search = ToolSearch(options, embedder_factory=embedder_factory)
+        self.search = self._new_search(options, embedder_factory)
         self.search.keep_embedder(old)
         self.search.on_ready = self._search_ready
         await self.rebuild()
@@ -613,6 +638,10 @@ class EurusVoiceAgent(Agent):
             self._turn_heard(False)
             raise StopResponse()  # the transcript already reached the client's input
         text = new_message.text_content or ""
+        if self.external is not None and self.external.takes(text):
+            self._turn_heard(False)
+            await self.external.heard(text)
+            raise StopResponse()  # for the outside agent, asleep or awake
         wake, woke = self.wake, False
         if wake is not None:
             was_awake = wake.awake
@@ -627,7 +656,6 @@ class EurusVoiceAgent(Agent):
                 raise StopResponse()  # asleep: neither the model nor the bridge hears it
             wake.user_turn()
             woke = not was_awake  # it called Eurus by name: the bridge does not take it
-        self._turn_heard(True)
         note_user_turn()
         await self.apply_pending()  # released contexts leave before this reply
         stamp = self._project_stamp  # general.md or the card edited on disk
@@ -638,9 +666,11 @@ class EurusVoiceAgent(Agent):
         if self.acp is not None and not woke:
             routed = await self.acp.route_turn(text)
             if routed is None:
+                self._turn_heard(False)  # the agent's: the client does not show it as Eurus'
                 raise StopResponse()
             if routed != text:
                 new_message.content = [routed]
+        self._turn_heard(True)
         # A preemptive reply with the same text is adopted; otherwise the SDK discards it.
         pre, self._preflight, self.preflight_lead = self._preflight, None, None
         if pre is not None and pre[1].strip() == text.strip():
@@ -652,6 +682,11 @@ class EurusVoiceAgent(Agent):
     def _turn_heard(self, heard: bool) -> None:
         if self.on_turn is not None:
             self.on_turn(heard)
+
+    def transcription_node(self, text, model_settings):
+        if unwritten.get():
+            return None  # an agent speaks (outside one, or bridged): its words are not Eurus'
+        return super().transcription_node(text, model_settings)
 
     async def llm_node(self, chat_ctx, tools, model_settings):
         """A preemptive reply (voice turn the hook has not seen yet) that would be dropped
@@ -666,6 +701,8 @@ class EurusVoiceAgent(Agent):
         ):
             text = msg.text_content or ""
             wake = self.wake
+            if self.external is not None and self.external.takes(text):
+                return
             if self.dictation or (wake is not None and not wake.awake and not wake.mentioned(text)):
                 return
             if self._preflight is None or self._preflight[0] != msg.id:
@@ -673,6 +710,7 @@ class EurusVoiceAgent(Agent):
         chat_ctx = end_with_user_turn(chat_ctx)
         if self.search.ready:  # the model looks for other tools itself, with tool_find
             chat_ctx = strip_old_tool_calls(chat_ctx)
+        chat_ctx = with_running_calls(chat_ctx, list(RUNNING.values()))
         text, calls, done = [], [], False
         try:
             async for chunk in Agent.default.llm_node(self, chat_ctx, tools, model_settings):

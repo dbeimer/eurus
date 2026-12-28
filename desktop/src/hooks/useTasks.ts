@@ -6,7 +6,7 @@ export interface Task {
   ref: string; title: string; type: string; project: string
   due: string | null; overdue: boolean; stage: string | null
   waiting: { card?: { title?: string } } | null
-  session: string | null; codeSessions: string[]
+  session: string | null; codeSessions: string[]; runs?: string[]
   busy?: boolean; queued?: boolean; done?: string; discarded?: string; warning?: string
 }
 
@@ -17,6 +17,9 @@ export interface TaskDetail extends Task {
   change: string | null
   review: { file: string; part: string; digest: string; accepted: boolean }[]
   deferred: unknown
+  files?: string[]
+  detail?: string
+  contextFiles?: string[]
 }
 
 type Reply = { ok?: boolean; code?: string; rpcError?: string }
@@ -35,14 +38,15 @@ export function useTasksState(): { connected: boolean; rev: number; waiting: num
 }
 
 /** `null` until Eurus answers: not the same as no tasks. */
-export function useTasks(done: boolean): { tasks: Task[] | null; reload: () => void } {
+export function useTasks(done: boolean): { tasks: Task[] | null; projects: string[]; reload: () => void } {
   const { connected, rev } = useTasksState()
   const [tasks, setTasks] = useState<Task[] | null>(null)
+  const [projects, setProjects] = useState<string[]>([])
   const reload = useCallback(() => {
-    void taskRpc<{ tasks: Task[] }>('taskList', { done }).then((r) => setTasks(r?.tasks ?? null))
+    void taskRpc<{ tasks: Task[]; projects?: string[] }>('taskList', { done }).then((r) => { setTasks(r?.tasks ?? null); setProjects(r?.projects ?? []) })
   }, [done])
   useEffect(() => { if (connected) reload(); else setTasks(null) }, [connected, rev, reload])
-  return { tasks, reload }
+  return { tasks, projects, reload }
 }
 
 export function useTask(ref: string): { task: TaskDetail | null; missing: boolean; reload: () => void } {
