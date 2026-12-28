@@ -2,11 +2,13 @@
 
 import asyncio
 import os
+from functools import partial
 
 from livekit.agents import AgentSession, inference, stt
 from livekit.plugins import openai
 
 from eurus.adapters.livekit.resources import close_components
+from eurus.config.reasoning import resolve, thinking_off
 
 # Tool rounds per turn before LiveKit ends it with no reply (SDK default 3). Browsing with
 # playwright-cli chains find → click → find → ...; past the cap Eurus went silent mid-task.
@@ -19,6 +21,7 @@ _CREDENTIALS = {
     "openrouter": "EURUS_OPENROUTER_API_KEY",
     "anthropic": "EURUS_ANTHROPIC_API_KEY",
 }
+OPENROUTER_MODEL = "anthropic/claude-haiku-5.5"
 LOCAL = ("ollama",)  # modelos en la Mac: prompt lento la primera vez
 
 
@@ -70,28 +73,39 @@ def _start_preload(url: str, body: dict, headers: dict, model: str) -> None:
     load.add_done_callback(_PRELOADS.discard)
 
 
-async def build_llm(provider: str, model: str | None = None, acp: dict | None = None):
-    """LLM de un proveedor configurado: voz, juez de flujos y etapas ``llm``. ``acp`` son las
-    opciones del cerebro de voz ACP (``pipeline.acp``)."""
+async def build_llm(
+    provider: str,
+    model: str | None = None,
+    acp: dict | None = None,
+    *,
+    effort: str | None = None,
+    max_tokens: int | None = None,
+):
+    limits = {"max_completion_tokens": max_tokens} if max_tokens else {}
+    if effort:
+        limits["reasoning_effort"] = effort
     if provider == "acp":
         from eurus.adapters.livekit.acp_llm import AcpLLM
         from eurus.config.settings import acp_llm_options
 
         options = acp_llm_options(acp or {})
-        return AcpLLM(profile=options["profile"], model=model, timeout=options["timeout"])
+        return AcpLLM(model=model, effort=effort, max_tokens=max_tokens, **options)
     if provider == "openai":
         return openai.LLM(
-            model=model or "gpt-4.1-mini", api_key=os.environ.get("EURUS_OPENAI_API_KEY")
+            model=model or "gpt-4.1-mini",
+            api_key=os.environ.get("EURUS_OPENAI_API_KEY"),
+            **limits,
         )
     if provider == "openrouter":
         # ponytail: OpenRouter habla la API de OpenAI; basta con cambiar base_url y la clave.
         return openai.LLM(
-            model=model or "anthropic/claude-haiku-5.5",
+            model=model or OPENROUTER_MODEL,
             api_key=os.environ["EURUS_OPENROUTER_API_KEY"],
             base_url="https://openrouter.ai/api/v1",
             # Caché automática de Anthropic: el prefijo estable (prompt, tools, historial)
             # se cobra como lectura de caché. Solo aplica si enruta al proveedor Anthropic.
             extra_body={"cache_control": {"type": "ephemeral"}},
+            **limits,
         )
     if provider == "ollama":
         # Modelo local (p. ej. el afinado de Eurus) por la API compatible con OpenAI de Ollama.
@@ -122,13 +136,21 @@ async def build_llm(provider: str, model: str | None = None, acp: dict | None = 
             caching="ephemeral",  # Mismo prefijo estable cacheado que en la rama OpenRouter.
             # Sin esto el plugin corta en 1024 tokens: el JSON del juez de flujos llegaba
             # incompleto (ilegible) y una etapa llm larga quedaba a medias.
-            max_tokens=8192,
+            max_tokens=max_tokens or 8192,
             # El esquema estricto convierte un Literal con default (pdf_comments.kind) en
             # {"type": ["string", "null"], "enum": [..., null]} y la API lo rechaza con 400.
             # ponytail: parámetro privado del plugin; quitarlo cuando LiveKit lo corrija.
             _strict_tool_schema=False,
         )
     raise ValueError(f"Proveedor LLM desconocido: {provider}")
+
+
+def _anthropic_effort(model: str, effort: str | None) -> dict:
+    if not effort and not thinking_off(model) and not model.startswith("claude-sonnet"):
+        return {}
+    if (effort or resolve(model, None)) == "none":
+        return {"thinking": {"type": thinking_off(model) or "disabled"}}
+    return {"output_config": {"effort": effort or "low"}}
 
 
 async def create_session(
@@ -155,7 +177,19 @@ async def create_session(
 
     pipeline = config.get("pipeline", {})
     provider = pipeline.get("llm_provider", "openai")
-    brain = await build_llm(provider, pipeline.get("llm_model"), pipeline.get(provider))
+    model, effort = pipeline.get("llm_model"), pipeline.get("llm_effort")
+    if provider == "openrouter" and not effort and thinking_off(model or OPENROUTER_MODEL):
+        effort = "none"
+    brain = await build_llm(
+        provider,
+        model,
+        pipeline.get(provider),
+        effort=effort,
+        max_tokens=pipeline.get("llm_max_tokens"),
+    )
+    if provider == "anthropic" and (extra := _anthropic_effort(brain.model, effort)):
+        # ponytail: el plugin no tiene opción de esfuerzo; usarla cuando LiveKit la añada.
+        brain.chat = partial(brain.chat, extra_kwargs=extra)
     if provider in LOCAL and _PRELOADS:  # a turn before the model is in memory would fail
         await asyncio.wait(list(_PRELOADS), timeout=300)
     resources = None
@@ -264,50 +298,57 @@ async def swap_voice(session, config: dict) -> None:
     agent.update_options(stt=whisper, tts=speech, vad=detector)
 
 
+async def load_tts(config: dict):
+    """The configured speech engine, loaded (local models in memory). Also the setup's voice
+    preview (`eurus.config.setup`), which needs no session."""
+    pipeline = config.get("pipeline", {})
+    tts_provider = pipeline.get("tts_provider", "openai")
+    if tts_provider == "elevenlabs":
+        from livekit.plugins import elevenlabs
+
+        api_key = os.getenv("EURUS_ELEVENLABS_API_KEY")
+        if not api_key:
+            raise RuntimeError("Configura EURUS_ELEVENLABS_API_KEY en .env para usar ElevenLabs")
+        speech = elevenlabs.TTS(
+            api_key=api_key,
+            encoding="pcm_24000",
+            voice_id=pipeline.get("elevenlabs", {}).get("voice_id"),
+            model=pipeline.get("elevenlabs", {}).get("model", "eleven_flash_v2_5"),
+        )
+    elif tts_provider == "phonon":
+        from eurus.adapters.audio.phonon import PhononTTS
+
+        speech = PhononTTS(**pipeline.get("phonon", {}))
+        reading = config.get("reading") or {}
+        speech.reading_voice = reading.get("voice")
+        speech.reading_voice_path = reading.get("voice_path")
+    elif tts_provider == "macos_tts":
+        from eurus.adapters.audio.macos_tts import MacosTTS
+
+        speech = MacosTTS(**pipeline.get("macos_tts", {}))
+    elif tts_provider == "openai":
+        speech = openai.TTS(
+            api_key=os.environ.get("EURUS_OPENAI_API_KEY"),
+            model=pipeline.get("tts_model", "gpt-4o-mini-tts"),
+            voice=pipeline.get("tts_voice", "coral"),
+        )
+    else:
+        raise ValueError(f"Proveedor TTS desconocido: {tts_provider}")
+    if tts_provider in ("phonon", "macos_tts"):  # local models: in memory before the first turn
+        try:
+            await speech.load()
+        except BaseException:
+            await close_components([speech])
+            raise
+    return speech
+
+
 async def _load_voice(config: dict):
     pipeline = config.get("pipeline", {})
     acquired = []
     try:
-        tts_provider = pipeline.get("tts_provider", "openai")
-        if tts_provider == "elevenlabs":
-            from livekit.plugins import elevenlabs
-
-            api_key = os.getenv("EURUS_ELEVENLABS_API_KEY")
-            if not api_key:
-                raise RuntimeError(
-                    "Configura EURUS_ELEVENLABS_API_KEY en .env para usar ElevenLabs"
-                )
-            speech = elevenlabs.TTS(
-                api_key=api_key,
-                encoding="pcm_24000",
-                voice_id=pipeline.get("elevenlabs", {}).get("voice_id"),
-                model=pipeline.get("elevenlabs", {}).get("model", "eleven_flash_v2_5"),
-            )
-        elif tts_provider == "phonon":
-            from eurus.adapters.audio.phonon import PhononTTS
-
-            speech = PhononTTS(**pipeline.get("phonon", {}))
-            reading = config.get("reading") or {}
-            speech.reading_voice = reading.get("voice")
-            speech.reading_voice_path = reading.get("voice_path")
-            acquired.append(speech)
-            await speech.load()
-        elif tts_provider == "macos_tts":
-            from eurus.adapters.audio.macos_tts import MacosTTS
-
-            speech = MacosTTS(**pipeline.get("macos_tts", {}))
-            acquired.append(speech)
-            await speech.load()
-        elif tts_provider == "openai":
-            speech = openai.TTS(
-                api_key=os.environ.get("EURUS_OPENAI_API_KEY"),
-                model=pipeline.get("tts_model", "gpt-4o-mini-tts"),
-                voice=pipeline.get("tts_voice", "coral"),
-            )
-        else:
-            raise ValueError(f"Proveedor TTS desconocido: {tts_provider}")
-        if speech not in acquired:
-            acquired.append(speech)
+        speech = await load_tts(config)
+        acquired.append(speech)
         stt_provider = pipeline.get("stt_provider", "mlx_whisper")
         if stt_provider == "macos_stt":
             from eurus.adapters.audio.macos_stt import MacosSTT

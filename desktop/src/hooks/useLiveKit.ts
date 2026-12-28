@@ -1,7 +1,7 @@
 import { useRef, useState, useCallback, useEffect } from "react";
 import { ConnectionState, Room, RoomEvent, RpcInvocationData, RemoteParticipant } from "livekit-client";
 import pkg from "../../package.json";
-import { mcpAdd, mcpDisable, mcpEnable, mcpList, mcpRemove, mcpTest } from "../lib/mcpManage";
+import { mcpAdd, mcpConnect, mcpDisable, mcpEnable, mcpList, mcpRemove, mcpTest } from "../lib/mcpManage";
 import { CONTENT_TYPES as ADVERTISED_CONTENT_TYPES, desktopClient, desktopContexts, desktopTools, desktopWindowTypes } from "../client-capabilities";
 import type { ContentWindowType } from "../types/content";
 import type { SharedTool, SharedToolsState } from "../types/capabilities";
@@ -9,6 +9,8 @@ import type { SharedTool, SharedToolsState } from "../types/capabilities";
 const APP_VERSION: string = (pkg as { version: string }).version;
 // Single source of truth: the same list the capabilities manifest advertises.
 const CONTENT_TYPES: ReadonlySet<ContentWindowType> = new Set(ADVERTISED_CONTENT_TYPES);
+
+const REJOIN = "eurus.rejoin";
 
 export type LiveKitStatus =
   | "disconnected"
@@ -54,6 +56,9 @@ export function useLiveKit() {
       publishDefaults: {
         red: false, // disable RED (Redundant Encoding) — fixes OPUS payload_type=111 collision
         dtx: false,
+        // Mic off = capture closed: otherwise macOS keeps the mic open (indicator on) and its
+        // voice processing ducks the system audio while muted or outside a call.
+        stopMicTrackOnMute: true,
       },
     });
   }
@@ -103,19 +108,7 @@ export function useLiveKit() {
       },
     );
 
-    room.localParticipant.registerRpcMethod(
-      "showWindow",
-      async (data: RpcInvocationData) => {
-        const { windowId } = JSON.parse(data.payload || "{}");
-        const r = await window.eurus?.showAppWindow(String(windowId ?? ""));
-        return JSON.stringify(r ?? { ok: false, code: "unavailable" });
-      },
-    );
 
-    room.localParticipant.registerRpcMethod("showContext", async () => {
-      window.eurus?.openContextWindow();
-      return JSON.stringify({ ok: true, code: "opened" });
-    });
 
     // «Contexto en vivo»: Eurus pushes each change; one over 12 KB arrives in parts
     // {id, index, count, part} that are joined here. The window gets the whole JSON.
@@ -166,6 +159,12 @@ export function useLiveKit() {
       }
       return JSON.stringify({ window: id, ...(r ?? { ok: false, code: "unavailable" }) });
     };
+    room.localParticipant.registerRpcMethod("tasksOpen", async (data: RpcInvocationData) => {
+      const { ref, focus } = JSON.parse(data.payload || "{}");
+      if (!ref) return JSON.stringify({ ok: false, code: "invalid_value" });
+      window.eurus?.tasksOpen(ref, focus);
+      return JSON.stringify({ ok: true });
+    });
     room.localParticipant.registerRpcMethod("canvasShow", async (data: RpcInvocationData) => {
       const { name, path } = JSON.parse(data.payload || "{}");
       try {
@@ -183,8 +182,12 @@ export function useLiveKit() {
     room.localParticipant.registerRpcMethod("canvasConnect", canvasOp("connect"));
     room.localParticipant.registerRpcMethod("canvasDisconnect", canvasOp("disconnect"));
     room.localParticipant.registerRpcMethod("canvasRemove", canvasOp("remove"));
-    room.localParticipant.registerRpcMethod("canvasUndo", canvasOp("undo"));
-    room.localParticipant.registerRpcMethod("canvasRedo", canvasOp("redo"));
+    // `client_canvas_history(action: undo | redo, steps)`: one tool, the two native ops.
+    room.localParticipant.registerRpcMethod("canvasHistory", async (data: RpcInvocationData) => {
+      const { action, ...rest } = JSON.parse(data.payload || "{}");
+      if (action !== "undo" && action !== "redo") return JSON.stringify({ ok: false, code: "bad_args" });
+      return canvasOp(action)({ ...data, payload: JSON.stringify(rest) });
+    });
 
     room.localParticipant.registerRpcMethod(
       "setPresentation",
@@ -321,10 +324,8 @@ export function useLiveKit() {
       return JSON.stringify(result ?? { ok: false, code: "unavailable" });
     };
     room.localParticipant.registerRpcMethod("closeWindow", windowAction("close"));
-    room.localParticipant.registerRpcMethod("focusWindow", windowAction("focus"));
     room.localParticipant.registerRpcMethod("resizeWindow", windowAction("resize"));
     room.localParticipant.registerRpcMethod("moveWindow", windowAction("move"));
-    room.localParticipant.registerRpcMethod("pinWindow", windowAction("pin"));
 
     // Eurus's MCP servers in the app settings (lib/mcpManage.ts).
     const mcpRpc = (fn: (a: Record<string, unknown>) => Promise<unknown>) => async (data: RpcInvocationData) => {
@@ -334,13 +335,39 @@ export function useLiveKit() {
         return JSON.stringify({ ok: false, code: "error", error: String((err as Error)?.message || err) });
       }
     };
-    room.localParticipant.registerRpcMethod("mcpList", mcpRpc(mcpList));
+    // OAuth connections (src-tauri/src/oauth.rs, ../agent/docs/oauth.md): Eurus asks for a current
+    // access token when it uses a server, or asks the app to start signing in (the browser opens here).
+    room.localParticipant.registerRpcMethod("oauthToken", mcpRpc(async ({ id, refresh }) =>
+      window.eurus?.oauthToken(String(id ?? ""), refresh === true)));
+    room.localParticipant.registerRpcMethod("oauthConnect", mcpRpc(async ({ id }) =>
+      window.eurus?.oauthConnect(String(id ?? ""))));
     room.localParticipant.registerRpcMethod("mcpAdd", mcpRpc(mcpAdd));
-    room.localParticipant.registerRpcMethod("mcpTest", mcpRpc(mcpTest));
-    room.localParticipant.registerRpcMethod("mcpEnable", mcpRpc(mcpEnable));
     room.localParticipant.registerRpcMethod("mcpDisable", mcpRpc(mcpDisable));
-    room.localParticipant.registerRpcMethod("mcpRemove", mcpRpc(mcpRemove));
-    room.localParticipant.registerRpcMethod("maximizeWindow", windowAction("maximize"));
+    // `client_mcp(action, id)`: every action but add, which brings data of its own.
+    const mcpActions: Record<string, (a: Record<string, unknown>) => Promise<unknown>> = {
+      list: mcpList, test: mcpTest, enable: mcpEnable, disable: mcpDisable, remove: mcpRemove, connect: mcpConnect,
+    };
+    room.localParticipant.registerRpcMethod("mcpDo", mcpRpc(async ({ action, ...a }) => {
+      const run = mcpActions[String(action)];
+      return run ? run(a) : { ok: false, code: "invalid_args" };
+    }));
+    // `client_window(action, windowId)`: show opens an app window by name; the rest are the
+    // window actions above (unpin/restore = pin/maximize off). Eurus resolves `windowId`.
+    room.localParticipant.registerRpcMethod("windowDo", async (data: RpcInvocationData) => {
+      const { action, windowId } = JSON.parse(data.payload || "{}") as { action?: string; windowId?: unknown };
+      if (action === "show") {
+        const r = await window.eurus?.showAppWindow(String(windowId ?? ""));
+        return JSON.stringify(r ?? { ok: false, code: "unavailable" });
+      }
+      const as: Record<string, [string, Record<string, unknown>]> = {
+        close: ["close", {}], focus: ["focus", {}], pin: ["pin", { on: true }], unpin: ["pin", { on: false }],
+        maximize: ["maximize", { on: true }], restore: ["maximize", { on: false }],
+      };
+      const step = as[action ?? ""];
+      if (!step || typeof windowId !== "string") return JSON.stringify({ ok: false, code: "invalid_args" });
+      const result = await window.eurus?.windowAction(windowId, step[0], step[1]);
+      return JSON.stringify(result ?? { ok: false, code: "unavailable" });
+    });
 
     room.localParticipant.registerRpcMethod(
       "closePanel",
@@ -412,7 +439,7 @@ export function useLiveKit() {
       "requestPermissionFromBrain",
       async (data: RpcInvocationData) => {
         try {
-          const { requestId, question, options, toolCall } = JSON.parse(data.payload);
+          const { requestId, question, options, toolCall, card } = JSON.parse(data.payload);
           if (!requestId) return JSON.stringify({ decision: "cancelled" });
           // Hand off to main's ConfirmationWindow queue. Main resolves once
           // the user picks an option (or cancels).
@@ -420,6 +447,7 @@ export function useLiveKit() {
             requestId,
             question,
             toolCall,
+            card,
             options: Array.isArray(options) ? options : [],
           });
           return JSON.stringify(result ?? { decision: "cancelled", optionId: null });
@@ -724,6 +752,11 @@ export function useLiveKit() {
     };
   }, [room]);
 
+  // A connection changed (signed in, out or expired): Eurus connects or drops that server's tools.
+  useEffect(() => window.eurus?.onOAuthStatus((st) => {
+    if (st.status !== "pending") notifyAgent("oauthChanged", { id: st.id, status: st.status }).catch(() => null);
+  }), [notifyAgent]);
+
   // `agent:rpc` from any window: Eurus RPC through this room, the answer goes back to main.
   useEffect(() => {
     const offRpc = window.eurus?.onAgentRpc((id, method, payload) => {
@@ -741,15 +774,35 @@ export function useLiveKit() {
 
   // Whether the room ended up connected. `quiet` (the startup attempt) leaves a failure as
   // "disconnected" with its reason: the app works without LiveKit, voice just waits.
-  const connect = useCallback(async ({ quiet = false } = {}) => {
+  // Two callers at once (StrictMode's double mount, the launcher's `connect` during the startup
+  // call) share one attempt: the second used to see "connecting", answer false and drop the call
+  // while the first turned the mic on, which left the app dictating.
+  const connecting = useRef<Promise<boolean> | null>(null);
+  const connect = useCallback(({ quiet = false } = {}) => {
+    connecting.current ??= connectOnce(quiet).finally(() => { connecting.current = null; });
+    return connecting.current;
+  }, [room]); // eslint-disable-line react-hooks/exhaustive-deps
+  const connectOnce = async (quiet: boolean) => {
     // The room, not `status`: a reconnect calls this right after disconnect, before re-render.
     if (room.state !== ConnectionState.Disconnected) return room.state === ConnectionState.Connected;
     setError(null);
     setStatus("connecting");
     try {
-      const details = await window.eurus?.livekitGetConnectionDetails();
+      let details = await window.eurus?.livekitGetConnectionDetails();
       if (!details) throw new Error("No se pudo obtener detalles de conexión");
       await room.connect(details.serverUrl, details.participantToken);
+      // Back in the call open before a self-relaunch, unless its agent is gone: then a fresh room.
+      if (details.rejoined && !Array.from(room.remoteParticipants.values()).some((p) => p.isAgent)) {
+        await room.disconnect();
+        setStatus("connecting");
+        details = await window.eurus?.livekitGetConnectionDetails(true);
+        if (!details) throw new Error("No se pudo obtener detalles de conexión");
+        await room.connect(details.serverUrl, details.participantToken);
+      }
+      // Leaving without clearing it (a relaunch) keeps Eurus's session open for a moment
+      // (../agent/docs/conversation-resume.md).
+      await room.localParticipant.setAttributes({ [REJOIN]: "1" })
+        .catch((err) => console.warn("[LiveKit] rejoin attribute failed:", err));
       // Connection is independent of mic — caller enables mic separately
       // via setMicEnabled(true) when entering hearing mode.
       setStatus("connected");
@@ -761,9 +814,13 @@ export function useLiveKit() {
       setStatus(quiet ? "disconnected" : "error");
       return false;
     }
-  }, [room]);
+  };
 
   const disconnect = useCallback(async () => {
+    // Hanging up is not a relaunch: Eurus ends its session.
+    if (room.state === ConnectionState.Connected) {
+      await room.localParticipant.setAttributes({ [REJOIN]: "" }).catch(() => {});
+    }
     await room.disconnect();
     setStatus("disconnected");
     setError(null);

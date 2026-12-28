@@ -96,5 +96,5 @@ Desde `add-tool-contexts`, `pdf_comments` y `reading` solo se publican con el co
 activo, que entra al abrir un PDF con `client_content_show` (`type: "pdf"`) y sigue a las
 ventanas PDF abiertas (`windows.pdf`, ver [windows.md](windows.md)): cerrar a mano el último PDF
 lo libera en el turno siguiente. Mientras está activo, `client_content_close_by_source` queda
-excluida. Un PDF se cierra con `client_window_close` (la retirada `client_content_close` hacía
+excluida. Un PDF se cierra con `client_window` (`close`) (la retirada `client_content_close` hacía
 lo mismo). Ver [tool-contexts](tool-contexts.md).

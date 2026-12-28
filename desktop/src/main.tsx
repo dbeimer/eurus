@@ -1,5 +1,6 @@
 import { connectIpc } from './api'
 import React, { Suspense, lazy, useEffect } from 'react'
+import { dragFromGlass } from './hooks/useNativeDrag'
 import ReactDOM from 'react-dom/client'
 import { bootstrapAppearance } from './utils/applyAppearance'
 import './index.css'
@@ -29,6 +30,7 @@ const FlowsWindow = lazy(() => import('./windows/FlowsWindow'))
 const ContextWindow = lazy(() => import('./windows/ContextWindow'))
 const AgentsWindow = lazy(() => import('./windows/AgentsWindow'))
 const HaloWindow = lazy(() => import('./windows/HaloWindow'))
+const SetupWindow = lazy(() => import('./windows/SetupWindow'))
 
 function Root() {
   switch (windowType) {
@@ -50,6 +52,8 @@ function Root() {
       return <AgentsWindow />
     case 'halo':
       return <HaloWindow />
+    case 'setup':
+      return <SetupWindow />
     default:
       return <InputWindow />
   }
@@ -61,6 +65,10 @@ function ConnectWhenMounted({ children }: { children: React.ReactNode }) {
   useEffect(() => { connectIpc() }, [])
   return children
 }
+
+// Every window but the halo draws its grain natively (host::set_native_grain): none from the page.
+if (new URLSearchParams(location.search).get('window') !== 'halo') document.documentElement.classList.add('eu-native-grain')
+if (new URLSearchParams(location.search).get('window') !== 'halo') dragFromGlass()
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

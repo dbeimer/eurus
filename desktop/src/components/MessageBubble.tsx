@@ -1,13 +1,20 @@
+import { createContext, memo, useContext } from 'react'
 import { usePanelApi } from '../hooks/usePanelApi'
 import { Wrench, FileText, FilePen, Loader, CheckCircle, AlertCircle, ArrowUpRight, Play, Music, Film, Image as ImageIcon } from 'lucide-react'
 import type { Message, Part } from '../types/acp'
 import { groupToolRuns, summarizeCounts } from './toolGroups'
 import { toolMedia, type ToolMedia } from './toolMedia'
 import MarkdownRenderer from './MarkdownRenderer'
+import QuestionCard from './QuestionCard'
+import { answerOf, splitCard, type EurusCard } from '../lib/eurusCard'
+import { useQuestions } from './OpenQuestions'
+import { mentionedTask } from '../lib/tasks'
+import { CompleteButton } from './TasksBar'
 import RawDebug from './RawDebug'
 import DiffView from './DiffView'
 import Collapsible from './Collapsible'
 import SubagentCard from './SubagentCard'
+import { fileIcon, withMentions } from './SlashMenu'
 import type { ToolCallPart } from '../types/acp'
 
 interface MessageBubbleProps {
@@ -27,11 +34,108 @@ function ToolStatusIcon({ status }: { status: string }) {
   return <Wrench size={11} strokeWidth={1.5} style={{ color: 'var(--color-fg-muted)' }} />
 }
 
+// A tool's output: content[] text blocks, or rawOutput as a string / text-block list.
+const blockTexts = (blocks: unknown): string[] =>
+  Array.isArray(blocks)
+    ? blocks.map((b) => {
+      const c = (b as { content?: { text?: string }; text?: string })
+      return c.content?.text ?? c.text ?? ''
+    }).filter(Boolean)
+    : typeof blocks === 'string' ? [blocks] : []
+const outputOf = (part: ToolCallPart) =>
+  [...blockTexts(part.content), ...(part.content?.length ? [] : blockTexts(part.rawOutput))].join('\n')
+const statusColor = (status: string) =>
+  status === 'running' ? 'var(--color-status-running)'
+    : status === 'completed' ? 'var(--color-status-done)'
+      : status === 'error' ? 'var(--color-status-error)'
+        : 'var(--color-fg-ghost)'
+const mono = 'ui-monospace, SFMono-Regular, Menlo, monospace'
+
+/** Any tool call, opened like the terminal's: what it was given and what it answered. */
+function ToolDetails({ part, quiet }: { part: ToolCallPart; quiet?: boolean }) {
+  const input = part.rawInput && typeof part.rawInput === 'object' ? part.rawInput as Record<string, unknown> : null
+  const args = input && Object.keys(input).length ? JSON.stringify(input, null, 2) : null
+  const output = outputOf(part)
+  const verb = part.status === 'running' ? 'Usando' : part.status === 'error' ? 'Falló' : 'Usó'
+  const pre: React.CSSProperties = { margin: '4px 0 0', fontSize: '10px', color: 'var(--color-fg-tertiary)', whiteSpace: 'pre-wrap', maxHeight: '240px', overflow: 'auto', lineHeight: 1.5, fontFamily: mono }
+  const label: React.CSSProperties = { margin: '6px 0 0', fontSize: '9px', fontWeight: 600, letterSpacing: '0.05em', textTransform: 'uppercase', color: 'var(--color-fg-placeholder)' }
+  return (
+    <details style={{ margin: 0, fontSize: '11px', borderLeft: `2px solid ${statusColor(part.status)}`, paddingLeft: '10px' }}>
+      <summary style={{ cursor: 'pointer', listStyle: 'none', display: 'flex', alignItems: 'center', gap: '6px', userSelect: 'none', color: 'var(--color-fg-tertiary)', minWidth: 0 }}>
+        <ToolStatusIcon status={part.status} />
+        <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {quiet ? `${verb} ${part.title.replace(/_/g, ' ')}` : <code style={{ fontFamily: mono, color: 'var(--color-fg-2)' }}>{part.title}</code>}
+        </span>
+      </summary>
+      {args && <><p style={label}>Entrada</p><Collapsible text={args}>{(t) => <pre style={pre}>{t}</pre>}</Collapsible></>}
+      {output && <><p style={label}>Salida</p><Collapsible text={output}>{(t) => <pre style={pre}>{t}</pre>}</Collapsible></>}
+    </details>
+  )
+}
+
+// Media that shows up again in a conversation (the same image read, listed or polled twice) is
+// shown once, under the first tool call that brought it: bare src → that call's id.
+export function mediaOwners(messages: Message[]): Map<string, string> {
+  const owners = new Map<string, string>()
+  for (const msg of messages) {
+    for (const p of msg.parts) {
+      if (p.type !== 'tool_call' || p.meta?.parentToolUseId || p.meta?.toolName === 'Agent') continue
+      for (const m of toolMedia([p])) {
+        const bare = m.src.split('?')[0]
+        if (!owners.has(bare)) owners.set(bare, p.toolCallId)
+      }
+    }
+  }
+  return owners
+}
+export const MediaOwners = createContext<Map<string, string> | null>(null)
+
+/** Message id → what was chosen for the card it ends with, from the next message. */
+export function cardAnswers(messages: Message[]): Map<string, string> {
+  const answers = new Map<string, string>()
+  for (let i = 0; i + 1 < messages.length; i++) {
+    const reply = messages[i + 1].parts.map((p) => (p.type === 'text' ? p.text : '')).join('')
+    const answer = answerOf(reply)
+    if (answer) answers.set(messages[i].id, answer)
+  }
+  return answers
+}
+export const CardAnswers = createContext<Map<string, string> | null>(null)
+
+/** The card in the history. While it is still open it is the live one over the text box: not twice. */
+function HistoryCard({ card, session, answered }: { card: EurusCard; session?: string; answered?: string | null }) {
+  const open = useQuestions().some((q) => q.panelId === session && q.source === 'question' && q.card?.title === card.title)
+  if (open && !answered) return null
+  return (
+    <div className="eu-well" style={{ padding: 12, margin: '6px 0' }}>
+      <QuestionCard title={card.title} detail={card.detail} options={card.options} answered={answered} />
+    </div>
+  )
+}
+
+/** Agent text, with its `eurus-card` block drawn as the card. */
+function AgentText({ text, session, answered }: { text: string; session?: string; answered?: string | null }) {
+  const split = splitCard(text)
+  if (!split) return <MarkdownRenderer content={text} />
+  return (
+    <>
+      {split.before && <MarkdownRenderer content={split.before} />}
+      <HistoryCard card={split.card} session={session} answered={answered} />
+      {split.after && <MarkdownRenderer content={split.after} />}
+    </>
+  )
+}
+
 // Horizontal strip of the media some tool calls returned (images, video, audio, local files);
 // a click opens it in a content window.
 function MediaStrip({ parts, panelId }: { parts: ToolCallPart[]; panelId?: string }) {
   const eurus = usePanelApi()
-  const media = toolMedia(parts)
+  const owners = useContext(MediaOwners)
+  const ids = new Set(parts.map((p) => p.toolCallId))
+  const media = toolMedia(parts).filter((m) => {
+    const owner = owners?.get(m.src.split('?')[0])
+    return !owner || ids.has(owner)
+  })
   if (!media.length) return null
   const open = (m: ToolMedia) => eurus.contentShow({
     type: m.kind,
@@ -69,10 +173,28 @@ function MediaStrip({ parts, panelId }: { parts: ToolCallPart[]; panelId?: strin
   )
 }
 
-export default function MessageBubble({ message, agentName, panelId, quiet, raw = !quiet }: MessageBubbleProps) {
+// The tasks Eurus named with its `task` tool, each one to complete from the chat.
+function TaskMentions({ parts }: { parts: ToolCallPart[] }) {
+  const tasks = new Map(parts.flatMap((p) => {
+    const task = mentionedTask(p.title, outputOf(p))
+    return task ? [[task.ref, task] as const] : []
+  }))
+  return [...tasks.values()].map((task) => (
+    <div key={task.ref} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+      <CompleteButton task={task} />
+      <span>{task.title}</span>
+    </div>
+  ))
+}
+
+// Memo: the draft lives above the thread, so each keystroke would re-render every bubble.
+export default memo(MessageBubble)
+
+function MessageBubble({ message, agentName, panelId, quiet, raw = !quiet }: MessageBubbleProps) {
   const eurus = usePanelApi()
   const isUser = message.role === 'user'
   const isAgent = message.role === 'agent'
+  const answered = useContext(CardAnswers)?.get(message.id)
 
   // Tool calls run by a subagent carry `parentToolUseId`; group them under their `Agent`
   // call and hide them from the top level. Orphans (no matching parent) stay flat.
@@ -94,10 +216,10 @@ export default function MessageBubble({ message, agentName, panelId, quiet, raw 
     if (part.type === 'text') {
       content = isUser ? (
         <p style={{ margin: 0, whiteSpace: 'pre-wrap', lineHeight: 1.6, color: 'var(--color-fg)', fontSize: '13px' }}>
-          {part.text}
+          {withMentions(part.text, [...(message.files ?? []), ...(message.images ?? []).flatMap((img) => img.name ? [img.name] : [])])}
         </p>
       ) : (
-        <MarkdownRenderer content={part.text} />
+        <AgentText text={part.text} session={panelId} answered={answered} />
       )
     } else if (part.type === 'thought') {
       content = (
@@ -157,27 +279,8 @@ export default function MessageBubble({ message, agentName, panelId, quiet, raw 
           )}
         </details>
       )
-    } else if (part.type === 'tool_call' && quiet) {
-      const verb = part.status === 'running' ? 'Usando' : part.status === 'error' ? 'Falló' : 'Usó'
-      content = (
-        <div className="eu-tool-line">
-          <ToolStatusIcon status={part.status} />
-          {verb} {part.title.replace(/_/g, ' ')}
-        </div>
-      )
     } else if (part.type === 'tool_call') {
-      const statusColor =
-        part.status === 'running' ? 'var(--color-status-running)'
-          : part.status === 'completed' ? 'var(--color-status-done)'
-            : part.status === 'error' ? 'var(--color-status-error)'
-              : 'var(--color-fg-ghost)'
-      content = (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '4px 10px', borderRadius: '6px', border: `1px solid ${statusColor}`, background: 'var(--color-surface-tool)', fontSize: '11px', width: 'fit-content' }}>
-          <ToolStatusIcon status={part.status} />
-          <span style={{ color: 'var(--color-fg-2)' }}>{part.title}</span>
-          <span style={{ fontSize: '10px', color: 'var(--color-fg-placeholder)', marginLeft: '4px' }}>{part.status}</span>
-        </div>
-      )
+      content = <ToolDetails part={part} quiet={quiet} />
     } else if (part.type === 'fs_read') {
       content = (
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: 'var(--color-fg-tertiary)', padding: '2px 6px', borderRadius: '4px' }}>
@@ -244,7 +347,7 @@ export default function MessageBubble({ message, agentName, panelId, quiet, raw 
       ? <MediaStrip parts={[part]} panelId={panelId} /> : null
     return (
       <div key={i} className={`eu-part-${part.type}`} style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
-        <div style={{ flex: 1, minWidth: 0 }}>{content}{strip}</div>
+        <div style={{ flex: 1, minWidth: 0 }}>{content}{strip}{part.type === 'tool_call' && !inGroup && <TaskMentions parts={[part]} />}</div>
         {raw && part._raw !== undefined && <RawDebug data={part._raw} chunks={part._chunks} />}
       </div>
     )
@@ -283,7 +386,7 @@ export default function MessageBubble({ message, agentName, panelId, quiet, raw 
         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
           {message.files.map((name, i) => (
             <span key={i} title={name} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: 200, padding: '3px 8px', borderRadius: 6, border: '1px solid var(--color-edge-soft)', fontSize: 12, color: 'var(--color-fg-2)' }}>
-              <FileText size={12} strokeWidth={1.5} style={{ flexShrink: 0 }} />
+              {fileIcon(name)}
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
             </span>
           ))}
@@ -304,6 +407,7 @@ export default function MessageBubble({ message, agentName, panelId, quiet, raw 
               </div>
             </details>
             <MediaStrip parts={seg.items.map(({ part }) => part)} panelId={panelId} />
+            <TaskMentions parts={seg.items.map(({ part }) => part)} />
             </div>
           )
         })}

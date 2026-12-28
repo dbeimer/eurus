@@ -50,6 +50,7 @@ class LiveKitVoice:
         speech = session.current_speech
         return (
             not self.runtime.stopped.is_set()  # closing session: say()/generate_reply() raise
+            and not getattr(self.runtime, "client_away", False)  # its app is restarting
             and session.agent_state == "listening"
             # The SDK reports "listening" before it clears the just-finished speech.
             and (speech is None or speech.done())
@@ -87,6 +88,9 @@ class TextSource(Source):
 
     def name(self, entry: Entry) -> str | None:
         return entry.source
+
+    def ref(self, entry: Entry) -> str | None:
+        return entry.data.get("ref") if isinstance(entry.data, dict) else None
 
     def body(self, entry: Entry) -> str:
         return STALE_TEXT if entry.stage == "stale" else entry.text

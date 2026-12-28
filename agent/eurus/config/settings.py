@@ -12,6 +12,7 @@ import yaml
 
 from eurus.config.mcp import ServerConfig, parse_servers
 from eurus.config.paths import CONFIG_PATH, PROJECT_DIR, package_path, project_path
+from eurus.config.reasoning import EFFORTS, VERBOSITIES
 
 
 class ConfigurationError(ValueError):
@@ -86,13 +87,14 @@ def _segment_options(options: dict, provider: str) -> dict:
 
 
 def acp_llm_options(value: Any) -> dict:
-    """`pipeline.acp`: the ACP host's agent profile (id or name) and the wait for its first
-    event. The profile list is the host's: it is checked when the session opens."""
-    options = {"profile": "Claude Code", "timeout": 30, **_mapping(value, "pipeline.acp")}
-    if options.keys() - {"profile", "timeout"}:
+    defaults = {"profile": "Claude Code", "verbosity": None, "timeout": 30}
+    options = {**defaults, **_mapping(value, "pipeline.acp")}
+    if options.keys() - defaults.keys():
         raise ConfigurationError("pipeline.acp: clave desconocida")
     if not isinstance(options["profile"], str) or not options["profile"].strip():
         raise ConfigurationError("pipeline.acp.profile: usa el id o el nombre de un perfil")
+    if options["verbosity"] is not None:
+        _choice(options["verbosity"], "pipeline.acp.verbosity", VERBOSITIES)
     timeout = options["timeout"]
     if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
         raise ConfigurationError("pipeline.acp.timeout: usa un número positivo de segundos")
@@ -196,7 +198,6 @@ def macos_tts_options(value: Any) -> dict:
 BRIDGE_PHRASES = {
     "enter": "Puente activo con el agente; di mi nombre para hablar conmigo.",
     "exit": "Vuelvo al modo normal.",
-    "queued": "Ocupado, se lo paso cuando termine.",
     "empty": "El agente terminó sin mensaje.",
     "more": "Hay más detalle disponible.",
 }
@@ -339,6 +340,29 @@ def projects_options(value: Any) -> dict:
     return options
 
 
+LEVELS = ("light", "medium", "high")
+
+
+def tasks_options(value: Any) -> dict:
+    """Validate `tasks` (seguimiento-de-tareas): how many task sessions work at once (0: no
+    limit) and `profile/model` per difficulty level and for the judge; empty: the default."""
+    options = {"max_active": 3, "models": {}, "judge": ""}
+    supplied = _mapping(value, "tasks")
+    if supplied.keys() - options.keys():
+        raise ConfigurationError("tasks: clave desconocida")
+    options.update(supplied)
+    if type(options["max_active"]) is not int or options["max_active"] < 0:
+        raise ConfigurationError("tasks.max_active: usa 0 o un entero positivo")
+    models = _mapping(options["models"] or {}, "tasks.models")
+    if models.keys() - set(LEVELS):
+        raise ConfigurationError("tasks.models: usa light, medium y high")
+    options["models"] = {level: models.get(level) or "" for level in LEVELS}
+    options["judge"] = options["judge"] or ""
+    if not all(isinstance(v, str) for v in (*options["models"].values(), options["judge"])):
+        raise ConfigurationError("tasks: cada modelo es un texto «perfil/modelo»")
+    return options
+
+
 def tool_context_options(value: Any) -> dict:
     """`tool_contexts.exclude`: per context, the tools the user handles in the window. A list
     present replaces the default; an empty one re-enables everything (docs/tool-contexts.md)."""
@@ -374,6 +398,7 @@ def bridge_options(value: Any) -> dict:
     options = {"name": "Eurus", "aliases": ["euros"], "fuzzy_threshold": 0.8, "spoken_cap": 600}
     supplied = dict(_mapping(value, "bridge"))
     phrases = BRIDGE_PHRASES | _mapping(supplied.pop("phrases", {}), "bridge.phrases")
+    phrases.pop("queued", None)  # no longer said; older configurations still carry it
     if supplied.keys() - options.keys():
         raise ConfigurationError("bridge: clave desconocida")
     options.update(supplied)
@@ -532,6 +557,86 @@ class _UniqueLoader(yaml.SafeLoader):
         return mapping
 
 
+# Direct by default only the tools the user's words do not ask for, so a search on them would
+# miss: saving to memory unasked, reading an offloaded result (`recall ref`), the "yes" to the
+# offer of the last conversation, going quiet, and code mode's chains. Everything else is found.
+TOOL_SEARCH_CORE = [
+    "memory", "recall", "resume_last_conversation", "sleep", "stay_silent", "script_run",
+]  # fmt: skip
+# evals/tool_search/sweep.py with embeddings, chosen on half the queries.
+TOOL_SEARCH_RANKING = {
+    "seeds": 2,
+    "spread": 0.25,
+    "boost": 1.0,
+    "penalty": 0.75,
+    "lexical_weight": 0.5,
+}
+EMBEDDING_KINDS = ("onnx", "bert")
+# Downloaded from Hugging Face on first use when its folder is missing (docs/tool-search.md).
+TOOL_SEARCH_EMBEDDINGS = {
+    "kind": "onnx",
+    "path": "storage/models/e5-small",
+    "pooling": "mean",
+    "repo": "Xenova/multilingual-e5-small",
+}
+
+
+def tool_search_options(value: Any) -> dict:
+    """Validate `tool_search` (docs/tool-search.md): core tools, top k, ranking and model."""
+    options = {
+        "enabled": False,
+        "top_k": 8,
+        "core": TOOL_SEARCH_CORE,
+        "locked": ["admin"],
+        "skills": True,
+        "learn_examples": True,
+        "ranking": dict(TOOL_SEARCH_RANKING),
+        "embeddings": TOOL_SEARCH_EMBEDDINGS,
+    }
+    supplied = _mapping(value, "tool_search")
+    if supplied.keys() - options.keys():
+        raise ConfigurationError("tool_search: clave desconocida")
+    options.update({k: v for k, v in supplied.items() if k != "ranking"})
+    for key in ("enabled", "skills", "learn_examples"):
+        if type(options[key]) is not bool:
+            raise ConfigurationError(f"tool_search.{key}: usa true o false")
+    if type(options["top_k"]) is not int or not 1 <= options["top_k"] <= 30:
+        raise ConfigurationError("tool_search.top_k: usa un entero de 1 a 30")
+    for key in ("core", "locked"):
+        names = options[key]
+        if not isinstance(names, list) or any(not isinstance(n, str) or not n for n in names):
+            raise ConfigurationError(f"tool_search.{key}: usa una lista de nombres")
+    ranking = _mapping(supplied.get("ranking", {}), "tool_search.ranking")
+    if ranking.keys() - TOOL_SEARCH_RANKING.keys():
+        raise ConfigurationError("tool_search.ranking: clave desconocida")
+    for key, number in ranking.items():
+        if isinstance(number, bool) or not isinstance(number, int | float) or number < 0:
+            raise ConfigurationError(f"tool_search.ranking.{key}: usa un número no negativo")
+        options["ranking"][key] = number
+    options["ranking"]["seeds"] = int(options["ranking"]["seeds"])
+    embeddings = _mapping(options["embeddings"], "tool_search.embeddings")
+    if embeddings.keys() - {"kind", "path", "file", "pooling", "repo"}:
+        raise ConfigurationError("tool_search.embeddings: clave desconocida")
+    _choice(embeddings.get("kind", "onnx"), "tool_search.embeddings.kind", EMBEDDING_KINDS)
+    for key in ("path", "repo"):
+        if key in embeddings and (
+            not isinstance(embeddings[key], str) or not embeddings[key].strip()
+        ):
+            raise ConfigurationError(f"tool_search.embeddings.{key}: usa un texto")
+    if "path" not in embeddings:
+        raise ConfigurationError("tool_search.embeddings.path: se requiere una carpeta")
+    _choice(embeddings.get("pooling", "cls"), "tool_search.embeddings.pooling", ("cls", "mean"))
+    embeddings = {"kind": "onnx", "pooling": "cls", "file": None, "repo": None, **embeddings}
+    options["embeddings"] = embeddings
+    # Names the vector cache: a different model or file never reuses another's vectors.
+    options["embeddings_id"] = re.sub(
+        r"[^A-Za-z0-9]+",
+        "-",
+        f"{embeddings['kind']}-{embeddings['path']}-{embeddings['file'] or ''}",
+    ).strip("-")[-80:]
+    return options
+
+
 def _mapping(value: Any, key: str) -> dict:
     if not isinstance(value, dict):
         raise ConfigurationError(f"{key}: se requiere un objeto YAML")
@@ -561,6 +666,14 @@ class Settings:
     @property
     def tool_scripts(self) -> dict:
         return tool_scripts_options(self.data.get("tool_scripts", {}))
+
+    @property
+    def tool_search(self) -> dict:
+        return tool_search_options(self.data.get("tool_search", {}))
+
+    @property
+    def tasks(self) -> dict:
+        return tasks_options(self.data.get("tasks", {}))
 
     @property
     def projects_dir(self) -> Path:
@@ -642,6 +755,11 @@ def settings_from_dict(
             not isinstance(pipeline["llm_model"], str) or not pipeline["llm_model"].strip()
         ):
             raise ConfigurationError("pipeline.llm_model: se requiere un nombre de modelo")
+        if pipeline.get("llm_effort") is not None:
+            _choice(pipeline["llm_effort"], "pipeline.llm_effort", EFFORTS)
+        limit = pipeline.get("llm_max_tokens")
+        if limit is not None and (type(limit) is not int or limit < 1024):
+            raise ConfigurationError("pipeline.llm_max_tokens: usa un entero desde 1024")
     logging = data.get("logging", {})
     if "file" in logging and not isinstance(logging["file"], str):
         raise ConfigurationError("logging.file: se requiere una ruta")
@@ -671,12 +789,16 @@ def settings_from_dict(
         skills_options(data["skills"])
     if "tool_scripts" in data:
         tool_scripts_options(data["tool_scripts"])
+    if "tool_search" in data:
+        tool_search_options(data["tool_search"])
     if "screen" in data:
         screen_options(data["screen"])
     if "files" in data:
         files_options(data["files"])
     if "projects" in data:
         projects_options(data["projects"])
+    if "tasks" in data:
+        tasks_options(data["tasks"])
     if "reading" in data:
         reading_options(data["reading"])
     if "conversation" in data:

@@ -25,14 +25,48 @@ Eurus runtime rules (apply to your replies, do not echo):
 • When you finish, say in one sentence if anything is left unverified (e.g. not tried in the real app).
 • If the user waits for a command's result (a wait, a count, tests, a build), run it in the foreground and end the turn when it finished, with the result: the end of your turn is what notifies the user. Background only for processes meant to keep running (servers, watchers).
 
-Messages that start with [Eurus voice] come from Eurus, the user's voice assistant. For those turns your final message (the text after your last tool call) is what Eurus reads aloud:
-• End the turn with 1–3 short sentences: what you did, the outcome, or the one question you need answered. Past tense for finished work; never describe as pending something you already did.
-• No lists, tables, code or file paths in that final message; this overrides the file-link rule above. Details only if the user asks for them.
-• It must sound natural spoken aloud: no symbols, no code, and numbers written the way they are said.
+Messages that start with [Eurus voice] are spoken by the user, who hears your answer instead of reading it. Each one brings its own voice rules: they win over every other rule on length or format, here and in the user's files.
+
+Questions (this overrides "ask one short question"): when you need a confirmation, a choice or a piece of data you cannot settle yourself, ask it as the last thing of your turn and END the turn. Do none of the work that depends on the answer, and leave nothing running in the background. Group related doubts into one question. Ask with one block, the last thing of your message:
+```eurus-card
+{"kind": "choice", "title": "¿Cómo vinculamos las cuentas?", "detail": "Why it matters.", "options": [{"id": "email", "label": "Por correo verificado", "effect": "what it implies", "recommended": true}, {"id": "manual", "label": "A mano", "effect": "what it implies"}]}
+```
+`kind` is one of these (title, detail and labels in the user's language):
+• plan, before long work: {"kind": "plan", "title": "Lo que voy a hacer", "detail": "Steps and checklist.", "options": [{"id": "go", "label": "Adelante"}, {"id": "change", "label": "Cambiar algo"}]}
+• choice, between paths with different consequences: the example above.
+• input, a missing piece of data: {"kind": "input", "title": "¿Qué dominio uso?"}
+• review, a file to approve: {"kind": "review", "title": "Revisa el plan", "path": "/full/path/plan.md", "options": [{"id": "approve", "label": "Aprobar"}]}
+• analysis, the finished analysis to approve: {"kind": "analysis", "title": "Análisis listo", "detail": "Conclusion.", "options": [{"id": "approve", "label": "Aprobar"}]}
+• code, before a new coding session: {"kind": "code", "title": "Escribir el código", "detail": "What it will change.", "options": [{"id": "accept", "label": "Aceptar"}, {"id": "reject", "label": "Rechazar"}]}
+When the answer arrives, start by saying in one sentence what you understood.
 </system-reminder>"""  # noqa: E501
 
-# Marks a turn Eurus delegated by voice (rules in `EURUS_INSTRUCTIONS`).
+# Marks a voice turn. Its rules go with every one: given only once, at the start of the session,
+# the agents went back to long written answers. Claude's adapter hides `system-reminder` blocks.
 EURUS_VOICE_TAG = "[Eurus voice]"
+_SPOKEN = (
+    "one or two short sentences, forty words at most, with only what the user needs to know now: "
+    "the answer or the outcome. An acknowledgement or a small change takes a few words. Leave out "
+    "how you did it, what you checked, files, tests and reasons, unless they ask or it changes "
+    "what they have to do; something unverified takes a few words, only if it matters. If they "
+    "ask for detail, give just that, still in spoken sentences. Plain language as it is said "
+    "aloud: no lists, tables, diagrams, links, paths, code or symbols. "
+)
+VOICE_REPORT = (  # Eurus tells the result
+    f"{EURUS_VOICE_TAG}\n<system-reminder>\nThe user will hear your final message (the text after "
+    f"your last tool call): {_SPOKEN}If they asked for something written, such as a report, write "
+    "it before your last tool call. These rules win over any other on length or format.\n"
+    "</system-reminder>"
+)
+VOICE_LIVE = (  # the user talks to the session itself (bridge)
+    f"{EURUS_VOICE_TAG}\n<system-reminder>\nYou are in a live voice conversation: the user talks "
+    "to you, not to Eurus, which only lends its voice. They do not read your "
+    "screen: they hear everything you write, as you write it, also between tool calls. "
+    f"Each answer is {_SPOKEN}Before long work, say in one sentence what you are going to do, "
+    "then work in silence. If you end with an `eurus-card`, ask that question aloud just before "
+    "the block, with its options: nobody repeats it. These rules win over any other on length or "
+    "format.\n</system-reminder>"
+)
 
 REPLAY_LIMIT = 2000
 MERGED_CHUNKS = ("agent_message_chunk", "agent_thought_chunk", "user_message_chunk")
@@ -106,7 +140,13 @@ class Conn:
             proc = await asyncio.create_subprocess_exec(
                 command, *args,
                 cwd=cwd,
-                env={**os.environ, **{k: v if isinstance(v, str) else "" for k, v in env.items()}},
+                # EURUS_HOSTED: any Eurus MCP server the agent starts, also one from the user's own
+                # configuration, leaves out its voice tools (docs/external-voice.md).
+                env={
+                    **os.environ,
+                    **{k: v if isinstance(v, str) else "" for k, v in env.items()},
+                    "EURUS_HOSTED": "1",
+                },
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=None,
@@ -285,8 +325,7 @@ def model_option_id(session) -> str | None:
 
 
 def extract_models(session):
-    """Model catalog: legacy `session.models` or the "model" config option."""
-    if isinstance(dig(session, "models"), dict):
+    if model_option_id(session) is None and isinstance(dig(session, "models"), dict):
         m = session["models"]
         available = m.get("availableModels") if isinstance(m.get("availableModels"), list) else []
         return {
@@ -375,7 +414,7 @@ def is_http(c: dict) -> bool:
 
 
 def mcp_servers(settings: dict) -> list[dict]:
-    """ACP `mcpServers`: the user's enabled servers."""
+    """ACP `mcpServers`: the user's enabled servers marked for the code agents (`codeAgents`)."""
 
     def pairs(v) -> list[dict]:
         if not isinstance(v, dict):
@@ -384,7 +423,7 @@ def mcp_servers(settings: dict) -> list[dict]:
 
     servers = []
     for name, mcp in (settings.get("mcpServers") or {}).items():
-        if not isinstance(mcp, dict) or mcp.get("disabled") is True:
+        if not isinstance(mcp, dict) or mcp.get("disabled") or not mcp.get("codeAgents"):
             continue
         if is_http(mcp):
             servers.append(
@@ -421,4 +460,6 @@ def capabilities(init: dict) -> dict:
         "audio": dig(a, "promptCapabilities", "audio") is True,
         "embeddedContext": dig(a, "promptCapabilities", "embeddedContext") is True,
         "systemPrompt": dig(a, "sessionCapabilities", "systemPrompt") is not None,
+        "folders": dig(a, "sessionCapabilities", "additionalDirectories") is not None,
+        "mcpHttp": dig(a, "mcpCapabilities", "http") is True,
     }

@@ -14,8 +14,11 @@ mod content;
 mod git;
 mod host;
 mod mcp;
+mod oauth;
 mod store;
 mod launcher;
+mod setup;
+mod voice_agents;
 
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -106,8 +109,15 @@ fn login_shell_path() -> Option<String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // reqwest comes with `rustls-no-provider` (through the updater plugin): without a provider
+    // installed, building any HTTP client panics — the `--eurus-mcp` server died at start.
+    let _ = rustls::crypto::ring::default_provider().install_default();
     if std::env::args().any(|a| a == "--eurus-mcp") {
         mcp::run_server();
+        return;
+    }
+    if std::env::args().any(|a| a == "--eurus-voice-hook") {
+        mcp::run_voice_hook();
         return;
     }
     adopt_shell_path();
@@ -116,16 +126,30 @@ pub fn run() {
         .manage(app::Core(Mutex::new(app::State::default())))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![ipc_send, ipc_invoke, ipc_connect])
+        .menu(app::menu::build)
+        .on_menu_event(app::menu::on_event)
         .setup(|a| {
             host::cursor_in_background();
+            host::watch_presses();
             app::setup(a.handle());
+            app::update::check_at_start(a.handle());
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|handle, event| match event {
             RunEvent::Reopen { .. } => app::on_main(handle, |app, st| app::activate(app, st)),
+            // «Abrir con › Eurus» / double click on an associated file (`bundle.fileAssociations`).
+            #[cfg(target_os = "macos")]
+            RunEvent::Opened { urls } => {
+                for url in urls.iter().filter(|u| u.scheme() == "eurus") {
+                    app::finder::receive_share(handle, url);
+                }
+                let paths = urls.iter().filter_map(|u| u.to_file_path().ok()).map(|p| p.to_string_lossy().into_owned()).collect();
+                app::finder::open_paths(handle, paths, false);
+            }
             RunEvent::ExitRequested { api, code, .. } => {
                 // Our own `exit(code)` goes through. Otherwise: last window gone (macOS apps stay)
                 // or Cmd+Q with windows open, which runs the quit path (agents, worktrees).

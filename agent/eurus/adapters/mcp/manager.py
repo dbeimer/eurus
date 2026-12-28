@@ -6,6 +6,7 @@ import asyncio
 import base64
 import contextlib
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -25,7 +26,7 @@ from referencing import Registry
 
 from eurus.config.mcp import ServerConfig
 from eurus.tools.files_tool import FileError, encode_image
-from eurus.tools.recall_tool import offload
+from eurus.tools.recall_tool import TOOL_LIMIT, TOOL_PREVIEW, offload
 
 
 async def _skip_output_validation(self, name, result):
@@ -37,6 +38,20 @@ async def _skip_output_validation(self, name, result):
 ClientSession.validate_tool_result = _skip_output_validation
 
 _sdk_operation = ContextVar("eurus_mcp_sdk_operation", default=False)
+
+
+_CONNECTIONS = itertools.count(1)
+
+
+def _fill(value, label: str):
+    """`value` with every `{connection}` in its strings replaced by `label`."""
+    if isinstance(value, str):
+        return value.replace("{connection}", label)
+    if isinstance(value, dict):
+        return {k: _fill(v, label) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(_fill(v, label) for v in value)
+    return value
 
 
 class _SDKLogFilter(logging.Filter):
@@ -168,7 +183,7 @@ def resolve_result(context):
     return {"content": content, "structuredContent": result.structured_content}
 
 
-def create_client(config):
+def create_client(config, auth=None):
     common = dict(
         # The session timeout also covers `initialize`: a short call timeout must not cut a
         # server that is still starting. `call()` enforces the call timeout on its own.
@@ -181,6 +196,18 @@ def create_client(config):
         return _QuietStdio(
             config.command, list(config.args), env=config.env, cwd=config.cwd, **common
         )
+    if auth is not None:
+        from eurus.adapters.mcp.oauth import OAuthHTTP
+
+        return OAuthHTTP(
+            config.url,
+            auth=auth,
+            transport_type=config.transport,
+            headers=config.headers,
+            timeout=config.connect_timeout_seconds,
+            sse_read_timeout=max(config.connect_timeout_seconds, config.call_timeout_seconds),
+            **common,
+        )
     return MCPServerHTTP(
         config.url,
         transport_type=config.transport,
@@ -191,17 +218,50 @@ def create_client(config):
     )
 
 
+def _needs_login(exc: BaseException) -> bool:
+    """An OAuth sign-in is missing somewhere in `exc` (also inside transport task groups)."""
+    from eurus.adapters.mcp.oauth import OAuthNeedsLogin
+
+    seen, stack = set(), [exc]
+    while stack:
+        e = stack.pop()
+        if e is None or id(e) in seen:
+            continue
+        seen.add(id(e))
+        if isinstance(e, OAuthNeedsLogin):
+            return True
+        stack += [e.__cause__, e.__context__, *getattr(e, "exceptions", ())]
+    return False
+
+
+def passes(config: ServerConfig) -> bool:
+    return config.transport != "sse" and not (config.cwd or config.disabled_tools or config.context)
+
+
 class MCPManager:
     def __init__(
-        self, configs, *, event_context=None, reserved_names=(), client_factory=create_client
+        self,
+        configs,
+        *,
+        event_context=None,
+        reserved_names=(),
+        client_factory=create_client,
+        token_source=None,
+        direct=False,
     ):
+        self.direct = {} if direct else None
         self.configs: dict[str, ServerConfig] = {c.id: c for c in configs if c.enabled}
         self.event_context = event_context
         self.client_factory = client_factory
+        self.token_source = token_source  # app OAuth tokens by RPC (adapters/mcp/oauth.py)
         self.reserved_names = set(reserved_names)
         self.clients = {}
         self.catalog: dict[tuple[str, str], RemoteTool] = {}
         self.status: dict[str, str] = {}
+        # Per connection: `{connection}` in a server's default arguments and setup calls becomes
+        # a label no other connection holds (Cua Driver keeps a session name for the connection
+        # that took it).
+        self.defaults: dict[str, dict] = {}
         self.tools = []
         self._pending: dict[asyncio.Task, str] = {}  # task -> server id
         self._closed = False
@@ -239,9 +299,21 @@ class MCPManager:
     async def _connect(self, server_id, config):
         """Connect one server and publish its tools; sets its status. Cancelled, it closes only
         this server's client (start() decides about the rest)."""
+        if self.direct is not None and passes(config):
+            await self._pass(server_id, config)
+            return
         token = _sdk_operation.set(True)
         try:
-            client = self.client_factory(config)
+            if config.oauth:
+                from eurus.adapters.mcp.oauth import AppTokenAuth
+
+                # Ask for the token first: without a sign-in the server is `needs_auth` at once
+                # instead of failing deep inside the transport.
+                auth = AppTokenAuth(config.oauth, self.token_source)
+                await auth.current()
+                client = self.client_factory(config, auth=auth)
+            else:
+                client = self.client_factory(config)
             self.clients[server_id] = client
             async with asyncio.timeout(config.connect_timeout_seconds):
                 await client.initialize()
@@ -268,8 +340,17 @@ class MCPManager:
                 self.catalog[(server_id, remote.original_name)] = remote
                 self.tools.append(self._wrapper(remote))
             self.status[server_id] = "ready"
+            label = f"eurus-{os.getpid()}-{next(_CONNECTIONS)}"
+            self.defaults[server_id] = _fill(config.default_arguments, label)
+            init_calls = _fill(config.init_calls, label)
         except Exception as exc:
-            code = "timeout" if isinstance(exc, TimeoutError) else "unavailable"
+            code = (
+                "timeout"
+                if isinstance(exc, TimeoutError)
+                else "needs_auth"
+                if _needs_login(exc)
+                else "unavailable"
+            )
             self.status[server_id] = code
             await self._close_client(server_id)
         except asyncio.CancelledError:
@@ -277,6 +358,24 @@ class MCPManager:
             raise
         finally:
             _sdk_operation.reset(token)
+        await self._event(self._context(), server_id, "connect", self.status[server_id])
+        for tool, arguments in init_calls if self.status[server_id] == "ready" else ():
+            try:
+                await self.call(server_id, tool, arguments)
+            except Exception:  # a failed setup call leaves the server usable; call() logs it
+                pass
+
+    async def _pass(self, server_id, config):
+        from eurus.adapters.mcp.oauth import AppTokenAuth, OAuthNeedsLogin
+
+        auth = AppTokenAuth(config.oauth, self.token_source) if config.oauth else None
+        try:
+            if auth is not None:
+                await auth.current()
+            self.direct[server_id] = (config, auth)
+            self.status[server_id] = "ready"
+        except OAuthNeedsLogin:
+            self.status[server_id] = "needs_auth"
         await self._event(self._context(), server_id, "connect", self.status[server_id])
 
     def _wrapper(self, remote):
@@ -306,11 +405,14 @@ class MCPManager:
                     except (FileError, ValueError):
                         block["attached"] = False
                         block["error"] = "invalid_image"
-            return offload(json.dumps(result, ensure_ascii=False))
+            text = json.dumps(result, ensure_ascii=False)
+            return offload(text, limit=TOOL_LIMIT, preview=TOOL_PREVIEW)
 
         schema = deepcopy(remote.schema)
         schema["name"] = remote.published_name
-        return function_tool(invoke, raw_schema=schema)
+        tool = function_tool(invoke, raw_schema=schema)
+        tool.mcp_server = remote.server_id  # the client groups MCP tools by server
+        return tool
 
     async def call(self, server_id, original_name, arguments):
         if server_id not in self.configs:
@@ -323,6 +425,9 @@ class MCPManager:
         try:
             if not isinstance(arguments, dict):
                 raise ValueError()
+            accepted = remote.schema["parameters"].get("properties", {})
+            defaults = self.defaults.get(server_id, {})
+            arguments = {**{k: v for k, v in defaults.items() if k in accepted}, **arguments}
             validator = validators.validator_for(remote.schema["parameters"])
             # Do not retrieve remote $ref schemas over the network.
             validator(remote.schema["parameters"], registry=Registry()).validate(arguments)
@@ -359,7 +464,8 @@ class MCPManager:
             )
 
     async def add_server(self, config: ServerConfig) -> str:
-        """Connect one more server mid-session; its status: ready | timeout | unavailable.
+        """Connect one more server mid-session; its status: ready | timeout | needs_auth |
+        unavailable.
         One already connected stays as it is; one that failed before is reconnected."""
         async with self._changing:
             if self._closed:
@@ -391,6 +497,8 @@ class MCPManager:
         names = {self.catalog.pop(k).published_name for k in gone}
         self.tools = [t for t in self.tools if t.id not in names]
         self.status.pop(server_id, None)
+        self.defaults.pop(server_id, None)
+        (self.direct or {}).pop(server_id, None)
         del self.configs[server_id]
         await self._event(self._context(), server_id, "disconnect", "removed")
 

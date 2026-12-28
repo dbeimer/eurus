@@ -45,7 +45,7 @@ async def test_requests_errors_events_and_voice_hello(short_dir):
     with pytest.raises(RuntimeError, match="nope"):
         await c.call("fail")
     await asyncio.sleep(0.05)
-    assert seen[0] == {"req": 0, "op": "hello", "role": "voice"}
+    assert seen[0] == {"req": 0, "op": "hello", "role": "voice", "questions": True}
     assert {"ev": "sessions"} in events
     c.close()
     server.close()

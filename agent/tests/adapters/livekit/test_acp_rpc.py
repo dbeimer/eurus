@@ -622,9 +622,9 @@ async def test_bridge_is_published_as_a_participant_attribute_for_the_desktop_ap
     voice = AcpVoice(client(), runtime)
     await voice.bridge_enter(None)
     attrs = voice.room.local_participant.set_attributes
-    attrs.assert_awaited_with({"eurus.bridge": "acp-1"})
+    attrs.assert_awaited_with({"eurus.bridge": "acp-1", "eurus.bridge.label": "pagos"})
     await voice.bridge_exit()
-    attrs.assert_awaited_with({"eurus.bridge": ""})
+    attrs.assert_awaited_with({"eurus.bridge": "", "eurus.bridge.label": ""})
     attrs.side_effect = RuntimeError("room closed")  # cosmetic: the bridge still works
     assert await voice.bridge_enter(None) == "bridge_on"
 
@@ -641,7 +641,7 @@ async def test_bridged_turns_are_routed_without_the_model():
     sent = sends(room)[-1]
     assert sent["session"] == "acp-1" and sent["waitForResponse"] is False
     assert sent["message"] == "añade tests al módulo de pagos"  # verbatim, no prefix
-    assert runtime.state.messages == [("user", "añade tests al módulo de pagos")]
+    assert runtime.state.messages == []  # only the agent's panel keeps it
     assert await voice.route_turn("Eurus, qué hora es") == "qué hora es"
     assert await voice.route_turn("Ok, Euros vuelve") == "vuelve"
     assert len(sends(room)) == 1
@@ -652,7 +652,7 @@ async def test_bridged_turns_are_routed_without_the_model():
     runtime.session.say.reset_mock()
     assert await voice.route_turn("y documenta") is None
     assert waiting(voice) == {"acp-1": ["y documenta"]}
-    runtime.session.say.assert_called_once_with(voice.cfg["phrases"]["queued"])
+    runtime.session.say.assert_not_called()  # no fixed "busy"
     runtime.session.generate_reply.assert_not_called()
     # leaving while the agent is busy does not wait for it
     assert await voice.route_turn("Eurus, vuelve al modo normal") == "vuelve al modo normal"
@@ -660,6 +660,19 @@ async def test_bridged_turns_are_routed_without_the_model():
         await voice._bridge("exit")
     assert runtime.state.bridge is None
     assert await voice._bridge("exit") == "Already in that mode."
+
+
+@pytest.mark.asyncio
+async def test_turned_on_by_hand_only_phrases_begun_after_it_reach_the_agent():
+    runtime, _ = make_runtime()
+    room = client()
+    voice = AcpVoice(room, runtime)
+    voice._on_user_state(SimpleNamespace(new_state="speaking"))  # a video was playing
+    await voice.bridge_enter(None, fresh=True)
+    assert await voice.route_turn("medalla de oro en el hielo") is None and sends(room) == []
+    voice._on_user_state(SimpleNamespace(new_state="speaking"))
+    assert await voice.route_turn("hola") is None
+    assert [s["message"] for s in sends(room)] == ["hola"]
 
 
 @pytest.mark.asyncio
@@ -678,8 +691,9 @@ async def test_bridged_reply_is_spoken_as_is_clean_and_capped():
     assert spoken.endswith(voice.cfg["phrases"]["more"])
     assert len(spoken) < voice.cfg["spoken_cap"] + len(voice.cfg["phrases"]["more"]) + 10
     assert voice.notices == {} and stages(runtime)[-1] == "spoken"
-    # the model keeps the whole reply in its history (UPDATE_TAG), not a capped log line
-    runtime.agent.update_chat_ctx.assert_awaited_once()
+    # the agent's reply, not Eurus': out of its history and transcript
+    runtime.agent.update_chat_ctx.assert_not_awaited()
+    assert runtime.session.say.call_args.kwargs == {"add_to_chat_ctx": False}
     await voice.acp_response(rpc({"session": "acp-1", "turnId": "t2", "response": ""}))
     await settle(voice)
     assert runtime.session.say.call_args.args[0] == voice.cfg["phrases"]["empty"]
@@ -705,13 +719,17 @@ def test_agent_turn_hook_routes_through_the_bridge():
     agent.acp = SimpleNamespace(
         route_turn=AsyncMock(return_value=None), direct_note=lambda **_: None
     )
+    heard = []
+    agent.on_turn = heard.append
     message = llm.ChatMessage(role="user", content=["añade tests"])
     with pytest.raises(acp_rpc.StopResponse):
         asyncio.run(agent.on_user_turn_completed(None, message))
+    assert heard == [False]  # the agent's: the client does not show it in Eurus' conversation
     agent.acp.route_turn = AsyncMock(return_value="qué hora es")
     message = llm.ChatMessage(role="user", content=["Eurus, qué hora es"])
     asyncio.run(agent.on_user_turn_completed(None, message))
     assert message.content == ["qué hora es"]
+    assert heard == [False, True]
     agent.acp = None
     asyncio.run(agent.on_user_turn_completed(None, message))  # no bridge support: no-op
 
@@ -732,10 +750,235 @@ async def test_direct_mode_never_calls_the_model():
     await voice.acp_response(rpc({"session": "acp-1", "turnId": "t1", "response": "Añadidos."}))
     await settle(voice)
     runtime.session.generate_reply.assert_not_called()
-    runtime.agent.update_chat_ctx.assert_awaited_once()  # the bridged reply, kept whole
+    runtime.agent.update_chat_ctx.assert_not_awaited()  # the bridged reply is the agent's
     assert voice.notices == {}
     await voice.bridge_exit()
     assert not voice.takes("añade tests")
+
+
+# -- direct mode, live: the answer while it is written, and the words that cut it ---------------
+
+
+class LiveCore:
+    """The ACP host: `emit` sends what it sends to the viewers."""
+
+    def __init__(self):
+        self.voice, self.listeners, self.on_connect, self.calls = False, [], [], []
+        self.state = {}
+
+    def keep_alive(self):
+        pass
+
+    async def call(self, op, **args):
+        self.calls.append((op, args))
+        return self.state if op == "attach" else {}
+
+    def emit(self, ev="update", turn="t1", **kw):
+        for listener in self.listeners:
+            result = listener({"ev": ev, "id": "acp-1", "sub": "voice", "turnId": turn, **kw})
+            if asyncio.iscoroutine(result):
+                result.close()
+
+    def write(self, *chunks, turn="t1"):
+        for text in chunks:
+            content = {"type": "text", "text": text}
+            self.emit(
+                turn=turn, update={"sessionUpdate": "agent_message_chunk", "content": content}
+            )
+
+    def tool(self, title="npm test"):
+        self.emit(update={"sessionUpdate": "tool_call", "title": title})
+
+
+class Playing(FakeHandle):
+    """Speech that plays the stream it was given."""
+
+    def __init__(self, stream):
+        super().__init__()
+        self.heard = []
+        self.task = asyncio.create_task(self.play(stream))
+
+    async def play(self, stream):
+        if isinstance(stream, str):
+            self.heard.append(stream)
+        else:
+            async for chunk in stream:
+                self.heard.append(chunk)
+
+    def interrupt(self):
+        self.interrupted = True
+        self.task.cancel()
+
+    async def wait_for_playout(self):
+        await asyncio.wait([self.task])
+
+
+async def bridged(judge=None, **cfg):
+    runtime, _ = make_runtime()
+    busy, core = {}, LiveCore()
+    room = client(busy=busy)
+    voice = AcpVoice(room, runtime, core=core)
+    voice.cfg.update(cfg)
+    voice.live.judge = judge
+    registered(voice)
+    await voice.bridge_enter(None)
+    await ticks()
+    spoken = []
+
+    def say(text, **kwargs):
+        assert kwargs == {"add_to_chat_ctx": False}  # the agent's, never in Eurus' history
+        spoken.append(Playing(text))
+        return spoken[-1]
+
+    runtime.session.say = say
+    return SimpleNamespace(
+        runtime=runtime, voice=voice, core=core, room=room, busy=busy, spoken=spoken
+    )
+
+
+async def ticks():
+    for _ in range(30):
+        await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
+async def test_direct_mode_speaks_the_answer_while_it_is_written_and_only_once():
+    w = await bridged()
+    assert ("attach", {"id": "acp-1", "sub": "voice"}) in w.core.calls
+    w.core.write("Miro ", "el login.")
+    await ticks()
+    assert w.spoken[0].heard == ["Miro ", "el login."] and not w.spoken[0].task.done()
+    w.core.tool()  # the message ends here: a permission could be asked now
+    await ticks()
+    assert w.spoken[0].task.done()
+    w.core.write("Listo", ".\n`", "``py\nx = 1\n", "```\n", "| a |", " b |\n", "Fin.")
+    w.core.emit("turn_ended")
+    await ticks()
+    assert "".join(w.spoken[1].heard) == "Listo.\nFin."
+    await w.voice.acp_response(reply("acp-1", "t1", "Listo.\nFin."))
+    await ticks()
+    assert len(w.spoken) == 2 and w.voice.notices == {}
+    w.runtime.agent.update_chat_ctx.assert_not_awaited()  # nor in Eurus' history
+    # typed in the panel, or without a turn (an older host, a replay): as before
+    w.core.write("No se lee.", turn="direct-1")
+    w.core.write("Tampoco.", turn=None)
+    await ticks()
+    assert len(w.spoken) == 2
+    await w.voice.bridge_exit(quiet=True)
+    await ticks()
+    assert w.core.calls[-1] == ("detach", {"id": "acp-1", "sub": "voice"})
+
+
+@pytest.mark.asyncio
+async def test_a_turn_that_fails_after_speaking_only_adds_the_error():
+    w = await bridged()
+    w.core.write("Ya cambié el login.")
+    w.core.emit("turn_ended", error="se cayó")
+    await ticks()
+    end = {"session": "acp-1", "turnId": "t1", "stopReason": "error"}
+    await w.voice.acp_response(rpc({**end, "response": "Ya cambié el login.\n\nError: se cayó"}))
+    await ticks()
+    assert [s.heard for s in w.spoken] == [["Ya cambié el login."], ["Error: se cayó"]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spoken", [True, False])
+async def test_a_question_the_agent_asked_aloud_is_not_asked_again(spoken):
+    w = await bridged()
+    w.runtime.agent.base_tools = []
+    if spoken:
+        w.core.write("¿Reinicio el agente?\n")
+    w.core.write('```eurus-card\n{"kind": "choice"}\n```')
+    card = {"kind": "choice", "title": "¿Reinicio?", "options": [{"id": "a", "label": "Sí"}]}
+    request = {"id": "q1", "kind": "question", "session": "acp-1", "turn": "t1", "card": card}
+    await w.voice._on_core_event({"ev": "request", "request": request})
+    w.core.emit("turn_ended")
+    for _ in range(3):
+        await ticks()
+        await asyncio.sleep(0.01)
+    assert w.runtime.session.generate_reply.called is not spoken
+    assert w.voice.questions.open["q1"].asked  # still open for the answer
+    if spoken:
+        assert w.voice.queue.entries == []  # and it holds nothing back
+
+
+@pytest.mark.asyncio
+async def test_a_long_answer_stops_at_a_sentence_and_offers_the_rest():
+    w = await bridged(spoken_cap=20)
+    w.core.write("Una frase corta. ", "Otra frase más larga", " que termina. ", "Y sobra", " esto.")
+    w.core.emit("turn_ended")
+    await ticks()
+    more = w.voice.cfg["phrases"]["more"]
+    assert (
+        "".join(w.spoken[0].heard) == f"Una frase corta. Otra frase más larga que termina. {more}"
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_user_cuts_one_message_not_the_ones_after_it():
+    w = await bridged()
+    w.core.write("Uno.")
+    await ticks()
+    w.spoken[0].interrupt()
+    await ticks()
+    w.core.write(" Dos.")
+    await ticks()
+    assert len(w.spoken) == 1
+    w.core.tool()
+    w.core.write("Tres.")
+    w.core.emit("turn_ended")
+    await ticks()
+    assert w.spoken[1].heard == ["Tres."]
+
+
+@pytest.mark.asyncio
+async def test_entering_in_the_middle_of_a_message_reads_it_whole_at_the_end():
+    w = await bridged()
+    w.core.state = {"busy": True}
+    await w.voice.live.follow("acp-1")
+    w.core.write("a medias.")
+    w.core.emit("turn_ended")
+    await w.voice.acp_response(reply("acp-1", "t1", "Iba a medias."))
+    await ticks()
+    assert [s.heard for s in w.spoken] == [["Iba a medias."]]
+
+
+@pytest.mark.asyncio
+async def test_words_over_a_running_turn_cut_it_only_when_the_model_says_so():
+    asked, verdicts = [], [asyncio.Future(), asyncio.Future(), asyncio.Future()]
+
+    async def cuts(text, work):
+        asked.append((text, work))
+        return await verdicts[len(asked) - 1]
+
+    w = await bridged(SimpleNamespace(cuts=cuts, warm=AsyncMock(), close=AsyncMock()))
+    w.busy["on"] = True
+    said = {"type": "text", "text": "arregla el login"}
+    w.core.emit(update={"sessionUpdate": "user_message_chunk", "content": said}, turn=None)
+    w.core.tool("rm -r build")
+    await w.voice.route_turn("y la hora")
+    await ticks()
+    await w.voice.route_turn("no, para")  # cancels the first evaluation
+    await ticks()
+    assert verdicts[0].cancelled() and asked[1][0] == "y la hora\nno, para"
+    assert asked[1][1] == "arregla el login\nCurrent step: rm -r build"
+    w.voice.cancel_turn = AsyncMock()
+    verdicts[1].set_result(True)
+    await ticks()
+    w.voice.cancel_turn.assert_awaited_once_with("acp-1")
+    w.busy["on"] = False
+    w.core.emit("turn_ended", stopReason="cancelled")
+    end = {"session": "acp-1", "turnId": "t1", "response": "", "stopReason": "cancelled"}
+    await w.voice.acp_response(rpc(end))
+    assert "no, para" in sends(w.room)[-1]["message"] and waiting(w.voice) == {}
+    # the end of the turn cancels the evaluation
+    w.busy["on"] = True
+    await w.voice.route_turn("para")
+    await ticks()
+    w.core.emit("turn_ended", turn="t2")
+    await ticks()
+    assert verdicts[2].cancelled() and w.voice.cancel_turn.await_count == 1
+    assert w.spoken == []  # nothing fixed is ever said
 
 
 # -- stale notices: bridged replies, user turns during a reading, closed panels ----------------
@@ -778,7 +1021,7 @@ async def test_bridged_reply_replaces_the_one_still_waiting():
     await voice.acp_response(reply("acp-1", "t2", "Segunda."))
     assert stages(runtime) == ["received", "dropped", "received"]
     await listen(voice, runtime)
-    runtime.session.say.assert_called_once_with("Segunda.")
+    runtime.session.say.assert_called_once_with("Segunda.", add_to_chat_ctx=False)
     assert voice.notices == {}
 
 
@@ -1169,7 +1412,7 @@ async def test_reset_phrase_while_bridged_goes_to_the_agent_not_the_model():
     voice = AcpVoice(client(busy={"on": False}), runtime)
     await voice.bridge_enter(None)
     assert await voice.route_turn("empecemos de cero") is None  # sent to the code agent
-    assert runtime.state.reset_requested is False and runtime.state.messages
+    assert runtime.state.reset_requested is False and not runtime.state.messages
 
 
 @pytest.mark.asyncio
@@ -1770,7 +2013,9 @@ def command_permission(command, request_id="r1", kind="execute"):
 
 
 def reserved(voice, command):
-    pending = Mock(session="acp-1", tool_call={"rawInput": {"cmd": command}}, cwd=None)
+    pending = Mock(
+        session="acp-1", tool_call={"rawInput": {"cmd": command}}, cwd=None, user_only=False
+    )
     return voice._reserved(pending, {"kind": "allow_once"})
 
 
@@ -2336,3 +2581,55 @@ async def test_a_single_open_session_is_in_focus_and_the_history_keeps_one_line_
     await settle(voice)
     stored = runtime.agent.update_chat_ctx.call_args.args[0].items[-1].text_content
     assert stored == "[notification] ok"
+
+
+@pytest.mark.asyncio
+async def test_session_tool_cancels_like_acp_cancel_and_lists_with_queued():
+    from livekit.agents.llm import ToolContext
+
+    runtime, _ = make_runtime()
+    panels = [{"session": "acp-1", "isActive": True, "busy": True}, {"session": "acp-2"}]
+    voice = AcpVoice(client(sessions=panels), runtime)
+    seen = []
+    schema = {"name": "acp_session", "description": "d", "parameters": {"type": "object"}}
+
+    async def raw_session(raw_arguments: dict) -> str:
+        seen.append(raw_arguments)
+        if raw_arguments.get("action") == "list":
+            return json.dumps({"sessions": [{"session": "acp-1"}]})
+        return json.dumps({"success": True})
+
+    tools = ToolContext(voice.wrap_tools([function_tool(raw_session, raw_schema=schema)]))
+    act = tools.function_tools["acp_session"]
+    assert json.loads(await act(raw_arguments={"action": "cancel"})) == {"success": True}
+    idle = json.loads(await act(raw_arguments={"action": "cancel", "session": "acp-2"}))
+    assert idle == {"success": False, "error": "idle"}
+    listing = json.loads(await act(raw_arguments={"action": "list"}))
+    assert listing["sessions"][0]["queued"] == 0
+    await act(raw_arguments={"action": "end", "session": "acp-2"})
+    assert seen == [
+        {"action": "cancel", "session": "acp-1"},
+        {"action": "list"},
+        {"action": "end", "session": "acp-2"},
+    ]
+
+
+def _send_probe(monkeypatch, used: bool):
+    runtime, _ = make_runtime()
+    voice = AcpVoice(make_room(), runtime)
+    monkeypatch.setattr(voice, "_resolve", AsyncMock(return_value={"session": "a", "used": used}))
+    return wrapped_send(voice)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "used, extra, refused",
+    [(True, {}, True), (False, {}, False), (True, {"user_named": True}, False)],
+)
+async def test_a_code_order_does_not_go_into_a_used_session(monkeypatch, used, extra, refused):
+    send, sent = _send_probe(monkeypatch, used)
+    args = {"message": "arregla", "session": "a", "purpose": "code", **extra}
+    out = json.loads(await send(raw_arguments=args))
+    assert (out.get("error") == "needs_new_session") is refused
+    assert bool(sent) is not refused
+    assert not sent or set(sent[0]) == {"message", "session"}

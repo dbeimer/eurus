@@ -34,5 +34,5 @@ def test_no_client_block_keeps_the_previous_prompt():
 
 def test_mcp_guidance_only_with_the_client_mcp_tools():
     assert "## MCP servers" not in build_instructions(tool_names=TOOLS)
-    text = build_instructions(tool_names=TOOLS | {"client_mcp_add", "client_mcp_enable"})
+    text = build_instructions(tool_names=TOOLS | {"client_mcp_add", "client_mcp"})
     assert "## MCP servers" in text and "config.yaml" in text

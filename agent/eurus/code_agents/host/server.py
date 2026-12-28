@@ -9,8 +9,11 @@ import os
 import subprocess
 import sys
 
+from eurus.application import questions as cards
+from eurus.code_agents.host import questions as Q
 from eurus.code_agents.host import sessions as S
 from eurus.code_agents.host.acp import LINE_LIMIT
+from eurus.code_agents.host.auth import auth
 from eurus.code_agents.host.core import CORE, Client, HostError, dir, socket_path
 from eurus.code_agents.host.sessions import text
 
@@ -59,6 +62,13 @@ async def _answer(cid: int, msg: dict) -> None:
         client.send(json.dumps(out))
 
 
+def _requests(cid: int) -> list[dict]:
+    """Pending permissions and writes, plus the open questions for who can show them."""
+    client = CORE.clients.get(cid)
+    asked = Q.open_questions() if client and client.questions else []
+    return [p.request for p in CORE.pending.values()] + asked
+
+
 def _required(m: dict, key: str) -> str:
     if (v := text(m.get(key))) is None:
         raise HostError(f"{key} required")
@@ -68,13 +78,15 @@ def _required(m: dict, key: str) -> str:
 async def handle(cid: int, op: str, m: dict):
     c = CORE
     if op == "hello":
+        if (client := c.clients.get(cid)) and m.get("questions") is True:
+            client.questions = True
         if m.get("role") == "voice":
             if client := c.clients.get(cid):
                 client.voice = True
             c.voices = [v for v in c.voices if v != cid] + [cid]
             c.flush_notices()
         if isinstance(m.get("eurusMcp"), dict):
-            c.eurus_mcp = m["eurusMcp"]
+            c.announce_mcp(m["eurusMcp"])
         return {"ok": True, "pid": os.getpid(), "host": "python"}
     if op == "ack":
         c.notices = [n for n in c.notices if n[0].get("key") != m.get("notice")]
@@ -82,7 +94,7 @@ async def handle(cid: int, op: str, m: dict):
     if op == "list":
         return {"sessions": S.list_sessions()}
     if op == "requests":
-        return {"requests": [p.request for p in c.pending.values()]}
+        return {"requests": _requests(cid)}
     if op == "active":
         sid = text(m.get("id"))
         c.active = sid if sid in c.sessions else None
@@ -96,9 +108,10 @@ async def handle(cid: int, op: str, m: dict):
             raise HostError("Session not found")
         s.viewers.add((cid, sub))
         return {
-            "session": sid, "init": s.init_state(), "busy": s.busy, "replay": s.replay.items,
+            "session": sid, "init": s.init_state(), "busy": s.busy or s.external,
+            "replay": s.replay.items,
             "replayTrimmed": s.replay.trimmed, "commands": s.commands, "title": s.title,
-            "requests": [p.request for p in c.pending.values() if p.request.get("session") == sid],
+            "requests": [r for r in _requests(cid) if r.get("session") == sid],
         }  # fmt: skip
     if op == "detach":
         sid, sub = text(m.get("id")) or "", text(m.get("sub")) or "main"
@@ -120,9 +133,23 @@ async def handle(cid: int, op: str, m: dict):
     if op == "cancel":
         return S.cancel(text(m.get("id")) or "")
     if op == "respond":
-        return {"ok": S.respond(_required(m, "request"), m)}
+        rid = _required(m, "request")
+        if rid.startswith("q-"):
+            return await Q.respond(rid, m, S.prompt)
+        return {"ok": S.respond(rid, m)}
+    if op == "dismiss":
+        return await Q.dismiss(_required(m, "request"), _required(m, "message"), S.prompt)
+    if op == "question":
+        s = c.sessions.get(_required(m, "id"))
+        if s is None:
+            raise HostError("Session not found")
+        if not isinstance(m.get("card"), dict):
+            raise HostError("card required")
+        return {"question": Q.ask(s, cards.card(m["card"]), text(m.get("turnId")) or "")}
     if op == "options":
         return S.options(text(m.get("id")))
+    if op == "auth":
+        return await auth(S.resolve_profile(_required(m, "profile")), m.get("login") is True)
     if op == "set_option":
         return await S.set_option(text(m.get("id")), _required(m, "configId"), m.get("value"))
     if op == "mcp":
@@ -181,6 +208,8 @@ async def run() -> None:
     print(f"[acp-host] listening at {path}", file=sys.stderr, flush=True)
     restore = asyncio.create_task(S.restore())
     _tasks.add(restore)
+    watch = asyncio.create_task(S.watch_others())
+    _tasks.add(watch)
     async with server:
         await server.serve_forever()
 

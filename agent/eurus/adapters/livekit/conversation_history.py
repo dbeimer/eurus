@@ -26,7 +26,8 @@ PICKED_INSTRUCTIONS = (
 
 
 def register(participant, runtime, on_reset=None) -> None:
-    """RPC `conversationList`, `conversationRead`, `conversationResume`, `conversationCompact`."""
+    """RPC `conversationList`, `conversationRead`, `conversationResume`, `conversationDelete`,
+    `conversationCompact`."""
 
     reading: dict[str, str] = {}  # id → the document being sent in parts
 
@@ -91,11 +92,25 @@ def register(participant, runtime, on_reset=None) -> None:
         runtime.session.generate_reply(instructions=PICKED_INSTRUCTIONS)
         return json.dumps({"ok": True, "code": "resumed"})
 
+    async def conversation_delete(data) -> str:
+        """Deletes a saved conversation from the history; never the current one."""
+        picked = json.loads(data.payload or "{}").get("id")
+        entry = known().get(picked)  # also keeps the id from being a path
+        if entry is None:
+            return json.dumps({"ok": False, "code": "not_found"})
+        if entry["current"]:
+            return json.dumps({"ok": False, "code": "current"})
+        context_files.forget(picked)
+        reading.pop(picked, None)
+        logger.info("Conversation deleted from the client's list | id={}", picked)
+        return json.dumps({"ok": True, "code": "deleted"})
+
     async def conversation_compact(data) -> str:
         code = await compact(runtime)
         return json.dumps({"ok": code == "compacted", "code": code})
 
     participant.register_rpc_method("conversationCompact", conversation_compact)
+    participant.register_rpc_method("conversationDelete", conversation_delete)
     participant.register_rpc_method("conversationList", conversation_list)
     participant.register_rpc_method("conversationRead", conversation_read)
     participant.register_rpc_method("conversationResume", conversation_resume)

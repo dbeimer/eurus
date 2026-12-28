@@ -9,6 +9,7 @@ or `env`) so the client can show them but not change them.
 from dataclasses import dataclass
 from typing import Any
 
+from eurus.config.reasoning import EFFORTS, VERBOSITIES
 from eurus.config.settings import (
     ENDPOINTING_MODES,
     LLM_PROVIDERS,
@@ -98,6 +99,8 @@ def _tts(name: str) -> tuple:
 
 
 STT, TTS, LLM = "Reconocimiento (STT)", "Síntesis de voz (TTS)", "Modelo (LLM)"
+SEARCH = "Búsqueda de tools"
+SEARCH_ON = (("tool_search.enabled", True),)
 
 
 FIELDS: tuple[Field, ...] = (
@@ -125,6 +128,30 @@ FIELDS: tuple[Field, ...] = (
         "text",
         LLM,
         "Perfil de agente del host ACP (id o nombre).",
+        when=(*PIPELINE, ("pipeline.llm_provider", "acp")),
+    ),
+    _f(
+        "pipeline.llm_effort",
+        "choice",
+        LLM,
+        "Cuánto razona antes de responder: menos, más rápido.",
+        choices=EFFORTS,
+        when=PIPELINE,
+    ),
+    _f(
+        "pipeline.llm_max_tokens",
+        "integer",
+        LLM,
+        "Máximo de tokens por respuesta, con el razonamiento. Si se queda corto, puede fallar.",
+        min=1024,
+        when=PIPELINE,
+    ),
+    _f(
+        "pipeline.acp.verbosity",
+        "choice",
+        LLM,
+        "Extensión de las respuestas (solo ChatGPT).",
+        choices=VERBOSITIES,
         when=(*PIPELINE, ("pipeline.llm_provider", "acp")),
     ),
     _f(
@@ -441,13 +468,6 @@ FIELDS: tuple[Field, ...] = (
     _f("bridge.phrases.enter", "text", "Puente", "Frase al entrar en puente.", apply="live"),
     _f("bridge.phrases.exit", "text", "Puente", "Frase al salir del puente.", apply="live"),
     _f(
-        "bridge.phrases.queued",
-        "text",
-        "Puente",
-        "Frase cuando el agente está ocupado.",
-        apply="live",
-    ),
-    _f(
         "bridge.phrases.empty",
         "text",
         "Puente",
@@ -483,6 +503,32 @@ FIELDS: tuple[Field, ...] = (
         "Agentes de código",
         "Comandos que se aprueban sin preguntar; se cambian en config.yaml.",
         "list",
+    ),
+    # Tareas
+    _f(
+        "tasks.max_active",
+        "integer",
+        "Tareas",
+        "Sesiones de tarea trabajando a la vez; 0 sin límite.",
+        apply="live",
+        min=0,
+        max=50,
+    ),
+    _f(
+        "tasks.models.light", "text", "Tareas", "Modelo «perfil/modelo» de lo ligero.", apply="live"
+    ),
+    _f(
+        "tasks.models.medium", "text", "Tareas", "Modelo «perfil/modelo» de lo medio.", apply="live"
+    ),
+    _f(
+        "tasks.models.high", "text", "Tareas", "Modelo «perfil/modelo» de lo difícil.", apply="live"
+    ),
+    _f(
+        "tasks.judge",
+        "text",
+        "Tareas",
+        "Modelo «proveedor/modelo» del juez de las tareas.",
+        apply="live",
     ),
     # Conversación
     _f(
@@ -631,6 +677,63 @@ FIELDS: tuple[Field, ...] = (
     ),
     _f("reading.voice", "text", "Lectura", "Voz propia de lectura (Phonon)."),
     _ro("reading.voice_path", "Lectura", _VOICE),
+    # Búsqueda de tools (docs/tool-search.md): al instante, con un índice nuevo y un rebuild.
+    _f(
+        "tool_search.enabled",
+        "boolean",
+        SEARCH,
+        "El modelo ve solo las tools base y las de los contextos activos; en cada turno recibe "
+        "las que pide la petición.",
+        apply="live",
+    ),
+    _f(
+        "tool_search.top_k",
+        "integer",
+        SEARCH,
+        "Tools propuestas por turno (~25 tokens cada una).",
+        min=1,
+        max=30,
+        apply="live",
+        when=SEARCH_ON,
+    ),
+    _f(
+        "tool_search.skills",
+        "boolean",
+        SEARCH,
+        "Las skills salen del system prompt y se buscan como las tools.",
+        apply="live",
+        when=SEARCH_ON,
+    ),
+    _f(
+        "tool_search.learn_examples",
+        "boolean",
+        SEARCH,
+        "Eurus escribe frases de ejemplo para las tools nuevas, una vez por tool.",
+        apply="live",
+        when=SEARCH_ON,
+    ),
+    _f(
+        "tool_search.core",
+        "list",
+        SEARCH,
+        "Tools siempre publicadas, sin buscarlas.",
+        apply="live",
+        when=SEARCH_ON,
+    ),
+    _f(
+        "tool_search.locked",
+        "list",
+        SEARCH,
+        "Contextos cuyas tools solo se encuentran con el contexto activo.",
+        apply="live",
+        when=SEARCH_ON,
+    ),
+    # El modelo de embeddings es un archivo que Eurus carga: solo en config.yaml.
+    _ro("tool_search.embeddings.kind", SEARCH, "Modelo de embeddings: tipo. " + _PATH),
+    _ro("tool_search.embeddings.path", SEARCH, "Modelo de embeddings: carpeta. " + _PATH),
+    _ro("tool_search.embeddings.file", SEARCH, "Modelo de embeddings: archivo .onnx. " + _PATH),
+    _ro("tool_search.embeddings.pooling", SEARCH, "Modelo de embeddings: pooling. " + _PATH),
+    _ro("tool_search.embeddings.repo", SEARCH, "Modelo de embeddings: repo. " + _PATH),
 )
 
 BY_PATH: dict[str, Field] = {f.path: f for f in FIELDS}

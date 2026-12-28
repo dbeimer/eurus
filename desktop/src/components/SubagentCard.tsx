@@ -81,7 +81,7 @@ export default function SubagentCard({ part, children }: Props) {
           </div>
         )}
         {part.report && (
-          <details open style={{ borderTop: '1px solid var(--color-edge-soft)', padding: '6px 10px' }}>
+          <details open style={{ borderTop: '1px solid transparent', borderImage: 'var(--eu-line)', padding: '6px 10px' }}>
             <summary style={{ cursor: 'pointer', fontSize: '10px', color: 'var(--color-fg-placeholder)', userSelect: 'none' }}>
               Informe de {name}
             </summary>

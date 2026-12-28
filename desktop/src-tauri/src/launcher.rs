@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 use std::net::{SocketAddr, TcpStream};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::AppHandle;
@@ -39,6 +40,24 @@ pub fn chosen(livekit: &Value) -> Option<Value> {
 /// Makes what runs match the settings, in order: server up first, then the agent (only if the
 /// server came up), and reports each step on `launcher:log`. Blocking: call it off the main thread.
 pub fn sync(app: AppHandle) {
+    let in_call = crate::app::in_call(&app);
+    sync_in(app, in_call);
+}
+
+/// `in_call`: the app was in a room before this. If the server or the agent started anew that
+/// room is gone or empty, so the app goes to a fresh one and the conversation is resumed.
+fn sync_in(app: AppHandle, in_call: bool) {
+    STARTED.store(false, Ordering::Relaxed);
+    sync_all(&app);
+    if in_call && STARTED.load(Ordering::Relaxed) && !LOG.lock().unwrap().failed {
+        crate::app::reconnect(&app);
+    }
+}
+
+/// Something was started by the `sync` under way.
+static STARTED: AtomicBool = AtomicBool::new(false);
+
+fn sync_all(app: &AppHandle) {
     let _one = SYNCING.lock().unwrap(); // Guardar and a button at once: one after the other
     {
         let mut log = LOG.lock().unwrap();
@@ -46,24 +65,42 @@ pub fn sync(app: AppHandle) {
         log.running = true;
         log.failed = false;
     }
-    sync_steps(&app);
+    // Again if what it found running was a previous app's, on its way out (server, then agent).
+    for _ in 0..3 {
+        if !sync_steps(app) {
+            break;
+        }
+    }
     LOG.lock().unwrap().running = false;
-    publish(&app);
+    publish(app);
 }
 
-fn sync_steps(app: &AppHandle) {
+/// True if something it found running went away meanwhile: run it again.
+fn sync_steps(app: &AppHandle) -> bool {
     let livekit = crate::store::read()["livekit"].clone();
+    let server_gone = || livekit["localServer"] == true && !port_open();
     let server = (livekit["localServer"] == true).then(|| json!(true));
     match reconcile(&SERVER, server, |_| port_open(), |_| {
         spawn("livekit-server --dev --bind 0.0.0.0", None, &[], "livekit-server.log")
     }) {
         Outcome::Elsewhere => say(app, false, format!("LiveKit ya estaba corriendo en :{LOCAL_PORT}")),
-        Outcome::Failed(e) => return say(app, true, format!("No se pudo iniciar LiveKit: {e}")),
+        Outcome::Failed(e) => {
+            say(app, true, format!("No se pudo iniciar LiveKit: {e}"));
+            return false;
+        }
         Outcome::Started => {
             say(app, false, "Iniciando servidor LiveKit…".into());
             match wait_ready(&SERVER, 10, port_open) {
                 Ok(ms) => say(app, false, format!("LiveKit listo en :{LOCAL_PORT} ({ms} ms)")),
-                Err(why) => return say(app, true, format!("LiveKit {why}.{}", tail("livekit-server.log"))),
+                Err(why) => {
+                    say(app, true, format!("LiveKit {why}.{}", tail("livekit-server.log")));
+                    return false;
+                }
+            }
+            // An agent of ours that lost its server retries only every 10 s: a new key makes
+            // `reconcile` replace it with one that registers at once.
+            if let Some((key, _)) = AGENT.lock().unwrap().as_mut() {
+                *key = Value::Null;
             }
         }
         Outcome::Same => {}
@@ -71,7 +108,7 @@ fn sync_steps(app: &AppHandle) {
     // The server keys go in too: changing them restarts the agent against the new server.
     let agent = chosen(&livekit).map(|spec| json!([spec, livekit["serverUrl"], livekit["apiKey"], livekit["apiSecret"]]));
     let name = agent.as_ref().and_then(|k| k[0]["name"].as_str()).unwrap_or("").to_string();
-    match reconcile(&AGENT, agent, |key| agent_running(&key[0]), |key| {
+    let outcome = reconcile(&AGENT, agent, |key| agent_running(&key[0]), |key| {
         let spec = &key[0];
         let env = [
             // Same server as the app's token; wins over the agent's .env (dotenv doesn't override).
@@ -81,32 +118,89 @@ fn sync_steps(app: &AppHandle) {
             ("EURUS_AGENT_NAME", spec["name"].as_str().unwrap_or("")),
         ];
         spawn(spec["command"].as_str().unwrap_or(""), Some(&expand_home(spec["cwd"].as_str().unwrap_or(""))), &env, "voice-agent.log")
-    }) {
-        Outcome::Elsewhere => say(app, false, format!("El agente {name} ya estaba corriendo")),
-        Outcome::Failed(e) => say(app, true, format!("No se pudo iniciar el agente {name}: {e}")),
-        Outcome::Started => {
-            say(app, false, format!("Iniciando agente {name}…"));
-            // ponytail: "ready" = the LiveKit Agents worker logged its registration; first runs
-            // of `uv run` may install packages, hence the long wait.
-            let registered = || log_text("voice-agent.log").contains("registered worker");
-            match wait_ready(&AGENT, 90, registered) {
-                Ok(ms) => say(app, false, format!("Agente {name} conectado a LiveKit ({ms} ms)")),
-                Err(why) => say(app, true, format!("El agente {name} {why}.{}", tail("voice-agent.log"))),
-            }
+    });
+    let started = matches!(outcome, Outcome::Started);
+    match outcome {
+        Outcome::Failed(e) => {
+            say(app, true, format!("No se pudo iniciar el agente {name}: {e}"));
+            return false;
         }
-        Outcome::Same => {}
+        _ if name.is_empty() => return false, // none chosen
+        Outcome::Started => say(app, false, format!("Iniciando agente {name}…")),
+        _ if agent_connected(&livekit) => return server_gone(),
+        _ => say(app, false, format!("Esperando a que {name} se conecte a LiveKit…")),
     }
+    // First runs of `uv run` may install packages, hence the long wait.
+    match wait_ready(&AGENT, 90, || agent_connected(&livekit) || server_gone()) {
+        Ok(_) if server_gone() => return true,
+        Ok(ms) => say(app, false, format!("Agente {name} conectado a LiveKit ({ms} ms)")),
+        // One it found running, on its way out: start ours.
+        Err(_) if !started && !chosen(&livekit).is_some_and(|a| agent_running(&a)) => return true,
+        Err(why) => say(app, true, format!("El agente {name} {why}.{}", tail("voice-agent.log"))),
+    }
+    false
+}
+
+/// Before joining a room: whether the chosen agent is connected to LiveKit, starting the server
+/// and the agent if needed. LiveKit drops a room's agent dispatch when no worker is registered,
+/// so a call that joins earlier never gets its agent. Blocking.
+pub fn ensure(app: AppHandle) -> bool {
+    let ready = || {
+        let livekit = crate::store::read()["livekit"].clone();
+        // An agent the app cannot start (none chosen, or no command) is not ours to check.
+        chosen(&livekit).is_none() || ((livekit["localServer"] != true || port_open()) && agent_connected(&livekit))
+    };
+    drop(SYNCING.lock().unwrap()); // a `sync` under way finishes first
+    if ready() {
+        return true;
+    }
+    sync(app);
+    ready()
+}
+
+/// The chosen agent is registered in LiveKit now: ours by its log, one found running by its open
+/// connection to the local server.
+// ponytail: found running with a remote server, running is all that is checked.
+fn agent_connected(livekit: &Value) -> bool {
+    if alive(&AGENT) {
+        return registered(&log_text("voice-agent.log"));
+    }
+    let Some(spec) = chosen(livekit) else { return false };
+    let pids = agent_pids(&spec);
+    if livekit["localServer"] != true {
+        return !pids.is_empty();
+    }
+    let port = format!("-iTCP:{LOCAL_PORT}");
+    pids.iter().any(|pid| {
+        Command::new("lsof").args(["-a", "-p", pid.as_str(), port.as_str(), "-sTCP:ESTABLISHED", "-t"])
+            .output().is_ok_and(|o| !o.stdout.is_empty())
+    })
+}
+
+/// The worker's last word on its connection (LiveKit Agents logs both).
+fn registered(log: &str) -> bool {
+    let Some(up) = log.rfind("registered worker") else { return false };
+    log.rfind("failed to connect to livekit").map_or(true, |down| up > down)
 }
 
 /// Settings → LiveKit: `action` (start | restart | stop) on `target` (server | agent). Starting
 /// either runs `sync`, which brings up whatever is missing, server first. Blocking.
 pub fn command(app: AppHandle, target: &str, action: &str) {
+    let in_call = crate::app::in_call(&app);
     if action != "start" {
         let slot = if target == "server" { &SERVER } else { &AGENT };
         // Only ours: one found running stays, and `sync` reports it as such.
         let ours = slot.lock().unwrap().take();
         if let Some((_, Some(child))) = ours {
             kill_now(child);
+            // The port outlives the process for an instant, and `reconcile` would take it for a
+            // server someone else runs.
+            for _ in 0..50 {
+                if target != "server" || !port_open() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
         }
     }
     // Stopped stays stopped until the next `sync` (Guardar, Iniciar, app start).
@@ -114,7 +208,7 @@ pub fn command(app: AppHandle, target: &str, action: &str) {
         refresh(&app);
         return;
     }
-    sync(app.clone());
+    sync_in(app.clone(), in_call);
     refresh(&app);
 }
 
@@ -214,8 +308,11 @@ fn wait_ready(slot: &Slot, secs: u64, ready: impl Fn() -> bool) -> Result<u128, 
         if ready() {
             return Ok(t0.elapsed().as_millis());
         }
-        let ended = slot.lock().unwrap().as_mut().and_then(|(_, c)| c.as_mut())
-            .map_or(true, |c| matches!(c.try_wait(), Ok(Some(_))));
+        let ended = match slot.lock().unwrap().as_mut() {
+            Some((_, Some(child))) => matches!(child.try_wait(), Ok(Some(_))),
+            Some((key, None)) => !agent_running(&key[0]), // only the agent's is ever waited for
+            None => true,
+        };
         if ended {
             return Err("terminó al arrancar");
         }
@@ -277,7 +374,11 @@ fn reconcile(slot: &Slot, want: Option<Value>, elsewhere: impl Fn(&Value) -> boo
         return Outcome::Elsewhere;
     }
     match start(&key) {
-        Ok(child) => { *cur = Some((key, Some(child))); Outcome::Started }
+        Ok(child) => {
+            *cur = Some((key, Some(child)));
+            STARTED.store(true, Ordering::Relaxed);
+            Outcome::Started
+        }
         Err(e) => Outcome::Failed(e),
     }
 }
@@ -296,22 +397,28 @@ fn expand_home(p: &str) -> String {
 /// A process running the agent's command (without `uv run`) whose working dir is its folder.
 // ponytail: matches by command line + cwd; a pidfile per agent if that ever misfires.
 fn agent_running(spec: &Value) -> bool {
+    !agent_pids(spec).is_empty()
+}
+
+fn agent_pids(spec: &Value) -> Vec<String> {
     let command = spec["command"].as_str().unwrap_or("").trim();
     let pattern = command.strip_prefix("uv run ").unwrap_or(command);
-    let Ok(dir) = std::fs::canonicalize(expand_home(spec["cwd"].as_str().unwrap_or(""))) else { return false };
-    let Ok(out) = Command::new("pgrep").args(["-f", pattern]).output() else { return false };
-    String::from_utf8_lossy(&out.stdout).lines().any(|pid| {
-        Command::new("lsof").args(["-a", "-p", pid, "-d", "cwd", "-Fn"]).output().is_ok_and(|o| {
+    let Ok(dir) = std::fs::canonicalize(expand_home(spec["cwd"].as_str().unwrap_or(""))) else { return vec![] };
+    let Ok(out) = Command::new("pgrep").args(["-f", pattern]).output() else { return vec![] };
+    String::from_utf8_lossy(&out.stdout).lines().filter(|pid| {
+        Command::new("lsof").args(["-a", "-p", *pid, "-d", "cwd", "-Fn"]).output().is_ok_and(|o| {
             String::from_utf8_lossy(&o.stdout).lines().any(|l| l.strip_prefix('n').is_some_and(|c| std::path::Path::new(c) == dir))
         })
-    })
+    }).map(String::from).collect()
 }
 
 /// `sh` wrapper: runs `command`, and when the app's end of stdin closes (quit or crash) takes
 /// down its whole process group. Background jobs of a non-interactive sh get /dev/null as stdin,
-/// so the watcher reads the pipe through fd 3.
+/// so the watcher reads the pipe through fd 3. It ignores its own TERM to KILL what is left 3 s
+/// later: LiveKit and the agent drain their calls for up to a minute, and the next app waits.
+/// `exec`: that wait does not carry the command's text, which `agent_running` looks for.
 fn tied(command: &str) -> String {
-    format!("exec 3<&0; {{ {command}\n}} </dev/null & p=$!; (cat <&3 >/dev/null; kill -TERM -$$) & wait $p")
+    format!("exec 3<&0; {{ {command}\n}} </dev/null & p=$!; (trap '' TERM; cat <&3 >/dev/null; kill -TERM -$$; exec /bin/sh -c \"sleep 3; kill -KILL -$$\") & wait $p")
 }
 
 fn spawn(command: &str, cwd: Option<&str>, env: &[(&str, &str)], log_name: &str) -> std::io::Result<Child> {
@@ -335,18 +442,22 @@ fn kill(child: Child) {
     std::thread::spawn(move || kill_now(child));
 }
 
-/// TERM to its process group, KILL after 5 s; returns once it is gone.
+/// TERM to its process group, KILL 2 s later; returns once all of it is gone. The whole group, not
+/// only its shell: a server draining its calls still answers on the port and would pass for one
+/// already running.
 fn kill_now(mut child: Child) {
     let pgid = format!("-{}", child.id());
-    let _ = Command::new("kill").args(["-TERM", &pgid]).status();
+    let signal = |sig: &str| Command::new("kill").args([sig, "--", &pgid]).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+    signal("-TERM");
+    std::thread::sleep(Duration::from_secs(2));
+    signal("-KILL");
+    let _ = child.wait();
     for _ in 0..50 {
-        if matches!(child.try_wait(), Ok(Some(_))) {
+        if !signal("-0") {
             return;
         }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(20));
     }
-    let _ = Command::new("kill").args(["-KILL", &pgid]).status();
-    let _ = child.wait();
 }
 
 #[cfg(test)]
@@ -365,6 +476,15 @@ mod tests {
     }
 
     #[test]
+    fn registered_is_the_last_word_of_the_log() {
+        let (up, down) = ("registered worker {}\n", "failed to connect to livekit, retrying in 2s\n");
+        assert!(!registered(""));
+        assert!(!registered(down));
+        assert!(registered(&format!("{down}{up}")));
+        assert!(!registered(&format!("{up}{down}")));
+    }
+
+    #[test]
     fn reachable_reads_host_and_port_from_the_url() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -373,6 +493,31 @@ mod tests {
         // Port 1, not the dropped ephemeral one: connecting to that can hit itself (simultaneous open).
         assert!(!reachable("ws://127.0.0.1:1"));
         assert!(!reachable(""));
+    }
+
+    /// One that ignores TERM (an agent draining its call) is killed 3 s later.
+    #[test]
+    fn tied_process_that_ignores_term_is_killed() {
+        let mut child = Command::new("/bin/sh").args(["-c", &tied("trap '' TERM; sleep 30; sleep 30")])
+            .stdin(Stdio::piped()).process_group(0).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        drop(child.stdin.take());
+        std::thread::sleep(Duration::from_millis(4500));
+        let _ = child.try_wait();
+        let group = Command::new("pgrep").args(["-g", &child.id().to_string()]).output().unwrap();
+        assert!(group.stdout.is_empty(), "something outlived the app");
+    }
+
+    /// Restarting from Settings: nothing of the old one is left when the new one starts.
+    #[test]
+    fn kill_now_returns_with_the_whole_group_gone() {
+        let child = Command::new("/bin/sh").args(["-c", &tied("trap '' TERM; sleep 30; sleep 30")])
+            .stdin(Stdio::piped()).process_group(0).spawn().unwrap();
+        let pgid = child.id().to_string();
+        std::thread::sleep(Duration::from_millis(300));
+        kill_now(child);
+        let group = Command::new("pgrep").args(["-g", &pgid]).output().unwrap();
+        assert!(group.stdout.is_empty(), "something outlived the restart");
     }
 
     /// Closing the app's pipe (as a crash would) takes the command down; `agent_running` sees it before.

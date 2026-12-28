@@ -11,6 +11,11 @@ const INPUT_COMPACT: (f64, f64) = (560.0, 72.0);
 const TITLE_MAX: usize = 80;
 const POSITIONS: [&str; 9] = ["center", "left", "right", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right"];
 
+/// Settings → Apariencia → Grano, for the windows that draw it natively (host::set_native_grain).
+pub fn current_grain() -> f64 {
+    store::read()["appearance"]["noiseIntensity"].as_f64().unwrap_or(0.25).clamp(0.0, 1.0)
+}
+
 pub fn current_vibrancy() -> Option<String> {
     store::read()["appearance"]["vibrancy"].as_str().filter(|m| *m != "none").map(String::from)
 }
@@ -86,9 +91,29 @@ pub fn create_input(app: &AppHandle, st: &mut State) {
         host::set_always_on_top(&w, true, "floating");
         st.pinned.insert("input".into());
     }
-    // It opens in the normal window: grow it before its renderer loads (it is shown then), so
-    // the compact view never flashes first.
-    expand_input(app, st);
+    // It opens in the view it was left in (the normal one the first time): grown before its
+    // renderer loads (it is shown then), so the compact view never flashes first.
+    if store::window_position("input").map_or(true, |p| p["compact"] != true) {
+        expand_input(app, st);
+    }
+}
+
+/// The view the window is in, for the next start.
+fn save_view(compact: bool) {
+    let mut p = store::window_position("input").unwrap_or_else(|| json!({}));
+    if p["compact"] != compact {
+        p["compact"] = json!(compact);
+        store::save_window_position("input", p);
+    }
+}
+
+/// The compact view's height follows its content (more lines, attachments, the `/` menu).
+pub fn fit_compact(app: &AppHandle, st: &State, height: f64) {
+    let Some(b) = win(app, "input").and_then(|w| host::bounds(&w)) else { return };
+    let height = height.clamp(INPUT_COMPACT.1, INPUT_NORMAL.1);
+    if !input_is_normal(st) && (b.height - height).abs() >= 1.0 {
+        resize_input_anchored(app, b.width, height);
+    }
 }
 
 /// Resize keeping the bottom edge put: growing goes upward; without room above or on the right
@@ -120,6 +145,7 @@ pub fn expand_input(app: &AppHandle, st: &mut State) {
         host::set_lights(&w, true);
     }
     set_assistant_state(app, st, "listening");
+    save_view(false);
 }
 
 /// The compact view, also what closing the normal window leaves: the call goes on in it.
@@ -136,6 +162,7 @@ pub fn collapse_input(app: &AppHandle, st: &mut State) {
         }
     }
     set_assistant_state(app, st, "idle");
+    save_view(true);
 }
 
 pub fn input_is_normal(st: &State) -> bool {
@@ -156,7 +183,7 @@ fn save_input(app: &AppHandle, st: &mut State) {
     let (width, height) = if input_is_normal(st) { (b.width, b.height) } else { input_size() };
     let y = b.y + b.height - INPUT_COMPACT.1;
     st.last_input_position = Some((b.x, y));
-    store::save_window_position("input", json!({ "x": b.x, "y": y, "width": width, "height": height }));
+    store::save_window_position("input", json!({ "x": b.x, "y": y, "width": width, "height": height, "compact": !input_is_normal(st) }));
 }
 
 pub fn show_input(app: &AppHandle, st: &mut State) {
@@ -266,7 +293,12 @@ fn open_app_window(app: &AppHandle, st: &mut State, label: &str, query: &str, ke
 }
 
 pub fn create_settings(app: &AppHandle, st: &mut State) {
-    open_app_window(app, st, "settings", "window=settings", "settings", (420.0, 520.0), (360.0, 400.0), false);
+    open_app_window(app, st, "settings", "window=settings", "settings", (860.0, 620.0), (640.0, 440.0), true);
+}
+
+/// First-run setup: requirements, then the voice pipeline block by block (`setup.rs`).
+pub fn create_setup(app: &AppHandle, st: &mut State) {
+    open_app_window(app, st, "setup", "window=setup", "setup", (1040.0, 680.0), (860.0, 560.0), false);
 }
 
 /// Shows the multi-agent window (creating it if needed). `focus` false = without taking focus.
@@ -274,6 +306,7 @@ pub fn show_agents(app: &AppHandle, st: &mut State, focus: bool) {
     if win(app, "agents").is_some() {
         if focus || !visible(app, "agents") {
             show_here(app, st, "agents", focus);
+            sessions::notify_panels_changed(app);
         }
         return;
     }
@@ -308,7 +341,7 @@ fn urlencode(s: &str) -> String {
 }
 
 /// The singletons the agent's window tools can list, show and close.
-pub const APP_WINDOWS: [(&str, &str); 4] = [("agents", "Agentes"), ("flows", "Flujos"), ("context", "Contexto en vivo"), ("settings", "Ajustes")];
+pub const APP_WINDOWS: [(&str, &str); 5] = [("agents", "Agentes"), ("flows", "Flujos"), ("context", "Contexto en vivo"), ("settings", "Ajustes"), ("setup", "Configuración inicial")];
 
 pub fn open_app_window_by_id(app: &AppHandle, st: &mut State, id: &str) -> bool {
     match id {
@@ -322,6 +355,7 @@ pub fn open_app_window_by_id(app: &AppHandle, st: &mut State, id: &str) -> bool 
             emit(app, "input", "sidebar:open", vec![]);
         }
         "settings" => create_settings(app, st),
+        "setup" => create_setup(app, st),
         _ => return false,
     }
     true
@@ -334,6 +368,17 @@ pub fn apply_vibrancy_to_all(app: &AppHandle) {
             continue;
         }
         host::set_vibrancy(&w, mode.as_deref());
+        host::set_native_grain(&w, current_grain()); // keep it over the new glass view
+    }
+}
+
+/// Settings → Apariencia → Grano changed: every window's native grain (not the halo's).
+pub fn apply_grain_to_all(app: &AppHandle) {
+    let grain = current_grain();
+    for (label, w) in app.webview_windows() {
+        if !label.starts_with("halo-") {
+            host::set_native_grain(&w, grain);
+        }
     }
 }
 
@@ -367,14 +412,14 @@ pub fn on_loaded(app: &AppHandle, st: &mut State, label: &str, first: bool) {
             host::show_inactive(&w);
         }
     } else if label == "confirmation" {
-        if !st.confirmation_queue.is_empty() {
+        if confirm::has_head(st) {
             show_here(app, st, label, true);
             confirm::send_current(app, st);
         }
     } else if label == "agents" {
-        show_here(app, st, label, false); // a new session must not take the focus
-        input_show_inactive(app);
-    } else if matches!(label, "settings" | "flows" | "context") {
+        show_here(app, st, label, true);
+        sessions::notify_panels_changed(app);
+    } else if matches!(label, "settings" | "flows" | "context" | "setup") {
         show_here(app, st, label, true);
         input_show_inactive(app);
     } else if let Some(id) = label.strip_prefix("panel-") {
@@ -444,11 +489,13 @@ pub fn close(app: &AppHandle, st: &mut State, label: &str) {
         "settings" => save_bounds(app, label, "settings", true),
         "flows" => save_bounds(app, label, "flows", true),
         "context" => save_bounds(app, label, "context", true),
+        "setup" => save_bounds(app, label, "setup", true),
         "agents" => {
             save_bounds(app, label, "agents", true);
             if keep_agents(st.hosted.is_empty(), st.quitting) {
                 let _ = w.hide(); // closing only hides: the sessions inside stay alive
                 desktop_state::mark_dirty(app, st);
+                sessions::notify_panels_changed(app);
                 return;
             }
         }
@@ -465,24 +512,27 @@ pub fn on_closed(app: &AppHandle, st: &mut State, label: &str) {
     }
     st.loaded.remove(label);
     st.pinned.remove(label);
+    confirm::window_gone(app, st, label);
     if let Some(cwd) = st.git_subs.remove(label) {
         crate::git::unsubscribe(&cwd, label);
+    }
+    // Setup closed before the main window ever existed (first run): it comes now.
+    if label == "setup" {
+        std::thread::spawn(crate::setup::stop_voice);
+    }
+    if label == "setup" && win(app, "input").is_none() && !st.quitting {
+        create_input(app, st);
     }
     if label == "input" {
         let next = if st.panels.is_empty() { "idle" } else { "showing" };
         set_assistant_state(app, st, next);
     } else if let Some(id) = label.strip_prefix("panel-") {
-        if st.moving.remove(id) {
-            sessions::broadcast_agents(app); // only the window left: the session lives on in `agents`
-        } else {
-            sessions::on_panel_closed(app, st, id);
-        }
+        sessions::on_panel_closed(app, st, id);
     } else if st.contents.contains_key(label) {
         content::on_closed(app, st, label);
     }
     st.halos.retain(|h| h != label);
-    // A session moving to `agents` keeps its layer entry: it is still a window for Eurus.
-    if let Some(id) = layer_id(label).filter(|id| !st.hosted.contains(id)) {
+    if let Some(id) = layer_id(label) {
         layer_remove(app, st, &id);
     }
 }
@@ -517,7 +567,7 @@ pub fn layer_id(label: &str) -> Option<String> {
     if let Some(id) = label.strip_prefix("panel-") {
         return Some(id.to_string());
     }
-    if label.starts_with("content-") || matches!(label, "settings" | "flows" | "context") {
+    if label.starts_with("content-") || matches!(label, "settings" | "flows" | "context" | "setup") {
         return Some(label.to_string());
     }
     None
@@ -528,6 +578,7 @@ fn layer_kind_title(st: &State, label: &str) -> Option<(String, String)> {
         "settings" => Some(("settings".into(), "Ajustes".into())),
         "flows" => Some(("flows".into(), "Flujos".into())),
         "context" => Some(("context".into(), "Contexto en vivo".into())),
+        "setup" => Some(("setup".into(), "Configuración inicial".into())),
         l if l.starts_with("panel-") => {
             let d = &st.panels.get(&l[6..])?.data;
             let title = d["title"].as_str().filter(|t| !t.is_empty()).map(String::from)
@@ -622,14 +673,15 @@ pub fn layer_changed(app: &AppHandle, st: &mut State) {
 
 fn min_size(label: &str) -> (f64, f64) {
     match label {
-        "settings" => (360.0, 400.0),
+        "settings" => (640.0, 440.0),
         "flows" | "context" => (720.0, 480.0),
+        "setup" => (860.0, 560.0),
         _ => (280.0, 180.0),
     }
 }
 
 /// Brings session `id`'s box to the front: the `agents` window with focus, on its project's tab.
-fn focus_box(app: &AppHandle, st: &mut State, id: &str) {
+pub fn focus_box(app: &AppHandle, st: &mut State, id: &str) {
     show_agents(app, st, true);
     if let Some(w) = win(app, "agents") {
         let _ = w.set_focus();
@@ -642,7 +694,7 @@ fn focus_box(app: &AppHandle, st: &mut State, id: &str) {
     layer_focus(app, st, id);
 }
 
-/// The general window actions by id (client_window_*).
+/// The general window actions by id (`client_window`, resize and move).
 pub fn window_action(app: &AppHandle, st: &mut State, id: &str, action: &str, args: &Value) -> Value {
     let Some(label) = st.layer.entries.iter().find(|(e, _)| e == id).map(|(_, e)| e.label.clone()) else {
         return json!({ "ok": false, "code": "state_gone" });
@@ -654,7 +706,7 @@ pub fn window_action(app: &AppHandle, st: &mut State, id: &str, action: &str, ar
                 json!({ "ok": true, "code": "closed" })
             }
             "focus" => {
-                focus_box(app, st, id);
+                sessions::show_panel(app, st, id, true);
                 json!({ "ok": true, "code": "focused" })
             }
             _ => json!({ "ok": false, "code": "invalid_args" }),

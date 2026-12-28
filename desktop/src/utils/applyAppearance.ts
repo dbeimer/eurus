@@ -12,7 +12,7 @@ const clamp = (v: unknown, d: number) => Math.max(0, Math.min(1, typeof v === 'n
 
 function apply(s: AppSettings | undefined) {
   const root = document.documentElement.style
-  root.setProperty('--app-bg-overlay', `rgba(0, 0, 0, ${clamp(s?.appearance?.backgroundIntensity, DEFAULT_INTENSITY)})`)
+  root.setProperty('--app-bg-overlay', `rgb(var(--paper) / ${clamp(s?.appearance?.backgroundIntensity, DEFAULT_INTENSITY)})`)
   root.setProperty('--app-noise', String(clamp(s?.appearance?.noiseIntensity, DEFAULT_NOISE)))
 }
 

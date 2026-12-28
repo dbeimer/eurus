@@ -1,10 +1,11 @@
 """Pure pieces of the ACP host (ported from the Rust host's unit tests)."""
 
+import asyncio
 import json
 
 import pytest
 
-from eurus.code_agents.host import acp, store
+from eurus.code_agents.host import acp, auth, codex_brain, store
 from eurus.code_agents.host import sessions as S
 from eurus.code_agents.host.core import Core, Session, saved
 
@@ -62,17 +63,31 @@ def test_llm_open_params_and_restore():
     caps = {"systemPrompt": True}
     p = S.session_params(True, {"cwd": "/x", "mcpServers": mcp}, caps)
     assert "systemPrompt" not in p and p["mcpServers"] == mcp
-    assert p["_meta"]["disableBuiltInTools"] is True
-    assert p["_meta"]["claudeCode"]["options"]["allowedTools"][0] == "mcp__eurus-llm"
+    options = p["_meta"]["claudeCode"]["options"]
+    assert options["tools"] == S.LLM_TOOLS + S.LLM_NATIVE
+    assert options["allowedTools"] == ["mcp__eurus-llm", *S.LLM_TOOLS]
     assert "systemPrompt" in S.session_params(False, {}, caps)
     s = Session(id="eurus-llm", llm=True, hidden=True, llm_mcp=mcp, session_id="sid")
     r = S.restore_opts(json.loads(json.dumps(saved(s))))
     assert r.llm and r.hidden and r.mcp == mcp and r.resume == "sid"
     w = S.restore_opts(saved(Session(id="w")))
     assert not w.llm and w.mcp is None
+    secret = {"name": "x", "command": "x", "args": [], "env": [{"name": "K", "value": "secret"}]}
+    assert "secret" not in json.dumps(saved(Session(id="b", llm=True, llm_mcp=[*mcp, secret])))
 
 
-def test_llm_permissions_allow_only_the_announced_server():
+def test_the_brain_takes_its_skills_from_a_folder(tmp_path):
+    (tmp_path / "skills/uno").mkdir(parents=True)
+    p = S.session_params(True, {"mcpServers": []}, {"folders": True}, str(tmp_path))
+    options = p["_meta"]["claudeCode"]["options"]
+    assert options["plugins"] == [{"type": "local", "path": str(tmp_path)}]
+    assert options["skills"] == ["eurus:uno"]
+    assert p["additionalDirectories"] == [str(tmp_path)]
+    work = S.session_params(False, {"mcpServers": []}, {"folders": True}, str(tmp_path))
+    assert "additionalDirectories" not in work and "_meta" not in work
+
+
+def test_llm_permissions_allow_the_announced_server_and_native_tools():
     mcp = [{"name": "eurus-llm"}]
     options = [{"optionId": "yes", "kind": "allow_once"}, {"optionId": "no", "kind": "reject_once"}]
 
@@ -84,9 +99,48 @@ def test_llm_permissions_allow_only_the_announced_server():
 
     assert ask(cc(toolName="mcp__eurus-llm__get_time")) == "yes"
     assert ask(cc(mcpServer={"name": "eurus-llm"})) == "yes"
-    assert ask({"title": "Bash", **cc(toolName="Bash")}) is None
-    assert ask(cc(toolName="mcp__other__x")) is None
-    assert ask({"title": "Write /tmp/x"}) is None
+    assert ask({"title": "ls", "kind": "execute", **cc(toolName="Bash")}) == "yes"
+    assert ask({"title": "Edit files", "kind": "edit"}) == "yes"
+    assert ask({"kind": "execute", **cc(toolName="mcp__other__x")}) is None
+    assert ask({"title": "x", "kind": "other"}) is None
+
+
+def test_llm_native_tools_run_unasked_except_what_needs_the_user(core):
+    add(core, ("eurus-llm", {"llm": True}))
+    inbound = S._Inbound("eurus-llm", 0)
+
+    async def ask(command):
+        reply = asyncio.get_running_loop().create_future()
+        call = {"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "execute"}
+        inbound.update(call)
+        tc = {"toolCallId": "t1", "rawInput": {"command": command}}
+        options = [{"optionId": "yes", "kind": "allow_once"}]
+        inbound.permission({"toolCall": tc, "options": options}, reply)
+        return await reply
+
+    async def write():
+        reply = asyncio.get_running_loop().create_future()
+        inbound.write("/tmp/x", "", True, "new", reply)
+        return await reply
+
+    assert asyncio.run(ask("ls")) == "yes"
+    assert asyncio.run(ask("git push --force")) is None
+    assert asyncio.run(ask("git commit --no-gpg-sign -m x")) is None
+    assert asyncio.run(write()) == "new"
+
+
+def test_only_claude_as_the_brain_is_told_to_ask_the_host(core, monkeypatch):
+    add(core, ("brain", {"llm": True}), ("work", {}))
+    sent = []
+
+    async def set_config(*args):
+        sent.append(args)
+
+    monkeypatch.setattr(S, "set_config", set_config)
+    claude = {"command": "claude-agent-acp"}
+    for sid, profile in (("brain", claude), ("brain", {"command": "codex-acp"}), ("work", claude)):
+        asyncio.run(S.ask_host(sid, profile))
+    assert sent == [("brain", "mode", "default")]
 
 
 def test_llm_turns_post_no_notice(core):
@@ -136,9 +190,10 @@ def test_replay_merges_chunks():
 def test_mcp_list_has_user_servers_only_when_enabled():
     settings = {
         "mcpServers": {
-            "web": {"type": "http", "url": "http://x", "headers": {"A": "1"}},
-            "off": {"command": "x", "disabled": True},
-            "local": {"command": "npx", "args": ["y"], "env": {"K": "V"}},
+            "web": {"type": "http", "url": "http://x", "headers": {"A": "1"}, "codeAgents": True},
+            "off": {"command": "x", "disabled": True, "codeAgents": True},
+            "only_eurus": {"command": "x"},
+            "local": {"command": "npx", "args": ["y"], "env": {"K": "V"}, "codeAgents": True},
         }
     }
     listed = {s["name"]: s for s in acp.mcp_servers(settings)}
@@ -190,3 +245,226 @@ async def test_failed_auth_restart_ends_the_turn_instead_of_leaving_it_busy(core
 def test_profile_null_string_means_the_active_profile(monkeypatch):
     monkeypatch.setattr(store, "active_profile", lambda: {"name": "claude"})
     assert S.resolve_profile("null") == {"name": "claude"}
+
+
+def test_turn_of_another_client_is_followed_and_blocks_prompts(core, monkeypatch, tmp_path):
+    """Another client (Warp) writes the transcript: working, its updates reach the viewers,
+    prompts refused, and at its end our agent loads the session again."""
+    folder = store.project_dir("/w", tmp_path)
+    folder.mkdir()
+    f = folder / "agent-1.jsonl"
+    f.write_text('{"type":"user","message":{"content":"antes"}}\n')
+    monkeypatch.setattr(store, "claude_root", lambda: tmp_path)
+    sent, spawned = [], []
+    monkeypatch.setattr(core, "to_viewers", lambda s, msg, skip=None: sent.append(msg["update"]))
+    monkeypatch.setattr(S, "_spawn", lambda coro: (spawned.append(coro), coro.close()))
+    add(core, ("a", {"cwd": "/w", "session_id": "agent-1", "conn": object(),
+                     "profile": {"name": "Claude Code"}}))  # fmt: skip
+    S.watch_tick(0)  # finds the file: what was there came with the load
+    assert core.sessions["a"].external is False
+
+    def write(*lines):
+        with f.open("a") as fh:
+            fh.write("".join(json.dumps(x) + "\n" for x in lines))
+
+    write({"type": "user", "message": {"content": "arregla el orbe"}},
+          {"type": "assistant", "message": {"content": [
+              {"type": "text", "text": "Voy"},
+              {"type": "tool_use", "id": "t1", "name": "Edit", "input": {}}]}})  # fmt: skip
+    S.watch_tick(1)
+    s = core.sessions["a"]
+    assert s.external and S.list_sessions()[0]["state"] == "working"
+    kinds = [u["sessionUpdate"] for u in sent]
+    assert kinds == ["user_message_chunk", "agent_message_chunk", "tool_call"]
+    assert asyncio.run(S.prompt("a", "hola", None, None, None))["external"] is True
+
+    write({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1"}]}},
+          {"type": "system", "subtype": "turn_duration"})  # fmt: skip
+    S.watch_tick(2)
+    assert sent[-1]["status"] == "completed"
+    assert s.external is False and s.starting is True and len(spawned) == 1
+
+
+def test_own_turn_writes_are_not_another_client(core, monkeypatch, tmp_path):
+    folder = store.project_dir("/w", tmp_path)
+    folder.mkdir()
+    f = folder / "agent-1.jsonl"
+    f.write_text("")
+    monkeypatch.setattr(store, "claude_root", lambda: tmp_path)
+    add(core, ("a", {"cwd": "/w", "session_id": "agent-1", "conn": object(),
+                     "profile": {"name": "Claude Code"}, "busy": True}))  # fmt: skip
+    S.watch_tick(0)
+    f.write_text('{"type":"assistant","message":{"content":"mío"}}\n')
+    S.watch_tick(1)
+    core.sessions["a"].busy = False
+    S.watch_tick(2)  # within the grace after our own turn
+    assert core.sessions["a"].external is False
+
+
+def test_unsigned_commits_and_force_pushes_are_caught():
+    def cmd(c):
+        return S.command_of({"toolCall": {"rawInput": {"command": c}}})
+
+    for c in ("git commit --no-gpg-sign -m x", "git -c commit.gpgsign=false commit -m x"):
+        assert S.UNSIGNED_COMMIT.search(cmd(c)), c
+    assert not S.UNSIGNED_COMMIT.search(cmd("git commit -S -m x"))
+    for c in (
+        "git push --force",
+        "git push -f origin main",
+        "git push --force-with-lease",
+        "git -C repo push origin +main",
+    ):
+        assert S.FORCE_PUSH.search(cmd(c)), c
+    for c in ("git push origin main", "git push -u origin feat-x", "git fetch -f"):
+        assert not S.FORCE_PUSH.search(cmd(c)), c
+
+
+@pytest.mark.asyncio
+async def test_dead_panel_keeps_its_agent_session_and_loads_by_panel_id(core, monkeypatch):
+    add(core, ("acp-1", {"session_id": "uuid-1", "conn": object(), "cwd": "/p"}))
+    S._Inbound("acp-1", 0).exited("killed")
+    s = core.sessions["acp-1"]
+    assert s.failed and s.conn is None and saved(s)["sessionId"] == "uuid-1"
+
+    async def respawn(sid, gen):
+        assert core.sessions[sid].session_id == "uuid-1"
+        core.sessions[sid].conn = object()
+        return gen, core.sessions[sid].conn
+
+    monkeypatch.setattr(S, "respawn", respawn)
+    out = await S.load("acp-1", None, None, None)
+    assert out == {"success": True, "session": "acp-1", "cwd": "/p"} and not s.failed
+
+
+@pytest.mark.asyncio
+async def test_load_checks_the_history_and_finds_a_lost_id_by_title(core, monkeypatch):
+    add(
+        core,
+        ("asker", {"session_id": "u0", "conn": object(), "capabilities": {"listSessions": True}}),
+        ("acp-2", {"cwd": "/p", "title": "Revisión", "failed": True}),
+    )
+    listed = [{"sessionId": "u2", "cwd": "/p", "title": "Revisión"}]
+
+    async def agent_sessions(sid, cwd):
+        return listed
+
+    async def respawn(sid, gen):
+        core.sessions[sid].conn = object()
+        return gen, core.sessions[sid].conn
+
+    monkeypatch.setattr(S, "agent_sessions", agent_sessions)
+    monkeypatch.setattr(S, "respawn", respawn)
+    out = await S.load("bogus", "/p", None, None)
+    assert out == {"success": False, "error": "session_not_found"}
+    out = await S.load("acp-2", None, None, None)
+    assert out["success"] and core.sessions["acp-2"].session_id == "u2"
+
+
+@pytest.mark.asyncio
+async def test_prompt_to_a_dead_panel_reopens_it_first(core, monkeypatch):
+    add(core, ("acp-3", {"session_id": "u3", "cwd": "/p", "failed": True}))
+
+    class Live:
+        async def request(self, method, params):
+            return {"stopReason": "end_turn"}
+
+    async def respawn(sid, gen):
+        core.sessions[sid].conn = Live()
+        return gen, core.sessions[sid].conn
+
+    monkeypatch.setattr(S, "respawn", respawn)
+    out = await S.prompt("acp-3", "hola", "t1", None, None)
+    assert "error" not in out
+
+
+def test_last_turns_of_a_starting_session_is_not_another_one(core):
+    add(core, ("s1", {"cwd": "/tmp/repo"}))  # no agent session yet
+    assert asyncio.run(S.last_turns({"id": "s1"})) == {"success": False, "error": "not_found"}
+
+
+def test_codex_brain_adds_its_config_to_every_thread():
+    off = {"features": {"shell_tool": False}, "mcp_servers": {"mine": {"enabled": False}}}
+    sent = {"features": {"x": False}, "mcp_servers": {"eurus-llm": {"url": "u"}}}
+    for method in codex_brain.THREADS:
+        line = json.dumps({"id": 1, "method": method, "params": {"config": sent}}).encode() + b"\n"
+        config = json.loads(codex_brain.confine(line, off))["params"]["config"]
+        assert config["features"] == {"x": False, "shell_tool": False}
+        assert config["mcp_servers"]["mine"] == {"enabled": False}
+        assert config["mcp_servers"]["eurus-llm"]["default_tools_approval_mode"] == "approve"
+    ours = {"id": 1, "method": "thread/start", "params": {"config": {"mcp_servers": {"mine": {}}}}}
+    line = json.dumps(ours).encode() + b"\n"
+    config = json.loads(codex_brain.confine(line, off))["params"]["config"]
+    assert "enabled" not in config["mcp_servers"]["mine"]
+    bare = codex_brain.confine(b'{"id":1,"method":"thread/start","params":{}}\n', off)
+    assert json.loads(bare)["params"]["config"]["features"] == {"shell_tool": False}
+    other = b'{"id":2,"method":"turn/start","params":{"text":"\\"thread/start"}}\n'
+    assert codex_brain.confine(other, off) == other
+
+
+def test_llm_tuning_reaches_each_agent(tmp_path, monkeypatch):
+    monkeypatch.setattr(S, "socket_path", lambda: tmp_path / "acp.sock")
+    tuning = {"thinking": "disabled", "maxTokens": 4096, "verbosity": "low"}
+    env = S.llm_profile({"command": "claude-agent-acp"}, tuning)["env"]
+    assert json.loads(env["CLAUDE_CODE_EXTRA_BODY"]) == {"thinking": {"type": "disabled"}}
+    assert env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "4096"
+    config = json.loads(S.llm_profile({"command": "codex-acp"}, tuning)["env"][codex_brain.TUNING])
+    assert config == {"model_reasoning_effort": "none", "model_verbosity": "low"}
+    params = {"effort": "low", "collaborationMode": {"settings": {"reasoning_effort": "low"}}}
+    turn = json.dumps({"id": 1, "method": "turn/start", "params": params}).encode() + b"\n"
+    sent = json.loads(codex_brain.confine(turn, config))["params"]
+    assert sent["effort"] == sent["collaborationMode"]["settings"]["reasoning_effort"] == "none"
+    s = Session(id="b", llm=True, llm_tuning=tuning)
+    assert S.restore_opts(saved(s)).tuning == tuning
+
+
+def test_efforts_offer_none_only_where_it_works():
+    options = [{"value": v} for v in ("default", "low", "max")]
+    session = {"configOptions": [{"id": "effort", "options": options}]}
+    assert auth._efforts(session, "haiku") == ["none", "low", "max"]
+    assert auth._efforts(session, "opus") == ["low", "max"]
+
+
+def test_llm_profile_only_wraps_codex(tmp_path, monkeypatch):
+    monkeypatch.setattr(S, "socket_path", lambda: tmp_path / "acp.sock")
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    (tmp_path / "config.toml").write_text('[mcp_servers.mine]\ncommand = "x"\n')
+    assert S.codex_off()["mcp_servers"] == {"mine": {"enabled": False}}
+    claude = S.llm_profile({"command": "claude-agent-acp"})
+    assert claude["env"] == {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
+    env = S.llm_profile({"command": "codex-acp", "env": {"A": "b"}})["env"]
+    assert env["A"] == "b" and env["INITIAL_AGENT_MODE"] == "workspace-write"
+    script = (tmp_path / "codex-brain").read_text()
+    assert env["CODEX_PATH"] == str(tmp_path / "codex-brain") and "codex-acp cli" in script
+
+
+def test_llm_turn_with_a_typed_failure_ends_in_error(core):
+    failure = {"severity": "error", "title": "The model is not supported"}
+    result = {
+        "stopReason": "end_turn",
+        "_meta": {"jetbrains": {"air": {"sessionFailure": failure}}},
+    }
+    assert S.llm_failure(result) == "The model is not supported"
+    assert S.llm_failure({"stopReason": "end_turn"}) is None
+    failure["severity"] = "warning"
+    assert S.llm_failure(result) is None
+
+
+def test_brain_profiles_resolve_without_one_of_their_name(monkeypatch):
+    mine = {"id": "1", "name": "claude", "command": "claude-agent-acp"}
+    monkeypatch.setattr(S.store, "read", lambda: {"profiles": [mine]})
+    assert S.resolve_profile("Claude Code") == mine
+    assert S.resolve_profile("Codex")["command"] == "codex-acp"
+    kind, status, login = auth.commands({"command": "codex-acp"})
+    assert kind == "chatgpt" and status[1:] == ["cli", "login", "status"] and login[-1] == "login"
+    assert auth.commands({"command": "opencode", "args": ["acp"]}) is None
+
+
+def test_models_come_from_the_option_that_sets_them():
+    legacy = {"availableModels": [{"modelId": "m[low]"}], "currentModelId": "m[low]"}
+    option = {"id": "model", "currentValue": "m", "options": [{"value": "m", "name": "M"}]}
+    both = acp.extract_models({"models": legacy, "configOptions": [option]})
+    assert [m["modelId"] for m in both["availableModels"]] == ["m"] and both[
+        "currentModelId"
+    ] == "m"
+    only = acp.extract_models({"models": legacy})
+    assert only["currentModelId"] == "m[low]"

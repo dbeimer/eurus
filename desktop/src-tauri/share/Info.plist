@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>es</string>
+  <key>CFBundleDisplayName</key>
+  <string>Eurus</string>
+  <key>CFBundleExecutable</key>
+  <string>EurusShare</string>
+  <key>CFBundleIconFile</key>
+  <string>icon</string>
+  <key>CFBundleIdentifier</key>
+  <string>io.github.dbeimer.eurus.share</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>EurusShare</string>
+  <key>CFBundlePackageType</key>
+  <string>XPC!</string>
+  <key>CFBundleShortVersionString</key>
+  <string>__VERSION__</string>
+  <key>CFBundleVersion</key>
+  <string>__VERSION__</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>13.0</string>
+  <key>NSExtension</key>
+  <dict>
+    <key>NSExtensionPointIdentifier</key>
+    <string>com.apple.share-services</string>
+    <key>NSExtensionPrincipalClass</key>
+    <string>ShareViewController</string>
+    <key>NSExtensionAttributes</key>
+    <dict>
+      <!-- Casi todo: archivos de cualquier tipo, imágenes, vídeos, enlaces y texto. -->
+      <key>NSExtensionActivationRule</key>
+      <dict>
+        <key>NSExtensionActivationSupportsAttachmentsWithMaxCount</key>
+        <integer>50</integer>
+        <key>NSExtensionActivationSupportsFileWithMaxCount</key>
+        <integer>50</integer>
+        <key>NSExtensionActivationSupportsImageWithMaxCount</key>
+        <integer>50</integer>
+        <key>NSExtensionActivationSupportsMovieWithMaxCount</key>
+        <integer>50</integer>
+        <key>NSExtensionActivationSupportsWebURLWithMaxCount</key>
+        <integer>1</integer>
+        <key>NSExtensionActivationSupportsText</key>
+        <true/>
+      </dict>
+    </dict>
+  </dict>
+</dict>
+</plist>

@@ -9,9 +9,13 @@ pub mod confirm;
 pub mod content;
 pub mod core_link;
 pub mod desktop_state;
+pub mod file_search;
+pub mod finder;
 pub mod ipc;
+pub mod menu;
 pub mod notice;
 pub mod sessions;
+pub mod update;
 pub mod windows;
 
 use crate::host::{self, Rect};
@@ -87,10 +91,16 @@ pub struct State {
     pub assistant_state: String,
     pub voice_state: String,
     pub clipboard: Vec<Value>,
+    /// Outside agents the user let use Eurus' ears and voice, until the app closes.
+    pub voice_clients: std::collections::HashSet<String>,
     /// The Eurus transcript the orb shows (restore-desktop-state), newest last, at most 50.
     pub messages: Vec<Value>,
     pub quitting: bool,
     pub resume_next: bool,
+    /// The last LiveKit room and identity handed to the orb.
+    pub room: Option<(String, String)>,
+    /// The call a self-relaunch left open: the first connection goes back to it.
+    pub rejoin: Option<(String, String)>,
     /// `{ status, error }` as the orb last reported its LiveKit room.
     pub livekit_status: Value,
     /// `{ tools, enabled }` as the orb last reported the shared tools (add-shared-client-tools).
@@ -128,6 +138,10 @@ pub struct State {
     pub window_seq: u64,
 
     pub confirmation_queue: Vec<Value>,
+    /// The main window's chat is in view: question cards go there (`confirm.rs`).
+    pub chat_surface: bool,
+    /// Sessions whose panel is in view → its window: their questions are answered there.
+    pub panels_in_view: HashMap<String, String>,
     pub confirmation_lookup: HashMap<String, Resolver>,
     pub voice_agent_active: bool,
     /// Agent file edits shown as a diff card: core requestId → panel.
@@ -144,8 +158,6 @@ pub struct State {
     pub hosted: HashSet<String>,
     /// The session shown in the main window's conversation: one more viewer (`view-<id>`) of it.
     pub viewing: Option<String>,
-    /// Panels whose native window is closing only to move them to `agents` (the agent stays alive).
-    pub moving: HashSet<String>,
     /// The session Eurus is bridged to, as Eurus last published it.
     pub bridge_session: Option<String>,
     pub chat_counter: u64,
@@ -254,6 +266,21 @@ pub fn store_changed(app: &AppHandle, n: store::Notify) {
     }
 }
 
+/// The orb is in a LiveKit room.
+pub fn in_call(app: &AppHandle) -> bool {
+    app.state::<Core>().0.lock().unwrap().livekit_status["status"] == "connected"
+}
+
+/// The orb leaves its room for a fresh one: a new Eurus session, with the conversation resumed.
+pub fn reconnect(app: &AppHandle) {
+    on_main(app, |app, st| {
+        if win(app, "input").is_some() {
+            st.resume_next = true;
+            emit(app, "input", "livekit:command", vec![json!("reconnect")]);
+        }
+    });
+}
+
 pub fn panel_label(id: &str) -> String {
     format!("panel-{id}")
 }
@@ -282,11 +309,6 @@ pub fn caller_label(st: &State, window: &str, as_label: Option<&str>) -> String 
     }
 }
 
-/// Label of the window that shows panel `id`.
-pub fn panel_host(st: &State, id: &str) -> String {
-    if st.hosted.contains(id) { "agents".into() } else { panel_label(id) }
-}
-
 pub fn visible(app: &AppHandle, label: &str) -> bool {
     win(app, label).map_or(false, |w| w.is_visible().unwrap_or(false))
 }
@@ -304,7 +326,7 @@ pub fn ready(st: &State, label: &str) -> bool {
 
 pub fn broadcast_state(app: &AppHandle, st: &State) {
     let payload = json!({ "assistantState": st.assistant_state, "voiceState": st.voice_state, "clipboardHistory": st.clipboard });
-    let mut targets = vec!["input".to_string()];
+    let mut targets = vec!["input".to_string(), "agents".to_string()]; // agents: its talk button
     targets.extend(st.halos.iter().cloned());
     for label in targets {
         if win(app, &label).is_some() {
@@ -382,6 +404,8 @@ pub fn setup(app: &AppHandle) {
     watch_displays(app.clone());
     register_shortcuts(app);
     airpods::observe(app);
+    #[cfg(target_os = "macos")]
+    finder::register_services(app);
     let app2 = app.clone();
     spawn(async move {
         let port = crate::bridge::start(app2.clone()).await;
@@ -399,7 +423,11 @@ async fn start(app: AppHandle, resume: bool) {
     main(&app, move |app, st| {
         desktop_state::set_messages(st, &messages);
         set_assistant_state(app, st, "idle");
-        windows::create_input(app, st);
+        if crate::setup::done() {
+            windows::create_input(app, st);
+        } else {
+            windows::create_setup(app, st);
+        }
         if store::presentation() == "immersive" {
             windows::apply_presentation(app, st, "immersive");
         }
@@ -497,6 +525,8 @@ pub fn relaunch(app: &AppHandle, st: &mut State) {
     }
     desktop_state::flush(app, st); // the windows and sessions to bring back
     st.quitting = true;
+    // Read now: the orb reports the room as left while its window closes.
+    let rejoin = if st.livekit_status["status"] == "connected" { st.room.clone() } else { None };
     let app = app.clone();
     spawn(async move {
         main(&app, |app, st| {
@@ -514,7 +544,10 @@ pub fn relaunch(app: &AppHandle, st: &mut State) {
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        main(&app, |_, st| reset(st, true)).await;
+        main(&app, move |_, st| {
+            reset(st, true);
+            st.rejoin = rejoin;
+        }).await;
         start(app, true).await;
     });
 }

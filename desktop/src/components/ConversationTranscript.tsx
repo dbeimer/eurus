@@ -210,10 +210,12 @@ export default function ConversationTranscript({ userMessages, brainEvents = [] 
           color: var(--color-fg);
           border-bottom-right-radius: 4px;
           white-space: pre-wrap;
+          font-style: italic;
         }
         .ct-bubble-agent {
-          align-self: flex-start;
-          background: rgba(255,255,255,0.05);
+          align-self: stretch;
+          max-width: 100%;
+          background: rgb(var(--ink) / 0.05);
           color: var(--color-fg);
           border: 1px solid var(--color-edge-soft);
           backdrop-filter: blur(12px);
@@ -236,7 +238,7 @@ export default function ConversationTranscript({ userMessages, brainEvents = [] 
           gap: 3px;
           align-items: center;
           padding: 8px 12px;
-          background: rgba(255,255,255,0.05);
+          background: rgb(var(--ink) / 0.05);
           border: 1px solid var(--color-edge-soft);
           backdrop-filter: blur(12px);
           -webkit-backdrop-filter: blur(12px);
@@ -269,7 +271,7 @@ export default function ConversationTranscript({ userMessages, brainEvents = [] 
           padding: 4px 10px;
           border-radius: 8px;
           border: 1px solid var(--color-edge-soft);
-          background: var(--eu-glass), rgba(255,255,255,0.04);
+          background: var(--eu-glass), rgb(var(--ink) / 0.04);
           backdrop-filter: blur(10px);
           -webkit-backdrop-filter: blur(10px);
           font-size: 11px;
@@ -321,7 +323,7 @@ export default function ConversationTranscript({ userMessages, brainEvents = [] 
           display: 'flex',
           flexDirection: 'column',
           gap: 8,
-          borderTop: '1px solid var(--color-edge-soft)',
+          borderTop: '1px solid transparent', borderImage: 'var(--eu-line)',
         }}
       >
         {hasMore && <button onClick={showMore} style={{ alignSelf: 'center', background: 'transparent', border: '1px solid var(--color-edge-secondary)', color: 'var(--color-fg-muted)', fontSize: '11px', padding: '2px 10px', borderRadius: '4px', cursor: 'pointer' }}>

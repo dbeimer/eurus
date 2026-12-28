@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+from itertools import filterfalse
 
 from loguru import logger
 
@@ -45,6 +46,11 @@ def messages(replay: list[dict]) -> list[list[dict]]:
             last = kind
         out[-1].append(update)
     return out
+
+
+def question(request: dict) -> bool:
+    """The iPhone takes every request for a permission: questions are not relayed yet."""
+    return request.get("kind") == "question"
 
 
 def trimmed(request: dict) -> dict:
@@ -134,7 +140,7 @@ class AcpRelay:
             return {"sessions": (await self.core.call("list")).get("sessions") or []}
         if method == "acpRequests":
             requests = (await self.core.call("requests")).get("requests") or []
-            return {"requests": [trimmed(r) for r in requests]}
+            return {"requests": [trimmed(r) for r in requests if not question(r)]}
         if method == "acpCreate":
             open_args = {k: args[k] for k in OPEN_KEYS if args.get(k) not in (None, "")}
             return await self.core.call("open", timeout=120, **open_args)
@@ -174,7 +180,7 @@ class AcpRelay:
         for message in viewer.history[start:]:
             for update in message:
                 viewer.send({"ev": "update", "update": update, "replay": True})
-        for request in state.get("requests") or []:
+        for request in filterfalse(question, state.get("requests") or []):
             viewer.send({"ev": "request", "request": request})
         viewer.go_live()
         return {k: state.get(k) for k in ("session", "init", "busy", "title")} | {"older": start}
@@ -209,13 +215,13 @@ class AcpRelay:
         ev = msg.get("ev")
         if "sub" in msg:  # a session event for one viewer
             viewer = self.viewers.get((str(msg.get("id")), str(msg.get("sub"))))
-            if viewer is None:
+            if viewer is None or ev == "request" and question(msg.get("request") or {}):
                 return
             viewer.event({k: v for k, v in msg.items() if k not in ("id", "sub")})
             if ev == "closed":
                 self.viewers.pop((viewer.sid, viewer.caller), None)
                 viewer.close()
-        elif ev == "request":
+        elif ev == "request" and not question(msg.get("request") or {}):
             self._tell("acpRequest", {"request": trimmed(msg.get("request") or {})})
         elif ev == "resolved":
             self._tell(

@@ -1,8 +1,11 @@
 """Minimal host/provider contracts; no SDK or presentation types."""
 
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol
+
+# (connection id, refresh) -> the app's reply: {ok, access_token, expires_at} or {ok: False, code}.
+TokenSource = Callable[[str, bool], Awaitable[dict]]
 
 
 @dataclass(frozen=True)

@@ -46,6 +46,7 @@ MANIFEST = {
         entry("window", "close", "closeWindow"),
         entry("window", "maximize", "maximizeWindow"),
         entry("window", "show", "showWindow"),
+        entry("window", "", "windowDo"),
         entry("content", "update", "updateContent", context=["content", "pdf"], target="window"),
     ],
 }
@@ -127,3 +128,19 @@ async def test_show_opens_by_type_without_an_open_window():
     tools, room, _, _ = await tools_for([])
     await tools["client_window_show"]({"windowId": "settings"})
     assert room.calls == [("showWindow", {"windowId": "settings"})]
+
+
+@pytest.mark.asyncio
+async def test_one_window_tool_guards_by_its_action_argument():
+    tools, room, _, _ = await tools_for([win("p", "pdf", actions=("close", "pin"))], "p")
+    act = tools["client_window"]
+    assert (
+        json.loads(await act({"action": "close", "windowId": "gone"}))["code"] == "unknown_window"
+    )
+    assert json.loads(await act({"action": "restore"}))["code"] == "action_not_allowed"
+    await act({"action": "unpin"})  # needs the window's `pin`; the active window is sent
+    await act({"action": "show", "windowId": "settings"})  # an app window: no snapshot target
+    assert room.calls == [
+        ("windowDo", {"action": "unpin", "windowId": "p"}),
+        ("windowDo", {"action": "show", "windowId": "settings"}),
+    ]

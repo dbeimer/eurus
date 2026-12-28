@@ -3,6 +3,7 @@ import { ShieldAlert, Mic } from 'lucide-react'
 import { useConfirmationQueue, type ActiveConfirmation } from '../hooks/useConfirmationQueue'
 import type { ConfirmationRequestDetails } from '../types/api'
 import { EuCard, EuHeader } from '../components/EuWindow'
+import QuestionCard from '../components/QuestionCard'
 
 function DetailsBlock({ details }: { details: ConfirmationRequestDetails }) {
   const rawInputPreview = (() => {
@@ -169,43 +170,40 @@ function VoiceCountdown({
   )
 }
 
-function ConfirmationCard({ active, onRespond }: { active: ActiveConfirmation; onRespond: (id: string | null) => void }) {
+function ConfirmationCard({ active, onRespond }: { active: ActiveConfirmation; onRespond: (id: string | null, text?: string) => void }) {
   const [showDetails, setShowDetails] = useState(false)
   const { request, index, total, voice, round, resetCounter } = active
   const voiceMode = voice && request.source === 'acp-tool'
+  const asked = request.source === 'question'
 
   return (
     <EuCard className="eu-confirm">
       <EuHeader
         mark={<ShieldAlert size={16} strokeWidth={1.5} style={{ color: 'var(--color-orange)' }} />}
-        title="Solicitud de permiso"
+        title={asked ? 'Pregunta del agente' : 'Solicitud de permiso'}
         lights={false}
         subtitle={total > 1 ? `${index} de ${total}` : undefined}
       />
       <div className="eu-well eu-bare" style={{ flex: 1, minHeight: 0, justifyContent: 'flex-start', gap: 12, padding: '4px 8px 8px', overflowY: 'auto' }}>
-        {request.question && request.question !== request.details?.title ? (
-          <div style={{ fontSize: '13px', color: 'var(--color-fg)' }}>{request.question}</div>
-        ) : null}
-
-        {showDetails && request.details ? <DetailsBlock details={request.details} /> : null}
-
-        {voiceMode ? (
-          <VoiceCountdown
-            // Remount on round / reset to restart the countdown timer cleanly.
-            key={`voice:${request.id}:${round}:${resetCounter}`}
-            timeoutMs={voice.timeoutMs}
-            questionReady={voice.questionReady}
-          />
-        ) : null}
-
-        {/* Buttons always rendered (voice mode keeps them as fallback). */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {request.options.map((opt) => (
-            <button key={opt.id} className="eu-option" data-intent={opt.intent} onClick={() => onRespond(opt.id)}>
-              {opt.label}
-            </button>
-          ))}
-        </div>
+        <QuestionCard
+          key={request.id}
+          title={request.question && request.question !== request.details?.title ? request.question : null}
+          detail={request.card?.detail}
+          options={request.options}
+          freeText={asked}
+          // Buttons always rendered (voice mode keeps them as fallback).
+          onAnswer={onRespond}
+        >
+          {showDetails && request.details ? <DetailsBlock details={request.details} /> : null}
+          {voiceMode ? (
+            <VoiceCountdown
+              // Remount on round / reset to restart the countdown timer cleanly.
+              key={`voice:${request.id}:${round}:${resetCounter}`}
+              timeoutMs={voice.timeoutMs}
+              questionReady={voice.questionReady}
+            />
+          ) : null}
+        </QuestionCard>
 
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
           {request.details ? (

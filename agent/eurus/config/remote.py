@@ -14,6 +14,7 @@ from eurus.config.paths import CONFIG_PATH, project_path
 from eurus.config.settings import (
     ConfigurationError,
     _UniqueLoader,
+    acp_llm_options,
     bridge_options,
     code_agents_options,
     conversation_options,
@@ -26,6 +27,8 @@ from eurus.config.settings import (
     reading_options,
     screen_options,
     settings_from_dict,
+    tasks_options,
+    tool_search_options,
 )
 
 # Section → its normaliser: fills defaults for `origin: default` and feeds the live appliers
@@ -37,7 +40,10 @@ NORMALIZERS: dict[str, Callable[[Any], dict]] = {
     "files": files_options,
     "reading": reading_options,
     "screen": screen_options,
+    "tasks": tasks_options,
+    "tool_search": tool_search_options,
     "pipeline": dict,  # the engines (`stt_provider`, `tts_provider`): the whole section
+    "pipeline.acp": acp_llm_options,
     "pipeline.endpointing": endpointing_options,
     "pipeline.phonon": phonon_options,
     "pipeline.macos_stt": macos_stt_options,

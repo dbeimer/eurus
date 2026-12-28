@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use tauri::AppHandle;
 
 /// (method, path, what it calls) — also the config graph's bridge-endpoint nodes.
-pub const ROUTES: [(&str, &str, &[&str]); 11] = [
+pub const ROUTES: [(&str, &str, &[&str]); 12] = [
     ("POST", "/content/show", &["contentShow"]),
     ("POST", "/content/close", &["contentClose"]),
     ("GET", "/content/list", &["contentList"]),
@@ -18,11 +18,74 @@ pub const ROUTES: [(&str, &str, &[&str]); 11] = [
     ("POST", "/sessions/create", &["sessionsCreate"]),
     ("POST", "/sessions/send", &["sessionsSend"]),
     ("POST", "/sessions/cancel", &["sessionsCancel"]),
+    ("POST", "/voice", &["externalVoice"]),
 ];
 
-/// Per-launch secret the `--eurus-mcp` children send as `X-Eurus-Token` (env `EURUS_BRIDGE_TOKEN`):
-/// without it any local process or web page that finds the port could drive sessions or read
-/// the clipboard.
+/// While an outside agent has the voice: this executable and the agent's session, one per line.
+/// Claude Code's hook does nothing without it (docs/external-voice.md).
+pub fn voice_hook_file() -> std::path::PathBuf {
+    address_file().with_file_name("voice-hook")
+}
+
+/// One step of an outside agent's voice (`externalVoice` RPC of Eurus). The first `open` of each
+/// agent asks the user.
+async fn voice(app: &AppHandle, b: Value) -> Value {
+    let client = b["client"].as_str().unwrap_or("").to_string();
+    let op = b["op"].as_str().unwrap_or("").to_string();
+    if client.is_empty() {
+        return json!({ "ok": false, "code": "no_client" });
+    }
+    if op == "open" {
+        let id = client.clone();
+        if !app::main(app, move |_, st| st.voice_clients.contains(&id)).await {
+            let name = b["name"].as_str().unwrap_or("un agente");
+            let cwd = b["cwd"].as_str().unwrap_or("");
+            let q = format!("¿Dejar que {name} te escuche y te hable con la voz de Eurus? ({cwd})");
+            if !app::confirm::ask(app, q).await {
+                return json!({ "ok": false, "code": "denied" });
+            }
+            let id = client.clone();
+            app::main(app, move |_, st| { st.voice_clients.insert(id); }).await;
+        }
+    }
+    let r = app::confirm::ask_input(app, "agent:rpc", vec![json!("externalVoice"), b], 12).await;
+    if !r["code"].is_string() {
+        return json!({ "ok": false, "code": "no_call", "error": r["rpcError"] });
+    }
+    if op == "open" && r["ok"] == true {
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::fs::write(voice_hook_file(), format!("{}\n{client}\n", exe.display()));
+        }
+    } else if op == "close" && r["ok"] == true {
+        let _ = std::fs::remove_file(voice_hook_file());
+    }
+    r
+}
+
+pub fn address_file() -> std::path::PathBuf {
+    std::path::Path::new(&app::home()).join(".eurus").join("bridge.json")
+}
+
+fn write_address(path: &std::path::Path, port: u16) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let _ = std::fs::remove_file(&tmp);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(&tmp)?.write_all(json!({ "port": port, "token": token() }).to_string().as_bytes())?;
+    std::fs::rename(&tmp, path)
+}
+
+pub fn read_address(path: &std::path::Path) -> Option<(u64, String)> {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    Some((v["port"].as_u64()?, v["token"].as_str()?.to_string()))
+}
+
 pub fn token() -> &'static str {
     static TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     TOKEN.get_or_init(|| {
@@ -44,8 +107,12 @@ pub async fn start(app: AppHandle) -> Option<u16> {
             return None;
         }
     };
+    let _ = std::fs::remove_file(voice_hook_file()); // left by a run that did not end well
     let port = server.server_addr().to_ip().map(|a| a.port());
     eprintln!("[MCP Bridge] listening on port {}", port.unwrap_or(0));
+    if let Some(Err(e)) = port.map(|p| write_address(&address_file(), p)) {
+        eprintln!("[MCP Bridge] address not saved: {e}");
+    }
     std::thread::spawn(move || {
         for mut req in server.incoming_requests() {
             let app = app.clone();
@@ -111,7 +178,7 @@ async fn route(app: &AppHandle, method: &str, path: &str, b: Value) -> (u16, Val
         }
         ("POST", "/surface/confirm") => {
             let Some(q) = s("question") else { return bad("question required") };
-            (200, json!({ "confirmed": crate::host::confirm(app, &q) }))
+            (200, json!({ "confirmed": app::confirm::ask(app, q).await }))
         }
         ("GET", "/editor/context") => (200, app::main(app, |app, st| sessions::editor_get_context(app, st)).await),
         ("GET", "/clipboard/read") => (200, json!({ "items": app::main(app, |_, st| st.clipboard.clone()).await })),
@@ -131,14 +198,20 @@ async fn route(app: &AppHandle, method: &str, path: &str, b: Value) -> (u16, Val
             let Some(id) = s("sessionId") else { return bad("sessionId required") };
             (200, app::main(app, move |app, st| sessions::sessions_cancel(app, st, &id)).await)
         }
+        ("POST", "/voice") => (200, voice(app, b).await),
         _ => (404, json!({ "error": "Not found" })),
     }
 }
 
+/// A room (and who joins it) nobody has used: Eurus starts a new session there.
+pub fn fresh_room() -> (String, String) {
+    (format!("voice_room_{}", fastrand::u32(..10_000)), format!("voice_user_{}", fastrand::u32(..10_000)))
+}
+
 /// `livekit:get-connection-details`: a 15-minute token for a fresh room, with the brain's
 /// runtime config (selected MCPs + ACP profile/cwd/model) as room metadata. `resume` goes only
-/// on the first connection after a self-restart.
-pub fn livekit_connection_details(resume: bool) -> Result<Value, String> {
+/// on the first connection after a self-restart. `room`: the room and identity to join.
+pub fn livekit_connection_details(resume: bool, (room, identity): (String, String)) -> Result<Value, String> {
     use livekit_api::access_token::{AccessToken, VideoGrants};
     let settings = crate::store::read();
     let lk = &settings["livekit"];
@@ -148,13 +221,10 @@ pub fn livekit_connection_details(resume: bool) -> Result<Value, String> {
     if url.is_empty() || key.is_empty() || secret.is_empty() {
         return Err("LiveKit no está configurado (Ajustes → LiveKit).".into());
     }
-    let identity = format!("voice_user_{}", fastrand::u32(..10_000));
-    let room = format!("voice_room_{}", fastrand::u32(..10_000));
     let brain = &settings["brainConfig"];
-    let registry = &settings["mcpServers"];
-    let mcp_servers: Vec<Value> = brain["mcpServerIds"].as_array().into_iter().flatten().filter_map(|id| {
-        let id = id.as_str()?;
-        let entry = registry[id].as_object()?;
+    // The app's active servers are Eurus's; `codeAgents` only adds them to the ACP sessions.
+    let mcp_servers: Vec<Value> = settings["mcpServers"].as_object().into_iter().flatten().filter_map(|(id, entry)| {
+        let entry = entry.as_object()?;
         if entry.get("disabled") == Some(&json!(true)) {
             return None;
         }
@@ -199,14 +269,32 @@ pub fn livekit_connection_details(resume: bool) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn children_find_the_app_that_runs_now() {
+        let dir = std::env::temp_dir().join(format!("eurus-bridge-{}", std::process::id()));
+        let path = dir.join("bridge.json");
+        assert!(super::read_address(&path).is_none());
+        for port in [1111, 2222] {
+            super::write_address(&path, port).unwrap();
+            assert_eq!(super::read_address(&path), Some((port as u64, super::token().to_string())));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn token_carries_room_and_metadata() {
-        let token = super::livekit_connection_details(true).expect("defaults have keys");
+        let token = super::livekit_connection_details(true, super::fresh_room()).expect("defaults have keys");
         let jwt = token["participantToken"].as_str().unwrap();
         let claims = jwt.split('.').nth(1).unwrap();
         use base64::Engine;
         let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(claims).unwrap();
         let claims: serde_json::Value = serde_json::from_slice(&raw).unwrap();
         assert_eq!(claims["video"]["roomJoin"], true);
+        assert!(claims["video"]["room"].as_str().unwrap().starts_with("voice_room_"));
         assert!(claims["roomConfig"]["metadata"].as_str().unwrap().contains("\"resume\":true"));
     }
 }

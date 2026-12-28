@@ -42,9 +42,11 @@ async def test_aclose_unloads_the_model_and_empties_mlx_whisper_holder(runtime, 
     holder = SimpleNamespace(model=object(), model_path="p")
     monkeypatch.setitem(sys.modules, "mlx_whisper.transcribe", SimpleNamespace(ModelHolder=holder))
     cleared = []
-    monkeypatch.setitem(
-        sys.modules, "mlx.core", SimpleNamespace(clear_cache=lambda: cleared.append(1))
-    )
+    core = SimpleNamespace(clear_cache=lambda: cleared.append(1))
+    monkeypatch.setitem(sys.modules, "mlx.core", core)
+    # `import mlx.core as mx` binds the parent's attribute: the real `mlx` if another test
+    # already imported it.
+    monkeypatch.setitem(sys.modules, "mlx", SimpleNamespace(core=core))
     whisper = MlxWhisperSTT(download_root=str(runtime.tmp_path))
     await whisper.load()
     await whisper.aclose()

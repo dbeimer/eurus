@@ -33,20 +33,30 @@ pub fn b64(data: &[u8]) -> String {
 const ATTACH_IMAGES: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
 const ATTACH_IMAGE_MAX: u64 = 20 * 1024 * 1024;
 
+/// `~/x` → `$HOME/x` (the `@` menu of Eurus' box starts at home).
+pub fn expand_home(path: &str) -> String {
+    match (path.strip_prefix('~'), std::env::var("HOME")) {
+        (Some(rest), Ok(home)) if rest.is_empty() || rest.starts_with('/') => format!("{home}{rest}"),
+        _ => path.to_string(),
+    }
+}
+
 /// Dropped or picked files as attachments: `{name, path}`, plus `{data, mimeType}` (base64)
-/// for images. Folders and missing paths are left out.
+/// for images. Missing paths are left out, and folders too unless written with a final `/`
+/// (only the `@` menu does, to attach a whole folder; drops and the picker never do).
 pub async fn attachments(paths: Vec<String>) -> Value {
     let mut out = vec![];
     for path in paths {
+        let path = expand_home(&path);
         let Ok(meta) = tokio::fs::metadata(&path).await else { continue };
-        if !meta.is_file() {
+        if !meta.is_file() && !(meta.is_dir() && path.ends_with('/')) {
             continue;
         }
         let p = Path::new(&path);
         let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.clone());
         let mut item = json!({ "name": name, "path": path });
         let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-        if ATTACH_IMAGES.contains(&ext.as_str()) && meta.len() <= ATTACH_IMAGE_MAX {
+        if meta.is_file() && ATTACH_IMAGES.contains(&ext.as_str()) && meta.len() <= ATTACH_IMAGE_MAX {
             if let Ok(buf) = tokio::fs::read(&path).await {
                 item["data"] = json!(b64(&buf));
                 item["mimeType"] = json!(mime_from_path("image", &path));

@@ -70,9 +70,9 @@ export function useConfirmationQueue() {
     return () => { off() }
   }, [])
 
-  const respond = useCallback((optionId: string | null) => {
+  const respond = useCallback((optionId: string | null, text?: string) => {
     if (!active) return
-    window.eurus?.confirmationRespond({ requestId: active.request.id, optionId })
+    window.eurus?.confirmationRespond({ requestId: active.request.id, optionId, text })
     // Optimistic clear — main will send the next enqueue if there's more.
     setActive(null)
   }, [active])

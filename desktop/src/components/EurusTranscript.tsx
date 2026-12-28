@@ -1,11 +1,12 @@
-import { useEffect, useRef } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef } from 'react'
 import {
   useVoiceAssistant,
   useLocalParticipant,
   useTrackTranscription,
 } from '@livekit/components-react'
 import { Track } from 'livekit-client'
-import MessageBubble from './MessageBubble'
+import MessageBubble, { MediaOwners, mediaOwners } from './MessageBubble'
+import OpenQuestions from './OpenQuestions'
 import { visibleSlice } from '../lib/turnWindow'
 import { useTurnWindow } from '../hooks/useTurnWindow'
 import type { BrainEvent } from '../hooks/useLiveKit'
@@ -32,7 +33,10 @@ interface Props {
  * status, thoughts collapsible, fs_read/fs_write with file open + diff,
  * raw debug, etc.).
  */
-export default function EurusTranscript({ userMessages, brainEvents, agentName = 'Eurus', spoken }: Props) {
+// Memo: the window's draft changes on every keystroke; the transcript only when its props do.
+export default memo(EurusTranscript)
+
+function EurusTranscript({ userMessages, brainEvents, agentName = 'Eurus', spoken }: Props) {
   const { agentTranscriptions, state: agentState } = useVoiceAssistant()
   const { localParticipant } = useLocalParticipant()
   const { segments: userSpoken } = useTrackTranscription({
@@ -49,16 +53,20 @@ export default function EurusTranscript({ userMessages, brainEvents, agentName =
   )
 
   const scrollRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
+  const { shown, showMore, hasMore } = useTurnWindow(messages.length, scrollRef)
+  const visible = useMemo(() => visibleSlice(messages, shown), [messages, shown])
+  const owners = useMemo(() => mediaOwners(visible), [visible])
+  const lastMsg = messages[messages.length - 1]
+  // Speaking, the dots only wait for the first words: under a reply being written they push it around.
+  const showAgentStatus =
+    (agentState === 'thinking' && !(lastMsg?.role === 'agent' && !lastMsg.stopReason)) ||
+    (agentState === 'speaking' && lastMsg?.role !== 'agent')
+
+  // Before painting: after it, each new line shows once cut off and then jumps up.
+  useLayoutEffect(() => {
     const el = scrollRef.current
     if (el) el.scrollTop = el.scrollHeight
-  }, [messages])
-
-  const { shown, showMore, hasMore } = useTurnWindow(messages.length, scrollRef)
-  const lastMsg = messages[messages.length - 1]
-  const showAgentStatus =
-    (agentState === 'thinking' || agentState === 'speaking') &&
-    !(lastMsg?.role === 'agent' && !lastMsg.stopReason)
+  }, [messages, showAgentStatus])
 
   if (messages.length === 0 && !showAgentStatus) return null
 
@@ -70,9 +78,11 @@ export default function EurusTranscript({ userMessages, brainEvents, agentName =
       {hasMore && <button onClick={showMore} style={{ alignSelf: 'center', background: 'transparent', border: '1px solid var(--color-edge-secondary)', color: 'var(--color-fg-muted)', fontSize: '11px', padding: '2px 10px', borderRadius: '4px', cursor: 'pointer' }}>
           Mostrar anteriores
         </button>}
-      {visibleSlice(messages, shown).map((msg) => (
+      <MediaOwners.Provider value={owners}>
+{visible.map((msg) => (
         <MessageBubble key={msg.id} message={msg} agentName={agentName} quiet />
       ))}
+</MediaOwners.Provider>
       {showAgentStatus && (
         <span className="eu-thinking" role="status" aria-label={agentState === 'thinking' ? 'Pensando' : 'Hablando'}>
           <span className="thinking-dot" />
@@ -80,6 +90,7 @@ export default function EurusTranscript({ userMessages, brainEvents, agentName =
           <span className="thinking-dot" />
         </span>
       )}
+      <OpenQuestions bubble />
     </div>
   )
 }

@@ -13,7 +13,7 @@ import json
 import os
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
@@ -23,13 +23,16 @@ from loguru import logger
 
 from eurus.adapters.livekit.acp_outbox import OUTBOX_LIMIT, AcpOutbox, compose  # noqa: F401
 from eurus.adapters.livekit.client_tools import CALL_TIMEOUT
+from eurus.adapters.livekit.live_reply import LiveReply
 from eurus.adapters.livekit.llm_text import complete
 from eurus.adapters.livekit.proactive import NOTICE_INSTRUCTIONS, notice_notes, queue_for
-from eurus.application import context_files, transcript
+from eurus.adapters.livekit.question_voice import QuestionVoice
+from eurus.adapters.livekit.speech_stream import say_unwritten
 from eurus.application import event_types as ET
 from eurus.application.bridge import addressed_to_assistant, strip_for_speech
 from eurus.application.mailbox import Drop, Keep, Merge
 from eurus.application.proactive import TAG, Entry, Source
+from eurus.application.questions import Asked, Desk, entry
 from eurus.code_agents import client as core_client
 from eurus.code_agents import ops
 from eurus.config.settings import bridge_options, code_agents_options, skills_options
@@ -174,20 +177,16 @@ def _intent(option: dict) -> str | None:
     return "allow" if "allow" in kind else "deny" if "reject" in kind or "deny" in kind else None
 
 
-@dataclass
-class PendingPermission:
-    request_id: str
+@dataclass(kw_only=True)
+class PendingPermission(Asked):
     question: str
     options: list[dict]
     tool_call: dict
-    session: str = ""  # empty from old clients: never approved without the user
     task: str = ""
     cwd: str | None = None
-    asked_at_turn: int = 0  # user turns when it was asked; a later turn means the user spoke
-    asked: bool = False  # the drain already put it to the model
     auto: bool = False  # approved without a user turn since it was asked
-    future: asyncio.Future = field(default_factory=lambda: asyncio.get_event_loop().create_future())
-    spoken: bool = False  # permissionQuestionReady already sent to the client
+    user_only: bool = False  # the host marked it (force push): never approved without the user
+    # `session` empty (old clients): never approved without the user.
 
     @property
     def deny_id(self) -> str | None:
@@ -212,7 +211,7 @@ OUTBOX_TOOL = {
             "action": {"type": "string", "enum": ["list", "remove", "edit"]},
             "session": {
                 "type": "string",
-                "description": "Session id from acp_list_sessions. Omit for the active one "
+                "description": "Session id from acp_session list. Omit for the active one "
                 "(list without it covers every open session).",
             },
             "id": {"type": "string", "description": "Message id (q1, q2…) from list or queued."},
@@ -325,9 +324,11 @@ class AcpVoice(Source):
         # session → turnId the open notice turn may answer; None outside such a turn.
         self._answerable: dict[str, str] | None = None
         self.host: str | None = None  # participant that declared `acp`; signals and sends go there
-        self.pending: dict[str, PendingPermission] = {}
+        self.pending: Desk = Desk()  # permissions
+        self.questions = QuestionVoice(self, ROUND_TIMEOUT)
         self.queue = queue_for(runtime, room)
         self.queue.sources["acp"] = self
+        self.live = LiveReply(self)  # the bridged session's answer, spoken while it writes it
         # Messages for a busy panel wait here per session and go out together when its turn
         # ends; a flow's `flow-…` message keeps its turnId (no voice tag) through the wait.
         self.outbox = AcpOutbox(
@@ -356,6 +357,8 @@ class AcpVoice(Source):
         self.outbox_tool = function_tool(self._outbox_tool, raw_schema=OUTBOX_TOOL)
         # User turns seen so far (final transcripts and routed text); the queue keeps its own.
         self._user_turns = 0
+        # When the user last started to speak, and since when only newer phrases go to the agent.
+        self._spoke_at = self._fresh = 0.0
         # Summary written while Eurus still speaks: (instructions, user turns, LLM task).
         self._prefetch: tuple[str, int, asyncio.Task] | None = None
         self._signals: set[asyncio.Task] = set()
@@ -366,7 +369,9 @@ class AcpVoice(Source):
         ]
 
     def ref(self, entry: Entry) -> str | None:
-        return entry.session if isinstance(entry, Notice) else None
+        if isinstance(entry, Notice):
+            return entry.session
+        return str(entry.subject) if entry.subject else None  # a question or a permission
 
     @property
     def notices(self) -> dict[tuple[str, str], Notice]:
@@ -386,6 +391,7 @@ class AcpVoice(Source):
         """Listen to the core: this process is a voice client (it gets the notices)."""
         self.core.voice = True
         self.core.listeners.append(self._on_core_event)
+        self.core.listeners.append(self.live.on_event)
         self.core.on_connect.append(self._on_core_connect)
         # Connected before as a plain client: say it is a voice now.
         if getattr(self.core, "connected", False):
@@ -398,7 +404,7 @@ class AcpVoice(Source):
 
     async def _hello(self) -> None:
         try:
-            await self.core.call("hello", role="voice")
+            await self.core.call("hello", role="voice", questions=True)
         except Exception as exc:
             logger.warning("Voice hello failed | {}", exc)
             return
@@ -408,6 +414,8 @@ class AcpVoice(Source):
         """The session ended: this voice stops hearing the process-wide core client."""
         with contextlib.suppress(ValueError):
             self.core.listeners.remove(self._on_core_event)
+        with contextlib.suppress(ValueError):
+            self.core.listeners.remove(self.live.on_event)
         with contextlib.suppress(ValueError):
             self.core.on_connect.remove(self._on_core_connect)
 
@@ -458,6 +466,7 @@ class AcpVoice(Source):
             session, turn_id = "unknown", f"{hash(text[:200])}-{int(time.time() // 60)}"
         if (session, turn_id) in self.notices or (session, turn_id) in self.announced:
             return json.dumps({"ok": True, "duplicate": True})
+        cut = self.live.ended(session)
         if payload.get("stopReason") == "cancelled":
             # Stopped on request: kept in the activity for "what did it get done?", never
             # announced, and the outbox waits for the next finished turn or "continúa".
@@ -469,15 +478,19 @@ class AcpVoice(Source):
             if any(e.origin == origin and e.kind == "task" for e in self.queue.entries):
                 # Something about this chain still waits or sounds: it is no longer true.
                 await self._post(Notice(session, turn_id, "", "task_cancelled", origin=origin))
+            if cut:  # the user's own words stopped it: the agent gets them now
+                await self._flush(session)
             self._poke()
             return json.dumps({"ok": True, "cancelled": True})
-        if self.flows is not None and self.flows.takes(session):
+        if self.flows is not None and self.flows.takes(session, turn_id):
             # A flow stage turn: kept in the activity, judged by the engine, never announced;
             # the engine's continuation carries the outbox (design D4).
             notice = Notice(session, turn_id, text)
             await self._emit(ET.CODE_AGENT_TURN_DONE, self._labelled(notice.event(), session))
             self._track(asyncio.create_task(self.flows.on_turn(session, turn_id, raw)))
             return json.dumps({"ok": True, "flow": True})
+        if payload.get("question") in self.questions.open:
+            return json.dumps({"ok": True, "question": True})  # the question itself is asked
         if self.flows is not None:
             self.flows.heard(session, raw)  # a paused stage's panel: resume reads this answer
         if session == self.runtime.state.bridge:
@@ -494,7 +507,15 @@ class AcpVoice(Source):
         # Queued messages start a follow-up turn now; it often restates this one's results.
         follow_up = session != self.runtime.state.bridge and bool(self.outbox.pending(session))
         root = self._roots.get((session, turn_id), turn_id)
-        await self._post(Notice(session, turn_id, text, held=follow_up, origin=(session, root)))
+        notice = Notice(session, turn_id, text, held=follow_up, origin=(session, root))
+        told = self.live.told == (session, turn_id)  # already heard while it was written
+        if told and payload.get("stopReason") == "error":  # all but how it ended
+            notice.text, told = "Error: " + raw.rpartition("\n\nError: ")[2], False
+        if told:
+            notice.stage = "spoken"
+            await self.on_stage(notice, "spoken")
+        else:
+            await self._post(notice)
         await self._flush(session)  # the panel is idle now: hand it what waited
         if self.flows is not None and not self.outbox.pending(session):
             self.flows.delivered(session)  # a queued flow message went out with it
@@ -554,8 +575,9 @@ class AcpVoice(Source):
             except Exception as exc:
                 logger.warning("Notice ack failed | {}", exc)
         elif ev == "request":
-            self._permission_from_core(msg.get("request") or {})
+            await self._request_from_core(msg.get("request") or {})
         elif ev == "resolved":
+            self.questions.resolved(str(msg.get("request") or ""))
             await self.cancel_permission({"requestId": msg.get("request")})
         elif ev == "tool_call":
             await self.acp_tool_call(msg)
@@ -574,8 +596,12 @@ class AcpVoice(Source):
             alive = {str(r.get("id") or "") for r in pending}
             for rid in [r for r in self.pending if r not in alive]:
                 await self.cancel_permission({"requestId": rid})
+            for rid in [r for r in self.questions.open if r not in alive]:
+                self.questions.resolved(rid)
         for request in pending:
-            self._permission_from_core(request)
+            await self._request_from_core(request)
+        if self.live.session is not None:  # a new connection views nothing yet
+            await self.live.follow(self.live.session)
         self._relist()
 
     def _relist(self) -> None:
@@ -590,6 +616,12 @@ class AcpVoice(Source):
                     await self._listing()
 
             self._listing_task = asyncio.create_task(later())
+
+    async def _request_from_core(self, request: dict) -> None:
+        if request.get("kind") == "question":
+            await self.questions.add(request)
+        else:
+            self._permission_from_core(request)
 
     def _permission_from_core(self, request: dict) -> None:
         """A permission the core holds: Eurus asks by voice and answers with `respond`. File
@@ -606,6 +638,7 @@ class AcpVoice(Source):
             "question": tool_call.get("title") or "",
             "options": request.get("options") or [],
             "toolCall": tool_call,
+            "userOnly": request.get("userOnly") is True,
         }
         self._track(asyncio.create_task(self._permission_rounds(payload)))
 
@@ -745,6 +778,8 @@ class AcpVoice(Source):
             self._rooted(session, result.get("turnId") or turn_id, waiting)
             await self.outbox.delivered(waiting, message, result.get("turnId") or turn_id)
             return "sent"
+        if result.get("error") == "waiting_answer":
+            return "waiting"  # paused on its question: never queued behind it
         if result.get("error") == "busy":
             return Queued(
                 await self.outbox.add(session, text, turn_id, run, self._last_root.get(session))
@@ -771,10 +806,12 @@ class AcpVoice(Source):
 
     def wrap_tools(self, tools: list) -> list:
         """`acp_send` learns the outbox: a busy session queues instead of failing, an idle
-        one gets what waited. `acp_cancel` finds its session and skips idle ones."""
+        one gets what waited. `acp_session` cancel finds its session and skips idle ones; its
+        list says what waits per session."""
         wrappers = {
             "acp_send": self._wrap_send,
-            "acp_cancel": self._wrap_cancel,
+            "acp_session": self._wrap_session,
+            "acp_cancel": self._wrap_cancel,  # an older client's own tools
             "acp_list_sessions": self._wrap_list,
         }
         wrapped = []
@@ -865,6 +902,17 @@ class AcpVoice(Source):
 
         return function_tool(invoke, raw_schema=get_raw_function_info(tool).raw_schema)
 
+    def _wrap_session(self, tool):
+        """`acp_session`: cancel and list get what `acp_cancel` and `acp_list_sessions` had."""
+        cancel, listing = self._wrap_cancel(tool), self._wrap_list(tool)
+
+        async def invoke(raw_arguments: dict) -> str:
+            action = raw_arguments.get("action")
+            inner = cancel if action == "cancel" else listing if action == "list" else tool
+            return await inner(raw_arguments=raw_arguments)
+
+        return function_tool(invoke, raw_schema=get_raw_function_info(tool).raw_schema)
+
     def _wrap_cancel(self, tool):
         async def invoke(raw_arguments: dict) -> str:
             target = await self._resolve(raw_arguments.get("session") or self.runtime.state.bridge)
@@ -910,6 +958,15 @@ class AcpVoice(Source):
 
         async def dispatch(raw_arguments: dict) -> str:
             answerable = self._answerable
+            purpose = raw_arguments.get("purpose")
+            named = raw_arguments.get("user_named") and answerable is None
+            raw_arguments = {
+                k: v for k, v in raw_arguments.items() if k not in ("purpose", "user_named")
+            }
+            if purpose == "code" and not named:
+                target = await self._resolve(raw_arguments.get("session"))
+                if target and target.get("used"):  # its conversation is not for new code
+                    return json.dumps({"success": False, "error": "needs_new_session"})
             if answerable is None:
                 return await send(raw_arguments)
             # Inside a notice turn every send is an autonomous reply: only to a session that
@@ -975,12 +1032,16 @@ class AcpVoice(Source):
 
     # -- bridge: the user talks to one session directly ----------------------------------------
 
-    async def bridge_enter(self, session: str | None = None) -> str:
+    async def bridge_enter(self, session: str | None = None, fresh: bool = False) -> str:
+        """`fresh`: turned on by hand; a phrase already under way when it happened is not for the
+        agent (a video, a conversation in the room)."""
         target = await self._resolve(session)
         if target is None:
             return "no_session"
         sid = str(target.get("session"))
         state = self.runtime.state
+        if fresh:
+            self._fresh = time.monotonic()
         if state.bridge == sid:
             return "unchanged"
         self.queue.touch(sid)
@@ -990,14 +1051,18 @@ class AcpVoice(Source):
         await self._flow_interrupt(sid, "el usuario entró en puente con la sesión")
         await self._emit(ET.BRIDGE_CHANGED, {"active": True, "session": sid})
         await self._publish_bridge(sid)
+        self._track(asyncio.create_task(self.live.follow(sid)))
         self._say(self.cfg["phrases"]["enter"])
         return "bridge_on"
 
     async def _publish_bridge(self, session: str | None) -> None:
-        """Participant attribute `eurus.bridge`: the desktop app puts that session first in its
-        multi-agent window. Cosmetic, so a failure never blocks the bridge."""
+        """Participant attributes `eurus.bridge` (session) and `eurus.bridge.label` (its project):
+        the desktop app puts that session first in its multi-agent window and its call label says
+        who hears the user. Cosmetic, so a failure never blocks the bridge."""
+        label = self.runtime.state.bridge_label if session else ""
         try:
-            await self.room.local_participant.set_attributes({"eurus.bridge": session or ""})
+            attrs = {"eurus.bridge": session or "", "eurus.bridge.label": label}
+            await self.room.local_participant.set_attributes(attrs)
         except Exception as exc:
             logger.debug("eurus.bridge attribute failed | {}", exc)
 
@@ -1008,6 +1073,7 @@ class AcpVoice(Source):
         state.bridge, state.bridge_label, state.bridge_cwd = None, "", ""
         await self._emit(ET.BRIDGE_CHANGED, {"active": False, "session": None})
         await self._publish_bridge(None)
+        self._track(asyncio.create_task(self.live.follow(None)))
         if not quiet:
             self._say(self.cfg["phrases"]["exit"])
         return "bridge_off"
@@ -1023,23 +1089,34 @@ class AcpVoice(Source):
 
         A pending permission always goes to the model. So does a turn with the assistant's
         name among its first words (returned without it). Everything else goes to the bridged
-        session; a busy panel queues it and a fixed phrase says so.
+        session; a busy panel queues it, silently, and the brain's model tells whether those
+        words cut the turn in progress.
         """
         self._user_turn()
         own = self._for_eurus(text)
         if own is not None:
             return own
+        if self._spoke_at < self._fresh:
+            logger.info("Puente | frase empezada antes de activarlo: descartada")
+            return None
         bridge = self.runtime.state.bridge
-        self.runtime.state.message("user", text)  # StopResponse keeps it out of the model history
-        transcript.save(self.runtime.state.messages)
-        context_files.set_title(text)
+        # Only the agent's panel keeps it: not Eurus' conversation, history or model.
         code = await self.send(bridge, text, attachments=attachments)
+        if code == "waiting":  # the user is talking to the paused session: that is the answer
+            asked = next((p for p in self.questions.open.waiting() if p.session == bridge), None)
+            if asked is not None:
+                await self.core.call("respond", request=asked.request_id, by="user", text=text)
         if code == "error":
             return text  # let the model see and report the failure (it is logged as its turn)
-        context_files.message("user", text)  # the model never sees it: log it here
         if code == "queued":
-            self._say(self.cfg["phrases"]["queued"])
+            self.live.heard(text)
         return None
+
+    async def cancel_turn(self, session: str) -> None:
+        try:
+            await self._rpc("cancelAcp", {"session": session})
+        except Exception as exc:
+            logger.warning("cancelAcp failed | {}", exc)
 
     def _for_eurus(self, text: str) -> str | None:
         """The one routing rule: the text Eurus answers (its name stripped), or None when the
@@ -1166,13 +1243,14 @@ class AcpVoice(Source):
     async def deliver(self, batch: list[Notice]):
         bridge = self.runtime.state.bridge
         direct = [n for n in batch if n.kind == "task" and n.session == bridge]
-        stored = await self._remember(batch)  # bridged replies too: the model keeps them whole
+        # A bridged reply is the agent's talk with the user: Eurus neither keeps nor shows it.
+        stored = False if direct else await self._remember(batch)
         items = "" if stored else self._items(batch)
         turns = self._user_turns
         answerable = self._eligible(batch)
         try:
             if direct:
-                handle = self.runtime.session.say(self._spoken(direct))
+                handle = say_unwritten(self.runtime.session, self._spoken(direct))
             elif answerable:
                 handle = self.runtime.session.generate_reply(
                     instructions=AUTO_REPLY_INSTRUCTIONS.format(count=len(batch), items=items)
@@ -1202,6 +1280,9 @@ class AcpVoice(Source):
         self._answerable = None
 
     async def ask(self, entry: Entry) -> bool:
+        if entry.kind == "agent_question":
+            self.questions.watch(entry.data)
+            return await self.questions.ask(entry.data)
         await self._ask(entry.data)
         return entry.data.asked
 
@@ -1375,27 +1456,19 @@ class AcpVoice(Source):
                 logger.warning("Permission session not resolved | {}", exc)
                 target = None
             pending = PendingPermission(
-                request_id,
-                question,
-                options,
-                tool_call,
+                request_id=request_id,
+                question=question,
+                options=options,
+                tool_call=tool_call,
                 session=session,
                 task=str(payload.get("task") or ""),
                 cwd=str(target.get("cwd") or "") or None if target else None,
                 asked_at_turn=self._user_turns,
+                user_only=payload.get("userOnly") is True,
             )
             self.pending[request_id] = pending
-            question = Entry(
-                "acp",
-                "permission",
-                request_id,
-                question,
-                "question",
-                pending,
-                subject=session,
-                origin=(session, request_id),
-            )
-            await self.queue.post(question)  # asked at the next safe moment, before the notices
+            # Asked at the next safe moment, before the notices.
+            await self.queue.post(entry(pending, "permission", question))
             await self._emit(
                 ET.CODE_AGENT_PERMISSION,
                 {
@@ -1406,7 +1479,7 @@ class AcpVoice(Source):
                 },
             )
         try:
-            option_id = await asyncio.wait_for(asyncio.shield(pending.future), ROUND_TIMEOUT)
+            option_id = await self.pending.wait(pending, ROUND_TIMEOUT)
         except TimeoutError:
             await self._emit(
                 ET.CODE_AGENT_PERMISSION, {"stage": "timeout", "requestId": request_id}
@@ -1458,10 +1531,7 @@ class AcpVoice(Source):
 
     async def cancel_permission(self, data) -> str:
         request_id = str(_payload(data).get("requestId") or "")
-        pending = self.pending.get(request_id)
-        if pending is not None and not pending.future.done():
-            pending.future.set_result(None)
-        elif pending is not None:
+        if not self.pending.cancel(request_id) and request_id in self.pending:
             self._forget(request_id)
         return json.dumps({"ok": True})
 
@@ -1471,15 +1541,6 @@ class AcpVoice(Source):
             # Leaves at the next turn change (design D7); nothing is published here.
             self.runtime.agent.registry.release({"permission"}, "permission_resolved")
         self.queue.resolve("acp", request_id)  # the next permission, or the notices that waited
-
-    def _oldest(self) -> PendingPermission | None:
-        return next((p for p in self.pending.values() if not p.future.done()), None)
-
-    def _open(self, request_id: str | None) -> PendingPermission | None:
-        if request_id is None:
-            return self._oldest()
-        pending = self.pending.get(request_id)
-        return pending if pending is not None and not pending.future.done() else None
 
     @staticmethod
     def _command(pending: PendingPermission) -> str:
@@ -1492,7 +1553,7 @@ class AcpVoice(Source):
     def _reserved(self, pending: PendingPermission, option: dict, ordered: bool = False) -> bool:
         """Approvals only the user may give: allow always, paths outside the project, and
         (unless the user ordered it) push, recursive rm and branch-changing git."""
-        if option.get("kind") == "allow_always" or not pending.session:
+        if option.get("kind") == "allow_always" or not pending.session or pending.user_only:
             return True
         if not ordered and RESERVED_COMMAND.search(self._command(pending)):
             return True
@@ -1533,7 +1594,7 @@ class AcpVoice(Source):
             reason: Why you approve it: trusted, ordered (the user ordered this action) or task.
             note: One line saying what the command does, for the window of approved commands.
         """
-        pending = self._open(request_id)
+        pending = self.pending.open(request_id)
         if pending is None:
             return "No permission is pending."
         option = next((o for o in pending.options if o["id"] == option_id), None)
@@ -1649,7 +1710,7 @@ class AcpVoice(Source):
         Args:
             request_id: The permission to describe; omitted means the oldest one.
         """
-        pending = self._open(request_id)
+        pending = self.pending.open(request_id)
         if pending is None:
             return "No permission is pending."
         return json.dumps(
@@ -1668,6 +1729,7 @@ class AcpVoice(Source):
         if getattr(event, "new_state", None) != "listening":
             return
         self._poke()
+        self.questions.said()
         for pending in self.pending.values():
             if pending.asked and not pending.spoken and not pending.future.done():
                 pending.spoken = True
@@ -1684,6 +1746,7 @@ class AcpVoice(Source):
 
     def _on_user_state(self, event) -> None:
         if getattr(event, "new_state", None) == "speaking":
+            self._spoke_at = time.monotonic()
             self.queue.on_user_speaking()
 
     def _on_transcript(self, event) -> None:
@@ -1692,6 +1755,9 @@ class AcpVoice(Source):
         wake = getattr(self.runtime.agent, "wake", None)
         if wake is not None and not wake.awake:
             return  # heard asleep: not a user turn, the brakes on autonomy stay on
+        external = getattr(self.runtime.agent, "external", None)
+        if external is not None and external.takes(event.transcript):
+            return  # said to an outside agent: it approves nothing here
         self._user_turn()
         for pending in self.pending.values():
             if pending.spoken and not pending.future.done():

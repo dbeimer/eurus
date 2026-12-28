@@ -75,7 +75,7 @@ Campos de etapa:
 | `ui` | `{x, y}` del nodo en el editor. |
 
 Las aristas son explícitas (`start`, `next` y `on_fail`); el orden de `stages` no significa
-nada. Un flujo inválido no se lista como ejecutable: `flow_list` lo devuelve en `invalid`, con
+nada. Un flujo inválido no se lista como ejecutable: `flow` con `list` lo devuelve en `invalid`, con
 el archivo y los errores `campo: problema` (por ejemplo `stages.review.on_fail: etapa
 inexistente 'deploy'`).
 
@@ -357,7 +357,7 @@ Generales (siempre publicadas en el worker):
 |---|---|
 | `flow_run(flow, inputs, session?, cwd?, stage?, note?)` | Lanza tras planear y confirmar. `inputs` es un objeto JSON; `stage` arranca en esa etapa y `note` va con su mensaje. Errores: `unknown_flow`, `unknown_stage`, `invalid_flow`, `invalid_inputs`, `missing_input`, `no_acp_client`, `no_session`, `session_busy`, `provider_unavailable`, `no_judge`. |
 | `flow(action, run?, criterion?, stage?)` | `status`, `add`, `pause`, `resume` (con `criterion` como lo resuelto), `goto` (a `stage`, con `criterion` como nota) y `cancel`. Sin `run`: la única no terminada o la de la sesión activa. |
-| `flow_list()` | Flujos válidos con entradas, etapas y guía, más los inválidos con sus errores (por `offload`). |
+| `flow(action="list")` | Flujos válidos con entradas, etapas y guía, más los inválidos con sus errores (por `offload`). |
 
 En el contexto `admin`, junto a `skill_manage`:
 

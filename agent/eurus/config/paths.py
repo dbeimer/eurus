@@ -14,11 +14,15 @@ FLOWS_DIR = PACKAGE_DIR / "flows"
 SKILL_APPROVALS_PATH = PACKAGE_DIR / "storage/skill_approvals.json"
 # Voice brain over ACP: its agent session and the last chat item it was sent.
 ACP_LLM_PATH = PACKAGE_DIR / "storage/acp_llm.json"
+ACP_SKILLS_DIR = PACKAGE_DIR / "storage/acp_skills"
 TOOL_SCRIPTS_DIR = PACKAGE_DIR / "storage/tool_scripts"
 # Voice switches (`settings` tool), applied over config.yaml at startup.
 SETTINGS_OVERLAY_PATH = PROJECT_DIR / "storage/settings.json"
 # Tools the user switched off in the client (`toolSet` RPC): a JSON list of names.
 TOOLS_OFF_PATH = PROJECT_DIR / "storage/tools_off.json"
+# Groups the user makes of the tools in the client (`toolGroups` RPC), and every change to them.
+TOOL_GROUPS_PATH = PROJECT_DIR / "storage/tool_groups.json"
+TOOL_GROUPS_LOG_PATH = PROJECT_DIR / "storage/tool_groups.jsonl"
 # Skills switched off in the client (`skillSet` RPC): a JSON list of folder names.
 SKILLS_OFF_PATH = PROJECT_DIR / "storage/skills_off.json"
 TRACES_DIR = PACKAGE_DIR / "storage/traces"

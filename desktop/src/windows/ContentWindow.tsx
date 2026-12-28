@@ -1,9 +1,11 @@
+import { CompleteButton } from '../components/TasksBar'
+import ReviewBar from '../components/content/ReviewBar'
 import { useState, useEffect, useCallback, lazy, Suspense } from 'react'
 import type { ReactNode } from 'react'
-import { Loader2, Copy, Check } from 'lucide-react'
+import { Loader2, Copy, Check, Eye, Pencil, Save, SaveAll } from 'lucide-react'
 import { useNativeDrag } from '../hooks/useNativeDrag'
-import { EuCard, EuHeader } from '../components/EuWindow'
-import TextContent from '../components/content/TextContent'
+import { EuCard, EuHeader, Framed } from '../components/EuWindow'
+import TextContent, { detectLang } from '../components/content/TextContent'
 import DiffContent from '../components/content/DiffContent'
 import ImageContent from '../components/content/ImageContent'
 import GalleryContent from '../components/content/GalleryContent'
@@ -11,6 +13,7 @@ import Model3DContent from '../components/content/Model3DContent'
 import MediaContent from '../components/content/MediaContent'
 import type { ContentWindowData, EditorContextState } from '../types/content'
 import PinButton from '../components/PinButton'
+import ShareButton from '../components/ShareButton'
 
 // Excalidraw only loads for design windows (add-architecture-canvas).
 const CanvasWindow = lazy(() => import('./CanvasWindow'))
@@ -23,11 +26,14 @@ export default function ContentWindow({ contentId }: ContentWindowProps) {
   const [data, setData] = useState<ContentWindowData | null>(null)
   const [editedContent, setEditedContent] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const [reading, setReading] = useState(true) // Markdown opens drawn; the title bar's icon switches to the editor
   const [footerSlot, setFooterSlot] = useState<HTMLDivElement | null>(null)
+  const [openImage, setOpenImage] = useState<string | null>(null) // of a gallery
   const drag = useNativeDrag()
 
   const isText = data?.type === 'text'
   const isMarkdown = data?.type === 'markdown'
+  const canPreview = isMarkdown || (isText && detectLang(data?.path) === 'markdown')
   const dirty = editedContent != null && editedContent !== data?.content
 
   const lang = data?.path ? (data.path.split('.').pop() || 'plaintext') : 'plaintext'
@@ -53,7 +59,9 @@ export default function ContentWindow({ contentId }: ContentWindowProps) {
   // The window then follows the new file (its temp file goes); the backend sends the new path.
   const handleSaveAs = async () => {
     const result = await window.eurus?.contentSaveAs(contentId, null, editedContent)
-    if (result?.success) setEditedContent(null)
+    if (!result?.success) return
+    setData((prev) => prev && editedContent != null ? { ...prev, content: editedContent } : prev)
+    setEditedContent(null)
   }
   const isTemp = !!data?.path?.includes('/.eurus/tmp/')
 
@@ -111,18 +119,16 @@ export default function ContentWindow({ contentId }: ContentWindowProps) {
     return <Suspense fallback={<EuCard />}><CanvasWindow data={data} /></Suspense>
   }
 
-  const sourceLabel = data.source?.sourceType === 'livekit' ? 'assistant' : undefined
-
   // Images, audio and video share the chromeless window: content fills it, title and path
   // fade in on hover.
   if (data.type === 'image' || data.type === 'gallery' || data.type === 'audio' || data.type === 'video') {
     return (
       <ImageWindow
         data={data}
-        sourceLabel={sourceLabel}
         drag={drag}
+        openImage={openImage}
       >
-        {data.type === 'gallery' && <GalleryContent images={data.images ?? []} />}
+        {data.type === 'gallery' && <GalleryContent images={data.images ?? []} onOpenChange={setOpenImage} />}
         {(data.type === 'audio' || data.type === 'video') && data.content != null && (
           <MediaContent
             kind={data.type}
@@ -138,37 +144,44 @@ export default function ContentWindow({ contentId }: ContentWindowProps) {
 
   return (
     <EuCard>
-      <EuHeader title={data.title}>
-        {sourceLabel && <span className="eu-badge">{sourceLabel}</span>}
-        <span className="eu-badge">{data.type}</span>
-        {(isText || isMarkdown) && (
-          <button className="eu-ghost" onClick={handleCopy} title="Copiar" data-active={copied}>
-            {copied ? <Check size={15} strokeWidth={1.5} /> : <Copy size={15} strokeWidth={1.5} />}
-          </button>
-        )}
-      </EuHeader>
-
-      <div className="eu-well eu-bare eu-fill">
+      <div className="eu-box eu-fill">
+        <Framed />
+        <EuHeader title={data.title} subtitle={dirty ? 'Cambios sin guardar' : undefined}>
+          {canPreview && (
+            <button className="eu-ghost" onClick={() => setReading((r) => !r)} title={reading ? 'Editar' : 'Ver'}>
+              {reading ? <Pencil size={15} strokeWidth={1.5} /> : <Eye size={15} strokeWidth={1.5} />}
+            </button>
+          )}
+        </EuHeader>
         <div style={{ overflow: 'auto' }}>
-          {renderContent(data, handleEditorChange, handleEditorStateChange, footerSlot)}
+          {/* Unsaved edits too: switching between reading and editing keeps and shows them. */}
+          {renderContent({ ...data, content: editedContent ?? data.content }, canPreview && reading, handleEditorChange, handleEditorStateChange, footerSlot)}
         </div>
       </div>
 
-      {(dirty || isTemp) && (
-        <div className="eu-actions" style={{ justifyContent: 'flex-end', padding: '0 8px 8px' }}>
-          <button className="eu-text-btn" onClick={handleSaveAs} title={isTemp ? 'Archivo temporal: guárdalo donde quieras' : undefined}>Guardar como…</button>
-          {dirty && data.path && (
-            <button className="eu-primary" onClick={handleSave}>
-              <Check size={15} strokeWidth={2.25} /> Guardar
-            </button>
-          )}
-        </div>
-      )}
+      {data.task && data.path && <ReviewBar taskRef={data.task.ref} file={data.path} content={data.content ?? ''} />}
 
+      {/* One bottom bar: path, then the editor's Vim, then copy and save. */}
       {(data.path || isText || isMarkdown) && (
         <div className="eu-footer">
           <span title={data.path} style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{data.path}</span>
           <div ref={setFooterSlot} style={{ display: 'contents' }} />
+          {data.task && <CompleteButton task={data.task} />}
+          {(isText || isMarkdown) && (
+            <button className="eu-ghost" onClick={handleCopy} title="Copiar" data-active={copied}>
+              {copied ? <Check size={15} strokeWidth={1.5} /> : <Copy size={15} strokeWidth={1.5} />}
+            </button>
+          )}
+          {(dirty || isTemp) && (
+            <button className="eu-ghost" onClick={handleSaveAs} title={isTemp ? 'Guardar como… (es un archivo temporal)' : 'Guardar como…'}>
+              <SaveAll size={15} strokeWidth={1.5} />
+            </button>
+          )}
+          {(isText || isMarkdown) && data.path && ( // always in its place; lights up with something to save
+            <button className="eu-ghost" onClick={handleSave} title="Guardar" disabled={!dirty} data-active={dirty}>
+              <Save size={15} strokeWidth={1.5} />
+            </button>
+          )}
         </div>
       )}
     </EuCard>
@@ -177,13 +190,14 @@ export default function ContentWindow({ contentId }: ContentWindowProps) {
 
 interface ImageWindowProps {
   data: ContentWindowData
-  sourceLabel?: string
   drag: ReturnType<typeof useNativeDrag>
+  /** The gallery image open at full size: sharing takes only that one. */
+  openImage: string | null
   /** Audio/video player; images render from `data`. */
   children?: ReactNode
 }
 
-function ImageWindow({ data, sourceLabel, drag, children }: ImageWindowProps) {
+function ImageWindow({ data, drag, openImage, children }: ImageWindowProps) {
   const [hover, setHover] = useState(false)
   const src = /^(data:|https?:)/.test(data.content || '')
     ? data.content!
@@ -239,18 +253,12 @@ function ImageWindow({ data, sourceLabel, drag, children }: ImageWindowProps) {
           {data.title}
         </span>
 
-        {sourceLabel && (
-          <span style={{
-            fontSize: '10px', padding: '1px 6px',
-            borderRadius: '4px',
-            background: 'rgba(255,255,255,0.15)',
-            color: 'rgba(255,255,255,0.85)',
-            backdropFilter: 'blur(8px)',
-          }}>
-            {sourceLabel}
-          </span>
+        {(data.type === 'image' || data.type === 'gallery') && (
+          <ShareButton
+            images={data.type === 'image' ? (data.content ? [src] : []) : openImage ? [openImage] : [...new Set(data.images ?? [])]}
+            name={data.type === 'image' ? data.path?.split('/').pop() : undefined}
+          />
         )}
-
         <PinButton size={14} style={{ padding: '3px', borderRadius: '4px', background: 'rgba(255,255,255,0.12)', backdropFilter: 'blur(8px)' }} />
       </div>
 
@@ -277,6 +285,7 @@ function ImageWindow({ data, sourceLabel, drag, children }: ImageWindowProps) {
 
 function renderContent(
   data: ContentWindowData,
+  preview: boolean,
   onEditorChange?: (value: string) => void,
   onEditorStateChange?: (state: EditorContextState | null) => void,
   footer?: HTMLElement | null,
@@ -294,9 +303,8 @@ function renderContent(
 
   switch (data.type) {
     case 'text':
-      return <TextContent content={data.content || ''} path={data.path} onChange={onEditorChange} onEditorStateChange={onEditorStateChange} footer={footer} />
     case 'markdown':
-      return <TextContent content={data.content || ''} path={data.path} isMarkdown onChange={onEditorChange} onEditorStateChange={onEditorStateChange} footer={footer} />
+      return <TextContent content={data.content || ''} path={data.path} preview={preview} onChange={onEditorChange} onEditorStateChange={onEditorStateChange} footer={footer} />
     case 'diff':
       return <DiffContent oldText={data.oldText ?? ''} newText={data.newText ?? ''} path={data.path ?? ''} />
     case 'image':

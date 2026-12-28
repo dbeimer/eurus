@@ -145,17 +145,22 @@ propias herramientas o el usuario en otro editor.
 ## Acciones generales
 
 Son entradas normales del manifiesto con `namespace: "window"`. El cliente declara solo las
-que puede ejecutar; Eurus no publica las demás.
+que puede ejecutar; Eurus no publica las demás. Las que solo necesitan el id van en una sola
+tool, `client_window` (entrada con `name: ""`, RPC `windowDo`), con `action`; las que llevan
+datos propios (`list`, `resize`, `move`) tienen la suya. La guarda de ventanas lee la acción
+del argumento (`unpin` y `restore` piden `pin` y `maximize` en las `actions` de la ventana);
+`show` abre una ventana de la app por su nombre y no pasa por la guarda. Un cliente puede
+seguir declarando `client_window_close`, `_focus`, `_pin`, `_maximize` y `_show` por separado
+(la app móvil): Eurus las trata igual.
 
 | Herramienta | Argumentos | Respuesta correcta |
 |---|---|---|
 | `client_window_list` | `type?` | la instantánea más `"ok": true` |
-| `client_window_close` | `windowId?` | `{"ok": true, "code": "closed"}` |
-| `client_window_focus` | `windowId?` | `{"ok": true, "code": "focused"}` |
+| `client_window` | `action`: `show` (`windowId`: `flows`, `context`, `conversations`, `settings`, `setup`) | `{ok, code}` |
+| `client_window` | `action`: `close`, `focus`; `windowId?` | `{"ok": true, "code": "closed"}` / `"focused"` |
+| `client_window` | `action`: `pin`, `unpin` (solo macOS), `maximize`, `restore`; `windowId?` | `{"ok": true, "code": "pinned"}`, `"unpinned"`, `"maximized"` o `"restored"` |
 | `client_window_resize` | `windowId?`, `width?`, `height?` (fracción del área útil, 0.2 a 1) | `{"ok": true, "code": "resized"}` |
 | `client_window_move` | `windowId?`, `position` (`center`, `left`, `right`, `top`, `bottom`, `top-left`, `top-right`, `bottom-left`, `bottom-right`) | `{"ok": true, "code": "moved"}` |
-| `client_window_pin` | `windowId?`, `on` | `{"ok": true, "code": "pinned"}` o `"unpinned"` |
-| `client_window_maximize` | `windowId?`, `on` | `{"ok": true, "code": "maximized"}` o `"restored"` |
 
 **Comportamiento:**
 
@@ -204,7 +209,7 @@ Si la ventana desaparece entre la comprobación y la llamada, el cliente respond
 Eurus mantiene la instantánea siempre al día con lo que publica el cliente, pero no la añade
 a los turnos ni a las instrucciones. El modelo la consulta solo cuando la necesita: llama a
 `client_window_list` para saber qué hay abierto o qué ventana está activa, y a
-`acp_list_sessions` para las sesiones de agentes de código. Una acción sin `windowId` va a la
+`acp_session` list para las sesiones de agentes de código. Una acción sin `windowId` va a la
 ventana activa, así que «cierra esta» no necesita consulta.
 
 `WINDOWS_GUIDANCE` explica esto al modelo y solo se incluye si el cliente declaró

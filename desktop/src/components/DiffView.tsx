@@ -70,12 +70,12 @@ export default function DiffView({ path, oldText, newText, initialExpanded = fal
             let fontStyle: 'normal' | 'italic' = 'normal'
             if (line.startsWith('+')) {
               bg = 'rgba(34,197,94,0.12)'
-              color = '#7ee787'
+              color = 'var(--color-diff-add)'
             } else if (line.startsWith('-')) {
               bg = 'rgba(239,68,68,0.12)'
-              color = '#ff7b72'
+              color = 'var(--color-diff-del)'
             } else if (line.startsWith('@@')) {
-              bg = 'rgba(255,255,255,0.04)'
+              bg = 'rgb(var(--ink) / 0.04)'
               color = 'var(--color-fg-tertiary)'
               fontStyle = 'italic'
             }

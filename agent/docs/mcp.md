@@ -2,35 +2,58 @@
 
 Eurus admite herramientas por **stdio**, **Streamable HTTP** y **SSE** explícito.
 Las herramientas se suman a las integradas, tanto en texto como en voz y en consola
-como en worker. No admite recursos/prompts MCP, OAuth interactivo MCP, sampling,
-elicitation ni instalación automática de servidores. Configura solo servidores de
+como en worker. Los servidores HTTP con OAuth se conectan desde la app (ver
+[Servidores con OAuth](#servidores-con-oauth)). No admite recursos/prompts MCP, sampling,
+elicitation, inicio de sesión por device code ni instalación automática de servidores. Configura solo servidores de
 confianza: una herramienta puede modificar sistemas externos.
 
 ## Dos fuentes: la aplicación y el agente
 
 | Fuente | Dónde vive | Quién la cambia |
 | --- | --- | --- |
-| Aplicación | Ajustes → MCP del cliente de escritorio (`mcpServers` y la selección «MCPs de Eurus») | El usuario en Ajustes, o Eurus desde la conversación |
+| Aplicación | Ajustes → MCP del cliente de escritorio (`mcpServers`) | El usuario en Ajustes, o Eurus desde la conversación |
 | Agente | `mcp.servers` de `eurus/config/config.yaml` | Solo a mano; es de solo lectura para Eurus y para el RPC de configuración |
 
-La aplicación envía los servidores seleccionados en los metadatos de la sala y el agente los
-suma a los suyos. Si un id coincide, gana `config.yaml`.
+La aplicación envía sus servidores activos en los metadatos de la sala y el agente los
+suma a los suyos. Los agentes de código (ACP) solo reciben los marcados «Agentes de código»
+(`codeAgents: true`), al abrir sesión; si el cerebro de voz es un agente ACP, él conecta todos los de
+Eurus directamente ([acp.md](acp.md)). Si un id coincide, gana `config.yaml`.
 
 Eurus gestiona sus propios MCPs **solo en la aplicación**, con las herramientas del cliente
-`client_mcp_list`, `client_mcp_add`, `client_mcp_test`, `client_mcp_enable`, `client_mcp_disable` y
-`client_mcp_remove`. Están en el contexto `admin`.
+`client_mcp` (`action`: `list`, `test`, `enable`, `disable`, `remove`; `id` salvo en `list`) y
+`client_mcp_add`, que lleva sus propios datos. Están en el contexto `admin`.
 
-- **Alta:** `add` registra el servidor sin activarlo.
-- **Activación:** `enable` lo prueba y lo marca para Eurus. Ese mismo turno se conecta en la sesión
+- **Alta:** `add` registra el servidor desactivado.
+- **Activación:** `enable` lo prueba y lo activa. Ese mismo turno se conecta en la sesión
   (`MCPManager.add_server`) y sus herramientas quedan disponibles.
 - **Baja:** `disable` y `remove` cierran el servidor en la sesión (`remove_server`) y retiran sus
-  herramientas.
+  herramientas. `disable` lo apaga también para los agentes de código.
 - **Secretos:** nunca se dictan. Tokens, cabeceras y variables de entorno se añaden a mano en
   Ajustes → MCP, y las respuestas muestran solo sus nombres.
 - **Servidores del agente:** se listan con origen `agent`, pero `remove`, `enable` y `disable`
   sobre ellos se rechazan antes de llegar al cliente (`adapters/livekit/mcp_manage.py`). Tampoco se
   puede agregar un id que ya exista en cualquiera de las dos fuentes.
 - **Eventos:** cada acción emite `TOOL_MCP` con `stage: "manage"`, `action`, `origin` y `code`.
+
+## Servidores con OAuth
+
+Los servidores que piden iniciar sesión (Linear, Notion, GitHub…) se añaden **en la app**:
+Ajustes → MCP, servidor HTTP, «Autenticación: OAuth» y «Conectar». La app abre el navegador,
+recibe el código en `127.0.0.1`, guarda los tokens en el Llavero y los renueva. Si el navegador
+no vuelve a la app, se pega la dirección de vuelta en el mismo panel. Sin registro automático
+en el servidor, se indica un `client_id` en «Cliente registrado a mano».
+
+- **Eurus no guarda tokens:** pide uno vigente a la app por RPC cada vez que lo necesita y lo
+  mantiene solo en memoria. Contrato en [oauth.md](oauth.md).
+- **Estado `needs_auth`:** sin sesión iniciada, el servidor queda en `needs_auth` en
+  `TOOL_MCP`, en `client_mcp` list y en `eurus mcp test`, sin afectar al resto. Al conectarlo
+  en la app, Eurus lo conecta y publica sus herramientas sin reiniciar la sesión; al
+  desconectarlo, las retira.
+- **Por voz:** la acción `connect` de `client_mcp` abre el navegador del Mac. Eurus nunca pide
+  tokens.
+- **`config.yaml`:** no admite OAuth (`auth` se rechaza con un mensaje), porque sin la app no
+  hay tokens. Eurus en consola sin la app ve esos servidores en `needs_auth`.
+- **Agentes de código:** reciben la URL del servidor, nunca los tokens de la app.
 
 ## Ejemplo local listo para ejecutar
 
@@ -71,6 +94,24 @@ referenciadas no pueden repetirse (las cabeceras ignoran mayúsculas).
 `disabled_tools` (opcional) es una lista de nombres de herramienta del servidor que Eurus no
 publica al modelo ni permite llamar; sirve para recortar servidores amplios (ver AXterminator en
 `config.yaml`). Un nombre que el servidor no tiene se ignora.
+
+`init_calls` (opcional) es una lista de `{tool, arguments}` que Eurus llama una vez al conectar
+el servidor; si una falla, el servidor sigue disponible. `default_arguments` (opcional) se añade
+a cada llamada que no los trae, solo en las herramientas cuyo esquema los acepta. En ambos,
+`{connection}` se sustituye por una etiqueta única de esa conexión. Los dos llegan también desde
+la aplicación. Ejemplo, Cua Driver con el cursor de Eurus (tema `ai.eurus.cursor.arrow`): cada
+acción va a la sesión de esa conexión, que lleva el tema.
+
+```json
+"cua_driver": {
+  "command": "/opt/homebrew/bin/cua-driver", "args": ["mcp"],
+  "init_calls": [
+    {"tool": "start_session", "arguments": {"cursor_theme": {"theme_id": "ai.eurus.cursor.arrow"}}},
+    {"tool": "set_agent_cursor_theme", "arguments": {"theme_id": "ai.eurus.cursor.arrow"}}
+  ],
+  "default_arguments": {"session": "{connection}"}
+}
+```
 
 `context` (opcional) asigna las herramientas del servidor a un contexto de herramientas
 (`code`, `pdf`, `reading`, `admin`, `permission`): se publican solo mientras ese contexto

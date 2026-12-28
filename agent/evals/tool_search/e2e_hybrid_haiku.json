@@ -1,0 +1,418 @@
+{
+ "0": [
+  "get_time"
+ ],
+ "1": [
+  "get_time"
+ ],
+ "2": [
+  "web_search"
+ ],
+ "3": [
+  "web_search"
+ ],
+ "4": [
+  "memory"
+ ],
+ "5": [
+  "memory"
+ ],
+ "6": [
+  "memory"
+ ],
+ "7": [
+  "recall"
+ ],
+ "8": [
+  "mcp_weather_get_forecast"
+ ],
+ "9": [
+  "mcp_weather_get_forecast"
+ ],
+ "10": [
+  "look_at_screen"
+ ],
+ "11": [
+  "look_at_screen"
+ ],
+ "12": [
+  "new_conversation"
+ ],
+ "13": [
+  "sleep"
+ ],
+ "14": [
+  "sleep"
+ ],
+ "15": [
+  "skill:diagnostico_espacio"
+ ],
+ "16": [
+  "mcp_filesystem_search_files"
+ ],
+ "17": [
+  "terminal_open"
+ ],
+ "18": [
+  "terminal_list"
+ ],
+ "19": [
+  "terminal_read"
+ ],
+ "20": [
+  "terminal_close"
+ ],
+ "21": [
+  "terminal"
+ ],
+ "22": [
+  "settings"
+ ],
+ "23": [
+  "settings"
+ ],
+ "24": [
+  "settings"
+ ],
+ "25": [
+  "client_presentation_set"
+ ],
+ "26": [
+  "client_presentation_set"
+ ],
+ "27": [
+  "skills_list"
+ ],
+ "28": [
+  "skill_view"
+ ],
+ "29": [
+  "skill_run"
+ ],
+ "30": [
+  "skill_manage"
+ ],
+ "31": [
+  "skill_build"
+ ],
+ "32": [
+  "skill:exponer-puerto-ngrok"
+ ],
+ "33": [
+  "skill:python-uv-setup"
+ ],
+ "34": [
+  "skill:git-commit-conventional"
+ ],
+ "35": [
+  "skill:deploy-nginx"
+ ],
+ "36": [
+  "skill:diagnostico_espacio"
+ ],
+ "37": [
+  "web_search"
+ ],
+ "38": [
+  "acp_create_session"
+ ],
+ "39": [
+  "acp_create_session"
+ ],
+ "40": [
+  "acp_list_history"
+ ],
+ "41": [
+  "acp_read_last_turns"
+ ],
+ "42": [
+  "acp_load_session"
+ ],
+ "43": [
+  "acp_restart_host"
+ ],
+ "44": [
+  "acp_send"
+ ],
+ "45": [
+  "acp_cancel"
+ ],
+ "46": [
+  "acp_end_session"
+ ],
+ "47": [
+  "acp_list_sessions"
+ ],
+ "48": [
+  "acp_set_option"
+ ],
+ "49": [
+  "acp_get_options"
+ ],
+ "50": [
+  "bridge"
+ ],
+ "51": [
+  "client_acp_show"
+ ],
+ "52": [
+  "client_acp_close_panel_content"
+ ],
+ "53": [
+  "permission_describe"
+ ],
+ "54": [
+  "permission_choose"
+ ],
+ "55": [
+  "permission_choose"
+ ],
+ "56": [
+  "client_content_show"
+ ],
+ "57": [
+  "client_content_show"
+ ],
+ "58": [
+  "client_content_update"
+ ],
+ "59": [
+  "client_content_save_as"
+ ],
+ "60": [
+  "client_window_list",
+  "client_window_close"
+ ],
+ "61": [
+  "client_editor_get_context"
+ ],
+ "62": [
+  "reading"
+ ],
+ "63": [
+  "reading"
+ ],
+ "64": [
+  "reading"
+ ],
+ "65": [
+  "reading"
+ ],
+ "66": [
+  "pdf_comments"
+ ],
+ "67": [
+  "pdf_comments"
+ ],
+ "68": [
+  "pdf_comments"
+ ],
+ "69": [
+  "client_window_list"
+ ],
+ "70": [
+  "client_window_close"
+ ],
+ "71": [
+  "client_window_focus"
+ ],
+ "72": [
+  "client_window_resize"
+ ],
+ "73": [
+  "client_window_move"
+ ],
+ "74": [
+  "client_window_pin"
+ ],
+ "75": [
+  "client_window_maximize"
+ ],
+ "76": [
+  "client_window_show"
+ ],
+ "77": [
+  "client_window_show"
+ ],
+ "78": [
+  "client_context_show"
+ ],
+ "79": [
+  "client_app_restart"
+ ],
+ "80": [
+  "flow_list"
+ ],
+ "81": [
+  "flow_run"
+ ],
+ "82": [
+  "flow"
+ ],
+ "83": [
+  "flow"
+ ],
+ "84": [
+  "flow_manage"
+ ],
+ "85": [
+  "client_flows_show"
+ ],
+ "86": [
+  "project"
+ ],
+ "87": [
+  "project"
+ ],
+ "88": [
+  "project"
+ ],
+ "89": [
+  "specs_focus"
+ ],
+ "90": [
+  "client_canvas_show",
+  "client_canvas_write"
+ ],
+ "91": [
+  "client_canvas_write"
+ ],
+ "92": [
+  "client_canvas_edit"
+ ],
+ "93": [
+  "client_canvas_connect"
+ ],
+ "94": [
+  "client_canvas_disconnect"
+ ],
+ "95": [
+  "client_canvas_remove"
+ ],
+ "96": [
+  "client_canvas_undo"
+ ],
+ "97": [
+  "client_canvas_move"
+ ],
+ "98": [
+  "client_canvas_select"
+ ],
+ "99": [
+  "client_canvas_get_context"
+ ],
+ "100": [
+  "client_mcp_list"
+ ],
+ "101": [
+  "client_mcp_add"
+ ],
+ "102": [
+  "client_mcp_test"
+ ],
+ "103": [
+  "client_mcp_enable"
+ ],
+ "104": [
+  "client_mcp_disable"
+ ],
+ "105": [
+  "client_mcp_remove"
+ ],
+ "106": [
+  "mcp_github_create_issue"
+ ],
+ "107": [
+  "mcp_github_list_pull_requests"
+ ],
+ "108": [
+  "mcp_github_list_workflow_runs"
+ ],
+ "109": [
+  "mcp_gmail_search_emails"
+ ],
+ "110": [
+  "mcp_gmail_send_email"
+ ],
+ "111": [
+  "mcp_gmail_create_draft"
+ ],
+ "112": [
+  "mcp_gcal_list_events"
+ ],
+ "113": [
+  "mcp_gcal_create_event"
+ ],
+ "114": [
+  "mcp_gcal_find_free_time"
+ ],
+ "115": [
+  "mcp_notion_search_pages"
+ ],
+ "116": [
+  "mcp_spotify_play"
+ ],
+ "117": [
+  "mcp_spotify_pause"
+ ],
+ "118": [
+  "mcp_spotify_next_track"
+ ],
+ "119": [
+  "mcp_spotify_now_playing"
+ ],
+ "120": [
+  "mcp_homeassistant_turn_on"
+ ],
+ "121": [
+  "mcp_homeassistant_turn_off"
+ ],
+ "122": [
+  "mcp_homeassistant_set_temperature"
+ ],
+ "123": [
+  "mcp_todoist_add_task"
+ ],
+ "124": [
+  "mcp_todoist_list_tasks"
+ ],
+ "125": [
+  "mcp_slack_post_message"
+ ],
+ "126": [
+  "mcp_reminders_create_reminder"
+ ],
+ "127": [
+  "mcp_finance_convert_currency"
+ ],
+ "128": [
+  "mcp_maps_directions"
+ ],
+ "129": [
+  "mcp_maps_search_places"
+ ],
+ "130": [
+  "mcp_translate_translate_text"
+ ],
+ "131": [
+  "mcp_youtube_get_transcript"
+ ],
+ "132": [
+  "mcp_docker_list_containers"
+ ],
+ "133": [
+  "mcp_whatsapp_send_message"
+ ],
+ "134": [
+  "mcp_gmail_search_emails",
+  "mcp_gcal_create_event"
+ ],
+ "135": [
+  "mcp_weather_get_forecast",
+  "mcp_reminders_create_reminder"
+ ],
+ "136": [
+  "mcp_sentry_list_issues",
+  "mcp_github_create_issue"
+ ]
+}

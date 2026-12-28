@@ -97,6 +97,7 @@ async def test_reset_empties_attachments_and_snapshot_replays_the_rest():
     assert [(m["event"], m["replay"]) for m in sent] == [
         (ET.PROMPT_BUILT, True),
         ("SKILLS", True),
+        ("TOOL_GROUPS", True),
         (ET.CONTEXT_ATTACHED, True),
     ]
     await view.reset()

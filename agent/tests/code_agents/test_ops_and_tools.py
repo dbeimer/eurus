@@ -99,3 +99,13 @@ async def test_end_session_calls_core_end():
     core = FakeCore({"end": {"ok": True}})
     r = await ops.call(core, "endAcp", {"session": "acp-46"})
     assert r["success"] and core.calls == [("end", {"id": "acp-46"})]
+
+
+@pytest.mark.asyncio
+async def test_a_tool_is_listed_as_running_only_while_it_runs():
+    during = []
+    core = FakeCore({"open": lambda args: during.extend(acp_tool.RUNNING.values()) or {}})
+    client.reset_for_tests(core)
+    tool = next(t for t in acp_tool.acp_tools() if t.id == "acp_create_session")
+    await tool({"cwd": "/m"})
+    assert during == [("acp_create_session", {"cwd": "/m"})] and not acp_tool.RUNNING

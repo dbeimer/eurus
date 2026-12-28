@@ -15,6 +15,7 @@ export interface PanelData {
   isChat?: boolean
   /** The default assistant: never moves to the `agents` window. */
   isDefaultAssistant?: boolean
+  fromAgents?: boolean
   cwd?: string
   initialMessage?: string
   turnId?: string
@@ -27,9 +28,20 @@ export interface PanelData {
 // Snapshot of the window layer, published as `eurus.state.windows` (eurus-agent/docs/windows.md).
 /** One line of the Eurus transcript as saved on disk (restore-desktop-state). */
 export interface SavedMessage {
-  role: 'user' | 'agent'
+  role: 'user' | 'agent' | 'tool'
   text: string
   at: number
+  /** role `tool`: one tool call, as Eurus saves it (`context_files.tool`). */
+  tool?: SavedTool
+}
+
+/** A tool call kept in a transcript or a saved conversation (eurus-agent/docs/tool-events.md). */
+export interface SavedTool {
+  id: string
+  name: string
+  args?: unknown
+  status: string
+  output?: string
 }
 
 export interface WindowSnapshot {
@@ -52,10 +64,8 @@ export interface Position {
   y: number
 }
 
-export type VoiceState = 'disconnected' | 'idle' | 'listening' | 'thinking' | 'speaking'
+export type VoiceState = 'disconnected' | 'idle' | 'asleep' | 'listening' | 'thinking' | 'speaking'
 export type Presentation = 'orb' | 'immersive'
-/** How code-agent sessions are shown: boxes in one window, or one floating window each. */
-export type SessionsView = 'agents' | 'floating'
 /** A session shown in the multi-agent window (the shape of `listAcpSessions`). */
 export interface AgentBox {
   session: string
@@ -64,6 +74,8 @@ export interface AgentBox {
   branch?: string
   profileName?: string | null
   state: 'idle' | 'working' | 'needs_permission' | 'error'
+  /** A turn is running, whoever started it (this app, Eurus, the iPhone, a terminal outside). */
+  busy?: boolean
 }
 // The orb's LiveKit room as Settings sees it; `error` = why the last attempt failed.
 export interface LiveKitState { status: 'disconnected' | 'connecting' | 'connected' | 'error'; error: string | null }
@@ -185,9 +197,13 @@ export interface PanelInfo {
   stopReason: string | null
   repo?: string | null
   branch?: string | null
+  /** `task` (analysis, confined) or `code`; `task` is the `<project>/<id>` it belongs to. */
+  kind?: string | null
+  task?: string | null
+  mosaic?: boolean
 }
 
-export type PanelState = 'starting' | 'needs_permission' | 'working' | 'error' | 'idle'
+export type PanelState = 'starting' | 'needs_permission' | 'working' | 'waiting_answer' | 'error' | 'idle'
 
 export interface AgentSessionInfo {
   sessionId: string
@@ -282,11 +298,20 @@ export interface VoiceAgent {
   command: string
 }
 
+/** Eurus' voice in the agents outside Eurus (src-tauri/src/voice_agents.rs). */
+export interface VoiceAgents {
+  /** What to paste in an agent that is not in the list. */
+  command: string
+  agents: { id: string; name: string; available: boolean; state: 'absent' | 'installed' | 'outdated' }[]
+}
+
 export interface McpServerStdio {
   command: string
   args?: string[]
   env?: Record<string, string>
   disabled?: boolean
+  /** Also given to the code agents; an active server is always Eurus's. */
+  codeAgents?: boolean
 }
 
 export interface McpServerHttp {
@@ -294,6 +319,22 @@ export interface McpServerHttp {
   url: string
   headers?: Record<string, string>
   disabled?: boolean
+  /** Also given to the code agents; an active server is always Eurus's. */
+  codeAgents?: boolean
+  /** Sign in with OAuth in the app (`oauth.rs`); tokens live in the Keychain, never here. */
+  auth?: 'oauth'
+  /** Only for servers without dynamic registration: a client registered by hand. */
+  oauth?: { clientId?: string; scopes?: string[] }
+}
+
+/** One OAuth connection (an MCP server with `auth: 'oauth'`). */
+export interface OAuthStatus {
+  id: string
+  status: 'connected' | 'pending' | 'needs_auth' | 'disconnected'
+  /** While pending: the authorization page, to copy if the browser did not open. */
+  url?: string | null
+  /** The last sign-in failure. */
+  error?: string | null
 }
 
 export type McpServerEntry = McpServerStdio | McpServerHttp
@@ -302,7 +343,6 @@ export interface BrainConfig {
   acpProfileId: string | null
   modelId: string | null
   cwd: string | null
-  mcpServerIds: string[]
 }
 
 export type VibrancyMode =
@@ -331,8 +371,32 @@ export interface AppSettings {
   activeProfileId: string
   livekit?: LiveKitConfig
   mcpServers?: Record<string, McpServerEntry>
+  eurusTools?: boolean
   brainConfig?: BrainConfig
   appearance?: AppearanceConfig
+}
+
+export interface SetupCheck {
+  agentDir: string | null
+  brew: boolean
+  items: { id: 'livekit' | 'uv' | 'agent' | 'deps'; ok: boolean; detail: string; fix: string | null }[]
+}
+
+export interface AgentAuth {
+  supported: boolean
+  kind?: 'claude' | 'chatgpt'
+  installed?: boolean
+  signedIn?: boolean
+  pending?: boolean
+  models?: BrainModel[]
+}
+export interface BrainModel { id: string; name: string; efforts?: string[] }
+export interface SetupConfig {
+  values: Record<string, string | boolean | null>
+  keys: Record<string, boolean>
+  /** Where each speech engine keeps its voice (`pipeline.phonon.voice`, …). */
+  voicePaths: Record<string, string>
+  choices: Record<string, string[]>
 }
 
 export interface EurusAPI {
@@ -340,6 +404,8 @@ export interface EurusAPI {
   onStateUpdated: (callback: (state: SharedState) => void) => () => void
   getPanelData: (id: string) => Promise<PanelData | null>
   windowDrag: (delta: { dx: number; dy: number }) => void
+  /** The window follows the mouse until the button goes up. */
+  windowDragStart: () => void
   windowDragEnd: () => void
   windowClose: () => void
   /** Opens an http(s)/mailto link in the default browser / mail app. */
@@ -350,7 +416,11 @@ export interface EurusAPI {
   /** keepSize: from the long voice view, already the text size; the view fits itself. */
   // The main window: its normal size (taking the keyboard unless `focus` is false) / the compact view
   inputExpand: (focus?: boolean) => void
+  /** The keyboard for the main window without leaving the compact view (typing in it). */
+  inputFocus: () => void
   inputCollapse: () => void
+  /** The height the compact view's content needs; ignored in the normal window. */
+  inputFit: (height: number) => void
   onInputSendToVoice: (callback: (text: string) => void) => () => void
   // Whether Eurus can take the orb's typed text (the orb sends it nowhere else).
   routingGet: () => Promise<{ voiceAvailable: boolean }>
@@ -365,7 +435,8 @@ export interface EurusAPI {
   onActiveWindowUpdated: (callback: (bounds: { x: number; y: number; w: number; h: number } | null) => void) => () => void
   onActivePanelChanged: (callback: (info: ActivePanelInfo | null) => void) => () => void
   sendMessage: (message: string, opts?: { fromVoice?: boolean; waitForResponse?: boolean; context?: ClipboardData[] }) => void
-  chatNew: () => void
+  /** A new code-agent session; `cwd`: its project (the default one otherwise). */
+  chatNew: (cwd?: string) => void
 
   // ACP
   acpCancel: () => Promise<void>
@@ -383,16 +454,30 @@ export interface EurusAPI {
   listAppWindows: () => Promise<{ id: string; title: string; focused: boolean }[]>
   closeAppWindow: (id: string) => Promise<{ ok: boolean; code: string }>
   showAppWindow: (id: string) => Promise<{ ok: boolean; code: string }>
+  /** Looks for a newer release (src-tauri/src/app/update.rs); null if this is the latest. */
+  checkUpdate: () => Promise<UpdateInfo | null>
+  /** The newer release found by the last check, or null. */
+  getUpdate: () => Promise<UpdateInfo | null>
+  /** Downloads, checks and installs the pending update; the app restarts. */
+  installUpdate: () => Promise<void>
+  onUpdateState: (cb: (info: UpdateInfo | null) => void) => () => void
   onPanelsChanged: (callback: () => void) => () => void
   acpReadFile: (filePath: string) => Promise<string>
   /** Dropped paths as attachments; without paths, the file picker first. */
   filesAttach: (paths?: string[]) => Promise<import('./acp').Attachment[]>
   acpListDir: (dirPath: string) => Promise<{ name: string; isDirectory: boolean }[]>
+  /** The user's home folder (`~` in `@` paths, written out as attachments have it). */
+  homeDir: () => Promise<string>
+  /** A session as a file to attach (`@`): what it is and its last replies. Returns its path. */
+  sessionReference: (id: string) => Promise<string>
+  /** Fuzzy search over the files and folders below `root` (`~` allowed): the best 30, with the matched letters. */
+  filesSearch: (root: string, query: string) => Promise<{ path: string; dir: boolean; marks: number[] }[]>
   acpListAgentSessions: (cwd?: string) => Promise<AgentSessionInfo[]>
   acpLoadAgentSession: (sessionId: string) => Promise<void>
   acpResetSession: () => Promise<{ sessionId: string; models: { availableModels: { modelId: string; name: string; description?: string }[]; currentModelId: string } | null; effort?: EffortState | null; agent?: EffortState | null }>
   acpGetSessionOptions: (session?: string) => Promise<AcpSessionOptions>
   acpSetSessionOption: (session: string, configId: string, value: string) => Promise<{ session?: string; options?: AcpOptionState | null; error?: string }>
+  acpAuth: (profile: string, login: boolean) => Promise<AgentAuth>
   /** The MCP servers a session gets; switching one loads the same agent session again without it. */
   acpGetSessionMcp: (session: string) => Promise<{ servers: { name: string; on: boolean }[] }>
   acpSetSessionMcp: (session: string, name: string, on: boolean) => Promise<{ servers: { name: string; on: boolean }[] }>
@@ -400,6 +485,8 @@ export interface EurusAPI {
   onAcpPermission: (callback: (data: PermissionRequest) => void) => () => void
   onAcpError: (callback: (msg: string) => void) => () => void
   closePanel: (sessionId: string) => void
+  /** Ends a code-agent session in the ACP host (deleted from the sidebar's list). */
+  endSession: (sessionId: string) => void
   closeContentBySource: (sourceId: string) => Promise<{ closedCount: number }>
   contentSaveFile: (filePath: string, content: string) => Promise<{ success: boolean }>
   /** Moves the window's text to `dest` (no dest: save dialog); the window follows the new file. */
@@ -416,8 +503,24 @@ export interface EurusAPI {
   livekitStatus: (state: LiveKitState) => void
   // Startup of the local LiveKit server and the voice agent (launcher.rs): one line per step.
   launcherStatus: () => Promise<LauncherStatus>
+  // Starts the server and the chosen agent if needed; whether the agent is connected to LiveKit.
+  launcherEnsure: () => Promise<boolean>
   onLauncherLog: (callback: (status: LauncherStatus) => void) => () => void
   launcherCommand: (target: 'server' | 'agent', action: 'start' | 'restart' | 'stop') => void
+  setupCheck: (dir?: string | null) => Promise<SetupCheck>
+  setupInstall: (id: string, dir?: string | null) => Promise<{ ok: boolean; error?: string | null }>
+  onSetupLine: (callback: (id: string, line: string) => void) => () => void
+  setupPickFolder: () => Promise<string | null>
+  /** Without `input`: what the agent has now. With it: validate and save (`ok` false + `error`). */
+  setupConfig: (dir: string, input?: { values: Record<string, unknown>; keys: Record<string, string> }) => Promise<SetupConfig & { ok?: boolean; error?: string }>
+  setupFinish: (dir: string, livekit: { local: boolean; url?: string; apiKey?: string; apiSecret?: string }) => Promise<void>
+  /** The voices a speech engine offers here (ElevenLabs: the account's, with its key). */
+  setupVoices: (dir: string, provider: string, keys: Record<string, string>) => Promise<{ ok: boolean; voices?: { id: string; name: string; note: string }[]; error?: string }>
+  /** Starts saying `text` in that voice; its audio comes on `onSetupAudio` with the returned id. A newer line cuts it. */
+  setupSay: (dir: string, req: { provider: string; voice: string | null; text: string; keys: Record<string, string> }) => Promise<number>
+  setupHush: (dir: string) => Promise<void>
+  /** Chunks of a line as they are synthesized (16-bit PCM in base64), then `done` or `error`. */
+  onSetupAudio: (callback: (msg: { id: number; pcm?: string; rate?: number; channels?: number; done?: boolean; error?: string }) => void) => () => void
   livekitGetStatus: () => Promise<LiveKitState>
   onLivekitStatus: (callback: (state: LiveKitState) => void) => () => void
   livekitCommand: (action: 'connect' | 'disconnect' | 'reconnect') => void
@@ -454,18 +557,34 @@ export interface EurusAPI {
 
   // Settings
   getSettings: () => Promise<AppSettings>
-  saveSettings: (settings: AppSettings) => Promise<void>
+  /** Merges these keys over the stored ones. */
+  saveSettings: (settings: Partial<AppSettings>) => Promise<void>
   openSettingsWindow: () => void
   getBrainConfig: () => Promise<BrainConfig>
   setBrainConfig: (value: BrainConfig) => Promise<{ success: boolean }>
   onSettingsChanged: (cb: (settings: AppSettings) => void) => () => void
   /** The main window stops showing a code agent's session. */
   agentViewEnd: () => void
-  panelShow: (panelId: string) => void
-  mcpProbe: (config: McpServerEntry) => Promise<{ tools?: { name: string; description: string }[]; error?: string }>
+  panelShow: (panelId: string, mosaic?: boolean) => void
+  onAgentViewOpen: (cb: (payload: { session: string | null; error?: string }) => void) => () => void
+  mcpProbe: (config: McpServerEntry & { id?: string }) => Promise<{ tools?: { name: string; description: string }[]; error?: string; needsAuth?: boolean }>
+  voiceAgents: () => Promise<VoiceAgents>
+  /** Install, update or reinstall (`on`), or remove. */
+  voiceAgentSet: (id: string, on: boolean) => Promise<VoiceAgents>
+  oauthStatus: (id: string) => Promise<OAuthStatus>
+  /** Every OAuth server of the settings. */
+  oauthStatusAll: () => Promise<OAuthStatus[]>
+  oauthConnect: (id: string) => Promise<OAuthStatus>
+  oauthPaste: (id: string, url: string) => Promise<{ ok: boolean }>
+  oauthDisconnect: (id: string) => Promise<OAuthStatus>
+  /** A current access token; never the refresh token. */
+  oauthToken: (id: string, refresh?: boolean) => Promise<{ ok: true; access_token: string; expires_at: number | null } | { ok: false; code: 'needs_auth' | 'error'; error?: string }>
+  onOAuthStatus: (callback: (status: OAuthStatus) => void) => () => void
 
   // LiveKit
-  livekitGetConnectionDetails: () => Promise<{ serverUrl: string; participantToken: string }>
+  // `rejoined`: the token goes back to the call open before a self-relaunch. `resume`: ask Eurus
+  // to resume the conversation in the (fresh) room.
+  livekitGetConnectionDetails: (resume?: boolean) => Promise<{ serverUrl: string; participantToken: string; rejoined?: boolean }>
 
   // Content windows
   contentShow: (data: Omit<import('./content').ContentWindowData, 'id' | 'state' | 'createdAt'>) => Promise<string | null>
@@ -525,12 +644,21 @@ export interface EurusAPI {
   // Unified ConfirmationWindow queue
   onConfirmationEnqueue: (cb: (payload: { request: ConfirmationRequest; index: number; total: number }) => void) => () => void
   onConfirmationVoiceUpdate: (cb: (payload: ConfirmationVoiceUpdate) => void) => () => void
-  confirmationRespond: (payload: { requestId: string; optionId: string | null }) => void
+  confirmationRespond: (payload: { requestId: string; optionId: string | null; text?: string }) => void
+  confirmationQuestions: () => Promise<ConfirmationRequest[]>
+  onQuestionsState: (cb: (open: ConfirmationRequest[]) => void) => () => void
+  confirmationSurface: (chat: boolean) => void
+  /** Whether a session's panel is in view: its questions are answered there. */
+  confirmationPanel: (session: string, inView: boolean) => void
+  /** Show a task in the main window (`<project>/<id>`). */
+  tasksOpen: (ref: string, focus?: string) => void
+  onTasksOpen: (cb: (payload: { ref: string; focus?: string }) => void) => () => void
   confirmationCancelCurrent: () => void
   confirmationRequestFromBrain: (payload: {
     requestId: string
     question?: string
     toolCall?: PermissionToolCall
+    card?: { title: string; detail?: string }
     options: PermissionOption[]
   }) => Promise<{ decision: 'answered' | 'cancelled'; optionId: string | null }>
 
@@ -547,8 +675,13 @@ export interface EurusAPI {
   contextEvent: (value: string) => void
   onContextEvent: (cb: (value: string) => void) => () => void
   // «Conversaciones» window: Eurus's saved conversations; its data comes over agentRpc
-  /** Eurus asked to show the history (`client_window_show conversations`): the sidebar opens. */
+  /** Eurus asked to show the history (`client_window` show conversations): the sidebar opens. */
   onSidebarOpen: (cb: () => void) => () => void
+  /** An item of the app's menu bar that acts on this window (src-tauri/src/app/menu.rs). */
+  onMenuCommand: (cb: (id: string) => void) => () => void
+  /** Finder's «Enviar a Eurus»: file paths to attach to the conversation (app/finder.rs). */
+  /** «Enviar a Eurus» / «Compartir › Eurus»: files to attach and, from the share sheet, text or a link for the box. */
+  onFilesSend: (cb: (paths: string[], text?: string | null) => void) => () => void
   onFlowsSelect: (cb: (sel: { flow: string | null; run: string | null }) => void) => () => void
   /** A proactive notice Eurus just finished saying; Rust shows a notification if `input` is unfocused. */
   proactiveNotice: (payload: NoticePayload) => void
@@ -567,14 +700,12 @@ export interface EurusAPI {
   agentsList: () => Promise<{ panels: AgentBox[]; bridge: string | null }>
   onAgentsChanged: (cb: () => void) => () => void
   onAgentsBridge: (cb: (session: string | null) => void) => () => void
-  /** Eurus focused a box (`client_window_focus`): show its tab. */
+  /** Eurus focused a box (`client_window` focus): show its tab. */
   onAgentsFocus: (cb: (session: string) => void) => () => void
   /** Eurus told the app which session it is bridged to (null = none). */
   acpBridge: (session: string | null) => void
   /** This session box was focused: it is the one in use. */
   panelFocused: () => void
-  sessionsViewGet: () => Promise<SessionsView>
-  sessionsViewSet: (mode: SessionsView) => Promise<{ ok: boolean }>
 }
 
 export interface AgentEditRequest {
@@ -606,6 +737,8 @@ export interface ConfirmationOption {
   id: string
   label: string
   intent?: 'allow' | 'deny' | 'neutral'
+  effect?: string
+  recommended?: boolean
 }
 
 export interface ConfirmationRequestDetails {
@@ -615,10 +748,20 @@ export interface ConfirmationRequestDetails {
   rawInput?: unknown
 }
 
+export interface UpdateInfo {
+  version: string
+  current: string
+  /** A few lines of the release notes (its merged PRs). */
+  notes: string[]
+}
+
 export interface ConfirmationRequest {
   id: string
-  source: 'acp-tool' | 'voice-agent'
+  source: 'acp-tool' | 'voice-agent' | 'question'
   question: string
+  /** A question of a code agent: its session and card. */
+  panelId?: string
+  card?: import('../lib/eurusCard').EurusCard
   details?: ConfirmationRequestDetails
   options: ConfirmationOption[]
   voice?: {

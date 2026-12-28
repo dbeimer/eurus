@@ -20,6 +20,10 @@ eurus/skills/<nombre>/
 | `skill_run(skill, script, args, timeout, approved)` | Ejecuta un script de `scripts/` con `cwd` en la skill. `.py` con `uv run --script`, `.sh` con `bash`; `args` se pasan literales (sin shell). Tiempo límite 120 s (máximo 600 s). Devuelve `exit code: N` y la salida combinada; una salida larga queda en `recall` (se ve la cola) |
 | `skill_build(skill, task)` | Abre una sesión ACP en la carpeta de la skill (`isolate: false`, sin worktree) con el perfil de `skills.builder`, y le envía la tarea con una consigna fija (PEP 723, actualizar `SKILL.md`, probar el script). Sin cliente ACP responde `no_acp_client` |
 
+### Tools de una skill
+
+Una skill es un contexto concreto, así que puede traer sus tools: `tools:` en el frontmatter, con nombres o patrones (`fnmatch`), por ejemplo `tools: [mcp_cua_driver_click, mcp_cua_driver_get_*]`. Al cargarla con `skill_view`, Eurus registra y activa el contexto `skill:<nombre>` con las tools de la sesión que encajan, y las publica directas, sin pasar por `tool_find`. El resultado de `skill_view` las nombra primero. Como la respuesta en curso sigue con la lista de tools con la que empezó, Eurus la corta ahí y encadena un turno (como `tool_context enable`) que ya las ve como funciones; `tool_call` también las alcanza. Cuándo descargarlas lo decide el modelo según la conversación: cuando la tarea de la skill terminó, llama `tool_load(names=['skill:<nombre>'], unload=true)` (el resultado de la carga se lo indica) y el contexto desaparece; es la misma tool con la que carga por su cuenta cualquier tool encontrada ([tool-search](tool-search.md)). Si no lo hace, se va igual al reiniciar la conversación (`/new`). En ambos casos sus tools vuelven a ser solo buscables. El chat de Eurus muestra la carga como «Skill · nombre · N tools» y la descarga como «Tools descargadas · skill:nombre». Conviene nombrar solo las tools que la skill usa: cada una suma tokens mientras está cargada.
+
 Errores de `skill_run`: `not_found` (con `available`), `needs_approval`, `timeout`, `uv_missing`.
 
 ## Dependencias

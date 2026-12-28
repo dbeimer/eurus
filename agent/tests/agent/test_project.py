@@ -29,6 +29,7 @@ def test_bundled_skills_are_available() -> None:
         "python-uv-setup",
         "diagnostico_espacio",
         "exponer-puerto-ngrok",
+        "computer-use",
     }
 
 

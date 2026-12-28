@@ -4,7 +4,15 @@ from contextlib import asynccontextmanager
 
 
 @asynccontextmanager
-async def open_runtime(settings, *, state=None, audio_factory=None, stopped=None, mcp_servers=None):
+async def open_runtime(
+    settings,
+    *,
+    state=None,
+    audio_factory=None,
+    stopped=None,
+    mcp_servers=None,
+    token_source=None,
+):
     from livekit.agents.llm.tool_context import find_function_tools
 
     from eurus.adapters.livekit.factory import create_session
@@ -16,14 +24,23 @@ async def open_runtime(settings, *, state=None, audio_factory=None, stopped=None
     state.context_window = settings.context_window
     from eurus.bootstrap.mcp import open_mcp
 
+    pipeline = settings.data.get("pipeline", {})
+    native = settings.engine == "pipeline" and pipeline.get("llm_provider") == "acp"
+    servers = settings.mcp_servers if mcp_servers is None else mcp_servers
+    if native:
+        servers = tuple(s for s in servers if s.id != "filesystem")
     async with open_mcp(
-        settings.mcp_servers if mcp_servers is None else mcp_servers,
+        servers,
+        direct=native,
         reserved_names={tool.id for tool in find_function_tools(EurusVoiceAgent)}
         | {"reading", "sleep", "stay_silent"},
+        token_source=token_source,  # the app's OAuth tokens (adapters/livekit/oauth.py)
     ) as mcp:
         session = await create_session(
             settings.data, settings.engine, interaction=state.interaction_mode
         )
+        if native:
+            session.llm.mcp, session.llm.state = mcp, state
         runtime = None
         try:
             runtime = SessionRuntime(session, state, stopped=stopped, mcp=mcp)
@@ -79,8 +96,11 @@ async def open_runtime(settings, *, state=None, audio_factory=None, stopped=None
                 reader=runtime.reader,
                 exclude=tool_context_options(settings.data.get("tool_contexts", {}))["exclude"],
                 tool_scripts=settings.tool_scripts,
+                tool_search=settings.tool_search,
+                embedder_factory=_embedder_factory(settings.tool_search),
                 projects_dir=settings.projects_dir,
                 only_tools=_only_tools(settings.data.get("pipeline", {})),
+                native_tools=native,
             )
             _bind_switches(settings, runtime)
             contexts = getattr(runtime.agent.registry, "contexts", None)
@@ -106,6 +126,14 @@ async def open_runtime(settings, *, state=None, audio_factory=None, stopped=None
                 await runtime.aclose()
             else:
                 await session.aclose()
+
+
+def _embedder_factory(options: dict):
+    """The tool search embedder (docs/tool-search.md), built lazily in a thread."""
+    from eurus.adapters import embeddings
+    from eurus.config.paths import PROJECT_DIR
+
+    return embeddings.factory(options, PROJECT_DIR)
 
 
 def _bind_switches(settings, runtime) -> None:

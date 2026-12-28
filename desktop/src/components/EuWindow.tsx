@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect } from 'react'
 import { useNativeDrag } from '../hooks/useNativeDrag'
 import PinButton from './PinButton'
 
@@ -21,48 +21,48 @@ export const EuCard: React.FC<React.ComponentProps<'div'>> = ({ className = '', 
   </div>
 )
 
-// Header: [mark] | title / subtitle … [controls] | pin. The native traffic lights (top-left) close, minimise and zoom. The empty middle drags the window.
+// Header: three groups spread apart (space-between): [lights · mark · title] [tabs] [actions · pin].
+// The two outer groups share the free width equally, so the tabs sit in the middle of the row.
+// The native traffic lights (top-left) close, minimise and zoom. The empty space drags the window.
 export const EuHeader: React.FC<{
   mark?: React.ReactNode
   title: React.ReactNode
   subtitle?: React.ReactNode
   /** Tab strip after the title (agents, flows). */
   tabs?: React.ReactNode
-  /** Tabs in the middle of the row (filters), not next to the title. */
-  centerTabs?: boolean
   /** Ghost buttons on the right, before pin/close. */
   children?: React.ReactNode
   /** Room for the native traffic lights: false in windows without a native titlebar (confirmation). */
   lights?: boolean
-}> = ({ mark, title, subtitle, tabs, centerTabs, children, lights = true }) => {
+}> = ({ mark, title, subtitle, tabs, children, lights = true }) => {
   const drag = useNativeDrag()
+  const grab = <div {...drag} style={{ flex: 1, alignSelf: 'stretch', cursor: 'grab', minWidth: 8 }} />
   return (
     <div className={`eu-header ${lights ? 'eu-lights' : ''}`}>
-      {mark && (
-        <>
-          <div className="eu-mark">{mark}</div>
-          <div className="eu-sep" />
-        </>
-      )}
-      <div className="eu-titles" style={{ minWidth: 0 }}>
-        <span className="eu-title">{title}</span>
-        {subtitle && <span className="eu-subtitle">{subtitle}</span>}
+      <div className="eu-head-start">
+        {mark && (
+          <>
+            <div className="eu-mark">{mark}</div>
+            <div className="eu-sep" />
+          </>
+        )}
+        <div className="eu-titles" style={{ minWidth: 0 }}>
+          <span className="eu-title">{title}</span>
+          {subtitle && <span className="eu-subtitle">{typeof subtitle === 'string' ? <span>{subtitle}</span> : subtitle}</span>}
+        </div>
+        {grab}
       </div>
-      {tabs && (
-        <>
-          {centerTabs && <div {...drag} style={{ flex: 1, alignSelf: 'stretch', cursor: 'grab' }} />}
-          <div className="eu-sep" />
-          <div className="eu-tabs">{tabs}</div>
-        </>
-      )}
-      <div {...drag} style={{ flex: 1, alignSelf: 'stretch', cursor: 'grab', minWidth: 8 }} />
-      {children && (
-        <>
-          <div className="eu-menu">{children}</div>
-          <div className="eu-sep" />
-        </>
-      )}
-      <PinButton className="eu-ghost" size={15} />
+      {tabs && <div className="eu-tabs">{tabs}</div>}
+      <div className="eu-head-end">
+        {grab}
+        {children && (
+          <>
+            <div className="eu-menu">{children}</div>
+            <div className="eu-sep" />
+          </>
+        )}
+        <PinButton className="eu-ghost" size={15} />
+      </div>
     </div>
   )
 }
@@ -96,6 +96,16 @@ function useGrip() {
   return { width, handlers }
 }
 
+/** Marks the window as framed (`html.eu-framed`: tinted boxes on the native glass, index.css)
+ *  while mounted. A class, not `:has()`: a `:has()` over a streaming chat made WebKit stop painting. */
+export const Framed: React.FC = () => {
+  useEffect(() => {
+    document.documentElement.classList.add('eu-framed')
+    return () => document.documentElement.classList.remove('eu-framed')
+  }, [])
+  return null
+}
+
 export const EuSplit: React.FC<{
   side: React.ReactNode | null
   /** Buttons next to the native lights, over the sidebar. */
@@ -108,18 +118,21 @@ export const EuSplit: React.FC<{
    *  goes in its top band, level with the header. */
   aside?: React.ReactNode
   asideBar?: React.ReactNode
-}> = ({ side, sideBar, sideLabel, width = 232, header, children, aside, asideBar }) => {
+  /** The window's header has tabs: it stays on the window's glass and the content box starts under it. */
+  tabbed?: boolean
+}> = ({ side, sideBar, sideLabel, width = 232, header, children, aside, asideBar, tabbed }) => {
   const drag = useNativeDrag()
   const asideW = useGrip()
   return (
-    <div className="eu-split">
+    <div className="eu-split" onPointerDown={(e) => { if (e.target === e.currentTarget) drag.onPointerDown(e) }}>
+      <Framed />
       {side && (
         <nav className="eu-split-side" style={{ width }} aria-label={sideLabel}>
           <div {...drag} className="eu-split-lights">{sideBar}</div>
           <div className="eu-split-scroll">{side}</div>
         </nav>
       )}
-      <div className="eu-split-main">
+      <div className={`eu-split-main ${tabbed ? 'eu-tabbed' : ''}`}>
         {header}
         {children}
       </div>

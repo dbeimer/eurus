@@ -118,6 +118,9 @@ async def test_attach_replay_history_options_hide_and_errors(core_home):
     assert done["response"].startswith("hecho: ")  # only the text after the last tool call
     ended = await wait_event(events, "turn_ended", sub="panel")
     assert ended["stopReason"] == "end_turn" and ended["id"] == sid
+    updates = [e for e in events if e["ev"] == "update" and e.get("turnId")]
+    assert {e["turnId"] for e in updates} == {ended["turnId"]}  # what the live voice follows
+    assert updates[-1]["update"]["sessionUpdate"] == "agent_message_chunk"
     replay = (await client.call("attach", id=sid, sub="panel"))["replay"]
     assert [u["sessionUpdate"] for u in replay] == [
         "user_message_chunk",
@@ -152,7 +155,10 @@ async def test_an_mcp_server_is_switched_off_for_one_session_and_stays_off(core_
     home, procs = core_home
     settings = next(home.rglob("acp-settings.json"))
     stored = json.loads(settings.read_text())
-    servers = {"docs": {"command": "x"}, "web": {"type": "http", "url": "http://x"}}
+    servers = {
+        "docs": {"command": "x", "codeAgents": True},
+        "web": {"type": "http", "url": "http://x", "codeAgents": True},
+    }
     settings.write_text(json.dumps({**stored, "mcpServers": servers}))
     client, _ = await connect(home)
     sid = (await client.call("open", cwd=str(home / "work"), isolate=False))["session"]
@@ -190,7 +196,19 @@ async def test_isolated_session_gets_a_worktree_released_on_end(core_home):
     repo.mkdir()
     for args in (
         ["init", "-q"],
-        ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "i"],
+        [
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "i",
+        ],
     ):
         subprocess.run(["git", *args], cwd=repo, check=True)
     client, _ = await connect(home)
@@ -236,6 +254,36 @@ async def test_restart_restores_sessions_and_announces_the_cut_turn(core_home):
     assert listed[0]["session"] == sid and listed[0]["state"] == "idle"
     replay = (await client.call("attach", id=sid, sub="x"))["replay"]
     assert replay[0]["content"]["text"] == "viejo"  # session/load replayed the history
+    client.close()
+
+
+@pytest.mark.asyncio
+async def test_a_question_survives_a_host_restart_and_resumes_the_session(core_home):
+    home, procs = core_home
+    client, events = await connect(home)
+    sid = (await client.call("open", cwd=str(home / "work"), isolate=False))["session"]
+    await client.call("prompt", id=sid, content="preguntar")
+    question = (await wait_event(events, "request"))["request"]
+    assert question["kind"] == "question" and question["card"]["title"] == "¿A o B?"
+    client.close()
+
+    stop(procs[0])
+    (home / ".eurus/acp.sock").unlink(missing_ok=True)
+    procs.append(start_host(home))
+    client, events = await connect(home)
+    for _ in range(50):
+        listed = (await client.call("list"))["sessions"]
+        if listed and listed[0]["connected"]:
+            break
+        await asyncio.sleep(0.1)
+    assert listed[0]["state"] == "waiting_answer"
+    assert (await client.call("requests"))["requests"] == [question]
+    blocked = await client.call("prompt", id=sid, content="sigue", turnId="turn-x")
+    assert blocked["error"] == "waiting_answer"
+    done = await client.call("respond", request=question["id"], option="a")
+    assert done["ok"]
+    await wait_event(events, "resolved", request=question["id"])
+    assert (await client.call("requests"))["requests"] == []
     client.close()
 
 

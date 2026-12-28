@@ -132,31 +132,6 @@
    }
   },
   {
-   "namespace": "window",
-   "name": "show",
-   "description": "Open (or bring to front) an app window by id: specs, flows, context, settings or config-graph. Returns {ok, code}.",
-   "rpc_method": "showWindow",
-   "input_schema": {
-    "type": "object",
-    "properties": {
-     "windowId": {
-      "type": "string",
-      "enum": [
-       "specs",
-       "flows",
-       "context",
-       "settings",
-       "config-graph"
-      ],
-      "description": "Which app window."
-     }
-    },
-    "required": [
-     "windowId"
-    ]
-   }
-  },
-  {
    "namespace": "specs",
    "name": "show",
    "description": "Open (or bring to front) the Specs window on the user desktop: OpenSpec changes and specs per project with status and progress. Optional `root` opens or activates the tab of that project folder. Use when the user asks to see the specs, the changes, or their progress. Returns {ok, code}.",
@@ -188,17 +163,6 @@
       "description": "Run id to open in the runs tab."
      }
     },
-    "additionalProperties": false
-   }
-  },
-  {
-   "namespace": "context",
-   "name": "show",
-   "description": "Open (or bring to front) the «Contexto en vivo» window: the real prompt by layers, the conversation attachments and a log of each context change, read-only. Use when the user asks to see the conversation context or to debug what Eurus knows. Do not read its content aloud. Returns {ok, code}.",
-   "rpc_method": "showContext",
-   "input_schema": {
-    "type": "object",
-    "properties": {},
     "additionalProperties": false
    }
   },
@@ -464,13 +428,31 @@
   },
   {
    "namespace": "mcp",
-   "name": "list",
+   "name": "",
    "context": "admin",
-   "description": "List MCP servers: the app ones (active for Eurus or not) and, added by Eurus, the read-only ones from its config.yaml, with origin, session status and tool count. Secret values are never shown.",
-   "rpc_method": "mcpList",
+   "description": "Manage Eurus's MCP servers. list: the app ones (active for Eurus or not) and, read-only, the ones from its config.yaml, with origin, session status and tool count (secret values never shown). By `id` of an app server: test (connect and list its tools without calling any; run before enable and name them to the user), enable (only after test and the user confirms; its tools become usable now), disable (keeps it registered; its tools leave now), remove (delete it from the settings, only when the user asks).",
+   "rpc_method": "mcpDo",
    "input_schema": {
     "type": "object",
-    "properties": {},
+    "properties": {
+     "action": {
+      "type": "string",
+      "enum": [
+       "list",
+       "test",
+       "enable",
+       "disable",
+       "remove"
+      ]
+     },
+     "id": {
+      "type": "string",
+      "description": "Server id in the app settings; not for list."
+     }
+    },
+    "required": [
+     "action"
+    ],
     "additionalProperties": false
    }
   },
@@ -513,86 +495,6 @@
     "required": [
      "id",
      "type"
-    ],
-    "additionalProperties": false
-   }
-  },
-  {
-   "namespace": "mcp",
-   "name": "test",
-   "context": "admin",
-   "description": "Connect to an app MCP server and list its tools without calling any. Run before enable and name the tools to the user.",
-   "rpc_method": "mcpTest",
-   "input_schema": {
-    "type": "object",
-    "properties": {
-     "id": {
-      "type": "string",
-      "description": "Server id in the app settings."
-     }
-    },
-    "required": [
-     "id"
-    ],
-    "additionalProperties": false
-   }
-  },
-  {
-   "namespace": "mcp",
-   "name": "enable",
-   "context": "admin",
-   "description": "Activate an app MCP server for Eurus (only after test and the user confirms); its tools become usable in this conversation.",
-   "rpc_method": "mcpEnable",
-   "input_schema": {
-    "type": "object",
-    "properties": {
-     "id": {
-      "type": "string",
-      "description": "Server id in the app settings."
-     }
-    },
-    "required": [
-     "id"
-    ],
-    "additionalProperties": false
-   }
-  },
-  {
-   "namespace": "mcp",
-   "name": "disable",
-   "context": "admin",
-   "description": "Deactivate an app MCP server for Eurus, keeping it registered; its tools leave now.",
-   "rpc_method": "mcpDisable",
-   "input_schema": {
-    "type": "object",
-    "properties": {
-     "id": {
-      "type": "string",
-      "description": "Server id in the app settings."
-     }
-    },
-    "required": [
-     "id"
-    ],
-    "additionalProperties": false
-   }
-  },
-  {
-   "namespace": "mcp",
-   "name": "remove",
-   "context": "admin",
-   "description": "Delete an app MCP server from the settings (only when the user asks); its tools leave now.",
-   "rpc_method": "mcpRemove",
-   "input_schema": {
-    "type": "object",
-    "properties": {
-     "id": {
-      "type": "string",
-      "description": "Server id in the app settings."
-     }
-    },
-    "required": [
-     "id"
     ],
     "additionalProperties": false
    }
@@ -946,11 +848,11 @@
   },
   {
    "namespace": "canvas",
-   "name": "undo",
+   "name": "history",
    "context": "canvas",
    "target": "window",
-   "description": "Undo the last `steps` changes of the design (the native Excalidraw history, the same as Cmd+Z).",
-   "rpc_method": "canvasUndo",
+   "description": "Undo or redo the last `steps` changes of the design (the native Excalidraw history, like Cmd+Z / Cmd+Shift+Z).",
+   "rpc_method": "canvasHistory",
    "input_schema": {
     "type": "object",
     "properties": {
@@ -958,35 +860,54 @@
       "type": "string",
       "description": "Design window id. Omit for the active design window."
      },
+     "action": {
+      "type": "string",
+      "enum": [
+       "undo",
+       "redo"
+      ]
+     },
      "steps": {
       "type": "integer",
       "minimum": 1,
       "maximum": 50
      }
     },
+    "required": [
+     "action"
+    ],
     "additionalProperties": false
    }
   },
   {
-   "namespace": "canvas",
-   "name": "redo",
-   "context": "canvas",
-   "target": "window",
-   "description": "Redo `steps` undone changes of the design.",
-   "rpc_method": "canvasRedo",
+   "namespace": "window",
+   "name": "",
+   "shared": true,
+   "description": "Act on a window. show: open (or bring to front) an app window by its id: flows, context («Contexto en vivo»: the session's tools, skills, prompt and log; to see or debug the conversation context), conversations (the history), settings or setup (the first-run guide). The rest act on an open window from window.list: close (as if the user closed it: a code-agent panel only hides, the session keeps working; end it with acp_end_session), focus (bring to front), pin/unpin (on every desktop or only this one), maximize/restore.",
+   "rpc_method": "windowDo",
    "input_schema": {
     "type": "object",
     "properties": {
+     "action": {
+      "type": "string",
+      "enum": [
+       "show",
+       "close",
+       "focus",
+       "pin",
+       "unpin",
+       "maximize",
+       "restore"
+      ]
+     },
      "windowId": {
       "type": "string",
-      "description": "Design window id. Omit for the active design window."
-     },
-     "steps": {
-      "type": "integer",
-      "minimum": 1,
-      "maximum": 50
+      "description": "For show, the app window. Otherwise a window id from window.list; omit for the active window."
      }
     },
+    "required": [
+     "action"
+    ],
     "additionalProperties": false
    }
   },
@@ -1002,40 +923,6 @@
      "type": {
       "type": "string",
       "description": "Only windows of this type (pdf, content, canvas, acp, specs, flows, context, settings, config-graph)."
-     }
-    },
-    "additionalProperties": false
-   }
-  },
-  {
-   "namespace": "window",
-   "name": "close",
-   "shared": true,
-   "description": "Close a window by id, as if the user closed it: closing a code-agent panel ends its session and closes its content windows.",
-   "rpc_method": "closeWindow",
-   "input_schema": {
-    "type": "object",
-    "properties": {
-     "windowId": {
-      "type": "string",
-      "description": "Window id from window.list. Omit for the active window."
-     }
-    },
-    "additionalProperties": false
-   }
-  },
-  {
-   "namespace": "window",
-   "name": "focus",
-   "shared": true,
-   "description": "Bring a window to the front and make it the active one.",
-   "rpc_method": "focusWindow",
-   "input_schema": {
-    "type": "object",
-    "properties": {
-     "windowId": {
-      "type": "string",
-      "description": "Window id from window.list. Omit for the active window."
      }
     },
     "additionalProperties": false
@@ -1098,51 +985,6 @@
     },
     "required": [
      "position"
-    ],
-    "additionalProperties": false
-   }
-  },
-  {
-   "namespace": "window",
-   "name": "pin",
-   "description": "Pin a window to every desktop (Space), or unpin it so it stays on the current one.",
-   "rpc_method": "pinWindow",
-   "input_schema": {
-    "type": "object",
-    "properties": {
-     "windowId": {
-      "type": "string",
-      "description": "Window id from window.list. Omit for the active window."
-     },
-     "on": {
-      "type": "boolean",
-      "description": "true pins, false unpins."
-     }
-    },
-    "required": [
-     "on"
-    ],
-    "additionalProperties": false
-   }
-  },
-  {
-   "namespace": "window",
-   "name": "maximize",
-   "description": "Make a window fill the screen work area (on: true) or restore its previous size and place (on: false).",
-   "rpc_method": "maximizeWindow",
-   "input_schema": {
-    "type": "object",
-    "properties": {
-     "windowId": {
-      "type": "string",
-      "description": "Window id from window.list. Omit for the active window."
-     },
-     "on": {
-      "type": "boolean"
-     }
-    },
-    "required": [
-     "on"
     ],
     "additionalProperties": false
    }

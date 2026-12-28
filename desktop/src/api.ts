@@ -58,6 +58,7 @@ export function createApi(asLabel?: string) {
 
     // Window manipulation
     windowDrag: (delta) => send('window:drag', delta),
+    windowDragStart: () => send('window:drag-start'),
     windowDragEnd: () => send('window:drag-end'),
     windowClose: () => send('window:close'),
     openExternal: (url) => send('link:open', url),
@@ -68,7 +69,9 @@ export function createApi(asLabel?: string) {
 
     // Input window expand/collapse/resize
     inputExpand: (focus = true) => send('input:expand', { focus }),
+    inputFocus: () => send('input:focus'),
     inputCollapse: () => send('input:collapse'),
+    inputFit: (height) => send('input:fit', height),
     onInputSendToVoice: (cb) => on('input:send-to-voice', cb),
 
     // Routing override (input chip → which target receives the typed message)
@@ -82,7 +85,7 @@ export function createApi(asLabel?: string) {
 
     // Messages
     sendMessage: (message, opts) => send('message:send', message, opts),
-    chatNew: () => send('chat:new'),
+    chatNew: (cwd) => send('chat:new', cwd),
 
     // ACP
     acpCancel: () => invoke('acp:cancel'),
@@ -100,17 +103,25 @@ export function createApi(asLabel?: string) {
     listAppWindows: () => invoke('app-windows:list'),
     closeAppWindow: (id) => invoke('app-windows:close', id),
     showAppWindow: (id) => invoke('app-windows:show', id),
+    checkUpdate: () => invoke('update:check'),
+    getUpdate: () => invoke('update:get'),
+    installUpdate: () => invoke('update:install'),
+    onUpdateState: (cb) => on('update:state', cb),
     onPanelsChanged: (cb) => on('panels:changed', cb),
     acpListAgentSessions: (cwd) => invoke('acp:listAgentSessions', cwd),
     acpLoadAgentSession: (sessionId) => invoke('acp:loadAgentSession', sessionId),
     acpResetSession: () => invoke('acp:resetSession'),
     acpGetSessionOptions: (session) => invoke('acp:getSessionOptions', session),
     acpSetSessionOption: (session, configId, value) => invoke('acp:setSessionOption', session, configId, value),
+    acpAuth: (profile, login) => invoke('acp:auth', profile, login),
     acpGetSessionMcp: (session) => invoke('acp:getSessionMcp', session),
     acpSetSessionMcp: (session, name, on) => invoke('acp:setSessionMcp', session, name, on),
     acpReadFile: (filePath) => invoke('acp:readFile', filePath),
     filesAttach: (paths) => invoke('files:attach', paths ?? null),
     acpListDir: (dirPath) => invoke('acp:listDir', dirPath),
+    filesSearch: (root, query) => invoke('files:search', root, query),
+    homeDir: () => invoke('app:home'),
+    sessionReference: (id) => invoke('sessions:reference', id),
 
     onAcpUpdate: (cb) => on('acp:update', cb),
     onAcpPermission: (cb) => on('acp:permission', cb),
@@ -125,6 +136,7 @@ export function createApi(asLabel?: string) {
 
     // Images forwarded to panel from InputWindow
     closePanel: (sessionId) => send('panel:close', sessionId),
+    endSession: (sessionId) => send('panel:end', sessionId),
     closeContentBySource: (sourceId) => invoke('content:close-by-source', sourceId),
     contentSaveFile: (filePath, content) => invoke('content:save-file', filePath, content),
     contentSaveAs: (id, dest, content) => invoke('content:save-as', id, dest ?? null, content ?? null),
@@ -139,8 +151,20 @@ export function createApi(asLabel?: string) {
     // 'reconnect' = fresh room (new Eurus session, `session` settings apply), conversation resumed
     livekitStatus: (state) => send('livekit:status', state),
     launcherStatus: () => invoke('launcher:status'),
+    launcherEnsure: () => invoke('launcher:ensure'),
     onLauncherLog: (cb) => on('launcher:log', cb),
     launcherCommand: (target, action) => send('launcher:command', target, action),
+    // First-run setup (setup.rs): requirements, installs, the agent's pipeline, the end.
+    setupCheck: (dir) => invoke('setup:check', dir ?? ''),
+    setupInstall: (id, dir) => invoke('setup:install', id, dir ?? ''),
+    onSetupLine: (cb) => on('setup:line', cb),
+    setupPickFolder: () => invoke('setup:pick-folder'),
+    setupConfig: (dir, input) => invoke('setup:config', dir, input ?? null),
+    setupFinish: (dir, livekit) => invoke('setup:finish', dir, livekit),
+    setupVoices: (dir, provider, keys) => invoke('setup:voices', dir, provider, keys),
+    setupSay: (dir, req) => invoke('setup:say', dir, req),
+    setupHush: (dir) => invoke('setup:hush', dir),
+    onSetupAudio: (cb) => on('setup:audio', cb),
     livekitGetStatus: () => invoke('livekit:get-status'),
     onLivekitStatus: (cb) => on('livekit:status', cb),
     livekitCommand: (action) => send('livekit:command', action),
@@ -206,15 +230,25 @@ export function createApi(asLabel?: string) {
     openSettingsWindow: () => send('settings:open-window'),
     onSettingsChanged: (cb) => on('settings:changed', cb),
     mcpProbe: (config) => invoke('mcp:probe', config),
+    voiceAgents: () => invoke('voice-agents:list'),
+    voiceAgentSet: (id, on) => invoke('voice-agents:set', id, on),
+    oauthStatus: (id) => invoke('oauth:status', { id }),
+    oauthStatusAll: () => invoke('oauth:status', {}),
+    oauthConnect: (id) => invoke('oauth:connect', { id }),
+    oauthPaste: (id, url) => invoke('oauth:paste', { id, url }),
+    oauthDisconnect: (id) => invoke('oauth:disconnect', { id }),
+    oauthToken: (id, refresh) => invoke('oauth:token', { id, refresh }),
+    onOAuthStatus: (cb) => on('oauth:status', cb),
 
     // Brain config (voice agent's default ACP + selected MCPs)
     getBrainConfig: () => invoke('settings:get-brain-config'),
     setBrainConfig: (value) => invoke('settings:set-brain-config', value),
     agentViewEnd: () => send('agent-view:end'),
-    panelShow: (panelId) => send('panel:show', panelId),
+    panelShow: (panelId, mosaic) => send('panel:show', panelId, mosaic === true),
+    onAgentViewOpen: (cb) => on('agent-view:open', cb),
 
     // LiveKit
-    livekitGetConnectionDetails: () => invoke('livekit:get-connection-details'),
+    livekitGetConnectionDetails: (resume) => invoke('livekit:get-connection-details', resume),
 
     // Active window tracking
     onActiveWindowUpdated: (cb) => on('active-window:updated', cb),
@@ -239,6 +273,12 @@ export function createApi(asLabel?: string) {
     onConfirmationVoiceUpdate: (cb) => on('confirmation:voice-update', cb),
     confirmationRespond: (payload) => send('confirmation:respond', payload),
     confirmationCancelCurrent: () => send('confirmation:cancel-current'),
+    confirmationQuestions: () => invoke('confirmation:questions'),
+    onQuestionsState: (cb) => on('questions:state', cb),
+    confirmationSurface: (chat) => send('confirmation:surface', { chat }),
+    confirmationPanel: (session, inView) => send('confirmation:panel', { session, inView }),
+    tasksOpen: (ref, focus) => send('tasks:open', { ref, focus }),
+    onTasksOpen: (cb) => on('tasks:open', cb),
     // Used by useLiveKit when voice agent's brain RPC asks for permission.
     confirmationRequestFromBrain: (payload) => invoke('confirmation:request-from-brain', payload),
 
@@ -250,6 +290,8 @@ export function createApi(asLabel?: string) {
     onSettingsState: (cb) => on('settings:state', cb),
     openContextWindow: () => send('context:open-window'),
     onSidebarOpen: (cb) => on('sidebar:open', cb),
+    onMenuCommand: (cb) => on('menu:command', cb),
+    onFilesSend: (cb) => on('files:send', cb),
     contextEvent: (value) => send('context:event', value),
     onContextEvent: (cb) => on('context:event', cb),
     onFlowsSelect: (cb) => on('flows:select', cb),
@@ -271,8 +313,6 @@ export function createApi(asLabel?: string) {
     onAgentsFocus: (cb) => on('agents:focus', cb),
     acpBridge: (session) => send('acp:bridge', session),
     panelFocused: () => send('panel:focused'),
-    sessionsViewGet: () => invoke('sessions-view:get'),
-    sessionsViewSet: (mode) => invoke('sessions-view:set', mode),
   }
 
   const channel = new Channel<Incoming>()

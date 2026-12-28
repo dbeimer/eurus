@@ -1,6 +1,7 @@
 export interface ImageAttachment {
   data: string       // base64
   mimeType: string
+  name?: string      // the file's name, for the `@name` it is mentioned by
 }
 
 /** A file attached to a message: images carry their bytes; `path` is missing for pasted ones. */

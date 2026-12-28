@@ -95,11 +95,12 @@ const smooth = (a: number, b: number, v: number) => {
   return t * t * (3 - 2 * t)
 }
 
+const light = matchMedia('(prefers-color-scheme: light)') // read each frame: follows a system switch
 const VERTEX = 'attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }'
 const FRAGMENT = `
 precision highp float;
 uniform vec2 uRes;
-uniform float uDpr, uTime, uGlow, uThinking;
+uniform float uDpr, uTime, uGlow, uThinking, uInk; // uInk: 1 white (dark theme), 0 black (light)
 uniform sampler2D uWave; // x: across the bar; r, g, b: height of each contour
 vec3 heights(float x) { return texture2D(uWave, vec2(x, 0.5)).rgb * uRes.y * 0.2; } // the rest is room for the glow
 void main() {
@@ -123,7 +124,7 @@ void main() {
   ends *= 1.0 - smoothstep(0.55, 1.0, y / (uRes.y * 0.5)); // the glow dies before the canvas does
   light *= ends * uGlow * mix(1.0, 0.4 + 1.5 * sweep, uThinking);
   float a = 1.0 - exp(-1.5 * light);
-  gl_FragColor = vec4(vec3(a), a); // premultiplied white
+  gl_FragColor = vec4(vec3(a * uInk), a); // premultiplied, white or black as the theme
 }`
 
 function program(gl: WebGLRenderingContext): WebGLProgram | null {
@@ -164,7 +165,7 @@ export default function VoiceWave(props: VoiceWaveProps) {
     for (const [key, value] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
       [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, key, value)
     const at = (name: string) => gl.getUniformLocation(prog, name)
-    const u = { res: at('uRes'), dpr: at('uDpr'), time: at('uTime'), glow: at('uGlow'), thinking: at('uThinking') }
+    const u = { res: at('uRes'), dpr: at('uDpr'), time: at('uTime'), glow: at('uGlow'), thinking: at('uThinking'), ink: at('uInk') }
 
     const mic = new Voice(MIC.gate, MIC.quietest), agent = new Voice(AGENT.gate, AGENT.quietest)
     const columns = new Uint8Array(COLUMNS * 4)
@@ -207,6 +208,7 @@ export default function VoiceWave(props: VoiceWaveProps) {
       gl.uniform1f(u.time, time)
       gl.uniform1f(u.glow, glow)
       gl.uniform1f(u.thinking, thinking)
+      gl.uniform1f(u.ink, light.matches ? 0 : 1)
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     }
     frame = requestAnimationFrame(draw)

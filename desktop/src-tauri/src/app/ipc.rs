@@ -66,6 +66,11 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
                 }
             }
         }
+        "window:drag-start" => {
+            if let Some(w) = win(app, label) {
+                host::start_drag(app, &w);
+            }
+        }
         "window:drag-end" => windows::drag_end(app, st, label),
         "input:expand" => {
             // Asked by the window itself = the user is about to type. It never activates the
@@ -76,7 +81,18 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
                 let _ = w.set_focus();
             }
         }
+        "input:focus" => {
+            // Typing in the compact view: the keyboard, without growing to the normal window.
+            if let Some(w) = win(app, "input") {
+                let _ = w.set_focus();
+            }
+        }
         "input:collapse" => windows::collapse_input(app, st),
+        "input:fit" => {
+            if let Some(height) = a(0).as_f64() {
+                windows::fit_compact(app, st, height);
+            }
+        }
         "input:muted" => super::airpods::set_muted(a(0).as_bool().unwrap_or(false)),
         "input:capture" => super::airpods::set_capture(a(0).as_bool().unwrap_or(false)),
         "window:close" => match panel_of(label).filter(|id| st.hosted.contains(id)) {
@@ -127,15 +143,14 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
             }
             st.voice_agent_active = next;
             for id in st.panel_order.clone() {
-                emit(app, &panel_label(&id), "voice:active-changed", vec![json!(next)]);
+                if ready(st, &panel_label(&id)) {
+                    emit(app, &panel_label(&id), "voice:active-changed", vec![json!(next)]);
+                }
             }
             broadcast_routing(app, st);
         }
         "brain:event" => emit(app, "input", "brain:event", vec![a(0)]),
-        "chat:new" => {
-            let id = sessions::generate_chat_id(st);
-            sessions::create_panel_window(app, st, &id, json!({ "id": id, "isChat": true }), true);
-        }
+        "chat:new" => sessions::new_chat(app, st, s(&a(0)), label == "agents"),
         "acp:edit-respond" => {
             let p = a(0);
             let Some(id) = s(&p["requestId"]) else { return };
@@ -146,6 +161,15 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
         "panel:close" => {
             if let Some(id) = s(&a(0)) {
                 sessions::close_panel(app, st, &id);
+            }
+        }
+        // Deleting a session from the sidebar: closing its panel only hides it, this ends it.
+        "panel:end" => {
+            if let Some(id) = s(&a(0)) {
+                if panel_open(app, st, &id) {
+                    sessions::close_panel(app, st, &id);
+                }
+                core_link::send("end", json!({ "id": id }));
             }
         }
         // A box in the `agents` window was focused: it is now the session the user is using.
@@ -166,7 +190,11 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
         "agent-view:end" => sessions::end_view(app, st),
         "panel:show" => {
             if let Some(id) = s(&a(0)) {
-                sessions::show_panel(app, st, &id, false);
+                if a(1) == true {
+                    sessions::show_in_mosaic(app, st, &id);
+                } else {
+                    sessions::show_panel(app, st, &id, false);
+                }
             }
         }
         "content:update" => {
@@ -230,9 +258,26 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
         "viewer:focus" => emit(app, "input", "viewer:focus", vec![a(0)]),
         "confirmation:respond" => {
             let id = a(0)["requestId"].as_str().unwrap_or("").to_string();
-            confirm::respond(app, st, &id, s(&a(0)["optionId"]));
+            if confirm::questions(st).iter().any(|q| q["source"] == "question" && q["id"] == id.as_str()) {
+                match (s(&a(0)["optionId"]), s(&a(0)["text"])) {
+                    (None, None) => confirm::put_away(app, st, &id),
+                    (option, text) => confirm::answer_question(app, id, option, text),
+                }
+            } else {
+                confirm::respond(app, st, &id, s(&a(0)["optionId"]));
+            }
         }
-        "confirmation:cancel-current" => confirm::resolve_current(app, st, None),
+        "confirmation:cancel-current" => confirm::resolve_current(app, st),
+        "confirmation:panel" => {
+            if let Some(id) = a(0)["session"].as_str() {
+                confirm::set_panel_in_view(app, st, label, id, a(0)["inView"] == true);
+            }
+        }
+        "confirmation:surface" => confirm::set_surface(app, st, a(0)["chat"] == true),
+        "tasks:open" => {
+            windows::show_input(app, st);
+            emit(app, "input", "tasks:open", vec![a(0)]);
+        }
         // Renderer errors land in the terminal running the app (src/api.ts).
         "__renderer-error" => eprintln!("[renderer {label}] {}", a(0).as_str().unwrap_or("")),
         // The slash menu window is retired.
@@ -252,12 +297,19 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
         "presentation:get" => ok(json!(store::presentation())),
         "presentation:set" => ok(windows::apply_presentation(app, st, a(0).as_str().unwrap_or(""))),
         "agents:list" => {
-            let hosted: Vec<Value> = sessions::sessions_list(app, st, false).into_iter()
+            let mut hosted: Vec<Value> = sessions::sessions_list(app, st, false).into_iter()
                 .filter(|x| x["session"].as_str().map_or(false, |id| st.hosted.contains(id))).collect();
+            // A new box (`chat:new`) is not in the ACP host's list yet: it only opens its session once
+            // mounted, so it is listed from its panel data meanwhile (its project = the asked cwd).
+            for id in &st.hosted {
+                if !hosted.iter().any(|x| x["session"].as_str() == Some(id.as_str())) {
+                    if let Some(p) = st.panels.get(id) {
+                        hosted.push(json!({ "session": id, "cwd": p.data["cwd"], "state": "idle" }));
+                    }
+                }
+            }
             ok(json!({ "panels": hosted, "bridge": st.bridge_session }))
         }
-        "sessions-view:get" => ok(json!(store::sessions_view())),
-        "sessions-view:set" => ok(sessions::apply_sessions_view(app, st, a(0).as_str().unwrap_or(""))),
         "panel:get-data" => ok(s(&a(0)).and_then(|id| st.panels.get(&id).map(|p| p.data.clone())).unwrap_or(Value::Null)),
         "window:set-pinned" => ok(json!(windows::set_pinned(app, st, label, a(0).as_bool().unwrap_or(false)))),
         "window:get-pinned" => ok(json!(IS_MAC && st.pinned.contains(label))),
@@ -270,6 +322,9 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
             ok(Value::Null)
         }
         // Any window → Eurus RPC through the orb (eurus-agent/docs/agent-config.md).
+        "update:check" => later(update::check(app2)),
+        "update:get" => ok(update::state()),
+        "update:install" => later(update::install(app2)),
         "agent:rpc" => {
             let (method, payload) = (a(0), a(1));
             // Compacting waits for the model; opening a conversation, for the running tools.
@@ -334,6 +389,7 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
                 Ok(files::attachments(paths).await)
             })
         }
+        "app:home" => ok(json!(super::home())),
         "acp:getCwd" => ok(json!(st.current_cwd)),
         "acp:getCommands" => ok(st.active_chat_panel.as_ref().and_then(|id| st.panels.get(id)).and_then(|p| p.acp.as_ref())
             .map(|x| Value::Array(x.commands.clone())).unwrap_or(json!([]))),
@@ -350,6 +406,11 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
         "acp:resetSession" => {
             let Some(id) = panel else { return Reply::Now(Err("No ACP instance for this panel".into())) };
             later(async move { sessions::reset_session(&id).await })
+        }
+        "sessions:reference" => {
+            let id = a(0).as_str().unwrap_or("").to_string();
+            let summary = st.core_sessions.iter().find(|s| s["session"] == id.as_str()).cloned().unwrap_or(json!({ "session": id }));
+            later(async move { sessions::reference(summary).await.map(Value::String) })
         }
         "panels:list" => ok(Value::Array(sessions::sessions_list(app, st, a(0) == true))),
         "app-windows:list" => ok(Value::Array(windows::APP_WINDOWS.iter().filter(|(id, _)| win(app, id).is_some())
@@ -375,8 +436,14 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
             let path = a(0).as_str().unwrap_or("").to_string();
             later(async move { tokio::fs::read_to_string(&path).await.map(Value::String).map_err(|e| e.to_string()) })
         }
+        "files:search" => {
+            let (root, query) = (crate::content::expand_home(a(0).as_str().unwrap_or("~")), s(&a(1)).unwrap_or_default());
+            later(async move {
+                tauri::async_runtime::spawn_blocking(move || super::file_search::search(&root, &query)).await.map_err(|e| e.to_string())
+            })
+        }
         "acp:listDir" => {
-            let path = a(0).as_str().unwrap_or("").to_string();
+            let path = crate::content::expand_home(a(0).as_str().unwrap_or(""));
             later(async move {
                 let mut rd = tokio::fs::read_dir(&path).await.map_err(|e| e.to_string())?;
                 let mut entries = Vec::new();
@@ -392,6 +459,10 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
         "acp:setSessionOption" => {
             let (id, config, value) = (s(&a(0)), a(1).as_str().unwrap_or("").to_string(), a(2));
             later(async move { core_link::call("set_option", json!({ "id": id, "configId": config, "value": value })).await })
+        }
+        "acp:auth" => {
+            let (profile, login) = (s(&a(0)), a(1));
+            later(async move { core_link::call("auth", json!({ "profile": profile, "login": login })).await })
         }
         // The MCP servers of one session, and switching one for it (the agent loads it again).
         "acp:getSessionMcp" => {
@@ -453,10 +524,59 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
                 Ok(res.unwrap_or_else(|e| json!({ "ok": false, "reason": e })))
             })
         }
+        "setup:check" => {
+            let dir = s(&a(0));
+            later(async move { tauri::async_runtime::spawn_blocking(move || crate::setup::check(dir)).await.map_err(|e| e.to_string()) })
+        }
+        "setup:install" => {
+            let (id, dir) = (a(0).as_str().unwrap_or("").to_string(), s(&a(1)));
+            later(async move { tauri::async_runtime::spawn_blocking(move || crate::setup::install(&app2, &id, dir)).await.map_err(|e| e.to_string()) })
+        }
+        "setup:pick-folder" => later(async move {
+            Ok(tauri::async_runtime::spawn_blocking(move || host::pick_folder(&app2)).await.ok().flatten().map(Value::String).unwrap_or(Value::Null))
+        }),
+        "setup:config" => {
+            let (dir, input) = (a(0).as_str().unwrap_or("").to_string(), a(1));
+            later(async move {
+                let op = if input.is_null() { "get" } else { "set" };
+                tauri::async_runtime::spawn_blocking(move || crate::setup::agent_config(&dir, op, Some(&input).filter(|v| !v.is_null())))
+                    .await.map_err(|e| e.to_string())?
+            })
+        }
+        "setup:voices" => {
+            let (dir, req) = (a(0).as_str().unwrap_or("").to_string(), json!({ "op": "voices", "provider": a(1), "keys": a(2) }));
+            let app = app.clone();
+            later(async move { tauri::async_runtime::spawn_blocking(move || crate::setup::voice_request(&app, &dir, req)).await.map_err(|e| e.to_string())? })
+        }
+        "setup:say" => {
+            let (dir, req, app) = (a(0).as_str().unwrap_or("").to_string(), a(1), app.clone());
+            later(async move { tauri::async_runtime::spawn_blocking(move || crate::setup::say(&app, &dir, req).map(|id| json!(id))).await.map_err(|e| e.to_string())? })
+        }
+        "setup:hush" => {
+            let (dir, app) = (a(0).as_str().unwrap_or("").to_string(), app.clone());
+            tauri::async_runtime::spawn_blocking(move || crate::setup::hush(&app, &dir));
+            ok(Value::Null)
+        }
+        "setup:finish" => {
+            store_changed(app, crate::setup::finish(a(0).as_str().unwrap_or(""), &a(1)));
+            if win(app, "input").is_none() {
+                windows::create_input(app, st);
+            }
+            let launch = app.clone();
+            tauri::async_runtime::spawn_blocking(move || crate::launcher::sync(launch));
+            ok(Value::Null)
+        }
         "settings:get" => ok(store::read()),
         "launcher:status" => ok(crate::launcher::status()),
+        "launcher:ensure" => {
+            let launch = app.clone();
+            later(async move {
+                tauri::async_runtime::spawn_blocking(move || json!(crate::launcher::ensure(launch))).await.map_err(|e| e.to_string())
+            })
+        }
         "settings:save" => {
             let before = windows::current_vibrancy();
+            let grain_before = windows::current_grain();
             store_changed(app, store::save_settings(&a(0)));
             let launch = app.clone();
             tauri::async_runtime::spawn_blocking(move || crate::launcher::sync(launch));
@@ -464,6 +584,8 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
             // (MCP edits from Eurus save settings too and must leave the windows alone).
             if windows::current_vibrancy() != before {
                 windows::apply_vibrancy_to_all(app);
+            } else if windows::current_grain() != grain_before {
+                windows::apply_grain_to_all(app);
             }
             broadcast(app, "settings:changed", vec![store::read()]);
             ok(Value::Null)
@@ -482,13 +604,37 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
             let config = a(0);
             later(async move { Ok(crate::mcp::probe(&config).await) })
         }
+        "voice-agents:list" => later(crate::voice_agents::list()),
+        "voice-agents:set" => {
+            let (id, on) = (a(0).as_str().unwrap_or("").to_string(), a(1) == true);
+            later(async move { crate::voice_agents::set(&id, on).await })
+        }
+        // OAuth connections (oauth.rs): sign in, paste the redirect, sign out, status, token.
+        c if c.starts_with("oauth:") => {
+            crate::oauth::set_app(app);
+            let id = s(&a(0)["id"]).unwrap_or_default();
+            match c {
+                "oauth:status" => ok(if id.is_empty() { crate::oauth::status_all() } else { crate::oauth::status(&id) }),
+                "oauth:connect" => later(crate::oauth::connect(id)),
+                "oauth:paste" => ok(crate::oauth::paste(&id, a(0)["url"].as_str().unwrap_or(""))),
+                "oauth:disconnect" => ok(crate::oauth::disconnect(&id)),
+                "oauth:token" => {
+                    let refresh = a(0)["refresh"] == true;
+                    later(async move { Ok(crate::oauth::token(&id, refresh).await) })
+                }
+                _ => Reply::Now(Err(format!("unknown channel {c}"))),
+            }
+        }
         "transcript:get" => ok(Value::Array(st.messages.clone())),
         "windows:get" => ok(st.last_snapshot.clone().unwrap_or_else(|| windows::layer_snapshot(st))),
         "window:action" => ok(windows::window_action(app, st, a(0).as_str().unwrap_or(""), a(1).as_str().unwrap_or(""), &a(2))),
         "confirmation:request-from-brain" => {
             let p = a(0);
             let id = s(&p["requestId"]).unwrap_or_else(|| format!("brain-{}-{}", now_ms(), rand36(4)));
-            let req = confirm::build_voice_agent_request(&id, &p["question"], &p["toolCall"], &p["options"]);
+            let mut req = confirm::build_voice_agent_request(&id, &p["question"], &p["toolCall"], &p["options"]);
+            if p["card"].is_object() {
+                req["card"] = p["card"].clone();
+            }
             let (tx, rx) = oneshot::channel();
             confirm::enqueue(app, st, req, Box::new(move |o| { let _ = tx.send(o); }));
             later(async move {
@@ -496,6 +642,7 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
                 Ok(json!({ "decision": if option.is_some() { "answered" } else { "cancelled" }, "optionId": option }))
             })
         }
+        "confirmation:questions" => ok(json!(confirm::questions(st))),
         "confirm:show" => {
             let q = a(0).as_str().map(String::from).or_else(|| a(0)["question"].as_str().map(String::from)).unwrap_or_default();
             later(async move { Ok(json!(tauri::async_runtime::spawn_blocking(move || host::confirm(&app2, &q)).await.unwrap_or(false))) })
@@ -556,8 +703,16 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
         "shared:get-state" => ok(if st.shared_tools.is_null() { json!({ "tools": null, "enabled": [] }) } else { st.shared_tools.clone() }),
         "livekit:get-status" => ok(if st.livekit_status.is_null() { json!({ "status": "disconnected", "error": null }) } else { st.livekit_status.clone() }),
         "livekit:get-connection-details" => {
-            let resume = std::mem::take(&mut st.resume_next);
-            Reply::Now(crate::bridge::livekit_connection_details(resume))
+            // `true`: the room to rejoin had no agent left, so resume in a fresh one.
+            let resume = std::mem::take(&mut st.resume_next) || a(0) == json!(true);
+            let rejoin = st.rejoin.take();
+            let rejoined = rejoin.is_some();
+            let room = rejoin.unwrap_or_else(crate::bridge::fresh_room);
+            st.room = Some(room.clone());
+            Reply::Now(crate::bridge::livekit_connection_details(resume, room).map(|mut details| {
+                details["rejoined"] = json!(rejoined);
+                details
+            }))
         }
         other => Reply::Now(Err(format!("No handler registered for '{other}'"))),
     }

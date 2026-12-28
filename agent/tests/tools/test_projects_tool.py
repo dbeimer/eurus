@@ -228,3 +228,19 @@ def test_the_card_example_of_the_docs_parses(folder):
     loaded = pt.load_card(path)
     assert loaded is not None and pt.validate_meta(loaded.meta, "mi-canal") is None
     assert loaded.sections["Tareas"].startswith("- Guion del vídeo 3")
+
+
+@pytest.mark.asyncio
+async def test_patching_tareas_cannot_drop_a_task_with_id(tmp_path):
+    (tmp_path / "general.md").write_text("## Tareas\n- [ ] A · id: a\n- suelta\n")
+    refused = json.loads(
+        await pt.project_action(
+            "patch", "general", section="Tareas", content="- suelta", projects_dir=tmp_path
+        )
+    )
+    assert refused["code"] == "use_task_tool" and refused["lost"] == ["a"]
+    assert "id: a" in (tmp_path / "general.md").read_text()
+    kept = await pt.project_action(
+        "patch", "general", section="Tareas", content="- [ ] B · id: a", projects_dir=tmp_path
+    )
+    assert json.loads(kept)["ok"]

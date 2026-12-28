@@ -591,6 +591,26 @@ def test_projects_dir_default_relative_and_invalid():
             settings_from_dict({"projects": bad})
 
 
+@pytest.mark.parametrize(
+    ("key", "good", "bad"), [("llm_effort", "none", "mucho"), ("llm_max_tokens", 4096, 20)]
+)
+def test_brain_limits(key, good, bad):
+    data = {"voice": {"mode": "pipeline"}, "pipeline": {"llm_provider": "acp", key: good}}
+    settings_from_dict(data)
+    settings_from_dict({**data, "pipeline": {"llm_provider": "acp", key: None}})
+    with pytest.raises(ConfigurationError, match=f"pipeline.{key}"):
+        settings_from_dict({**data, "pipeline": {"llm_provider": "acp", key: bad}})
+
+
+def test_reasoning_off_only_where_the_model_can():
+    from eurus.config.reasoning import resolve, thinking_off
+
+    assert thinking_off("anthropic/claude-haiku-5.5") == "disabled"
+    assert resolve("haiku", None) == "none" and resolve("opus", None) == "low"
+    assert resolve("opus", "none") == "low" and resolve("haiku", "high") == "high"
+    assert resolve(None, None) == "low"
+
+
 def test_acp_provider_defaults_without_keys(monkeypatch):
     from eurus.config.settings import acp_llm_options
 
@@ -601,7 +621,7 @@ def test_acp_provider_defaults_without_keys(monkeypatch):
         "pipeline": {"llm_provider": "acp", "tts_provider": "phonon"},
     }
     settings_from_dict(data).validate_credentials()
-    assert acp_llm_options({}) == {"profile": "Claude Code", "timeout": 30}
+    assert acp_llm_options({}) == {"profile": "Claude Code", "verbosity": None, "timeout": 30}
     other = {**data, "pipeline": {**data["pipeline"], "acp": {"profile": "Codex", "timeout": 60}}}
     assert settings_from_dict(other).data["pipeline"]["acp"]["profile"] == "Codex"
     from eurus.config.remote import credential_status
@@ -618,6 +638,7 @@ def test_acp_provider_defaults_without_keys(monkeypatch):
     [
         ({"profile": ""}, "pipeline.acp.profile"),
         ({"timeout": 0}, "pipeline.acp.timeout"),
+        ({"verbosity": "x"}, "pipeline.acp.verbosity"),
         ({"x": 1}, "pipeline.acp"),
     ],
 )

@@ -81,7 +81,7 @@ paso del deshacer nativo de Excalidraw.
 | `client_canvas_connect` | `from[]` → `to[]`, `label` y `style`, sin duplicar; `reconnect` mueve un extremo |
 | `client_canvas_disconnect` | por `ids`, por `pairs` o por `nodes` |
 | `client_canvas_remove` | borra elementos con sus flechas |
-| `client_canvas_undo` / `client_canvas_redo` | `steps` sobre el historial nativo |
+| `client_canvas_history` | `action` (`undo` o `redo`) y `steps` sobre el historial nativo |
 
 Las referencias aceptan el id de Eurus, el id de Excalidraw o el texto visible, sin mayúsculas
 ni tildes. Los errores devuelven `{ok:false, code}`:

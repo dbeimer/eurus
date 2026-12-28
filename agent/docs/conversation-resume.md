@@ -94,6 +94,18 @@ archivo de `last`. Como el cliente la envía en todo arranque (escenario «Arran
 `restore-desktop-state`), la oferta solo suena cuando la transcripción está vacía, es decir,
 tras una conversación nueva; una marca sin transcripción se trata como arranque normal.
 
+## Reinicio de la app en la misma sala
+
+Una app que se reinicia por dentro puede volver a la llamada sin que Eurus cargue de nuevo:
+
+- publica el atributo `eurus.rejoin` = `1` al entrar; si sale sin borrarlo, la sesión sigue
+  abierta y los avisos esperan a que vuelva;
+- vuelve con un token para la misma sala y la misma identidad; no hay saludo ni reanudación;
+- al colgar lo borra antes de salir, y la sesión se cierra como siempre;
+- si la sesión se cierra (por colgar o por un fallo del modelo), Eurus sale de la sala, y la app
+  que vuelva sin encontrarlo pide una sala nueva;
+- si nadie vuelve, LiveKit cierra la sala vacía a los 20 s y la sesión termina.
+
 ## Configuración
 
 ```yaml

@@ -22,6 +22,25 @@ function getSegTs(seg: { firstReceivedTime?: number; lastReceivedTime?: number }
   return seg.firstReceivedTime ?? seg.lastReceivedTime ?? Date.now()
 }
 
+/** The skill a call loads (`skill_view`, also through `tool_call`), shown as such in the chat:
+ *  «Skill · name», plus how many tools it brought (`tools:` in its SKILL.md); and the model's
+ *  own `tool_load`: «Tools cargadas / descargadas · names». */
+function skillTitle(e: BrainEvent): string | null {
+  const input = (e.rawInput ?? {}) as Record<string, any>
+  const inner = e.title === 'tool_call' ? input.name : e.title
+  const args = (e.title === 'tool_call' ? input.arguments : input) ?? {}
+  const name = typeof inner === 'string' && inner.startsWith('skill:') ? inner.slice(6)
+    : inner === 'skill_view' && !args.file_path ? args.skill_name : null
+  if (inner === 'tool_load') {
+    const names: string[] = Array.isArray(args.names) ? args.names : []
+    return `${args.unload ? 'Tools descargadas' : 'Tools cargadas'} · ${names.join(', ')}`
+  }
+  if (!name) return null
+  const tools = /^Tools loaded for this skill: ([^.]*)\./.exec(typeof e.content === 'string' ? e.content : '')
+  const count = tools ? tools[1].split(', ').length : 0
+  return `Skill · ${name}${count ? ` · ${count} tools` : ''}`
+}
+
 function brainEventToPart(e: BrainEvent): Part | null {
   if (e.kind === 'thought') {
     return { type: 'thought', text: e.text ?? '', _raw: e }
@@ -51,12 +70,13 @@ function brainEventToPart(e: BrainEvent): Part | null {
     return {
       type: 'tool_call',
       toolCallId: e.toolCallId ?? `evt-${e.id}`,
-      title: e.title || e.toolKind || 'tool',
+      title: skillTitle(e) || e.title || e.toolKind || 'tool',
       status,
       locations: (e.locations || []).map((p) => ({ path: p })),
       kind: e.toolKind,
       content: undefined,
-      rawOutput: e.content, // scanned for images (toolMedia)
+      rawInput: e.rawInput,
+      rawOutput: e.content, // scanned for images (toolMedia); shown as the tool's output
       _raw: e,
     }
   }
@@ -102,12 +122,14 @@ export function useEurusMessages(
     const messages: Message[] = []
     let currentAgentId: string | null = null
 
+    // The id is the bubble's React key, and this runs again on every live word: it must come out the
+    // same (from the message it answers), or each word remounts every reply and the chat flickers.
     const ensureAgentMessage = (ts: number): Message => {
       if (currentAgentId) {
         const existing = messages.find((m) => m.id === currentAgentId)
         if (existing) return existing
       }
-      const id = `agent-${messages.length}-${Date.now()}`
+      const id = `agent-after-${messages[messages.length - 1]?.id ?? 'start'}`
       const msg: Message = { id, role: 'agent', parts: [], ts }
       messages.push(msg)
       currentAgentId = id
@@ -151,22 +173,20 @@ export function useEurusMessages(
       if (item.kind === 'agent-voice') {
         const seg = item.payload as SegmentLike
         const msg = ensureAgentMessage(item.ts)
-        // Maintain a single text part with the latest accumulated text from
-        // all agent segments seen so far in this turn. Track each segment
-        // payload as a "chunk" so the raw debug shows the full streaming
-        // history (matches how ACP messages render their _chunks).
-        const textPart = msg.parts.find((p) => p.type === 'text') as
-          | { type: 'text'; text: string; _raw?: unknown; _chunks?: unknown[] }
-          | undefined
+        // One text part per spoken segment, placed where it started, so text and
+        // tools read in the order they happened (like ACP sessions). Updates of
+        // the same segment land in its part; each payload is kept as a "chunk"
+        // for the raw debug view.
+        const textPart = msg.parts.find(
+          (p) => p.type === 'text' && (p._raw as SegmentLike | undefined)?.id === seg.id,
+        ) as { type: 'text'; text: string; _raw?: unknown; _chunks?: unknown[] } | undefined
         if (textPart) {
           textPart.text = seg.text.length > textPart.text.length ? seg.text : textPart.text
           textPart._raw = seg
           const prevChunks = textPart._chunks ?? []
           textPart._chunks = [...prevChunks, seg]
         } else {
-          // Insert text part at the BEGINNING so it reads as the agent's
-          // intent, with tools/thoughts following it visually.
-          msg.parts.unshift({
+          msg.parts.push({
             type: 'text',
             text: seg.text,
             _raw: seg,

@@ -1,7 +1,13 @@
-import { IS_DARK } from '../constants/themes'
+import { useSyncExternalStore } from 'react'
 
-// Glass theme is the only theme; this hook stays as a tiny shim so existing
-// callers can keep reading `isDark` without churn.
+// The app follows the system appearance (light or dark); index.css flips its colours with the
+// same media query, this hook is for what CSS can't reach (the 3D cube).
+const query = matchMedia('(prefers-color-scheme: dark)')
+const subscribe = (cb: () => void) => {
+  query.addEventListener('change', cb)
+  return () => query.removeEventListener('change', cb)
+}
+
 export function useTheme() {
-  return { isDark: IS_DARK }
+  return { isDark: useSyncExternalStore(subscribe, () => query.matches) }
 }

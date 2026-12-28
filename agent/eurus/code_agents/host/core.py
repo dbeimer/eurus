@@ -27,6 +27,10 @@ def state_file() -> Path:
     return dir() / "code-agents.json"
 
 
+def eurus_mcp_file() -> Path:
+    return dir() / "eurus-mcp.json"
+
+
 def now_ms() -> int:
     return time.time_ns() // 1_000_000
 
@@ -39,6 +43,7 @@ class HostError(Exception):
 class Client:
     writer: asyncio.StreamWriter
     voice: bool = False
+    questions: bool = False  # it shows question cards; older clients take all for permissions
 
     def send(self, line: str) -> None:
         if not self.writer.is_closing():
@@ -76,6 +81,11 @@ class Session:
     plan: list | None = None
     replay: Replay = field(default_factory=Replay)
     busy: bool = False
+    # Another client (Warp, a terminal) is in a turn of this agent session: seen in its
+    # transcript, no prompts until it ends. `tail`: [agent session id, file, offset, own until].
+    external: bool = False
+    external_at: float = 0.0
+    tail: list | None = None
     failed: bool = False
     starting: bool = False
     # [turnId, final text so far]
@@ -88,11 +98,21 @@ class Session:
     origin: tuple | None = None
     # Subagents seen per toolCallId: [name, report announced].
     subagents: dict = field(default_factory=dict)
-    # Eurus' voice brain (`open{llm: true}`): hidden, no worktree, only `llm_mcp`, no Eurus
-    # instructions, own tools off, permissions decided here, out of the working sessions.
     llm: bool = False
     llm_mcp: list = field(default_factory=list)
+    llm_skills: str | None = None
+    llm_tuning: dict = field(default_factory=dict)
     mcp_off: list = field(default_factory=list)  # names of shared MCP servers it goes without
+    # "task" (analysis of a task, write-protected), "code" or None (a plain session).
+    kind: str | None = None
+    task: str | None = None  # "<project>/<id>"
+    writable: list = field(default_factory=list)  # task sessions: the only folders it writes
+    protected: list = field(default_factory=list)  # extra roots the client asks to protect
+    deny: list = field(default_factory=list)  # every protected root, as last applied
+    # The open question that pauses it (a `request` of kind "question"), saved across restarts.
+    question: dict | None = None
+    question_count: int = 0
+    loading: bool = False  # `session/load` is replaying history: nothing in it is new work
 
     def connected(self) -> bool:
         return self.conn is not None and self.session_id is not None
@@ -120,7 +140,6 @@ class Core:
         # End-of-turn notices until a voice client acknowledges them: [notice, sent to].
         self.notices: list[list] = []
         self.active: str | None = None
-        # The `eurus` MCP entry the desktop app announces (its bridge); none without the app.
         self.eurus_mcp: dict | None = None
         self.gen = 0
         self.counter = 0
@@ -137,6 +156,13 @@ class Core:
         line = json.dumps(msg)
         for c in list(self.clients.values()):
             c.send(line)
+
+    def ask(self, msg: dict) -> None:
+        """To the clients that know question cards."""
+        line = json.dumps(msg)
+        for c in list(self.clients.values()):
+            if c.questions:
+                c.send(line)
 
     def to_viewers(self, s: Session | str | None, msg: dict, skip: tuple | None = None) -> None:
         """To every viewer of a session (each `(client, sub)` gets its own copy), except `skip`."""
@@ -174,6 +200,24 @@ class Core:
 
     # ── Persist ─────────────────────────────────────────────────────────────
 
+    def announce_mcp(self, entry: dict) -> None:
+        self.eurus_mcp = entry
+        if not self.persisting:
+            return
+        try:
+            eurus_mcp_file().write_text(json.dumps(entry, ensure_ascii=False))
+        except OSError:
+            pass
+
+    def recall_mcp(self) -> None:
+        if self.eurus_mcp is not None:
+            return
+        try:
+            entry = json.loads(eurus_mcp_file().read_text())
+        except (OSError, ValueError):
+            return
+        self.eurus_mcp = entry if isinstance(entry, dict) else None
+
     def persist(self) -> None:
         """Open sessions, so a restarted host loads them again."""
         if not self.persisting:
@@ -197,9 +241,40 @@ def saved(s: Session) -> dict:
     return {
         "id": s.id, "profileId": s.profile.get("id"), "cwd": s.cwd, "worktree": s.worktree,
         "sessionId": s.session_id, "model": s.model(), "default": s.default, "hidden": s.hidden,
-        "title": s.title, "busy": s.busy, "llm": s.llm,
-        "mcpServers": s.llm_mcp if s.llm else None, "mcpOff": s.mcp_off,
+        "title": s.title, "busy": s.busy, "llm": s.llm, "tuning": s.llm_tuning,
+        "mcpServers": s.llm_mcp[:1] if s.llm else None, "mcpOff": s.mcp_off,
+        "skills": s.llm_skills,
+        "kind": s.kind, "task": s.task, "writable": s.writable, "protected": s.protected,
+        "question": s.question,
     }  # fmt: skip
+
+
+def conversations_file() -> Path:
+    return dir() / "task-conversations.json"
+
+
+def task_conversations() -> dict:
+    """Agent session id → how it must be opened again. Kept after its session ends, so a task's
+    conversation is never loaded without its protection."""
+    try:
+        data = json.loads(conversations_file().read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def remember_conversation(s: Session) -> None:
+    if s.kind != "task" or not s.session_id:
+        return
+    data = task_conversations()
+    data[s.session_id] = {
+        "task": s.task, "cwd": s.cwd, "writable": s.writable, "protected": s.protected,
+    }  # fmt: skip
+    path = conversations_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False))
+    tmp.replace(path)
 
 
 CORE = Core()

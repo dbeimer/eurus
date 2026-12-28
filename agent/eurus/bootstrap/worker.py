@@ -2,8 +2,12 @@
 
 import asyncio
 import itertools
+import json
 import os
 import time
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
 
 
 async def entrypoint(ctx):
@@ -11,6 +15,7 @@ async def entrypoint(ctx):
 
     from eurus.adapters.livekit import (
         acp_rpc,
+        external_voice,
         notice_rpc,
         notify_rpc,
         settings_rpc,
@@ -22,6 +27,7 @@ async def entrypoint(ctx):
     from eurus.adapters.livekit.screen import ScreenWatch
     from eurus.adapters.livekit.session import gate_preemptive_generation
     from eurus.adapters.livekit.terminal_relay import TerminalRelay
+    from eurus.adapters.livekit.voice_judge import TURN, VoiceJudge
     from eurus.adapters.observability.logging import logger, setup_logger
     from eurus.bootstrap.local import open_runtime
     from eurus.code_agents import client as code_agents_client
@@ -56,7 +62,11 @@ async def entrypoint(ctx):
     servers = settings.mcp_servers + tuple(
         s for s in extra if s.id not in {c.id for c in settings.mcp_servers}
     )
-    async with open_runtime(settings, mcp_servers=servers) as runtime:
+    from eurus.adapters.livekit.oauth import room_token_source
+
+    async with open_runtime(
+        settings, mcp_servers=servers, token_source=room_token_source(ctx.room)
+    ) as runtime:
         await runtime.bus.emit("ROOM_CONNECTED", {"room": ctx.room.name})
         images = _register_images(ctx.room, runtime)  # before typed turns can wait on it
         await runtime.start(
@@ -65,10 +75,11 @@ async def entrypoint(ctx):
             room_input_options=RoomInputOptions(
                 noise_cancellation=_noise_cancellation(),
                 text_input_cb=lambda session, event: _on_text(
-                    runtime, event.text, images, _attachment_names(event)
+                    runtime, event.text, images, _attachments(event)
                 ),
             ),
         )
+        rejoin = _keep_for_rejoin(ctx.room, runtime)
         voice = acp_rpc.register(
             ctx.room.local_participant,
             ctx.room,
@@ -85,6 +96,10 @@ async def entrypoint(ctx):
         settings_registry.on_apply("code_agents.auto_reply", set_auto_reply)
         notify_rpc.register(ctx.room.local_participant, runtime)  # same queue as ACP
         notice_rpc.register(ctx.room.local_participant, runtime)
+        pipeline = settings.data.get("pipeline") or {}  # the brain's provider and model
+        judge = VoiceJudge(pipeline)
+        voice.live.judge = VoiceJudge(pipeline, TURN, "eurus-judge-panel")
+        external_voice.register(ctx.room.local_participant, runtime, voice, judge)
         # Flows: general tools; their ACP stages ride on `voice` (add-agent-flows D4, D8).
         flows = FlowEngine(
             voice=voice,
@@ -97,6 +112,7 @@ async def entrypoint(ctx):
             runs_dir=FLOW_RUNS_DIR,
         )
         flows.register(ctx.room.local_participant)  # the «Flujos» window (D9)
+        task_engine = _register_tasks(ctx.room, runtime, voice, flows, settings)
         # Clients watch Eurus's terminals (the shells live in the terminal host).
         TerminalRelay(ctx.room, terminals_client.get()).register()
         terminal_notice.register(runtime, terminals_client.get())  # `done` → notice
@@ -113,9 +129,11 @@ async def entrypoint(ctx):
         runtime.on_reset = on_reset  # the model's new_conversation shares the RPC hook
         gate_preemptive_generation()  # bridged turns never start a preemptive reply
         config = _agent_config(runtime, voice, screen, settings.data)
+        config.appliers["tasks"] = task_engine.options.update
         _register_rpc(
             ctx.room.local_participant, runtime, on_reset=on_reset, voice=voice, config=config
         )
+        _register_oauth(ctx.room.local_participant, runtime, servers)
         from eurus.adapters.livekit import conversation_history
 
         # The «Conversaciones» window: saved conversations, apart from the live context view.
@@ -130,6 +148,7 @@ async def entrypoint(ctx):
         _wire_listening(ctx.room.local_participant, runtime, runtime.wake)
         participant = await ctx.wait_for_participant()
         _gate_backlog(ctx, runtime, participant)
+        rejoin.on_back = voice.queue.poke  # notices that waited for the client go now
         await _attach_client_tools(
             ctx.room,
             runtime,
@@ -157,6 +176,10 @@ async def entrypoint(ctx):
         publisher.cancel()
         screen.close()
         flows.close()  # its runs are free for the next call to restore
+        task_engine.close()
+    # The session is over (hung up, or the model failed): Eurus leaves the room, so an app that
+    # restarts does not come back to a call nobody attends.
+    ctx.shutdown(reason="session closed")
 
 
 GREETING = "Greet the user in one sentence, in character and in the user's language."
@@ -249,6 +272,59 @@ def _start_wake_word(settings, bridge):
     return wake, asyncio.create_task(asyncio.to_thread(wakeword.load, options, on_detect))
 
 
+REJOIN_ATTRIBUTE = "eurus.rejoin"  # set by a client that restarts into the same room
+
+
+def _keep_for_rejoin(room, runtime):
+    """A client with `eurus.rejoin` that leaves without clearing it (its app restarts) finds the
+    session as it was: only then the SDK does not close it. Hanging up clears it first. If nobody
+    comes back, LiveKit closes the empty room (20 s) and the job ends with it.
+
+    While it is away `runtime.client_away` holds the notices (`LiveKitVoice.is_safe`).
+    """
+    from loguru import logger
+
+    state = SimpleNamespace(on_back=None)
+    left: set[str] = set()
+
+    def marked(participant) -> bool:
+        return bool((participant.attributes or {}).get(REJOIN_ATTRIBUTE))
+
+    def update(participant) -> None:
+        # The SDK reads this option when the participant leaves; it has no public setter.
+        runtime.session.room_io._options.close_on_disconnect = not marked(participant)
+
+    def linked(participant) -> bool:
+        return participant.identity == runtime.session.room_io._participant_identity
+
+    def on_attributes(changed, participant) -> None:
+        if REJOIN_ATTRIBUTE in changed and linked(participant):
+            update(participant)
+
+    def on_left(participant) -> None:
+        if linked(participant) and marked(participant):
+            left.add(participant.identity)
+            runtime.client_away = True
+            logger.info("Cliente fuera | se espera su regreso | room={}", room.name)
+
+    def on_joined(participant) -> None:
+        if participant.identity not in left:
+            return
+        left.discard(participant.identity)
+        runtime.client_away = False
+        logger.info("Cliente de vuelta en la misma sala | room={}", room.name)
+        if state.on_back is not None:
+            state.on_back()
+
+    room.on("participant_attributes_changed", on_attributes)
+    room.on("participant_disconnected", on_left)
+    room.on("participant_connected", on_joined)
+    for participant in (getattr(room, "remote_participants", None) or {}).values():
+        if marked(participant):  # it was set while the models loaded
+            update(participant)
+    return state
+
+
 LISTENING_ATTRIBUTE = "eurus.listening"
 FLOOR_ATTRIBUTE = "eurus.floor"  # here | elsewhere: another client holds the floor
 TURN_ATTRIBUTE = "eurus.turn"
@@ -286,7 +362,22 @@ def _gate_backlog(ctx, runtime, participant) -> None:
     if not isinstance(stt, BacklogSTT):
         return
     room = ctx.room
-    stt.policy = backlog_policy(participant, runtime.wake, room.name)
+    external = runtime.agent.external
+
+    def listen_to(who) -> None:
+        stt.policy = backlog_policy(
+            who, runtime.wake, room.name, lambda: external is not None and bool(external.holder)
+        )
+        if external is not None:
+            external.blocked = lambda: (
+                "elsewhere"
+                if floor_holder() not in (None, room.name)
+                else "mic_muted"
+                if mic_muted(who)
+                else None
+            )
+
+    listen_to(participant)
     if not mic_muted(participant):
         claim_floor(room.name)
 
@@ -305,6 +396,11 @@ def _gate_backlog(ctx, runtime, participant) -> None:
         if is_user_mic(who, publication):
             logger.info("Micrófono | activado | room={}", room.name)
             claim_floor(room.name)
+
+    def on_rejoined(who) -> None:
+        # The same client after its app restarted: a new object, with the microphone it has now.
+        if who.identity == participant.identity:
+            listen_to(who)
 
     async def release(*_) -> None:
         release_floor(room.name)
@@ -327,6 +423,7 @@ def _gate_backlog(ctx, runtime, participant) -> None:
     runtime._spawn(publish_floor())
     room.on("track_muted", on_muted)
     room.on("track_unmuted", on_mic_opened)
+    room.on("participant_connected", on_rejoined)
     room.on("track_published", lambda publication, who: on_mic_opened(who, publication))
     ctx.add_shutdown_callback(release)
 
@@ -351,10 +448,64 @@ def _wire_listening(participant, runtime, wake) -> None:
     )
 
 
+def _register_tasks(room, runtime, voice, flows, settings):
+    """Task tracking: the `task` and `code_start` tools, its RPCs and its due notices."""
+    from eurus.adapters.livekit.task_rpc import TaskEngine, users_turn
+    from eurus.code_agents import client as code_agents_client
+    from eurus.tools import acp_tool
+
+    def user_ordering() -> bool:
+        """The turn is the user's, not a notice or an agent's answer being told."""
+        if voice.queue.playing or voice._answerable is not None:
+            return False
+        return users_turn(runtime.session.history.items)
+
+    async def ask_user(question: str, options: list[dict]) -> str | None:
+        """A card in the client's confirmation window; None if nobody chose."""
+        title, _, detail = question.partition("\n")
+        kinds = {"accept": "allow_once", "reject": "reject_once"}
+        payload = {
+            "requestId": f"task-{uuid.uuid4().hex[:8]}",
+            "question": title,
+            # With a card the client asks inside its chat while that is in view.
+            "card": {"title": title, "detail": detail},
+            "options": [
+                {"optionId": o["id"], "name": o["label"], "kind": kinds.get(o["id"], "")}
+                for o in options
+            ],
+        }
+        raw = await room.local_participant.perform_rpc(
+            destination_identity=voice._client_identity(),
+            method="requestPermissionFromBrain",
+            payload=json.dumps(payload, ensure_ascii=False),
+            response_timeout=3600.0,
+        )
+        return json.loads(raw).get("optionId")
+
+    engine = TaskEngine(
+        settings.projects_dir,
+        code_agents_client.get(),
+        options=dict(settings.tasks),
+        queue=voice.queue,
+        publish=lambda attrs: room.local_participant.set_attributes(attrs),
+        user_ordering=user_ordering,
+        flows=flows,
+        voice_llm=lambda: runtime.session.llm,
+        connected=lambda: bool(room.remote_participants),
+        ask_user=ask_user,
+        active_card=lambda: runtime.agent.active_project,
+    )
+    engine.register(room.local_participant)
+    acp_tool.TRACKER = flows.tasks = engine
+    runtime.agent.base_tools += engine.tools  # published by the `rebuild` that follows
+    return engine
+
+
 def _agent_config(runtime, voice, screen, base: dict | None = None):
     """Remote configuration (docs/agent-config.md): the `live` sections update the component
     that already holds them; everything else waits for the next session (design D4)."""
     from eurus.adapters.livekit.factory import swap_voice
+    from eurus.bootstrap.local import _embedder_factory
     from eurus.config.remote import AgentConfig
 
     config = AgentConfig()
@@ -370,6 +521,10 @@ def _agent_config(runtime, voice, screen, base: dict | None = None):
         "files": runtime.agent.files.update,
         "screen": lambda o: setattr(screen, "width", o["width"]),
         "conversation": _configure_conversation,
+        # A new index and a rebuild: the published tools and the prompt change in this turn.
+        "tool_search": lambda o: runtime._spawn(
+            runtime.agent.configure_tool_search(o, _embedder_factory(o))
+        ),
     }
     reader = getattr(runtime, "reader", None)
     if reader is not None:
@@ -387,6 +542,8 @@ async def _publish_context(participant, state, interval: float = 0.5) -> None:
         attributes = {
             "eurus.context.used": f"{state.context_used:.2f}",
             "eurus.context.size": str(state.context_window or 0),
+            # The exact prompt of the last model call (the fraction moves in 2 000-token steps).
+            "eurus.context.tokens": str(state.context_tokens),
             # Empty deletes the attribute: no tool running.
             "eurus.tool": ",".join(sorted(set(state.running_tools.values()))),
         }
@@ -652,7 +809,13 @@ async def _attach_client_tools(room, runtime, identity: str, voice=None, agent_m
         declared = {
             (t.get("namespace"), t.get("name")) for t in manifest["tools"] if isinstance(t, dict)
         }
-        if ("context", "show") in declared and getattr(runtime, "context_view", None) is not None:
+        # The «Contexto en vivo» window: a `context` window type (`client_window` show
+        # context) or, from older clients, `client_context_show`.
+        context_window = ("context", "show") in declared or any(
+            isinstance(w, dict) and w.get("type") == "context"
+            for w in manifest.get("window_types") or []
+        )
+        if context_window and getattr(runtime, "context_view", None) is not None:
             runtime.context_view.bind(room, who)  # the «Contexto en vivo» window exists
         if "acp" in namespaces[who] and voice is not None:
             voice.host = who
@@ -680,6 +843,10 @@ async def _attach_client_tools(room, runtime, identity: str, voice=None, agent_m
         nonlocal focus_owner
         if focus_owner == who:
             agent.spec_focus, focus_owner = None, None
+        # A dictation does not outlive its client: a restarted app comes back in a call, and its
+        # `setDictation(false)` can arrive before Eurus is in the room, so it would never land.
+        if getattr(agent, "dictation_by", None) == who:
+            agent.dictation, agent.dictation_by = False, None
         attached.pop(who, None)
         catalog.withdraw(who)
         namespaces.pop(who, None)
@@ -725,6 +892,7 @@ def _register_images(room, runtime) -> set[asyncio.Task]:
     tasks: set[asyncio.Task] = set()
 
     async def receive(reader) -> None:
+        name = reader.info.name
         opts = runtime.agent.files
         limit = opts["max_file_mb"] * 1024 * 1024
         raw = bytearray()
@@ -733,6 +901,8 @@ def _register_images(room, runtime) -> set[asyncio.Task]:
             if len(raw) > limit:
                 logger.warning("Dropped image over {} MB | {}", limit // 2**20, reader.info.name)
                 return
+        # A pasted image has no file: kept on disk, so a code agent can be handed its path.
+        PASTED[name] = await asyncio.to_thread(_keep_pasted, name, bytes(raw))
         try:
             image = await asyncio.to_thread(
                 encode_image, bytes(raw), reader.info.name, opts["max_image_side"]
@@ -746,32 +916,77 @@ def _register_images(room, runtime) -> set[asyncio.Task]:
     def on_stream(reader, _identity: str) -> None:
         task = asyncio.create_task(receive(reader))
         tasks.add(task)  # keep a reference until it finishes
-        task.add_done_callback(tasks.discard)
+
+        def done(t: asyncio.Task) -> None:
+            tasks.discard(t)
+            # The typed turn gathers these quietly: say why an image is missing.
+            if not t.cancelled() and (exc := t.exception()) is not None:
+                logger.opt(exception=exc).error("Dropped image failed | {}", reader.info.name)
+
+        task.add_done_callback(done)
 
     room.register_byte_stream_handler("eurus.image", on_stream)
     return tasks
 
 
-def _attachment_names(event) -> list[str]:
-    """Names of the files attached to a typed message (text-stream attribute, not its text)."""
+# Images received, by name: where `_keep_pasted` put them (used for those without a file, pasted).
+# ponytail: every image is kept, even those that have a file; they are small (already shrunk)
+# and go after a day. Two pasted with the same name in one message: the last one wins.
+PASTED: dict[str, str] = {}
+PASTED_DIR = Path("~/.eurus/tmp/attachments").expanduser()
+PASTED_KEEP_S = 24 * 3600
+
+
+def _keep_pasted(name: str, data: bytes) -> str:
+    """Writes an attached image under `PASTED_DIR` (older ones go) and returns its path."""
+    import secrets
+
+    PASTED_DIR.mkdir(parents=True, exist_ok=True)
+    for old in PASTED_DIR.iterdir():
+        if time.time() - old.stat().st_mtime > PASTED_KEEP_S:
+            old.unlink(missing_ok=True)
+    path = PASTED_DIR / f"{secrets.token_hex(3)}-{Path(name).name}"
+    path.write_bytes(data)
+    return str(path)
+
+
+def _some_path(name: str) -> dict:
+    return {"path": PASTED[name]} if name in PASTED else {}
+
+
+def _attachments(event) -> list[dict]:
+    """The files attached to a typed message (text-stream attribute, not its text):
+    `{name, path?}`; older clients send bare names."""
     import json
 
     raw = (event.info.attributes or {}).get("eurus.attachments") if event.info else None
     try:
-        names = json.loads(raw) if raw else []
+        items = json.loads(raw) if raw else []
     except ValueError:
         return []
-    return [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
+    out = []
+    for i in items if isinstance(items, list) else []:
+        item = {"name": i} if isinstance(i, str) else i
+        if isinstance(item, dict) and isinstance(item.get("name"), str):
+            out.append(
+                {k: v for k, v in item.items() if k in ("name", "path") and isinstance(v, str)}
+            )
+    return out
 
 
 async def _on_text(
-    runtime, text: str, images: set[asyncio.Task] = frozenset(), attachments: list[str] = ()
+    runtime, text: str, images: set[asyncio.Task] = frozenset(), attachments: list[dict] = ()
 ) -> None:
     """Client text (lk.chat): interrupt like the SDK default; plain prose in text mode."""
     from eurus.application.conversation import TEXT_INSTRUCTIONS
 
     if images:  # its attached images were sent first: they join the context before the reply
         await asyncio.gather(*images, return_exceptions=True)
+    from eurus.code_agents.ops import remember_attachments
+
+    # Pasted images get the path they were kept at; `acp_send` hands these on as references.
+    attachments = [a if a.get("path") else {**a, **_some_path(a["name"])} for a in attachments]
+    remember_attachments(attachments)
 
     from eurus.tools.skills_tool import note_user_turn
 
@@ -789,7 +1004,8 @@ async def _on_text(
         if text is None:
             return
     if attachments and hasattr(runtime.agent, "attach_names"):
-        await runtime.agent.attach_names(attachments)  # own context item, not the user's text
+        names = [f"{a['name']} ({a['path']})" if a.get("path") else a["name"] for a in attachments]
+        await runtime.agent.attach_names(names)  # own context item, not the user's text
     await runtime.session.interrupt()
     wake = getattr(runtime.agent, "wake", None)
     if wake is not None:
@@ -797,6 +1013,31 @@ async def _on_text(
         wake.user_turn()
     extra = {"instructions": TEXT_INSTRUCTIONS} if runtime.state.interaction_mode == "text" else {}
     runtime.session.generate_reply(user_input=text, **extra)
+
+
+def _register_oauth(participant, runtime, servers) -> None:
+    """`oauthChanged` from the app: an OAuth server signed in (connect it now and publish its
+    tools) or signed out / expired (its tools leave). docs/oauth.md."""
+    import json
+
+    async def oauth_changed(data) -> str:
+        payload = json.loads(data.payload or "{}")
+        connection, status = str(payload.get("id")), payload.get("status")
+        mcp = runtime.mcp
+        known = [*(mcp.configs.values() if mcp is not None else ()), *servers]
+        config = next((c for c in known if c.oauth == connection), None)
+        if config is None or mcp is None:
+            return json.dumps({"ok": False, "code": "not_found"})
+        if status == "connected":
+            code = await mcp.add_server(config)
+        else:
+            await mcp.remove_server(config.id)
+            code = "removed"
+        runtime.agent.mcp_tools = list(mcp.tools)
+        await runtime.agent.rebuild()
+        return json.dumps({"ok": code in ("ready", "removed"), "code": code})
+
+    participant.register_rpc_method("oauthChanged", oauth_changed)
 
 
 def _register_rpc(participant, runtime, on_reset=None, voice=None, config=None) -> None:
@@ -846,12 +1087,17 @@ def _register_rpc(participant, runtime, on_reset=None, voice=None, config=None) 
                 voice.host = str(payload["participant"])
             active = payload.get("active", True)
             code = await (
-                voice.bridge_enter(payload.get("session")) if active else voice.bridge_exit()
+                voice.bridge_enter(payload.get("session"), fresh=True)
+                if active
+                else voice.bridge_exit()
             )
+            if active and code != "no_session":  # by hand it may be asleep: the next words count
+                voice.queue.voice.wake()
         return json.dumps({"ok": code != "no_session", "code": code})
 
     async def set_dictation(data) -> str:
         runtime.agent.dictation = bool(json.loads(data.payload or "{}").get("active"))
+        runtime.agent.dictation_by = data.caller_identity if runtime.agent.dictation else None
         return json.dumps(
             {"ok": True, "code": "dictation_on" if runtime.agent.dictation else "dictation_off"}
         )
@@ -881,10 +1127,37 @@ def _register_rpc(participant, runtime, on_reset=None, voice=None, config=None) 
             return json.dumps({"ok": False, "error": "invalid", "setting": "", "message": str(exc)})
 
     async def tool_set(data) -> str:
-        # The client's tool list («Contexto en vivo»): switch one tool on or off.
+        # The client's tool list («Contexto en vivo»): switch one tool on or off, or with
+        # `direct` publish it always or leave it to tool search (`tool_search.core`, saved in
+        # the overrides like Settings; its live applier rebuilds). `names` (a whole group)
+        # instead of `name`: one rebuild for all.
         payload = json.loads(data.payload or "{}")
-        ok = await runtime.agent.set_tool(str(payload.get("name")), bool(payload.get("enabled")))
-        return json.dumps({"ok": ok, "code": "set" if ok else "not_found"})
+        names = payload.get("names") or [payload.get("name")]
+        if "direct" in payload:
+            core = list(runtime.agent.search.options["core"])
+            wanted = [str(n) for n in names]
+            if payload["direct"]:
+                core += [n for n in wanted if n not in core]
+            else:
+                core = [n for n in core if n not in wanted]
+            reply = config.set({"tool_search.core": core})
+            return json.dumps({"ok": reply.get("ok", False), "names": wanted, "core": core})
+        done = await runtime.agent.set_tools([str(n) for n in names], bool(payload.get("enabled")))
+        return json.dumps({"ok": bool(done), "code": "set" if done else "not_found", "names": done})
+
+    async def tool_groups(data) -> str:
+        # The user's groups of tools: no `op` reads them; a change is saved, recorded and sent
+        # to the client's views (`TOOL_GROUPS`).
+        from eurus.agent import tool_groups as groups
+
+        change = json.loads(data.payload or "{}")
+        if not change.get("op"):
+            return json.dumps({"ok": True, "groups": groups.load(), "history": groups.history()})
+        state, ok = groups.apply(change)
+        view = getattr(runtime, "context_view", None)
+        if ok and view is not None:
+            await view.groups_changed()
+        return json.dumps({"ok": ok, "groups": state})
 
     async def skill_set(data) -> str:
         # The client's skill list («Contexto en vivo»): an off skill leaves the index.
@@ -901,6 +1174,7 @@ def _register_rpc(participant, runtime, on_reset=None, voice=None, config=None) 
         return json.dumps({"ok": ok, "code": "set" if ok else "not_found"})
 
     participant.register_rpc_method("toolSet", tool_set)
+    participant.register_rpc_method("toolGroups", tool_groups)
     participant.register_rpc_method("skillSet", skill_set)
     participant.register_rpc_method("getAgentConfig", get_agent_config)
     participant.register_rpc_method("setAgentConfig", set_agent_config)

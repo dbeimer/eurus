@@ -33,6 +33,6 @@ def test_blocks_join_into_the_same_text(kwargs):
 
 def test_context_view_line_only_with_the_tool_published():
     without = prompts.build_instructions(tool_names={"memory"})
-    with_tool = prompts.build_instructions(tool_names={"client_context_show"})
-    assert "client_context_show" not in without
-    assert "client_context_show" in with_tool
+    with_tool = prompts.build_instructions(tool_names={"client_window"})
+    assert "windowId context" not in without
+    assert "windowId context" in with_tool

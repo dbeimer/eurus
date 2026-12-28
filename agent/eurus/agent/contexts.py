@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
 
+SKILL_PREFIX = "skill:"  # a loaded skill's context: its SKILL.md `tools:`, published directly
+LOADED = "loaded"  # the tools the model loaded itself (`tool_load`)
 STATE_GONE = "state_gone"  # error code a context tool returns when its state no longer exists
 
 
@@ -39,6 +41,7 @@ class Context:
     description: str = ""  # a client context's own line for the prompt
     clients: frozenset[tuple[str, str]] | None = None  # (form, os) with "*"; None = all
     owner: str | None = None  # participant that declared it; None = Eurus
+    transient: bool = False  # exists only while loaded (`tool_load`, a skill's `tools:`)
 
 
 def _fits(clients: frozenset[tuple[str, str]] | None, client: tuple[str, str] | None) -> bool:
@@ -184,7 +187,10 @@ class ContextRegistry:
         return removed
 
     def reset(self) -> None:
-        """Every context leaves at once; `on_release` does not run (the reset clears itself)."""
+        """Every context leaves at once; `on_release` does not run (the reset clears itself).
+        Transient contexts (loaded tools) exist only while loaded: they go too."""
+        for name in [n for n, c in self.contexts.items() if c.transient]:
+            del self.contexts[name]
         self.active.clear()
         self.pending.clear()
         self._activated_at.clear()
@@ -263,11 +269,8 @@ class ContextRegistry:
 
 CODE_TOOLS = (
     "acp_send",
-    "acp_cancel",
+    "acp_session",
     "acp_outbox",
-    "acp_end_session",
-    "acp_list_sessions",
-    "acp_get_options",
     "acp_set_option",
     "bridge",
 )
@@ -275,7 +278,7 @@ CODE_TOOLS = (
 # `acp_list_history` and `acp_read_last_turns` are general too: they find the
 # session to load, so they cannot wait for one to be open. So is `acp_restart_host`.
 PDF_TOOLS = ("pdf_comments", "reading")
-# `client_window_close` is never excluded: closing by id is an asked action and the window
+# `client_window` (close) is never excluded: closing by id is an asked action and the window
 # guard stops mistakes (add-window-layer D11).
 DEFAULT_EXCLUDE: dict[str, tuple[str, ...]] = {
     "code": ("client_acp_close_panel_content",),

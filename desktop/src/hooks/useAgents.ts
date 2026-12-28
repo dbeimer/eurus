@@ -3,9 +3,9 @@ import type { PanelInfo } from '../types/api'
 import type { PanelState } from '../types/api'
 
 // Attention order of the sessions and what each state is called (no colour: brightness tells it).
-export const STATE_ORDER: PanelState[] = ['needs_permission', 'error', 'working', 'starting', 'idle']
+export const STATE_ORDER: PanelState[] = ['needs_permission', 'waiting_answer', 'error', 'working', 'starting', 'idle']
 export const STATE_LABEL: Record<PanelState, string> = {
-  needs_permission: 'espera permiso', error: 'error', working: 'trabajando', starting: 'arrancando', idle: 'en espera',
+  needs_permission: 'espera permiso', waiting_answer: 'espera respuesta', error: 'error', working: 'trabajando', starting: 'arrancando', idle: 'en espera',
 }
 
 /** The code agents' sessions, always as the ACP host has them, those that need the user first. */

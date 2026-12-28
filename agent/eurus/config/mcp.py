@@ -4,7 +4,7 @@ import json
 import math
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from urllib.parse import urlsplit
 
 from eurus.config.paths import project_path
@@ -25,6 +25,14 @@ class ServerConfig:
     headers: dict[str, str] = field(default_factory=dict, repr=False)
     context: str | None = None  # tool context its tools belong to; None = always published
     disabled_tools: frozenset[str] = frozenset()  # server tools never published to the model
+    # Tool calls made once, right after connecting (e.g. pick Cua Driver's cursor theme).
+    init_calls: tuple[tuple[str, dict], ...] = ()
+    # Arguments added to a call that omits them, for tools whose schema has them (e.g. Cua
+    # Driver's `session`, so every action lands in the session that carries the cursor theme).
+    default_arguments: dict = field(default_factory=dict)
+    # App OAuth connection (its id in the app's settings): the access token comes from the app
+    # by RPC on each use (docs/oauth.md). Only app servers have one.
+    oauth: str | None = None
 
 
 def parse_servers(block, *, resolve_env: bool = True) -> tuple[ServerConfig, ...]:
@@ -54,6 +62,8 @@ def parse_servers(block, *, resolve_env: bool = True) -> tuple[ServerConfig, ...
         enabled = entry.get("enabled", True)
         if not isinstance(enabled, bool):
             fail(f"{key}.enabled", "se requiere un booleano")
+        if "auth" in entry:
+            fail(f"{key}.auth", "los servidores con OAuth se añaden en la app (Ajustes → MCP)")
         transport = entry.get("transport")
         if transport not in ("stdio", "streamable_http", "sse"):
             fail(f"{key}.transport", "usa stdio, streamable_http o sse")
@@ -64,6 +74,8 @@ def parse_servers(block, *, resolve_env: bool = True) -> tuple[ServerConfig, ...
             "call_timeout_seconds",
             "context",
             "disabled_tools",
+            "init_calls",
+            "default_arguments",
         }
         fields = (
             {"command", "args", "cwd", "env", "env_from"}
@@ -132,6 +144,21 @@ def parse_servers(block, *, resolve_env: bool = True) -> tuple[ServerConfig, ...
             ):
                 fail(f"{key}.disabled_tools", "se requiere una lista de nombres de herramienta")
             kwargs["disabled_tools"] = frozenset(names)
+        if "init_calls" in entry:
+            calls = entry["init_calls"]
+            if not isinstance(calls, list) or any(
+                not isinstance(c, dict)
+                or c.keys() - {"tool", "arguments"}
+                or not isinstance(c.get("tool"), str)
+                or not isinstance(c.get("arguments", {}), dict)
+                for c in calls
+            ):
+                fail(f"{key}.init_calls", "se requiere una lista de {tool, arguments}")
+            kwargs["init_calls"] = tuple((c["tool"], c.get("arguments", {})) for c in calls)
+        if "default_arguments" in entry:
+            kwargs["default_arguments"] = dict(
+                mapping(entry["default_arguments"], f"{key}.default_arguments")
+            )
         if transport == "stdio":
             kwargs["command"] = string(entry.get("command"), f"{key}.command")
             args = entry.get("args", [])
@@ -194,8 +221,14 @@ def servers_from_client(metadata: str | None) -> tuple[ServerConfig, ...]:
                 "env": entry.get("env", {}),
             }
         spec["connect_timeout_seconds"] = 60
+        for name in ("init_calls", "default_arguments"):
+            if name in entry:
+                spec[name] = entry[name]
         try:
-            result.extend(parse_servers({"servers": {server_id: spec}}))
+            (config,) = parse_servers({"servers": {server_id: spec}})
         except ValueError:
             continue
+        if spec["transport"] != "stdio" and entry.get("auth") == "oauth":
+            config = replace(config, oauth=str(entry["id"]))
+        result.append(config)
     return tuple(result)

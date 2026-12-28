@@ -21,7 +21,7 @@ fn default_profile() -> Value {
 }
 
 fn default_brain() -> Value {
-    json!({ "acpProfileId": null, "modelId": null, "cwd": null, "mcpServerIds": [] })
+    json!({ "acpProfileId": null, "modelId": null, "cwd": null })
 }
 
 fn default_appearance() -> Value {
@@ -64,7 +64,6 @@ fn migrate_brain(stored: &mut Map<String, Value>) {
             "acpProfileId": legacy.get("profileId").cloned().unwrap_or(Value::Null),
             "modelId": legacy.get("modelId").cloned().unwrap_or(Value::Null),
             "cwd": legacy.get("cwd").cloned().unwrap_or(Value::Null),
-            "mcpServerIds": [],
         }),
         _ => default_brain(),
     };
@@ -175,15 +174,6 @@ pub fn set_presentation(mode: &str) -> Notify {
     with("presentation", json!(mode), Notify::Quiet)
 }
 
-/// `"agents"` (boxes in one window, the default) or `"floating"` (one window per session).
-pub fn sessions_view() -> String {
-    read()["sessionsView"].as_str().unwrap_or("agents").to_string()
-}
-
-pub fn set_sessions_view(mode: &str) -> Notify {
-    with("sessionsView", json!(mode), Notify::Quiet)
-}
-
 // ── Profiles ────────────────────────────────────────────────────────────────
 
 fn generate_profile_id(name: &str) -> String {
@@ -281,20 +271,12 @@ pub fn update_mcp_server(id: &str, patch: &Value) -> Result<Notify, String> {
     Ok(put(s, Notify::Changed))
 }
 
-fn retarget_brain_mcp(s: &mut Value, f: impl Fn(&str) -> Option<String>) {
-    if let Some(ids) = s["brainConfig"]["mcpServerIds"].as_array() {
-        let next: Vec<Value> = ids.iter().filter_map(|v| v.as_str()).filter_map(|id| f(id).map(Value::String)).collect();
-        s["brainConfig"]["mcpServerIds"] = Value::Array(next);
-    }
-}
-
 pub fn remove_mcp_server(id: &str) -> (bool, Notify) {
     let mut s = read();
     let Some(servers) = s["mcpServers"].as_object_mut() else { return (false, Notify::Quiet) };
     if servers.remove(id).is_none() {
         return (false, Notify::Quiet);
     }
-    retarget_brain_mcp(&mut s, |sid| (sid != id).then(|| sid.to_string()));
     (true, put(s, Notify::Changed))
 }
 
@@ -309,7 +291,6 @@ pub fn rename_mcp_server(old: &str, new: &str) -> Result<Notify, String> {
     }
     let current = servers.remove(old).ok_or(format!("MCP server \"{old}\" not found"))?;
     servers.insert(new.to_string(), current);
-    retarget_brain_mcp(&mut s, |sid| Some(if sid == old { new.to_string() } else { sid.to_string() }));
     Ok(put(s, Notify::Changed))
 }
 

@@ -13,7 +13,7 @@ import {
   type NodeChange,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { ChevronRight, Copy, Pause, Play, Plus, Trash2, Workflow, X } from 'lucide-react'
+import { ChevronRight, Copy, Pause, Play, Plus, Square, Trash2, Workflow } from 'lucide-react'
 import { EuCard, EuHeader, EuSplit } from '../components/EuWindow'
 import { RUNNER_META, nodeTypes, type NodeData } from '../components/flows/FlowNodes'
 import { StageInspector, StartInspector, type FlowOptions, type ProfileModels } from '../components/flows/FlowInspector'
@@ -82,9 +82,9 @@ const edgeStyle = (e: GraphEdge, hot = false): Edge => {
     ...e,
     type: 'smoothstep',
     animated: hot,
-    ...(e.sourceHandle === 'ask' ? { label: 'duda ⇄ respuesta', labelStyle: { fontSize: 10 }, labelBgStyle: { fill: '#0a0a0a' } } : {}),
+    ...(e.sourceHandle === 'ask' ? { label: 'duda ⇄ respuesta', labelStyle: { fontSize: 10 }, labelBgStyle: { fill: 'rgb(var(--paper))' } } : {}),
     style: {
-      stroke: `rgba(255,255,255,${hot ? 1 : dashed ? 0.35 : 0.6})`,
+      stroke: `rgb(var(--ink) / ${hot ? 1 : dashed ? 0.35 : 0.6})`,
       strokeDasharray: dashed ? '5 4' : undefined,
       strokeWidth: hot ? 2 : 1.2,
     },
@@ -100,7 +100,7 @@ const Fold = ({ title, body, failed }: { title: React.ReactNode; body: string; f
 )
 const Check = ({ met, text, reason }: { met: boolean; text: string; reason?: string }) => (
   <div style={{ display: 'flex', gap: 8, marginBottom: 6, lineHeight: 1.45 }}>
-    <span style={{ color: met ? '#fff' : 'var(--color-fg-tertiary)' }}>{met ? '✓' : '○'}</span>
+    <span style={{ color: met ? 'rgb(var(--ink))' : 'var(--color-fg-tertiary)' }}>{met ? '✓' : '○'}</span>
     <span>{text}{reason && <span style={{ color: 'var(--color-fg-secondary)' }}> — {reason}</span>}</span>
   </div>
 )
@@ -187,7 +187,7 @@ function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted
     })
   }, [rev]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const change = () => { setDirty(true); setConfirmDelete(false) }
+  const change = () => { setDirty(true); setConfirmDelete(false); setMessage('') }
   const onNodesChange = (c: NodeChange[]) => {
     setNodes((ns) => applyNodeChanges(c, ns))
     if (c.some((x) => x.type === 'remove' || (x.type === 'position' && x.dragging === false))) change()
@@ -264,7 +264,7 @@ function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted
       <EuHeader
         lights={false}
         title={name}
-        subtitle={message || (dirty ? 'Cambios sin guardar' : `${stages} ${stages === 1 ? 'etapa' : 'etapas'}`)}
+        subtitle={`${stages} ${stages === 1 ? 'etapa' : 'etapas'}`}
         tabs={
           <>
             <button className="eu-tab" data-active={view === 'canvas'} onClick={() => setView('canvas')}>Lienzo</button>
@@ -277,7 +277,6 @@ function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted
           style={confirmDelete ? { color: 'var(--color-danger)' } : undefined}>
           <Trash2 size={15} strokeWidth={1.5} />
         </button>
-        <button className="eu-primary" style={{ height: 28, fontSize: 12, padding: '0 14px', marginLeft: 6 }} onClick={save} disabled={!dirty}>Guardar</button>
       </EuHeader>
       {stale && (
         <div className="eu-flow-note">
@@ -293,7 +292,7 @@ function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted
       )}
       <div className="eu-flow">
         {view === 'file' ? (
-          <pre style={{ flex: 1, minWidth: 0, margin: 0, padding: '4px 16px 20px', overflow: 'auto', fontSize: 12, lineHeight: 1.55, whiteSpace: 'pre-wrap', userSelect: 'text' }}>{file?.content}</pre>
+          <pre style={{ flex: 1, minWidth: 0, margin: 0, padding: '12px 16px 20px', overflow: 'auto', fontSize: 12, lineHeight: 1.55, whiteSpace: 'pre-wrap', userSelect: 'text' }}>{file?.content}</pre>
         ) : (
           <div className="eu-flow-canvas" onDrop={onDrop} onDragOver={(e) => e.preventDefault()}>
             <ReactFlow
@@ -349,6 +348,12 @@ function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted
         )}
         </div>
       </div>
+      {(dirty || message) && (
+        <div className="eu-save-bar">
+          <span role="status" title={message || undefined}>{message || 'Cambios sin guardar'}</span>
+          {dirty && <button className="eu-primary" onClick={save}>Guardar</button>}
+        </div>
+      )}
     </>
   )
 }
@@ -398,9 +403,9 @@ function RunView({ runId, rpc, rev }: { runId: string; rpc: Rpc; rev: number }) 
     <>
       <EuHeader lights={false} title={detail.flow}
         subtitle={`${STATUS_ES[detail.status] ?? detail.status} · etapa ${detail.stage} · turno ${detail.turn} de ${detail.max_turns}`}>
-        {detail.status === 'running' && <button className="eu-tab" onClick={() => act('pause')}><Pause size={13} strokeWidth={1.5} /> Pausar</button>}
-        {live && <button className="eu-tab" onClick={() => act('cancel')}><X size={13} strokeWidth={1.5} /> Cancelar</button>}
-        {detail.status === 'paused' && <button className="eu-primary" style={{ height: 28, fontSize: 12, padding: '0 14px 0 11px', marginLeft: 6 }} onClick={() => act('resume')}><Play size={13} strokeWidth={1.5} /> Reanudar</button>}
+        {detail.status === 'running' && <button className="eu-ghost" onClick={() => act('pause')} title="Pausar"><Pause size={15} strokeWidth={1.5} /></button>}
+        {detail.status === 'paused' && <button className="eu-ghost" onClick={() => act('resume')} title="Reanudar"><Play size={15} strokeWidth={1.5} /></button>}
+        {live && <button className="eu-ghost" onClick={() => act('cancel')} title="Cancelar ejecución"><Square size={14} strokeWidth={1.5} /></button>}
       </EuHeader>
       <div className="eu-flow">
       <div className="eu-flow-canvas">
@@ -547,7 +552,7 @@ const FlowsWindow: React.FC<{ initialFlow?: string | null; initialRun?: string |
       {[...runs].reverse().map((r) => (
         <button key={r.run} className="eu-side-row" aria-current={(tab === 'runs' && runId === r.run) || undefined}
           onClick={() => { setTab('runs'); setRunId(r.run) }} title={`${r.run}\n${STATUS_ES[r.status] ?? r.status} · etapa ${r.stage} · ${r.met}/${r.total} criterios`}>
-          <span>{r.flow} <span style={{ color: 'rgba(255,255,255,0.4)' }}>{r.met}/{r.total}</span></span>
+          <span>{r.flow} <span style={{ color: 'rgb(var(--ink) / 0.4)' }}>{r.met}/{r.total}</span></span>
           <i className="eu-side-state" data-state={r.status === 'running' ? 'working' : r.status === 'paused' ? 'needs_permission' : undefined} role="img" aria-label={STATUS_ES[r.status] ?? r.status} />
         </button>
       ))}
@@ -557,7 +562,7 @@ const FlowsWindow: React.FC<{ initialFlow?: string | null; initialRun?: string |
   return (
     <EuCard className="eu-pane">
       {/* The editor and the run bring their own header: it shows their state. */}
-      <EuSplit side={side} sideLabel="Flujos y ejecuciones" header={null}>
+      <EuSplit tabbed side={side} sideLabel="Flujos y ejecuciones" header={null}>
         <ReactFlowProvider>
           {tab === 'flows' && open ? (
             <Editor

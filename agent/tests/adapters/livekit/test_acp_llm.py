@@ -1,10 +1,15 @@
 """`AcpLLM` against a fake ACP host (add-acp-llm-provider)."""
 
 import asyncio
+import base64
 import json
+from dataclasses import replace
 
 import aiohttp
 import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+from livekit import rtc
 from livekit.agents import (
     APIConnectionError,
     APIConnectOptions,
@@ -14,7 +19,11 @@ from livekit.agents import (
 )
 
 from eurus.adapters.livekit import acp_llm, factory
+from eurus.adapters.mcp.manager import MCPManager, passes
+from eurus.agent.tool_search import ATTACHED
+from eurus.application.state import ConversationState
 from eurus.code_agents.client import CoreUnavailable
+from eurus.config.mcp import ServerConfig
 
 pytestmark = pytest.mark.asyncio
 
@@ -131,6 +140,57 @@ async def test_text_only_turn(tmp_path):
     await provider.aclose()
 
 
+async def test_text_after_a_native_tool_is_not_glued(tmp_path):
+    async def turn(host, _content):
+        host.chunk("Voy a mirar.")
+        host.emit("update", update={"sessionUpdate": "tool_call", "kind": "execute"})
+        host.chunk("Hay")
+        host.chunk(" tres.")
+        host.end()
+
+    provider = make(tmp_path, FakeHost(turn))
+    assert await collect(provider, ctx("mira")) == ("Voy a mirar. Hay tres.", [])
+    await provider.aclose()
+
+
+async def test_the_agent_usage_fills_the_context(tmp_path):
+    async def turn(host, _content):
+        host.emit("update", update={"sessionUpdate": "usage_update", "used": 900, "size": 2000})
+        host.emit("update", update={"sessionUpdate": "usage_update", "used": 950})
+        host.chunk("hola")
+        host.end()
+
+    provider = make(tmp_path, FakeHost(turn))
+    provider.state = ConversationState()
+    await collect(provider, ctx("hola"))
+    assert (provider.state.context_tokens, provider.state.context_window) == (900, 2000)
+    await provider.aclose()
+
+
+async def test_effort_is_set_once_per_agent_session(tmp_path):
+    host = FakeHost()
+    provider = make(tmp_path, host, effort="low")
+    c = ctx("hola")
+    await collect(provider, c)
+    c.add_message(role="user", content="¿y tú?")
+    await collect(provider, c)
+    effort = {"id": "eurus-llm", "configId": "effort", "value": "low"}
+    assert host.ops("set_option") == [effort]
+    await collect(provider, ctx("otra conversación"))
+    assert len(host.ops("reset")) == 1 and host.ops("set_option") == [effort, effort]
+    await provider.aclose()
+
+
+async def test_tuning_opens_the_agent_and_a_change_reopens_it(tmp_path):
+    host = FakeHost()
+    await collect(make(tmp_path, host, model="haiku", max_tokens=4096), ctx("hola"))
+    assert host.ops("open")[0]["tuning"] == {"thinking": "disabled", "maxTokens": 4096}
+    assert host.ops("set_option")[0]["value"] == "low"
+    await collect(make(tmp_path, host, model="haiku", effort="high"), ctx("hola"))
+    assert host.ops("end") == [{"id": "eurus-llm"}] and host.ops("open")[1]["tuning"] == {}
+    assert host.ops("set_option")[-1]["value"] == "high"
+
+
 async def test_build_llm_acp_needs_no_key(monkeypatch):
     for key in ("EURUS_OPENAI_API_KEY", "EURUS_OPENROUTER_API_KEY", "EURUS_ANTHROPIC_API_KEY"):
         monkeypatch.delenv(key, raising=False)
@@ -161,7 +221,13 @@ async def test_invalid_mark_resets(tmp_path):
     host.exists = True
     (tmp_path / "acp_llm.json").write_text(
         json.dumps(
-            {"sessionId": "s1", "lastItemId": "gone", "profile": "Claude Code", "model": None}
+            {
+                "sessionId": "s1",
+                "lastItemId": "gone",
+                "profile": "Claude Code",
+                "model": None,
+                "tuning": {},
+            }
         )
     )
     provider = make(tmp_path, host)
@@ -263,20 +329,73 @@ async def test_tool_round_trip(tmp_path):
     await provider.aclose()
 
 
-async def test_mcp_requires_token_and_serves_skills(tmp_path):
-    skill = tmp_path / "skills" / "devops" / "deploy"
-    skill.mkdir(parents=True)
-    (skill / "SKILL.md").write_text("---\nname: deploy\n---\nPasos.")
+async def test_mcp_requires_token(tmp_path):
     host = FakeHost()
     provider = make(tmp_path, host)
     await collect(provider, ctx("hola"))
     entry = host.ops("open")[0]["mcpServers"][0]
     assert (await mcp(entry, "tools/list", token="Bearer nope"))[0] == 401
-    _, listed = await mcp(entry, "resources/list")
-    assert listed["result"]["resources"][0]["uri"] == "skill://devops/deploy"
-    _, read = await mcp(entry, "resources/read", {"uri": "skill://devops/deploy"})
-    assert "Pasos." in read["result"]["contents"][0]["text"]
+    skills = host.ops("open")[0]["skills"]
+    assert (tmp_path / "skills" / "skills").is_dir() and skills == str(tmp_path / "skills")
     await provider.aclose()
+
+
+async def test_the_other_servers_go_straight_to_the_agent(tmp_path):
+    seen = []
+
+    async def upstream(request):
+        seen.append((request.headers.get("Authorization"), await request.text()))
+        return web.Response(text="data: hola", headers={"Mcp-Session-Id": "s9"})
+
+    app = web.Application()
+    app.router.add_post("/mcp", upstream)
+    server = TestServer(app)
+    await server.start_server()
+
+    async def token(connection, refresh):
+        return {"ok": connection == "cursos", "access_token": "secreto", "expires_at": None}
+
+    def config(id, **kw):
+        kw = {"transport": "streamable_http", "url": str(server.make_url("/mcp")), **kw}
+        return ServerConfig(id, **kw)
+
+    configs = [
+        config("cua", transport="stdio", command="cua", args=("mcp",), env={"K": "v"}),
+        config("plano", headers={"X": "1"}),
+        config("cursos", oauth="cursos"),
+        config("sin_sesion", oauth="otro"),
+    ]
+    manager = await MCPManager(configs, token_source=token, direct=True).start()
+    assert manager.tools == [] and manager.status["sin_sesion"] == "needs_auth"
+    host = FakeHost()
+    provider = make(tmp_path, host)
+    provider.mcp = manager
+    await provider.warm([])
+    first, cua, plain, courses = host.ops("open")[0]["mcpServers"]
+    assert first["name"] == "eurus-llm"
+    env = [{"name": "K", "value": "v"}]
+    assert cua == {"name": "cua", "command": "cua", "args": ["mcp"], "env": env}
+    assert plain["url"] == str(server.make_url("/mcp")) and plain["type"] == "http"
+    assert "secreto" not in json.dumps(courses) and courses["url"].endswith("/relay/cursos")
+    assert (await mcp(courses, "ping", token="Bearer nope"))[0] == 401
+    async with aiohttp.ClientSession() as http:
+        headers = {h["name"]: h["value"] for h in courses["headers"]}
+        async with http.post(courses["url"], data="{}", headers=headers) as answer:
+            assert await answer.text() == "data: hola" and answer.headers["Mcp-Session-Id"] == "s9"
+    assert seen == [("Bearer secreto", "{}")]
+    await manager.remove_server("cua")
+    await collect(provider, ctx("hola"))
+    names = [m["name"] for m in host.ops("open")[-1]["mcpServers"]]
+    assert names == ["eurus-llm", "plano", "cursos"]
+    await provider.aclose()
+    await server.close()
+
+
+async def test_a_server_acp_cannot_express_stays_with_eurus():
+    base = ServerConfig("x", "stdio", command="x")
+    assert passes(base)
+    for kw in ({"transport": "sse"}, {"cwd": "/x"}, {"context": "pdf"}, {"disabled_tools": {"a"}}):
+        assert not passes(replace(base, **kw))
 
 
 # ── 3.4 cancelación ──────────────────────────────────────────────────────────
@@ -295,6 +414,71 @@ async def test_close_mid_turn_sends_cancel(tmp_path):
     await stream.aclose()
     await asyncio.sleep(0)
     assert host.ops("cancel") == [{"id": "eurus-llm"}]
+
+
+PIXEL = "data:image/png;base64,iVBORw0KGgo="
+BLOCK = {"type": "image", "data": "iVBORw0KGgo=", "mimeType": "image/png"}
+
+
+def attach(c, image=PIXEL):
+    content = ["Here is the image.", llm.ImageContent(image=image)]
+    c.add_message(role="user", content=content, extra={ATTACHED: True})
+
+
+async def test_look_at_screen_answers_with_the_image_in_the_same_turn(tmp_path):
+    results = []
+
+    async def turn(host, _content):
+        entry = host.ops("open")[0]["mcpServers"][0]
+        params = {"name": "get_time", "arguments": {"city": "Lima"}}
+        _, called = await mcp(entry, "tools/call", params)
+        results.append(called["result"]["content"])
+        host.chunk("Veo un editor.")
+        host.end()
+
+    host = FakeHost(turn)
+    provider = make(tmp_path, host)
+    c = ctx("mira mi pantalla")
+    _, calls = await collect(provider, c, [get_time])
+    call = {"call_id": calls[0].call_id, "name": "get_time"}
+    c.items.append(llm.FunctionCall(**call, arguments="{}"))
+    attach(c, rtc.VideoFrame(16, 16, rtc.VideoBufferType.RGBA, bytes(16 * 16 * 4)))
+    c.items.append(llm.FunctionCallOutput(**call, output="frame attached", is_error=False))
+    text, _ = await collect(provider, c, [get_time])
+    assert text == "Veo un editor."
+    said, note, image = results[0]
+    assert (said["text"], note["text"]) == ("frame attached", "Here is the image.")
+    assert image["mimeType"] == "image/jpeg" and base64.b64decode(image["data"])[:2] == b"\xff\xd8"
+    assert len(host.ops("prompt")) == 1 and not host.ops("cancel")
+    await provider.aclose()
+
+
+async def test_attached_images_go_as_blocks(tmp_path):
+    host = FakeHost()
+    provider = make(tmp_path, host)
+    c = ctx()
+    attach(c)
+    c.add_message(role="user", content="¿qué es?")
+    await collect(provider, c)
+    attach(c)
+    c.add_message(role="user", content="¿y esta?")
+    await collect(provider, c)
+    first, second = (p["content"] for p in host.ops("prompt"))
+    assert [b["type"] for b in first] == ["text", "image", "text"] and first[1] == BLOCK
+    assert first[2]["text"].startswith("Usuario: ¿qué es?")
+    assert second == [
+        {"type": "text", "text": "Here is the image."},
+        BLOCK,
+        {"type": "text", "text": "¿y esta?"},
+    ]
+    await provider.aclose()
+
+
+async def test_an_agent_without_images_is_told_so(tmp_path):
+    c = ctx()
+    attach(c)
+    prompt = acp_llm.full_prompt(c.items, sees=False)
+    assert isinstance(prompt, str) and "no puedes ver" in prompt
 
 
 async def test_user_speaks_with_a_pending_call(tmp_path):

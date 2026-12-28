@@ -25,6 +25,7 @@ from eurus.agent.guidance import (
     MAC_USE_GUIDANCE,
     MCP_MANAGE_GUIDANCE,
     MEMORY_GUIDANCE,
+    NATIVE_TOOLS_GUIDANCE,
     PDF_GUIDANCE,
     PEEKABOO_GUIDANCE,
     PROJECT_RESUME_GUIDANCE,
@@ -40,9 +41,11 @@ from eurus.agent.guidance import (
     SKILLS_GUIDANCE,
     SPECS_CODE_AGENTS_GUIDANCE,
     SPECS_GUIDANCE,
+    TASKS_GUIDANCE,
     TERMINAL_GUIDANCE,
     TOOL_CONTEXTS_GUIDANCE,
     TOOL_SCRIPTS_GUIDANCE,
+    TOOL_SEARCH_GUIDANCE,
     VOICE_GUIDANCE,
     WAKE_GUIDANCE,
     WEB_SEARCH_GUIDANCE,
@@ -162,6 +165,8 @@ def _build_stable_tier(
     specs: bool = False,
     windows: bool = False,
     tool_scripts: bool = False,
+    tool_search: bool = False,
+    native_tools: bool = False,
     client: dict | None = None,
     client_contexts: list[tuple[str, str]] = (),
     projects_dir: Path | None = None,
@@ -182,9 +187,14 @@ def _build_stable_tier(
 
     # 2. Voice guidance (siempre, es lo que define el modo)
     add("VOICE_GUIDANCE", VOICE_GUIDANCE)
-    add("RECALL_GUIDANCE", RECALL_GUIDANCE)
+    recall, tool_contexts = RECALL_GUIDANCE, TOOL_CONTEXTS_GUIDANCE
+    if native_tools:
+        recall = recall.replace("(terminal, files, MCP, code agents)", "(code agents, documents)")
+        tool_contexts = tool_contexts.replace("editing skills and flows", "editing flows")
+        tool_contexts = tool_contexts.replace("(`skill_manage`,\n  `flow_manage`", "(`flow_manage`")
+    add("RECALL_GUIDANCE", recall)
     add("RESET_GUIDANCE", RESET_GUIDANCE)
-    add("TOOL_CONTEXTS_GUIDANCE", TOOL_CONTEXTS_GUIDANCE)
+    add("TOOL_CONTEXTS_GUIDANCE", tool_contexts)
     if client_contexts:
         lines = []
         for name, description in client_contexts:
@@ -197,8 +207,6 @@ def _build_stable_tier(
             add("CLIENT_GUIDANCE", CLIENT_GUIDANCE[client["form"]])
     if windows:  # the client declared window types: the model lists them on demand
         add("WINDOWS_GUIDANCE", WINDOWS_GUIDANCE)
-    if "client_context_show" in available_tools:
-        add("CONTEXT_VIEW_GUIDANCE", CONTEXT_VIEW_GUIDANCE)
     if excluded:
         add(
             "EXCLUDED_GUIDANCE",
@@ -206,28 +214,15 @@ def _build_stable_tier(
         )
 
     # 3. Guidance condicional según tools disponibles y contextos activos
-    if "sleep" in available_tools:
-        add("WAKE_GUIDANCE", WAKE_GUIDANCE)
-    if "memory" in available_tools:
-        add("MEMORY_GUIDANCE", MEMORY_GUIDANCE)
-    if "skill_view" in available_tools:
-        add("SKILLS_GUIDANCE", SKILLS_GUIDANCE)
-    if "settings" in available_tools:
-        add("SETTINGS_GUIDANCE", SETTINGS_GUIDANCE)
-    if tool_scripts:  # code mode on: script_run is published with it
+    if native_tools:
+        add("NATIVE_TOOLS_GUIDANCE", NATIVE_TOOLS_GUIDANCE.format(skills=paths.SKILLS_DIR))
+    elif tool_scripts:
         add("TOOL_SCRIPTS_GUIDANCE", TOOL_SCRIPTS_GUIDANCE)
-    if "terminal" in available_tools:
-        add("TERMINAL_GUIDANCE", TERMINAL_GUIDANCE)
-    if "web_search" in available_tools:
-        add("WEB_SEARCH_GUIDANCE", WEB_SEARCH_GUIDANCE)
-    if "client_mcp_add" in available_tools:
-        add("MCP_MANAGE_GUIDANCE", MCP_MANAGE_GUIDANCE)
-    if "flow_run" in available_tools:
-        add("FLOWS_GUIDANCE", FLOWS_GUIDANCE)
-    if "client_canvas_write" in available_tools:  # a design window is open (context `canvas`)
-        add("CANVAS_GUIDANCE", CANVAS_GUIDANCE)
-    if "project" in available_tools:
-        add("PROJECTS_GUIDANCE", PROJECTS_GUIDANCE)
+    if tool_search:  # the tools a request needs arrive with it (docs/tool-search.md)
+        add("TOOL_SEARCH_GUIDANCE", TOOL_SEARCH_GUIDANCE)
+    for key, text in tool_guidance(available_tools, tool_search=tool_search).items():
+        add(key, text)
+    if "project" in available_tools or tool_search:  # with search, `project` may be found
         saved = _saved_project()
         if saved and not active_project:  # the conversation restarted with a card active (D7)
             add("PROJECT_RESUME_GUIDANCE", PROJECT_RESUME_GUIDANCE.format(name=saved), "storage")
@@ -251,8 +246,7 @@ def _build_stable_tier(
     if specs:  # a client with the Specs window; delegation only with a code-agent client too
         add("SPECS_GUIDANCE", SPECS_GUIDANCE + (SPECS_CODE_AGENTS_GUIDANCE if code_agents else ""))
 
-    # 4. Skills index
-    skills_index = build_skills_index()
+    skills_index = "" if tool_search or native_tools else build_skills_index()
     if skills_index:
         add(
             "SKILLS_INDEX",
@@ -260,8 +254,8 @@ def _build_stable_tier(
             "skills/*/SKILL.md",
         )
 
-    # 5. Project cards index (just after the skills index)
-    if "project" in available_tools:
+    # 5. Project cards index (just after the skills index); with tool search, `project` `list`
+    if "project" in available_tools and not tool_search:
         projects_index = projects_tool.build_projects_index(projects_dir)
         if projects_index:
             add(
@@ -271,6 +265,36 @@ def _build_stable_tier(
             )
 
     return parts
+
+
+# Guidance that follows one tool: in the system prompt while the tool is published; with tool
+# search, a found tool brings its own in the per-request block (docs/tool-search.md).
+GUIDANCE_BY_TOOL: dict[str, tuple[str, str]] = {
+    "sleep": ("WAKE_GUIDANCE", WAKE_GUIDANCE),
+    "memory": ("MEMORY_GUIDANCE", MEMORY_GUIDANCE),
+    "skill_view": ("SKILLS_GUIDANCE", SKILLS_GUIDANCE),
+    "settings": ("SETTINGS_GUIDANCE", SETTINGS_GUIDANCE),
+    "terminal": ("TERMINAL_GUIDANCE", TERMINAL_GUIDANCE),
+    "web_search": ("WEB_SEARCH_GUIDANCE", WEB_SEARCH_GUIDANCE),
+    "client_mcp_add": ("MCP_MANAGE_GUIDANCE", MCP_MANAGE_GUIDANCE),
+    "flow_run": ("FLOWS_GUIDANCE", FLOWS_GUIDANCE),
+    "client_canvas_write": ("CANVAS_GUIDANCE", CANVAS_GUIDANCE),  # a design window is open
+    "project": ("PROJECTS_GUIDANCE", PROJECTS_GUIDANCE),
+    "task": ("TASKS_GUIDANCE", TASKS_GUIDANCE),
+    "client_window": ("CONTEXT_VIEW_GUIDANCE", CONTEXT_VIEW_GUIDANCE),
+}
+PROJECTS_LIST_NOTE = (
+    "\nThere is no `<available_projects>` index here: call `project` `list` to see the cards "
+    "before naming or activating one."
+)
+
+
+def tool_guidance(tools, *, tool_search: bool = False) -> dict[str, str]:
+    """The guidance of these tools, by block name, in `GUIDANCE_BY_TOOL` order."""
+    out = {key: text for tool, (key, text) in GUIDANCE_BY_TOOL.items() if tool in tools}
+    if tool_search and "PROJECTS_GUIDANCE" in out:
+        out["PROJECTS_GUIDANCE"] += PROJECTS_LIST_NOTE
+    return out
 
 
 def _rel(path: Path) -> str:
@@ -359,6 +383,8 @@ def build_prompt(
     specs: bool = False,
     windows: bool = False,
     tool_scripts: bool = False,
+    tool_search: bool = False,
+    native_tools: bool = False,
     tool_names: set[str] | None = None,
     contexts: set[str] = frozenset(),
     excluded: set[str] = frozenset(),
@@ -394,6 +420,8 @@ def build_prompt(
         specs=specs,
         windows=windows,
         tool_scripts=tool_scripts,
+        tool_search=tool_search,
+        native_tools=native_tools,
         client=client,
         client_contexts=list(client_contexts),
         projects_dir=projects_dir,

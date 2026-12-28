@@ -177,3 +177,25 @@ async def test_a_change_during_the_announce_is_announced_too():
     core.listeners[0]({"ev": "sessions"})  # it ends while the first call is out
     await asyncio.sleep(0.8)
     assert r.local_participant.perform_rpc.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_questions_are_not_relayed_to_the_iphone():
+    r, _ = room()
+    core = Core()
+    plain = core.call
+
+    async def call(op, timeout=30, **args):
+        out = await plain(op, timeout, **args)
+        listed = [{"id": "q-1", "kind": "question"}, {"id": "p-1", "kind": "permission"}]
+        return {**out, "requests": listed} if op == "requests" else out
+
+    core.call = call
+    relay = AcpRelay(r, core)
+    relay.register()
+    out = json.loads(await handlers(r.local_participant)["acpRequests"](rpc({})))
+    assert [q["id"] for q in out["requests"]] == ["p-1"]
+    told = []
+    relay._tell = lambda method, payload: told.append(method)
+    relay._on_event({"ev": "request", "request": {"id": "q-2", "kind": "question"}})
+    assert told == []

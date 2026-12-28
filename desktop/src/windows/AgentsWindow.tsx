@@ -1,17 +1,18 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { LayoutGrid } from 'lucide-react'
-import { EuCard, EuHeader } from '../components/EuWindow'
+import { Plus } from 'lucide-react'
+import { EuCard, EuHeader, Framed } from '../components/EuWindow'
 import { PanelContent } from './PanelWindow'
 import { createApi } from '../api'
 import { PanelApiProvider } from '../hooks/usePanelApi'
 import { useTheme } from '../hooks/useTheme'
+import { useSharedState } from '../hooks/useSharedState'
 import { arrange, gridFor, ordered, projectOf, resize, rowsFor, swap, tabsOf } from '../lib/agentsLayout'
 import { useAgentColor } from '../lib/agentColor'
 import type { AgentBox, PanelData } from '../types/api'
 
 const baseName = (p: string) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p
 
-const GAP = 8
+const GAP = 9 // --eu-gap
 const MIN = { cols: 260, rows: 140 } // px a box keeps when a line is dragged against it
 type Sizes = { cols: number[]; rows: number[] }
 
@@ -31,28 +32,44 @@ const edge = (tracks: number[], i: number) => {
 }
 
 // A line between two tracks: drag to resize them, double click for equal sizes.
+// ponytail: module state, only one line is pressed at a time.
+let lastDown = 0 // time of the last press, for the double click
+let endDrag: (() => void) | null = null // the drag in progress, ended before a new press
 const Line: React.FC<{ axis: 'cols' | 'rows'; at: string; from: string; tracks: number[]; i: number; onChange: (t: number[]) => void; onDone: (t: number[]) => void; onReset: () => void }> = ({ axis, at, from, tracks, i, onChange, onDone, onReset }) => {
   const vertical = axis === 'cols'
   const down = (e: React.PointerEvent<HTMLDivElement>) => {
-    const el = e.currentTarget
-    const box = el.parentElement!.getBoundingClientRect()
+    endDrag?.() // a release that never arrived must not move the line later
+    // Second press within 350 ms = double click: equal sizes (onDoubleClick missed some).
+    if (e.timeStamp - lastDown < 350) { lastDown = 0; onReset(); return }
+    lastDown = e.timeStamp
+    const box = e.currentTarget.parentElement!.getBoundingClientRect()
     const start = vertical ? e.clientX : e.clientY
     const usable = (vertical ? box.width : box.height) - GAP * (tracks.length - 1)
     let last = tracks
-    el.setPointerCapture(e.pointerId)
     const move = (ev: PointerEvent) => {
+      if (ev.buttons === 0) return up() // released outside the window
       last = resize(tracks, i, (vertical ? ev.clientX : ev.clientY) - start, usable, MIN[axis])
       onChange(last)
     }
-    const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); onDone(last) }
-    el.addEventListener('pointermove', move)
-    el.addEventListener('pointerup', up)
+    const up = () => {
+      endDrag = null
+      document.body.classList.remove('eu-resizing')
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', up)
+      onDone(last)
+    }
+    endDrag = up
+    // A resize, not a text selection in the boxes beside it (preventDefault would eat the double click).
+    document.body.classList.add('eu-resizing')
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
   }
   return (
     <div
       className="eu-grid-line"
       onPointerDown={down}
-      onDoubleClick={onReset}
       title="Arrastra para cambiar el tamaño · doble clic: tamaños iguales"
       style={vertical
         ? { position: 'absolute', left: at, top: from, bottom: 0, width: GAP, cursor: 'col-resize', zIndex: 80 }
@@ -61,16 +78,23 @@ const Line: React.FC<{ axis: 'cols' | 'rows'; at: string; from: string; tracks: 
   )
 }
 
-// One session of a code agent: the same panel as the floating window, over its own API so the
-// backend routes its events and calls to this session.
-// `place`: its slot in the grid (CSS `order`: moving it never moves the DOM node, so the panel
-// keeps its scroll). `drag`: 'from' while it is carried (`lift`: how far it moved), 'over' while
-// another one hovers it.
-const Box: React.FC<{ session: string; place: number; wide: boolean; worktree: boolean; hidden: boolean; drag?: 'from' | 'over'; lift?: { x: number; y: number }; onFinished: () => void; onMinimize: () => void; onGrab: (e: React.PointerEvent) => void; onTitle: (title: string | null) => void }> = ({ session, place, wide, worktree, hidden, drag, lift, onFinished, onMinimize, onGrab, onTitle }) => {
+const Box: React.FC<{ session: string; talking: boolean; voice?: string; place: number; wide: boolean; solo: boolean; busy: boolean; worktree: boolean; hidden: boolean; drag?: 'from' | 'over'; lift?: { x: number; y: number }; onFinished: () => void; onMinimize: () => void; onGrab: (e: React.PointerEvent) => void; onTitle: (title: string | null) => void }> = ({ session, talking, voice, place, wide, solo, busy, worktree, hidden, drag, lift, onFinished, onMinimize, onGrab, onTitle }) => {
   const [{ api, connect }] = useState(() => createApi(`panel-${session}`))
   const [panel, setPanel] = useState<PanelData | null>(null)
   const [working, setWorking] = useState(false)
   const worked = useRef(false)
+  const [talkError, setTalkError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!talkError) return
+    const t = setTimeout(() => setTalkError(null), 4000)
+    return () => clearTimeout(t)
+  }, [talkError])
+  // Eurus answers by publishing the bridged session, which is what `talking` shows.
+  const talk = async () => {
+    const r = (await window.eurus!.agentRpc('setBridge', { active: !talking, session }).catch(() => null)) as { ok?: boolean } | null
+    setTalkError(r?.ok ? null : r?.ok === false ? 'Sesión no disponible' : 'Eurus no está en llamada')
+  }
 
   useEffect(() => {
     connect()
@@ -87,24 +111,25 @@ const Box: React.FC<{ session: string; place: number; wide: boolean; worktree: b
     <PanelApiProvider value={{ api, boxed: true }}>
       <div
         data-box={session}
+        data-solo={solo || undefined}
         onPointerDown={() => api.panelFocused()}
         style={{
           display: hidden ? 'none' : undefined, order: place,
           position: 'relative', minWidth: 0, minHeight: 0, gridColumn: wide ? 'span 2' : undefined,
-          outline: drag === 'over' ? '2px solid rgba(255,255,255,0.55)' : undefined,
-          borderRadius: 10,
+          outline: drag === 'over' ? '2px solid rgb(var(--ink) / 0.55)' : undefined,
+          borderRadius: 12,
           // Carried: it follows the pointer above the rest, and lets the pointer see what is under it.
           ...(drag === 'from' && lift
-            ? { transform: `translate(${lift.x}px, ${lift.y}px) scale(0.97)`, zIndex: 90, pointerEvents: 'none' as const, opacity: 0.92, boxShadow: '0 18px 40px rgba(0,0,0,0.45)' }
+            ? { transform: `translate(${lift.x}px, ${lift.y}px) scale(0.97)`, zIndex: 90, pointerEvents: 'none' as const, opacity: 0.92, boxShadow: 'var(--eu-shadow-lift)' }
             : {}),
           ...(drag === 'over' ? { transform: 'scale(0.985)', transition: 'transform 0.15s' } : {}),
         }}
       >
-        {working && (
+        {(working || busy) && (
           // Inner ring, on top of the panel: an outer one merges with the neighbours' in the grid.
           <div className="eu-working-rim" />
         )}
-        {panel && <PanelContent panel={panel} panelId={session} onWorking={onWorking} hideTitle={!worktree} onMinimize={onMinimize} onGrab={onGrab} onTitle={onTitle} />}
+        {panel && <PanelContent panel={panel} panelId={session} talk={{ on: talking, voice, error: talkError, toggle: () => { void talk() } }} onWorking={onWorking} hideTitle={!worktree} onMinimize={onMinimize} onGrab={onGrab} onTitle={onTitle} />}
       </div>
     </PanelApiProvider>
   )
@@ -123,6 +148,7 @@ const AgentsWindow: React.FC = () => {
   const [sizes, setSizes] = useState<Record<string, Sizes>>({})
   const [orders, setOrders] = useState<Record<string, string[]>>({})
   const colorOf = useAgentColor()
+  const { voiceState } = useSharedState()
   const [titles, setTitles] = useState<Record<string, string | null>>({}) // session → conversation title
   const [drag, setDrag] = useState<{ from: string; over: string | null; x: number; y: number } | null>(null)
   const flip = useRef<Map<HTMLElement, DOMRect> | null>(null) // where boxes were when dropped
@@ -161,13 +187,20 @@ const AgentsWindow: React.FC = () => {
     select(projectOf(box))
   }, [bridge, boxes])
 
-  // Eurus focused a box as a window (`client_window_focus`): its tab comes into view.
   const boxesRef = useRef(boxes)
   boxesRef.current = boxes
-  useEffect(() => window.eurus!.onAgentsFocus((session) => {
-    const box = boxesRef.current.find((b) => b.session === session)
-    if (box) select(projectOf(box))
-  }), [])
+  const wanted = useRef<string | null>(null)
+  const goTo = () => {
+    const box = boxesRef.current.find((b) => b.session === wanted.current)
+    if (!box) return
+    wanted.current = null
+    if (minimized.includes(box.session)) minimize(box.session, false)
+    select(projectOf(box))
+  }
+  const goToRef = useRef(goTo)
+  goToRef.current = goTo
+  useEffect(() => window.eurus!.onAgentsFocus((session) => { wanted.current = session; goToRef.current() }), [])
+  useEffect(() => goToRef.current(), [boxes])
 
   const tabs = tabsOf(boxes)
   const active = selected && tabs.includes(selected) ? selected : tabs[0] ?? null
@@ -257,20 +290,22 @@ const AgentsWindow: React.FC = () => {
   return (
     <EuCard>
       <EuHeader
-        mark={
-          <button className="eu-ghost" onClick={() => void window.eurus!.sessionsViewSet('floating')} title="Separar en ventanas">
-            <LayoutGrid size={16} strokeWidth={1.5} />
-          </button>
-        }
         title="Agentes"
-        tabs={tabs.length > 0 && tabs.map((project) => (
+        subtitle={tabs.length === 1 ? baseName(tabs[0]) : undefined} // one project: its name, not a one-tab set
+        tabs={tabs.length > 1 && tabs.map((project) => (
           <button key={project} className="eu-tab" data-active={project === active} onClick={() => select(project)} title={project}>
             <span>{baseName(project)}</span>
-            {dots.has(project) && <span style={{ width: 6, height: 6, borderRadius: 3, background: '#fff' }} />}
+            {dots.has(project) && <span style={{ width: 6, height: 6, borderRadius: 3, background: 'rgb(var(--ink))' }} />}
           </button>
         ))}
-      />
-      <div className="eu-well eu-bare eu-fill" style={{ padding: 0 }}>
+      >
+        {/* Lights · title · tabs · actions: the actions go on the right, together. */}
+        <button className="eu-ghost" onClick={() => window.eurus!.chatNew(active ?? undefined)} title={active ? `Nueva sesión en ${baseName(active)}` : 'Nueva sesión'}>
+          <Plus size={15} strokeWidth={1.5} />
+        </button>
+      </EuHeader>
+      <div className="eu-well eu-bare eu-fill eu-agents" style={{ padding: 0, margin: `0 ${GAP}px ${GAP}px` }}>
+        <Framed />
         {tabs.length === 0 && (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--color-fg-muted)', fontSize: 13 }}>
             Ningún agente abierto
@@ -306,7 +341,7 @@ const AgentsWindow: React.FC = () => {
                   const i = mine.indexOf(b)
                   return (
                     <Box
-                      key={b.session} session={b.session} place={i} wide={wideFirst && i === 0} worktree={!!b.repo} hidden={i < 0}
+                      key={b.session} session={b.session} talking={bridge === b.session} voice={voiceState} place={i} wide={wideFirst && i === 0} solo={mine.length === 1} busy={b.busy === true || b.state === 'working'} worktree={!!b.repo} hidden={i < 0}
                       drag={drag?.from === b.session ? 'from' : drag?.over === b.session ? 'over' : undefined}
                       lift={drag?.from === b.session ? drag : undefined}
                       onGrab={grab(project, b.session)}
@@ -338,7 +373,7 @@ const AgentsWindow: React.FC = () => {
                         style={{
                           ...(colorOf(b.profileName) && b.state !== 'error' ? { background: colorOf(b.profileName)! } : {}),
                           // Needs you / finished: a ring in that state's color around the agent's own.
-                          ...(b.state === 'needs_permission' ? { boxShadow: '0 0 0 2px #fff' } : done.has(b.session) ? { boxShadow: '0 0 0 2px rgba(255,255,255,0.4)' } : {}),
+                          ...(b.state === 'needs_permission' ? { boxShadow: '0 0 0 2px #fff' } : done.has(b.session) ? { boxShadow: '0 0 0 2px rgb(var(--ink) / 0.4)' } : {}),
                         }} />
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
                         {titles[b.session] || b.profileName || 'agente'}{b.branch ? ` · ${b.branch}` : ''}

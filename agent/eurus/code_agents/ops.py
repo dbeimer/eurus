@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 import secrets
 import time
+from pathlib import Path
 
 # Under the 20 s a tool call may take, so a late answer becomes a notice.
 VOICE_WAIT = 15
@@ -62,20 +63,48 @@ async def call_checked(core, method: str, payload: dict) -> dict:
     }
 
 
+# The files of the user's last typed message, as references (path and name, never their
+# content): what `acp_send` with `attachments` hands the agent. The worker sets it per typed turn.
+# ponytail: one list per process (one call per worker); per participant if a call ever has two.
+LAST_ATTACHMENTS: list[dict] = []
+
+
+def remember_attachments(items: list[dict]) -> None:
+    LAST_ATTACHMENTS[:] = [i for i in items if i.get("path")]
+
+
+def _references(p: dict) -> list[dict]:
+    """`resource_link` blocks for the user's attachments (`attachments`) and the paths Eurus
+    names (`files`): the agent gets where each file is and reads it only if it needs it."""
+    refs = list(LAST_ATTACHMENTS) if p.get("attachments") else []
+    refs += [{"path": f} for f in p.get("files") or [] if isinstance(f, str) and f.strip()]
+    blocks, seen = [], set()
+    for r in refs:
+        path = Path(r["path"]).expanduser().absolute()
+        if path in seen:
+            continue
+        seen.add(path)
+        blocks.append(
+            {"type": "resource_link", "uri": path.as_uri(), "name": r.get("name") or path.name}
+        )
+    return blocks
+
+
 async def _call(core, method: str, p: dict) -> dict:
     session = _s(p.get("session") or (p.get("sessionId") if method == "cancelAcp" else None))
     if method == "sendToAcp":
         message = p.get("message")
         if not message:
             return {"success": False, "error": "No message provided"}
-        args = {"content": str(message)}
+        refs = _references(p)
+        args = {
+            "content": [{"type": "text", "text": str(message)}, *refs] if refs else str(message)
+        }
         if session:
             args["id"] = session
         # Without one the core takes it as typed by the user (`direct-`): never announced.
         turn = f"turn-{int(time.time() * 1000)}-{secrets.token_hex(3)}"
         args["turnId"] = _s(p.get("turnId")) or turn
-        # ponytail: `attachments` (the files of the user's last typed message) lived in the
-        # desktop orb; the core has no access to them, so they are not forwarded.
         if p.get("waitForResponse") and not p.get("attachments"):
             r = await core.call("prompt", wait=VOICE_WAIT, timeout=VOICE_WAIT + 10, **args)
             if r.get("error"):

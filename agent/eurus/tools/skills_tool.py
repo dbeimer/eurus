@@ -9,6 +9,7 @@ Cada skill es una carpeta con un SKILL.md que tiene YAML frontmatter:
     category: optional-category
     tags: [tag1, tag2]
     version: "1.0"
+    tools: [mcp_cua_driver_click, mcp_cua_driver_get_*]   # opcional: se publican al cargarla
     ---
 
     # Skill Title
@@ -135,6 +136,23 @@ def _listed() -> list[dict]:
     """The skills Eurus is told about: all but the ones switched off."""
     off = skills_off()
     return [s for s in _iter_skills() if s["_folder"] not in off]
+
+
+def link_skills(root: Path) -> None:
+    links = root / "skills"
+    for folder in (links, root / ".claude-plugin", root / ".agents"):
+        folder.mkdir(parents=True, exist_ok=True)
+    (root / ".claude-plugin/plugin.json").write_text('{"name": "eurus", "version": "1.0.0"}')
+    agents = root / ".agents/skills"
+    if not agents.is_symlink():
+        agents.symlink_to("../skills")
+    wanted = {s["_folder"]: s["_path"].resolve() for s in _listed()}
+    for link in links.iterdir():
+        if link.is_symlink() and wanted.get(link.name) != link.readlink():
+            link.unlink()
+    for name, path in wanted.items():
+        if not (links / name).is_symlink():
+            (links / name).symlink_to(path)
 
 
 def _find_skill(name: str) -> Path | None:
@@ -440,19 +458,40 @@ async def skill_view(context: RunContext, skill_name: str, file_path: str = "") 
         return offload(target.read_text(encoding="utf-8", errors="replace"), limit=1500)
 
     content = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
-    _meta, body = _parse_frontmatter(content)
+    meta, body = _parse_frontmatter(content)
 
     await emit(ET.SKILL_LOADED, {"skill": skill_name, "size": len(body)})
     logger.info("skill_view | name={} size={}", skill_name, len(body))
 
-    out = offload(body, limit=1500)
+    # The body is the instructions to follow: whole up to ~1,500 tokens, a preview beyond.
+    out = offload(body, limit=4000)
     files = _support_files(skill_dir)
     if files:
         listing = "\n".join(
             f"- {p.relative_to(skill_dir).as_posix()} ({p.stat().st_size} B)" for p in files
         )
         out += f"\n\nArchivos:\n{listing}"
+    tools = await _load_tools(context, skill_name, meta.get("tools"))
+    if tools:  # first: the line that says how to reach them must not fall in a preview
+        out = (
+            "Tools loaded for this skill: " + ", ".join(tools) + ". Call them directly; "
+            "tool_call reaches them too. When the conversation leaves this task, unload them: "
+            f"tool_load(names=['skill:{skill_name}'], unload=true).\n\n" + out
+        )
     return out
+
+
+async def _load_tools(context, skill: str, declared) -> list[str]:
+    """The frontmatter's `tools:` (a name, a pattern like `mcp_cua_driver_*`, or a list):
+    published directly while the skill is loaded (`load_tools` into `skill:<name>`)."""
+    patterns = [declared] if isinstance(declared, str) else declared
+    if not isinstance(patterns, list) or not patterns:
+        return []
+    agent = getattr(getattr(context, "session", None), "current_agent", None)
+    load = getattr(agent, "load_tools", None)
+    if load is None:
+        return []
+    return await load([str(p) for p in patterns], into=f"skill:{skill}")
 
 
 async def skill_manage(
@@ -504,6 +543,7 @@ old_string, new_string. Optional: replace_all.
         category: devops              # optional
         tags: [tag1, tag2]            # optional
         version: "1.0"                # optional
+        tools: [mcp_cua_driver_*]     # optional: names or patterns published while loaded
         ---
 
         # Title

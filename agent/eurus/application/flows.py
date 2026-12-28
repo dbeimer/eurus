@@ -820,13 +820,19 @@ def ask_message(run: Run, stage: Stage, question: str) -> str:
     return "\n".join(lines)
 
 
+# How the answer of an `eurus` stage reaches the stage that asked.
+EURUS_ANSWER = "Respuesta de Eurus a tu duda:"
+# The turn that carries the answer to a paused session's question (the ACP host names it).
+ANSWER_TURN = "flow-answer-"
+
+
 def _answer(run: Run, answer: str) -> Action:
     """Eurus answered: back to the stage that asked, in its same session, with only that."""
     asker = run.asker or (run.trail[-2] if len(run.trail) > 1 else run.flow.start)
     run.decisions.append(f"Eurus decidió ({asker}): {clip(answer, DECISION_LIMIT)}")
     run.stage, run.asker, run.feedback = asker, "", answer
     run.trail.append(asker)
-    return Action("start_stage", f"Respuesta de Eurus a tu duda:\n{answer}", asker)
+    return Action("start_stage", f"{EURUS_ANSWER}\n{answer}", asker)
 
 
 def _similar(a: str, b: str) -> bool:

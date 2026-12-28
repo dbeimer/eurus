@@ -1,12 +1,13 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Eurus",
-  "version": "0.1.0",
+  "version": "0.2.12",
   "identifier": "io.github.dbeimer.eurus",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
     "beforeBuildCommand": "pnpm build",
+    "beforeBundleCommand": "bash src-tauri/share/build.sh",
     "frontendDist": "../dist"
   },
   "app": {
@@ -18,6 +19,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": [
       "app",
       "dmg"
@@ -31,9 +33,91 @@
     ],
     "macOS": {
       "entitlements": "Entitlements.plist",
+      "files": { "PlugIns/EurusShare.appex": "share/build/EurusShare.appex" },
       "minimumSystemVersion": "13.0"
     },
     "category": "Productivity",
-    "shortDescription": "Local-first voice assistant for macOS"
+    "shortDescription": "Local-first voice assistant for macOS",
+    "fileAssociations": [
+      {
+        "ext": [
+          "md",
+          "markdown"
+        ],
+        "name": "Markdown",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "txt",
+          "json",
+          "yaml",
+          "yml",
+          "toml",
+          "csv",
+          "log"
+        ],
+        "name": "Texto",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "png",
+          "jpg",
+          "jpeg",
+          "gif",
+          "webp",
+          "svg"
+        ],
+        "name": "Imagen",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "mp3",
+          "wav",
+          "m4a",
+          "flac",
+          "ogg"
+        ],
+        "name": "Audio",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "mp4",
+          "mov",
+          "m4v",
+          "webm"
+        ],
+        "name": "Vídeo",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "glb",
+          "gltf",
+          "obj",
+          "fbx"
+        ],
+        "name": "Modelo 3D",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "excalidraw"
+        ],
+        "name": "Diseño",
+        "role": "Viewer"
+      }
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEYxQkFCNTcyODlBRTAzRjQKUldUMEE2Nkpjclc2OGRTNkQ5ZlFBT2JQL1BmM0luUUhKTmxZSTVGNFpyZDAxTDNaT0dFcDBDWG8K",
+      "endpoints": [
+        "https://github.com/dbeimer/eurus/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

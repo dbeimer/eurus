@@ -144,6 +144,19 @@ export function useAcp(initialMessage?: string, initialTurnId?: string, initialC
     shrinkImage(id, image)
   }, [shrinkImage])
 
+  // A file attached to a replayed user message (`resource_link`): a chip, like when it was sent.
+  const appendUserFile = useCallback((name: string) => {
+    if (!currentUserMsgId.current) currentUserMsgId.current = crypto.randomUUID()
+    const id = currentUserMsgId.current
+    setMessages((prev) => {
+      const last = prev[prev.length - 1]
+      if (last?.id === id && last.role === 'user') return [...prev.slice(0, -1), { ...last, files: [...(last.files ?? []), name] }]
+      return [...prev, { id, role: 'user', parts: [], files: [name] }]
+    })
+    currentAgentMsgId.current = null
+    agentTextRef.current = ''
+  }, [])
+
   const appendToAgentMessage = useCallback((part: Part) => {
     // Receiving an agent chunk after a user chunk → end of user-message group.
     if (currentUserMsgId.current) currentUserMsgId.current = null
@@ -188,11 +201,13 @@ export function useAcp(initialMessage?: string, initialTurnId?: string, initialC
       console.debug('[acp:update]', update.sessionUpdate, update)
       switch (update.sessionUpdate) {
         case 'user_message_chunk': {
-          const content = update.content as { type: string; text?: string; data?: string; mimeType?: string }
+          const content = update.content as { type: string; text?: string; data?: string; mimeType?: string; name?: string }
           if (content?.type === 'text' && content.text) {
             appendToUserMessage({ type: 'text', text: content.text, _raw: update })
           } else if (content?.type === 'image' && content.data && content.mimeType) {
             appendUserImage({ data: content.data, mimeType: content.mimeType })
+          } else if (content?.type === 'resource_link' && content.name) {
+            appendUserFile(content.name)
           }
           break
         }

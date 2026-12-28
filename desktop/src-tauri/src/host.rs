@@ -152,6 +152,11 @@ pub fn create(app: &AppHandle, spec: &WindowSpec, on_event: fn(&AppHandle, &str,
             round_corners(&win); // a decorated window has the system's corners
         }
     }
+    if !spec.label.starts_with("halo-") {
+        set_native_grain(&win, crate::app::windows::current_grain()); // every window but the halo (index.css html.eu-native-grain)
+        // The rim light too; its ring follows the window's own corner (system or ours).
+        set_native_rim(&win, if spec.native_titlebar { 16.0 } else { CORNER });
+    }
     let (app2, label) = (app.clone(), spec.label.clone());
     win.on_window_event(move |event| {
         let ev = match event {
@@ -185,6 +190,26 @@ pub fn bounds(win: &WebviewWindow) -> Option<Rect> {
 pub fn set_bounds(win: &WebviewWindow, r: &Rect) {
     let _ = win.set_size(LogicalSize::new(r.width, r.height));
     let _ = win.set_position(LogicalPosition::new(r.x, r.y));
+}
+
+/// Resizing by hand keeps the content's width:height (NSWindow contentAspectRatio).
+pub fn lock_aspect(win: &WebviewWindow, width: f64, height: f64) {
+    #[cfg(target_os = "macos")]
+    {
+        use objc::{msg_send, runtime::Object, sel, sel_impl};
+        #[repr(C)]
+        struct NSSize {
+            width: f64,
+            height: f64,
+        }
+        if let Ok(ns) = win.ns_window() {
+            unsafe {
+                let _: () = msg_send![ns as *mut Object, setContentAspectRatio: NSSize { width, height }];
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (win, width, height);
 }
 
 /// Bring the window up without taking focus.
@@ -312,6 +337,275 @@ pub fn set_lights(win: &WebviewWindow, visible: bool) {
     let _ = (win, visible);
 }
 
+/// The grain drawn by the window itself (macOS): a tiled noise layer just under the web view and
+/// over the glass, blended like the old CSS layer (overlay). Native, so it moves with the frame on
+/// a live resize; the page then draws no grain of its own (index.css html.eu-native-grain).
+/// `opacity` is Settings → Apariencia → Grano (0 removes it). Re-run after set_vibrancy: that
+/// recreates the glass view and this keeps the grain on top of it.
+pub fn set_native_grain(win: &WebviewWindow, opacity: f64) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = win.with_webview(move |wv| {
+            use objc::{class, msg_send, runtime::{Object, YES, NO}, sel, sel_impl};
+            use std::ffi::c_void;
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            struct NSRect { x: f64, y: f64, w: f64, h: f64 }
+            #[repr(C)]
+            struct NSSize { w: f64, h: f64 }
+            unsafe fn ns(s: &str) -> *mut Object {
+                let c = std::ffi::CString::new(s).unwrap();
+                msg_send![class!(NSString), stringWithUTF8String: c.as_ptr()]
+            }
+            unsafe {
+                let view = wv.inner() as *mut Object;
+                let sup: *mut Object = msg_send![view, superview];
+                if view.is_null() || sup.is_null() { return; }
+                let id = ns("eu-grain");
+                // Drop the previous one (a settings change or a new glass view).
+                let subs: *mut Object = msg_send![sup, subviews];
+                let n: usize = msg_send![subs, count];
+                for i in (0..n).rev() {
+                    let v: *mut Object = msg_send![subs, objectAtIndex: i];
+                    let vid: *mut Object = msg_send![v, identifier];
+                    if !vid.is_null() {
+                        let same: bool = msg_send![vid, isEqualToString: id];
+                        if same { let _: () = msg_send![v, removeFromSuperview]; }
+                    }
+                }
+                if opacity <= 0.0 { return; }
+                // 160×160 grey noise, tiled (the CSS layer's size).
+                const S: usize = 160;
+                let rep: *mut Object = msg_send![class!(NSBitmapImageRep), alloc];
+                let rep: *mut Object = msg_send![rep,
+                    initWithBitmapDataPlanes: std::ptr::null_mut::<*mut u8>()
+                    pixelsWide: S as isize pixelsHigh: S as isize bitsPerSample: 8isize samplesPerPixel: 1isize
+                    hasAlpha: NO isPlanar: NO colorSpaceName: ns("NSCalibratedWhiteColorSpace")
+                    bytesPerRow: S as isize bitsPerPixel: 8isize];
+                if rep.is_null() { return; }
+                let data: *mut u8 = msg_send![rep, bitmapData];
+                let mut x: u32 = 0x9e37_79b9;
+                for i in 0..S * S {
+                    x ^= x << 13; x ^= x >> 17; x ^= x << 5; // xorshift
+                    *data.add(i) = 128 - 40 + ((x >> 24) as u8 % 81); // mid grey ±40: soft, like the CSS turbulence
+                }
+                let img: *mut Object = msg_send![class!(NSImage), alloc];
+                let img: *mut Object = msg_send![img, initWithSize: NSSize { w: S as f64 / 2.0, h: S as f64 / 2.0 }];
+                let _: () = msg_send![img, addRepresentation: rep];
+                let pattern: *mut Object = msg_send![class!(NSColor), colorWithPatternImage: img];
+                let cg: *const c_void = msg_send![pattern, CGColor];
+
+                let b: NSRect = msg_send![sup, bounds];
+                let grain: *mut Object = msg_send![class!(NSView), alloc];
+                let grain: *mut Object = msg_send![grain, initWithFrame: b];
+                let _: () = msg_send![grain, setIdentifier: id];
+                let _: () = msg_send![grain, setAutoresizingMask: 2u64 | 16u64]; // width + height sizable
+                let _: () = msg_send![grain, setWantsLayer: YES];
+                let layer: *mut Object = msg_send![grain, layer];
+                let _: () = msg_send![layer, setBackgroundColor: cg];
+                let _: () = msg_send![layer, setOpacity: opacity as f32];
+                let _: () = msg_send![layer, setCompositingFilter: ns("overlayBlendMode")];
+                let _: () = msg_send![sup, addSubview: grain positioned: -1isize relativeTo: view]; // NSWindowBelow the web view
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (win, opacity);
+}
+
+/// The window's rim light, drawn natively (macOS): a 1 px ring just inside the window's rounded
+/// edge, lit by a white glow that follows the cursor (like the cards' CSS rim, `--eu-shine`). A
+/// view on top of the web view that never takes a click (hitTest → nil) and tracks the mouse with
+/// its own tracking area, so it works with the window inactive too and follows a live resize.
+/// Every window but the halo (host::create); the boxes keep their own CSS rim inside.
+/// `radius`: the window's corner, so the ring sits on it.
+pub fn set_native_rim(win: &WebviewWindow, radius: f64) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = win.with_webview(move |wv| unsafe { rim::install(wv.inner() as *mut objc::runtime::Object, radius) });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (win, radius);
+}
+
+#[cfg(target_os = "macos")]
+mod rim {
+    use objc::declare::ClassDecl;
+    use objc::runtime::{Class, Object, Sel, YES};
+    use objc::{class, msg_send, sel, sel_impl, Encode, Encoding};
+    use std::ffi::c_void;
+
+    /// The ring's width and the glow's radius (the CSS ring + its glow, `160px circle`).
+    const LINE: f64 = 1.25; // a touch wider than the cards' 1 px ring: it has no drop-shadow glow
+    const GLOW: f64 = 160.0;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Point { x: f64, y: f64 }
+    unsafe impl Encode for Point {
+        fn encode() -> Encoding { unsafe { Encoding::from_str("{CGPoint=dd}") } }
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Size { w: f64, h: f64 }
+    unsafe impl Encode for Size {
+        fn encode() -> Encoding { unsafe { Encoding::from_str("{CGSize=dd}") } }
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Rect { x: f64, y: f64, w: f64, h: f64 }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGPathCreateWithRoundedRect(rect: Rect, cw: f64, ch: f64, transform: *const c_void) -> *const c_void;
+        fn CGPathRelease(path: *const c_void);
+    }
+
+    unsafe fn ivar(this: &Object, name: &str) -> *mut Object { *this.get_ivar::<*mut c_void>(name) as *mut Object }
+
+    unsafe fn no_actions(f: impl FnOnce()) {
+        let _: () = msg_send![class!(CATransaction), begin];
+        let _: () = msg_send![class!(CATransaction), setDisableActions: YES];
+        f();
+        let _: () = msg_send![class!(CATransaction), commit];
+    }
+
+    /// Fits the ring and the glow to the view's current size, the glow at the last cursor point.
+    unsafe fn layout(this: &Object) {
+        let (g, ring) = (ivar(this, "glow"), ivar(this, "ring"));
+        if g.is_null() || ring.is_null() { return; }
+        let b: Rect = msg_send![this, bounds];
+        if b.w <= 0.0 || b.h <= 0.0 { return; }
+        let (px, py) = (*this.get_ivar::<f64>("px"), *this.get_ivar::<f64>("py"));
+        let radius = (*this.get_ivar::<f64>("radius")).min(b.w / 2.0).min(b.h / 2.0).max(LINE);
+        no_actions(|| {
+            let _: () = msg_send![g, setFrame: b];
+            let _: () = msg_send![ring, setFrame: b];
+            let r = Rect { x: LINE / 2.0, y: LINE / 2.0, w: b.w - LINE, h: b.h - LINE };
+            let path = CGPathCreateWithRoundedRect(r, radius - LINE / 2.0, radius - LINE / 2.0, std::ptr::null());
+            let _: () = msg_send![ring, setPath: path];
+            CGPathRelease(path);
+            // Unit space of a non-flipped layer: origin bottom-left, like the view.
+            let c = Point { x: px / b.w, y: py / b.h };
+            let _: () = msg_send![g, setStartPoint: c];
+            let _: () = msg_send![g, setEndPoint: Point { x: c.x + GLOW / b.w, y: c.y + GLOW / b.h }];
+        });
+    }
+
+    extern "C" fn hit_test(_: &Object, _: Sel, _: Point) -> *mut Object { std::ptr::null_mut() }
+
+    #[repr(C)]
+    struct Super { receiver: *mut Object, class: *const Class }
+    extern "C" { fn objc_msgSendSuper(); }
+
+    extern "C" fn set_frame_size(this: &mut Object, _: Sel, size: Size) {
+        // A panic must not unwind into AppKit (abort): caught and logged.
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+            // [super setFrameSize:] through the runtime, typed for this call (arm64 needs the real signature).
+            let sup = Super { receiver: this as *mut Object, class: class!(NSView) as *const Class };
+            let f: extern "C" fn(*const Super, Sel, Size) = std::mem::transmute(objc_msgSendSuper as unsafe extern "C" fn());
+            f(&sup, sel!(setFrameSize:), size);
+            layout(this);
+        }));
+        if let Err(e) = r {
+            let m = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+            eprintln!("[eurus] rim: {m}"); // never unwind out of an Objective-C call
+        }
+    }
+
+    extern "C" fn mouse_moved(this: &mut Object, _: Sel, event: *mut Object) {
+        unsafe {
+            let p: Point = msg_send![event, locationInWindow];
+            let p: Point = msg_send![this, convertPoint: p fromView: std::ptr::null_mut::<Object>()];
+            this.set_ivar::<f64>("px", p.x);
+            this.set_ivar::<f64>("py", p.y);
+            layout(this);
+            let g = ivar(this, "glow");
+            if !g.is_null() { let _: () = msg_send![g, setOpacity: 1.0f32]; }
+        }
+    }
+    extern "C" fn mouse_entered(this: &mut Object, sel: Sel, event: *mut Object) { mouse_moved(this, sel, event) }
+    extern "C" fn mouse_exited(this: &mut Object, _: Sel, _: *mut Object) {
+        unsafe { let g = ivar(this, "glow"); if !g.is_null() { let _: () = msg_send![g, setOpacity: 0.0f32]; } }
+    }
+
+    fn class() -> &'static Class {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| unsafe {
+            let mut d = ClassDecl::new("EuRimView", class!(NSView)).expect("EuRimView");
+            d.add_ivar::<*mut c_void>("glow");
+            d.add_ivar::<*mut c_void>("ring");
+            d.add_ivar::<f64>("px");
+            d.add_ivar::<f64>("py");
+            d.add_ivar::<f64>("radius");
+            d.add_method(sel!(hitTest:), hit_test as extern "C" fn(&Object, Sel, Point) -> *mut Object);
+            d.add_method(sel!(setFrameSize:), set_frame_size as extern "C" fn(&mut Object, Sel, Size));
+            d.add_method(sel!(mouseMoved:), mouse_moved as extern "C" fn(&mut Object, Sel, *mut Object));
+            d.add_method(sel!(mouseEntered:), mouse_entered as extern "C" fn(&mut Object, Sel, *mut Object));
+            d.add_method(sel!(mouseExited:), mouse_exited as extern "C" fn(&mut Object, Sel, *mut Object));
+            d.register();
+        });
+        Class::get("EuRimView").unwrap()
+    }
+
+    unsafe fn white(alpha: f64) -> *const c_void {
+        let c: *mut Object = msg_send![class!(NSColor), colorWithWhite: 1.0f64 alpha: alpha];
+        msg_send![c, CGColor]
+    }
+    unsafe fn ns(s: &str) -> *mut Object {
+        let c = std::ffi::CString::new(s).unwrap();
+        msg_send![class!(NSString), stringWithUTF8String: c.as_ptr()]
+    }
+
+    pub unsafe fn install(webview: *mut Object, radius: f64) {
+        if webview.is_null() { return; }
+        let sup: *mut Object = msg_send![webview, superview];
+        if sup.is_null() { return; }
+        let subs: *mut Object = msg_send![sup, subviews];
+        let n: usize = msg_send![subs, count];
+        for i in 0..n {
+            let v: *mut Object = msg_send![subs, objectAtIndex: i];
+            let is: bool = msg_send![v, isKindOfClass: class()];
+            if is { return; } // once per window
+        }
+        let b: Rect = msg_send![sup, bounds];
+        let view: *mut Object = msg_send![class(), alloc];
+        let view: *mut Object = msg_send![view, initWithFrame: b];
+        let _: () = msg_send![view, setAutoresizingMask: 2u64 | 16u64];
+        let _: () = msg_send![view, setWantsLayer: YES];
+        let layer: *mut Object = msg_send![view, layer];
+
+        // The glow: a radial white gradient, hidden until the cursor is over the window…
+        let g: *mut Object = msg_send![class!(CAGradientLayer), layer];
+        let _: () = msg_send![g, setType: ns("radial")];
+        let colors: *mut Object = msg_send![class!(NSMutableArray), array];
+        let _: () = msg_send![colors, addObject: white(0.7) as *mut Object];
+        let _: () = msg_send![colors, addObject: white(0.0) as *mut Object];
+        let _: () = msg_send![g, setColors: colors];
+        let _: () = msg_send![g, setOpacity: 0.0f32];
+        // …shown only along the edge: masked by the stroke of the window's rounded outline.
+        let ring: *mut Object = msg_send![class!(CAShapeLayer), layer];
+        let _: () = msg_send![ring, setFillColor: std::ptr::null::<c_void>()];
+        let _: () = msg_send![ring, setStrokeColor: white(1.0)];
+        let _: () = msg_send![ring, setLineWidth: LINE];
+        let _: () = msg_send![g, setMask: ring];
+        let _: () = msg_send![layer, addSublayer: g];
+        (*view).set_ivar::<*mut c_void>("glow", g as *mut c_void);
+        (*view).set_ivar::<*mut c_void>("ring", ring as *mut c_void);
+        (*view).set_ivar::<f64>("px", b.w / 2.0);
+        (*view).set_ivar::<f64>("py", 0.0);
+        (*view).set_ivar::<f64>("radius", radius);
+        layout(&*view);
+
+        // Mouse in/out/move, window active or not, over the whole (resizing) view.
+        let opts: u64 = 0x01 | 0x02 | 0x80 | 0x200; // entered+exited, moved, active always, in visible rect
+        let area: *mut Object = msg_send![class!(NSTrackingArea), alloc];
+        let area: *mut Object = msg_send![area, initWithRect: b options: opts owner: view userInfo: std::ptr::null_mut::<Object>()];
+        let _: () = msg_send![view, addTrackingArea: area];
+        let _: () = msg_send![sup, addSubview: view positioned: 1isize relativeTo: std::ptr::null_mut::<Object>()]; // on top
+    }
+}
+
 fn round_corners(win: &WebviewWindow) {
     #[cfg(target_os = "macos")]
     {
@@ -426,6 +720,155 @@ fn make_panel(win: &WebviewWindow) {
     }
     #[cfg(not(target_os = "macos"))]
     let _ = win;
+}
+
+/// Window drag from the page: the window follows the mouse from the press on. Not AppKit's
+/// `performWindowDragWithEvent` (Tauri's `startDragging`): on macOS 27 it takes about a second
+/// to take hold, even with the right event, so a normal, shorter drag never moved the window.
+/// The cost: no tiling at the screen edges while dragging.
+#[cfg(target_os = "macos")]
+mod press {
+    use super::{Display, Rect};
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use std::cell::RefCell;
+    use std::ffi::c_void;
+    use std::ptr::null_mut;
+    use tauri::{LogicalPosition, WebviewWindow};
+
+    const LEFT_DOWN: usize = 1;
+    const LEFT_UP: usize = 2;
+    const LEFT_DRAGGED: usize = 6;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, PartialEq)]
+    pub struct Point { pub x: f64, pub y: f64 }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventGetLocation(event: *const c_void) -> Point;
+    }
+
+    /// The last press: on which NSWindow, where, where the mouse is (or was let go: `up`), and
+    /// what is being dragged, if anything.
+    struct Press { window: *mut AnyObject, at: Point, now: Point, up: bool, drag: Option<Drag> }
+    #[derive(Clone)]
+    struct Drag { win: WebviewWindow, origin: Rect, displays: Vec<Display> }
+
+    thread_local! {
+        // Main thread only: AppKit events and the IPC handlers both land there.
+        static PRESS: RefCell<Option<Press>> = const { RefCell::new(None) };
+    }
+
+    /// Global position, top-left origin like `host::bounds`.
+    unsafe fn location(event: *mut AnyObject) -> Option<Point> {
+        let cg: *const c_void = msg_send![event, CGEvent];
+        (!cg.is_null()).then(|| CGEventGetLocation(cg))
+    }
+
+    pub fn watch() {
+        let on_event = block2::RcBlock::new(|event: *mut AnyObject| -> *mut AnyObject {
+            let kind: usize = unsafe { msg_send![event, type] };
+            let at = unsafe { location(event) };
+            let Some(at) = at else { return event };
+            if kind == LEFT_DOWN {
+                let window: *mut AnyObject = unsafe { msg_send![event, window] };
+                PRESS.with(|p| *p.borrow_mut() = Some(Press { window, at, now: at, up: false, drag: None }));
+                return event;
+            }
+            // Out of the borrow before moving: that runs the window's own handlers.
+            let drag = PRESS.with(|p| {
+                let mut slot = p.borrow_mut();
+                let press = slot.as_mut()?;
+                (press.now, press.up) = (at, kind == LEFT_UP);
+                let drag = (press.at, press.drag.clone()?);
+                if press.up { *slot = None } // done: one press, one drag
+                Some(drag)
+            });
+            let Some((from, drag)) = drag else { return event };
+            drag.to(from, at);
+            if kind == LEFT_UP { event } else { null_mut() } // the page doesn't see the moves: nothing gets selected on the way
+        });
+        let mask: u64 = 1 << LEFT_DOWN | 1 << LEFT_UP | 1 << LEFT_DRAGGED;
+        unsafe {
+            // For the app's whole life: the monitor is never removed.
+            let monitor: Option<Retained<AnyObject>> =
+                msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: mask, handler: &*on_event];
+            std::mem::forget(monitor);
+        }
+    }
+
+    impl Drag {
+        fn to(&self, from: Point, at: Point) {
+            let (x, y) = follow(&self.origin, from, at, &self.displays);
+            let _ = self.win.set_position(LogicalPosition::new(x, y));
+        }
+    }
+
+    /// Drags `win` from the last press on it. The page asks by IPC, and a busy app hears it late:
+    /// the window first catches up with the mouse, also when the button is already up (a short
+    /// drag that is over: dropping it was a window that sometimes didn't move).
+    pub fn drag(win: &WebviewWindow, origin: Rect, displays: Vec<Display>) {
+        let Ok(ns) = win.ns_window() else { return };
+        let drag = Drag { win: win.clone(), origin, displays };
+        let catch_up = PRESS.with(|p| {
+            let mut slot = p.borrow_mut();
+            let press = slot.as_mut().filter(|p| p.window == ns.cast() && p.drag.is_none())?;
+            let (from, now) = (press.at, press.now);
+            if press.up { *slot = None } else { press.drag = Some(drag.clone()) }
+            (from != now).then_some((from, now))
+        });
+        if let Some((from, now)) = catch_up {
+            drag.to(from, now);
+        }
+    }
+
+    /// Where the window goes: as far as the mouse went, its top never under the menu bar.
+    pub fn follow(origin: &Rect, from: Point, at: Point, displays: &[Display]) -> (f64, f64) {
+        let (x, y) = (origin.x + at.x - from.x, origin.y + at.y - from.y);
+        let top = displays.iter().find(|d| {
+            let b = &d.bounds;
+            at.x >= b.x && at.x < b.x + b.width && at.y >= b.y && at.y < b.y + b.height
+        }).map_or(f64::MIN, |d| d.work_area.y);
+        (x, y.max(top))
+    }
+}
+
+/// Once per process, before the first window (see `press`).
+pub fn watch_presses() {
+    #[cfg(target_os = "macos")]
+    press::watch();
+}
+
+/// Moves the window with the mouse, from a press on it that is still held. Main thread.
+pub fn start_drag(app: &AppHandle, win: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    if let Some(origin) = bounds(win) {
+        press::drag(win, origin, displays(app));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        let _ = win.start_dragging();
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod press_tests {
+    use super::{press::{follow, Point}, Display, Rect};
+
+    #[test]
+    fn window_follows_the_mouse_but_not_under_the_menu_bar() {
+        let r = |x, y, width, height| Rect { x, y, width, height };
+        let main = Display { bounds: r(0.0, 0.0, 1440.0, 900.0), work_area: r(0.0, 38.0, 1440.0, 862.0), primary: true };
+        let above = Display { bounds: r(0.0, -1200.0, 1920.0, 1200.0), work_area: r(0.0, -1175.0, 1920.0, 1175.0), primary: false };
+        let all = [main, above];
+        let (o, from) = (r(100.0, 100.0, 600.0, 400.0), Point { x: 300.0, y: 120.0 });
+        assert_eq!(follow(&o, from, Point { x: 250.0, y: 180.0 }, &all), (50.0, 160.0));
+        assert_eq!(follow(&o, from, Point { x: 300.0, y: 10.0 }, &all), (100.0, 38.0));
+        assert_eq!(follow(&o, from, Point { x: 300.0, y: -500.0 }, &all), (100.0, -520.0)); // the display above
+    }
 }
 
 // ── Displays ────────────────────────────────────────────────────────────────

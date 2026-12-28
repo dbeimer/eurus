@@ -23,6 +23,8 @@ export interface ContentWindowData {
   mimeType?: string
   metadata?: Record<string, unknown>
   createdAt: number
+  /** A task's document: it can be completed here, and its parts reviewed. */
+  task?: { ref: string; title: string }
 }
 
 export interface EditorContextState {

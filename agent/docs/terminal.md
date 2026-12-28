@@ -12,7 +12,7 @@ flowchart LR
 ```
 
 - **Servicio de terminales** (`eurus/terminals/host.py`): un proceso propio, compartido por todas las llamadas. El agente lanza un proceso por llamada, así que las shells no pueden vivir en él: morirían al colgar y dos llamadas no verían las mismas. El primer proceso de Eurus que lo necesita lo arranca (`python -m eurus.terminals.host`, socket `~/.eurus/terminals.sock`, solo el usuario; log `~/.eurus/terminals.log`). Vive hasta que se le mata; las shells con él.
-- **Eurus** (`eurus/terminals/client.py`, `tools/terminal_tool.py`): sus tools `terminal`, `terminal_list`, `terminal_open`, `terminal_read`, `terminal_close` hablan con el servicio. Funcionan igual hable el usuario desde donde hable, también en la consola. Si el servicio no arranca, `terminal` ejecuta en un proceso aparte (8 s, sin terminal).
+- **Eurus** (`eurus/terminals/client.py`, `tools/terminal_tool.py`): sus tools `terminal`, `terminal_manage` (`list`, `close`), `terminal_open`, `terminal_read` hablan con el servicio. Funcionan igual hable el usuario desde donde hable, también en la consola. Si el servicio no arranca, `terminal` ejecuta en un proceso aparte (8 s, sin terminal).
 - **Relé** (`adapters/livekit/terminal_relay.py`): en cada llamada, el agente atiende las RPC de visor de los clientes de su sala (abajo) y les envía la salida.
 - **Mostrar** una terminal en la pantalla del usuario es del cliente: cada uno ofrece `terminal.show {id}` en su manifiesto (`client_terminal_show` para el modelo), y como el modelo ve las tools nativas de quien habla, se abre donde habla el usuario.
 
@@ -24,7 +24,7 @@ flowchart LR
 | `eurus:<nombre>` | Terminal con nombre (`[a-z0-9-]{1,32}`), creada por el usuario o por Eurus | `$HOME` o el `cwd` pedido al crearla |
 | `session:<panelId>` | La de una sesión de agente de código del escritorio | el `cwd` que manda el escritorio al abrirla (el worktree de la sesión) |
 
-La shell es `$SHELL -l` (o `/bin/zsh`) en una PTY real, sin las variables `EURUS_*`. Nace al abrirla por primera vez y vive hasta que alguien la cierra (`terminalClose`, `terminal_close`, el escritorio al cerrar la sesión dueña) o el usuario sale de ella. Cerrar una ventana o el panel no la termina.
+La shell es `$SHELL -l` (o `/bin/zsh`) en una PTY real, sin las variables `EURUS_*`. Nace al abrirla por primera vez y vive hasta que alguien la cierra (`terminalClose`, `terminal_manage` close, el escritorio al cerrar la sesión dueña) o el usuario sale de ella. Cerrar una ventana o el panel no la termina.
 
 ## RPC de visor (cliente → agente)
 

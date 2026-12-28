@@ -29,7 +29,7 @@ export function splitAttachments(list: Attachment[], caps: { image?: boolean; em
   for (const a of list) {
     const uri = a.path ? `file://${a.path}` : undefined
     const isImage = !!(a.data && a.mimeType && caps?.image)
-    if (isImage) images.push({ data: a.data!, mimeType: a.mimeType! })
+    if (isImage) images.push({ data: a.data!, mimeType: a.mimeType!, name: a.name })
     if (isImage && uri && caps?.embeddedContext) blocks.push({ type: 'resource', resource: { uri, mimeType: a.mimeType, blob: a.data } })
     else if (isImage) blocks.push({ type: 'image', data: a.data!, mimeType: a.mimeType!, ...(uri && { uri }) })
     else if (uri) blocks.push({ type: 'resource_link', uri, name: a.name, ...(a.mimeType && { mimeType: a.mimeType }) })

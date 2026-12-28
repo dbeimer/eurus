@@ -1,5 +1,6 @@
-import React, { useState, useRef, useEffect } from 'react'
-import { X, Square, History, Paperclip, GitBranch, Eraser, MoreHorizontal, LayoutGrid, MessageSquare, SendHorizontal, Minus } from 'lucide-react'
+import React, { useState, useRef, useEffect, useMemo } from 'react'
+import { useDraft } from '../lib/drafts'
+import { Square, History, Plus, Trash2, GitBranch, Eraser, MoreHorizontal, SendHorizontal, Minus, AudioLines } from 'lucide-react'
 import CodeReviewPanel from '../components/CodeReviewPanel'
 import AgentEditCard from '../components/AgentEditCard'
 import { useAgentEditQueue } from '../hooks/useAgentEditQueue'
@@ -7,7 +8,7 @@ import type { AcpCommand, PanelData } from '../types/api'
 import type { Attachment, PlanEntry } from '../types/acp'
 import { fileToAttachment } from '../utils/files'
 import { useFileDrop } from '../hooks/useFileDrop'
-import { useSlashMenu } from '../components/SlashMenu'
+import { useSlashMenu, useMentions, withMentions } from '../components/SlashMenu'
 import AttachmentTray from '../components/AttachmentTray'
 import { useNativeDrag } from '../hooks/useNativeDrag'
 import { useAcp } from '../hooks/useAcp'
@@ -15,7 +16,8 @@ import { usePanelApi, usePanelBoxed } from '../hooks/usePanelApi'
 import { useTheme } from '../hooks/useTheme'
 import { visibleSlice } from '../lib/turnWindow'
 import { useTurnWindow } from '../hooks/useTurnWindow'
-import MessageBubble from '../components/MessageBubble'
+import OpenQuestions, { usePanelInView } from '../components/OpenQuestions'
+import MessageBubble, { CardAnswers, cardAnswers, MediaOwners, mediaOwners } from '../components/MessageBubble'
 import PinButton from '../components/PinButton'
 import { useAgentColor } from '../lib/agentColor'
 import { EuCard, EuHeader } from '../components/EuWindow'
@@ -79,16 +81,30 @@ const PanelWindow: React.FC<PanelWindowProps> = ({ panelId }) => {
 // `onMinimize`: the box goes to its tab's dock (it stays mounted and keeps working).
 // `onGrab`: in a box the title bar moves the box (swap places), not the window.
 // `onTitle`: the conversation's title as the agent names it (the box's dock shows it).
-export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorking?: (working: boolean) => void; hideTitle?: boolean; onMinimize?: () => void; onGrab?: (e: React.PointerEvent) => void; onTitle?: (title: string | null) => void }> = ({ panel, panelId, onWorking, hideTitle, onMinimize, onGrab, onTitle }) => {
+// `talk`: in a box, the voice goes straight to this session (`on`) or to Eurus.
+// The panel's foot in voice mode: what the call is doing instead of a text box.
+// ponytail: a drawn wave, not the call's real sound (this window has no room); add the levels if it is missed.
+const VOICE_LABEL: Record<string, string> = {
+  listening: 'Te escucho', speaking: 'Hablando', thinking: 'Pensando',
+  asleep: 'Eurus duerme: di su nombre', disconnected: 'Sin llamada', idle: 'Modo voz',
+}
+const VoiceDock: React.FC<{ voice?: string }> = ({ voice = 'idle' }) => (
+  // Only the bars; the state is for screen readers and the tooltip.
+  <div className="eu-well eu-pill eu-agent-box eu-voice-dock" data-voice={voice} role="status"
+    aria-label={VOICE_LABEL[voice] ?? VOICE_LABEL.idle} title={VOICE_LABEL[voice] ?? VOICE_LABEL.idle}>
+    <span className="eu-voice-bars" aria-hidden>{Array.from({ length: 16 }, (_, i) => <i key={i} style={{ animationDelay: `${(i * 137) % 900}ms` }} />)}</span>
+  </div>
+)
+
+export const PanelContent: React.FC<{ panel: PanelData; panelId: string; talk?: { on: boolean; voice?: string; error: string | null; toggle: () => void }; onWorking?: (working: boolean) => void; hideTitle?: boolean; onMinimize?: () => void; onGrab?: (e: React.PointerEvent) => void; onTitle?: (title: string | null) => void }> = ({ panel, panelId, talk, onWorking, hideTitle, onMinimize, onGrab, onTitle }) => {
   const eurus = usePanelApi()
   const boxed = usePanelBoxed()
+  const [armDelete, setArmDelete] = useState(false) // the bin's first click arms it
   const [historyOpen, setHistoryOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
   const agentEdits = useAgentEditQueue()
   const cardRef = useRef<HTMLDivElement>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
-  const [composerOpen, setComposerOpen] = useState(false)
-  const [draft, setDraft] = useState('')
   const menuRef = useRef<HTMLDetailsElement>(null)
   const closeMenu = () => menuRef.current?.removeAttribute('open')
   const messagesScrollRef = useRef<HTMLDivElement>(null)
@@ -116,6 +132,10 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
   const color = useAgentColor()(acp.agentName)
 
   const { shown, showMore, hasMore } = useTurnWindow(acp.messages.length, messagesScrollRef)
+  const visible = useMemo(() => visibleSlice(acp.messages, shown), [acp.messages, shown])
+  const owners = useMemo(() => mediaOwners(visible), [visible])
+  const answers = useMemo(() => cardAnswers(visible), [visible])
+  usePanelInView(cardRef, panelId)
 
   // Auto-scroll on new messages
   useEffect(() => {
@@ -262,26 +282,34 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
           </details>
         </div>
         <div className="eu-sep" />
-        {!boxed && panel.isChat && !panel.isDefaultAssistant && (
-          <button className="eu-ghost" onClick={() => void eurus.sessionsViewSet('agents')} title="Juntar en Agentes">
-            <LayoutGrid size={15} strokeWidth={1.5} />
+        {!boxed && <PinButton className="eu-ghost" size={15} />}
+        {talk?.error && <span className="eu-subtitle" role="status" style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>{talk.error}</span>}
+        {talk && (
+          <button className="eu-ghost eu-talk-btn" data-active={talk.on} data-voice={talk.on ? talk.voice : undefined} aria-pressed={talk.on} onClick={talk.toggle}
+            title={!talk.on ? 'Hablar con este agente'
+              : talk.voice === 'listening' ? 'Te escucho · pulsa para volver a Eurus'
+              : talk.voice === 'asleep' ? 'Eurus está dormida: di su nombre para que te escuche · pulsa para volver a Eurus'
+              : 'Hablas con este agente · pulsa para volver a Eurus'}>
+            <AudioLines size={15} strokeWidth={1.5} />
           </button>
         )}
-        {!boxed && <PinButton className="eu-ghost" size={15} />}
         {onMinimize && (
           <button className="eu-ghost" onClick={onMinimize} title="Minimizar">
             <Minus size={15} strokeWidth={1.5} />
           </button>
         )}
-        {boxed && ( // a box inside `agents` has no native lights of its own
-          <button className="eu-ghost eu-winctl" onClick={() => eurus.windowClose()} title="Cerrar">
-            <X size={15} strokeWidth={1.5} />
+        {boxed && ( // a box inside `agents`: delete the session, like the sidebar's bin (two clicks)
+          <button className="eu-ghost eu-del" data-armed={armDelete || undefined}
+            onClick={() => { if (armDelete) eurus.endSession(panelId); else setArmDelete(true) }}
+            onBlur={() => setArmDelete(false)}
+            title={armDelete ? 'Pulsa otra vez para borrar la sesión' : 'Borrar sesión'}>
+            <Trash2 size={15} strokeWidth={1.5} />
           </button>
         )}
       </div>
 
       {/* Content row (the well): chat on the left, optional Code Review side panel on the right. */}
-      <div className="eu-well eu-bare eu-fill" style={{ flexDirection: 'row' }}>
+      <div className="eu-well eu-bare eu-fill" style={{ flexDirection: 'row', margin: '0 0 8px' }}> {/* sides: the thread's own --eu-gap */}
       <div style={{ flex: 1, position: 'relative', overflow: 'hidden', minWidth: 0 }}>
         {/* Session history overlay */}
         {historyOpen && (
@@ -296,8 +324,8 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
             overflowY: 'auto',
             scrollbarWidth: 'thin',
             background: 'var(--eu-glass), var(--color-surface)',
-            borderBottom: '1px solid var(--color-edge-faint)',
-            boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+            borderBottom: '1px solid transparent', borderImage: 'var(--eu-line)',
+            boxShadow: 'var(--eu-shadow-pop)',
           }}>
             <div style={{ fontSize: '10px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--color-fg-muted)', marginBottom: '6px' }}>
               Sesiones anteriores
@@ -406,9 +434,13 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
           </button>
         )}
 
-        {visibleSlice(acp.messages, shown).map((msg) => (
+        <CardAnswers.Provider value={answers}>
+        <MediaOwners.Provider value={owners}>
+{visible.map((msg) => (
           <MessageBubble key={msg.id} message={msg} agentName={acp.agentName} panelId={panelId} quiet raw />
         ))}
+</MediaOwners.Provider>
+        </CardAnswers.Provider>
 
         {acp.isAgentTyping && (
           <span className="eu-thinking" role="status" aria-label="Trabajando" style={{ alignItems: 'center', flexShrink: 0 }}>
@@ -427,7 +459,7 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
         <div style={{
           flex: '0 0 55%',
           minWidth: 0,
-          borderLeft: '1px solid var(--color-edge-faint)',
+          borderLeft: '1px solid transparent', borderImage: 'var(--eu-line-y)',
           overflow: 'hidden',
           display: 'flex',
           flexDirection: 'column',
@@ -447,53 +479,46 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
       )}
       </div>
 
-      {/* The only way to write straight to the agent: Eurus is not involved, the reply stays here. */}
-      {composerOpen && (
-        <PanelComposer
-          value={draft}
-          onChange={setDraft}
-          onStop={acp.sending ? acp.cancel : undefined}
-          commands={acp.availableCommands}
-          disabled={!acp.connected || acp.sending}
-          onClose={() => setComposerOpen(false)}
-          onPasteFiles={pasteFiles}
-          onSend={(text) => {
-            const { images, blocks } = acp.takeAttachments()
-            acp.sendMessage(text, images.length ? images : undefined, blocks.length ? blocks : undefined).catch(() => {})
-          }}
-        />
-      )}
-
-      <AttachmentTray items={acp.attachments} onRemove={acp.removeAttachment} onClear={acp.clearAttachments} />
-
-      {/* Bottom bar, one row: composer toggle and attach on the left; context used
-          and, while the agent works with the text box closed, stop on the right. */}
-      <div className="eu-panel-bar">
-        <button className="eu-ghost" data-active={composerOpen} onClick={() => setComposerOpen((o) => !o)}
-          title={composerOpen ? 'Ocultar la caja de texto' : 'Escribir directamente al agente'} aria-expanded={composerOpen}>
-          <MessageSquare size={16} strokeWidth={1.5} />
-        </button>
-        {!acp.sending && (
-          <button className="eu-ghost" data-active={acp.attachments.length > 0} onClick={() => attachPaths()} title="Adjuntar archivos (o arrástralos aquí)">
-            <Paperclip size={16} strokeWidth={1.5} />
-          </button>
-        )}
-        <div style={{ flex: 1 }} />
-        {acp.usage && acp.usage.size > 0 && (
-          <span
-            title={`${acp.usage.used.toLocaleString()} / ${acp.usage.size.toLocaleString()} tokens${
-              acp.usage.cost ? ` · ${acp.usage.cost.amount.toFixed(2)} ${acp.usage.cost.currency}` : ''
-            }`}
-            style={{ fontSize: 11, color: 'var(--color-fg-tertiary)' }}
-          >
-            {Math.round((acp.usage.used / acp.usage.size) * 100)} %
-          </span>
-        )}
-        {/* With the text box open, its round button stops the turn. */}
-        {acp.sending && !composerOpen && (
-          <button className="eu-ghost" onClick={acp.cancel} title="Detener el turno del agente">
-            <Square size={11} strokeWidth={0} fill="currentColor" />
-          </button>
+      {/* Same text box as the main window's (AgentView): a pill with attach, text, usage and send.
+          The only way to write straight to the agent: Eurus is not involved, the reply stays here. */}
+      <OpenQuestions session={panelId} own />
+      <div className="eu-dock eu-dock-panel">
+        {talk?.on ? <VoiceDock voice={talk.voice} /> : (
+        <div className="eu-well eu-pill eu-agent-box">
+          <AttachmentTray items={acp.attachments} onRemove={acp.removeAttachment} onClear={acp.clearAttachments} />
+          <div className="eu-pill-row">
+            <button className="eu-ghost" onClick={() => attachPaths()} title="Adjuntar archivos (o arrástralos aquí)"><Plus size={18} strokeWidth={1.5} /></button>
+            <div className="eu-text">
+              <DraftComposer
+                draftKey={panelId}
+                onStop={acp.sending ? acp.cancel : undefined}
+                commands={acp.availableCommands}
+                disabled={!acp.connected || acp.sending}
+                onClose={() => (document.activeElement as HTMLElement | null)?.blur()}
+                onPasteFiles={pasteFiles}
+                onAttachPaths={attachPaths} attached={acp.attachments} cwd={acp.cwd} self={panelId}
+                onDetachPath={(path) => { const i = acp.attachments.findIndex((a) => a.path === path); if (i >= 0) acp.removeAttachment(i) }}
+                rows={1}
+                autoFocus={!boxed || panel.fromAgents === true}
+                onSend={(text) => {
+                  const { images, blocks } = acp.takeAttachments()
+                  acp.sendMessage(text, images.length ? images : undefined, blocks.length ? blocks : undefined).catch(() => {})
+                }}
+              >
+                {acp.usage && acp.usage.size > 0 && (
+                  <span
+                    title={`${acp.usage.used.toLocaleString()} / ${acp.usage.size.toLocaleString()} tokens${
+                      acp.usage.cost ? ` · ${acp.usage.cost.amount.toFixed(2)} ${acp.usage.cost.currency}` : ''
+                    }`}
+                    style={{ alignSelf: 'center', fontSize: 11, color: 'var(--color-fg-tertiary)' }}
+                  >
+                    {Math.round((acp.usage.used / acp.usage.size) * 100)} %
+                  </span>
+                )}
+              </DraftComposer>
+            </div>
+          </div>
+        </div>
         )}
       </div>
 
@@ -526,6 +551,12 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
 // Collapsible box under the chat: Enter sends, Shift+Enter breaks the line, Esc hides it.
 // The text stays while the agent works; sending waits for its turn to end.
 // A "/" at the start lists the agent's commands above the box (a first Esc only hides them).
+/** PanelComposer over a draft of `lib/drafts`: typing re-renders only this box. */
+export const DraftComposer: React.FC<Omit<React.ComponentProps<typeof PanelComposer>, 'value' | 'onChange'> & { draftKey: string }> = ({ draftKey, ...props }) => {
+  const [value, setValue] = useDraft(draftKey)
+  return <PanelComposer value={value} onChange={setValue} {...props} />
+}
+
 export const PanelComposer: React.FC<{
   value: string
   onChange: (value: string) => void
@@ -533,17 +564,27 @@ export const PanelComposer: React.FC<{
   commands: AcpCommand[]
   onSend: (text: string) => void
   onPasteFiles: (files: FileList) => void
+  /** `@` attaches the file of an open content window. */
+  onAttachPaths?: (paths: string[]) => void
+  attached?: { name: string; path?: string }[]
+  cwd?: string | null
+  self?: string
+  onDetachPath?: (path: string) => void
   onClose: () => void
   placeholder?: string
   rows?: number
+  /** Takes the keyboard when it appears (off for the boxes in `agents`: several at once). */
+  autoFocus?: boolean
   /** Buttons before the send one. */
   children?: React.ReactNode
   /** While the agent works: the send button stops its turn instead. */
   onStop?: () => void
-}> = ({ value, onChange: setValue, disabled, commands, onSend, onPasteFiles, onClose, placeholder = 'Escribe al agente…', rows = 2, children, onStop }) => {
+}> = ({ value, onChange: setValue, disabled, commands, onSend, onPasteFiles, onAttachPaths, attached = [], cwd, self, onDetachPath, onClose, placeholder = 'Escribe al agente…', rows = 2, autoFocus = true, children, onStop }) => {
   const ref = useRef<HTMLTextAreaElement>(null)
+  const mirrorRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = ref.current
+    if (!autoFocus) return
     el?.focus()
     el?.setSelectionRange(el.value.length, el.value.length)
   }, [])
@@ -551,6 +592,7 @@ export const PanelComposer: React.FC<{
     setValue(`/${c.name} `)
     ref.current?.focus()
   })
+  const mention = useMentions(value, setValue, { attached, attach: (paths) => onAttachPaths?.(paths), detach: onDetachPath, cwd, self })
   const send = () => {
     if (disabled || !value.trim()) return
     onSend(value.trim())
@@ -559,6 +601,12 @@ export const PanelComposer: React.FC<{
   return (
     <div style={{ flexShrink: 0, position: 'relative', display: 'flex', alignItems: 'flex-end', gap: 6, padding: '6px 12px 0' }}>
       {slash.menu}
+      {onAttachPaths && mention.menu}
+      <div className="eu-mirror">
+      {/* Same box as the textarea, its text invisible: paints the `@` marks under it. */}
+      <div ref={mirrorRef} aria-hidden style={{ fontSize: 13, lineHeight: 1.45, padding: '7px 10px', border: '0.5px solid transparent', maxHeight: 160 }}>
+        {withMentions(value, attached.map((a) => a.name), true)}{'\u200b'}
+      </div>
       <textarea
         ref={ref}
         value={value}
@@ -566,9 +614,10 @@ export const PanelComposer: React.FC<{
         placeholder={commands.length ? `${placeholder} (/ para comandos)` : placeholder}
         aria-label="Mensaje directo al agente"
         onChange={(e) => setValue(e.target.value)}
+        onScroll={(e) => { if (mirrorRef.current) mirrorRef.current.scrollTop = e.currentTarget.scrollTop }}
         onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); onPasteFiles(e.clipboardData.files) } }}
         onKeyDown={(e) => {
-          if (slash.onKeyDown(e)) return
+          if (slash.onKeyDown(e) || (onAttachPaths && mention.onKeyDown(e))) return
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault()
             send()
@@ -578,20 +627,22 @@ export const PanelComposer: React.FC<{
           }
         }}
         style={{
-          flex: 1,
+          width: '100%',
+          minWidth: 0,
           resize: 'none',
           maxHeight: 160,
           fontSize: 13,
           lineHeight: 1.45,
           padding: '7px 10px',
           borderRadius: 8,
-          border: '0.5px solid rgba(255,255,255,0.14)',
-          background: 'rgba(255,255,255,0.04)',
+          border: '0.5px solid rgb(var(--ink) / 0.14)',
+          background: 'rgb(var(--ink) / 0.04)',
           color: 'var(--color-fg)',
           outline: 'none',
           fontFamily: 'inherit',
         }}
       />
+      </div>
       {children}
       {onStop ? (
         <button className="eu-send" onClick={onStop} title="Detener el turno del agente">
@@ -676,7 +727,7 @@ export function PlanBlock({ entries }: { entries: PlanEntry[] }) {
         margin: '-16px -16px 0',
         padding: '6px 16px',
         background: 'var(--color-surface-alt)',
-        borderBottom: '1px solid var(--color-edge-soft)',
+        borderBottom: '1px solid transparent', borderImage: 'var(--eu-line)',
         fontSize: '11px',
         color: 'var(--color-fg-secondary)',
       }}

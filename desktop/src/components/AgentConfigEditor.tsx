@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { RotateCcw } from 'lucide-react'
 import { Action, hintStyle, Section, Tab, Toggle } from './SettingsSection'
+import BrainAccount, { BRAINS, BrainLogo, catalogEfforts, type Brain } from './BrainAccount'
+import type { BrainModel } from '../types/api'
 import type { AcpOptionState } from '../types/api'
 
 // Pestaña "Eurus" de Ajustes: formulario generado del esquema que publica Eurus
@@ -35,6 +37,8 @@ type SetReply =
 // The voice brain's session in the ACP host (`eurus-agent/eurus/adapters/livekit/acp_llm.py`).
 const ACP_LLM = 'eurus-llm'
 type Choice = { id: string; name: string }
+const EFFORT_NAMES: Record<string, string> = { none: 'Sin razonar', low: 'Bajo', medium: 'Medio', high: 'Alto', xhigh: 'Muy alto', max: 'Máximo' }
+const PICKS_MODEL = ['pipeline.llm_provider', 'pipeline.llm_model', 'pipeline.acp.profile']
 
 const sameValue = (a: Value | undefined, b: Value | undefined) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 
@@ -49,7 +53,7 @@ export async function fetchConfig(): Promise<Config | null | string> {
     if (!page) return null
     if (page.rpcError) return page.rpcError
     if (!Array.isArray(page.schema)) return page.message ?? 'respuesta inesperada de Eurus'
-    config.schema.push(...page.schema)
+    config.schema.push(...page.schema.filter((f: Field) => !ELSEWHERE.has(f.path)))
     Object.assign(config.values, page.values)
     Object.assign(config.origin, page.origin)
     config.credentials = page.credentials
@@ -59,19 +63,32 @@ export async function fetchConfig(): Promise<Config | null | string> {
   return config
 }
 
-const tagStyle: React.CSSProperties = { fontSize: '9px', padding: '1px 6px', borderRadius: '4px', border: '0.5px solid rgba(255,255,255,0.14)', color: 'var(--color-fg-muted)', whiteSpace: 'nowrap' }
+const tagStyle: React.CSSProperties = { fontSize: '9px', padding: '1px 6px', borderRadius: '4px', border: '0.5px solid rgb(var(--ink) / 0.14)', color: 'var(--color-fg-muted)', whiteSpace: 'nowrap' }
+
+// Set elsewhere, with its own control: which tools tool search publishes always is chosen per
+// tool in «Contexto en vivo» → Tools («directa» / «búsqueda»), not typed as a list.
+const ELSEWHERE = new Set(['tool_search.core'])
 
 // Sections used often; the rest of the agent's settings fold under «Avanzado».
-const COMMON = ['Turnos', 'Activación']
+const COMMON = ['Turnos', 'Activación', 'Búsqueda de tools']
 
-export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPending, restartSignal = 0 }: {
-  inputStyle: React.CSSProperties
-  /** The brain's section (app-side settings), saved with the same Guardar. */
-  brain?: { node: React.ReactNode; dirty: boolean; save: () => Promise<void> }
-  onDirty?: (dirty: boolean) => void
+export interface EditorState {
+  changes: number
   /** Saved settings in use that wait for a new session, by name. */
-  onPending?: (names: string[]) => void
-  /** Bumped by Settings' «Aplicar ahora»: reconnect and wait for Eurus. */
+  pending: string[]
+  /** News of a restart, or an error. */
+  result: string | null
+  saving: boolean
+}
+export const NO_STATE: EditorState = { changes: 0, pending: [], result: null, saving: false }
+
+export default function AgentConfigEditor({ inputStyle, onState, saveRef, restartSignal = 0 }: {
+  inputStyle: React.CSSProperties
+  /** What Settings' save bar shows of this tab, told when it changes. */
+  onState?: (state: EditorState) => void
+  /** Saves the draft, for the bar's Guardar: null, or why it could not. */
+  saveRef?: React.RefObject<(() => Promise<string | null>) | null>
+  /** Bumped by the bar's «Reiniciar»: reconnect and wait for Eurus. */
   restartSignal?: number
 }) {
   const [config, setConfig] = useState<Config | null | 'loading'>('loading')
@@ -84,6 +101,9 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
   const [viewing, setViewing] = useState<Record<string, Value>>({})
   // With `llm_provider: acp`: the ACP profiles and the live options of the brain's session.
   const [acp, setAcp] = useState<{ profiles: string[]; options: AcpOptionState | null }>({ profiles: [], options: null })
+
+  const [brainModels, setBrainModels] = useState<BrainModel[]>([])
+  const [apiEfforts, setApiEfforts] = useState<string[] | null>(null)
 
   const loadAcp = useCallback(async () => {
     const [settings, live] = await Promise.all([
@@ -128,15 +148,29 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [restartSignal])
 
-  // Reported upwards (dirty dot, pending banner) after each render; computed below.
-  const out = useRef({ dirty: false, pending: [] as string[] })
-  const told = useRef({ dirty: false, pending: '' })
+  // Reported upwards (dirty dot, save bar) after each render; computed below.
+  const out = useRef(NO_STATE)
+  const told = useRef(JSON.stringify(NO_STATE))
   useEffect(() => {
-    const { dirty, pending } = out.current
-    if (told.current.dirty !== dirty) { told.current.dirty = dirty; onDirty?.(dirty) }
-    const key = pending.join('|')
-    if (told.current.pending !== key) { told.current.pending = key; onPending?.(pending) }
+    const key = JSON.stringify(out.current)
+    if (told.current !== key) { told.current = key; onState?.(out.current) }
   })
+  // The news leave the bar on their own.
+  useEffect(() => {
+    if (!result || saving) return
+    const t = setTimeout(() => setResult(null), 5000)
+    return () => clearTimeout(t)
+  }, [result, saving])
+
+  const now = (path: string) => String((path in draft ? draft[path] : config && config !== 'loading' && config.values[path]) || '')
+  const [llmProvider, llmModel] = [now('pipeline.llm_provider'), now('pipeline.llm_model')]
+  useEffect(() => {
+    setApiEfforts(null)
+    if (!llmModel || !['openai', 'openrouter', 'anthropic'].includes(llmProvider)) return
+    let current = true
+    const t = setTimeout(() => catalogEfforts(llmProvider, llmModel).then((e) => current && setApiEfforts(e)), 400)
+    return () => { current = false; clearTimeout(t) }
+  }, [llmProvider, llmModel])
 
   const sections = useMemo(() => {
     if (!config || config === 'loading') return []
@@ -156,61 +190,67 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
     return order.map((name) => [name, by[name]] as const)
   }, [config])
 
-  // Without Eurus, the brain (app-side) still saves.
-  const brainFooter = brain && (
-    <button className="eu-primary" style={{ height: 28, fontSize: '12px', alignSelf: 'flex-end' }} disabled={saving || !brain.dirty}
-      onClick={async () => { setSaving(true); try { await brain.save() } finally { setSaving(false) } }}>
-      {saving ? 'Guardando...' : 'Guardar'}
-    </button>
-  )
-
-  if (config === 'loading' || !config) out.current = { dirty: false, pending: [] }
+  if (saveRef) saveRef.current = null
+  if (config === 'loading' || !config) out.current = { ...NO_STATE, result, saving }
   if (config === 'loading') {
-    return <Tab footer={brainFooter}><Section title="Eurus" dot="connecting" state="Consultando…" />{brain?.node}</Tab>
+    return <Tab><Section title="Eurus" dot="connecting" state="Consultando…" /></Tab>
   }
   if (!config) {
     return (
-      <Tab footer={brainFooter}>
+      <Tab>
         <Section title="Eurus" dot="error" state={failure ? 'No respondió' : 'No conectado'} actions={<Action onClick={load}>Reintentar</Action>}>
           <span style={hintStyle}>{failure ?? 'Abre la voz para que Eurus entre en la sala; si ya está, puede que esta versión no admita configuración remota.'}</span>
         </Section>
-        {brain?.node}
       </Tab>
     )
   }
 
   const value = (path: string): Value => (path in draft ? draft[path] : (config.values[path] ?? null))
   const changes = Object.fromEntries(Object.entries(draft).filter(([p, v]) => !sameValue(v, config.values[p])))
-  const configDirty = Object.keys(changes).length > 0
-  const dirty = configDirty || !!brain?.dirty
 
-  const saveAll = async () => {
-    if (brain?.dirty) await brain.save()
-    if (configDirty) await send(changes)
-  }
-  const send = async (payload: Record<string, Value>) => {
+  const send = async (payload: Record<string, Value>): Promise<string | null> => {
     setSaving(true)
     setResult(null)
     try {
       const reply = (await window.eurus?.agentRpc('setAgentConfig', { changes: payload })) as SetReply | null
-      if (!reply) { setConfig(null); return }
+      if (!reply) return 'Eurus no respondió: los cambios siguen sin guardar.'
       if (!reply.ok) {
-        setErrors({ [reply.setting]: reply.message ?? reply.error })
-        return
+        const why = reply.message ?? reply.error ?? 'Eurus no respondió: los cambios siguen sin guardar.'
+        setErrors({ [reply.setting]: why })
+        const f = config.schema.find((x) => x.path === reply.setting)
+        return f ? `${label(f.path)}: ${why}` : why
       }
-      // What waits for a restart is shown from `pendingRestart`; only live changes are news here.
-      setResult(reply.pendingRestart.length ? null : `Aplicado: ${reply.applied.length}`)
+      // The rest of the draft stays: undoing one setting must not lose the others being edited.
+      const kept = Object.fromEntries(Object.entries(draft).filter(([p]) => !(p in payload)))
       await load()
+      setDraft(kept)
+      return null
+    } catch (e) {
+      return String((e as Error)?.message ?? e)
     } finally {
       setSaving(false)
     }
   }
+  if (saveRef) saveRef.current = () => send(changes)
 
   const isAcp = value('pipeline.llm_provider') === 'acp'
   // The models are the open session's: shown while its profile is the saved one.
-  const acpChoices = (f: Field): Choice[] | null => {
+  const efforts = isAcp ? brainModels.find((m) => m.id === llmModel)?.efforts : apiEfforts
+  const isCodex = isAcp && value('pipeline.acp.profile') === BRAINS.chatgpt.profile
+  const offered = (f: Field) => f.path === 'pipeline.llm_effort' ? !!efforts?.length
+    : f.path === 'pipeline.llm_max_tokens' ? llmProvider !== 'ollama' && !isCodex
+      : f.path === 'pipeline.acp.verbosity' ? isCodex : true
+  const liveChoices = (f: Field): Choice[] | null => {
+    if (f.path === 'pipeline.llm_effort') {
+      const auto = isAcp && efforts?.[0] ? `El mínimo del modelo (${EFFORT_NAMES[efforts[0]]?.toLowerCase()})` : 'Automático'
+      return [{ id: '', name: auto }, ...(efforts ?? []).map((e) => ({ id: e, name: EFFORT_NAMES[e] ?? e }))]
+    }
+    if (f.path === 'pipeline.acp.verbosity') {
+      return [{ id: '', name: 'La del modelo' }, { id: 'low', name: 'Corta' }, { id: 'medium', name: 'Media' }, { id: 'high', name: 'Larga' }]
+    }
     if (!isAcp) return null
-    if (f.path === 'pipeline.acp.profile' && acp.profiles.length) return acp.profiles.map((n) => ({ id: n, name: n }))
+    if (f.path === 'pipeline.acp.profile' && acp.profiles.length) return [...new Set([...Object.values(BRAINS).map((b) => b.profile), ...acp.profiles])].map((n) => ({ id: n, name: n }))
+    if (f.path === 'pipeline.llm_model' && brainModels.length) return brainModels
     const models = acp.options?.models?.availableModels ?? []
     if (f.path === 'pipeline.llm_model' && models.length && !('pipeline.acp.profile' in changes)) {
       return [{ id: '', name: 'El del perfil' }, ...models.map((m) => ({ id: m.modelId, name: m.name }))]
@@ -218,12 +258,16 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
     return null
   }
 
+  const edit = (path: string, next: Value) => setDraft({
+    ...draft, ...(PICKS_MODEL.includes(path) && value('pipeline.llm_effort') !== null && { 'pipeline.llm_effort': null }), [path]: next,
+  })
+
   const control = (f: Field, extra?: React.CSSProperties) => {
     const v = value(f.path)
     const disabled = f.readonly || saving
-    const set = (next: Value) => setDraft({ ...draft, [f.path]: next })
+    const set = (next: Value) => edit(f.path, next)
     const style = { ...inputStyle, opacity: disabled ? 0.5 : 1, ...extra }
-    const live = acpChoices(f)
+    const live = liveChoices(f)
     if (live) {
       const current = String(v ?? '')
       return (
@@ -251,7 +295,7 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
         <input type="number" value={v === null ? '' : String(v)} disabled={disabled} min={f.min} max={f.max} step={f.type === 'integer' ? 1 : 'any'} style={style}
           onChange={(e) => {
             const n = f.type === 'integer' ? parseInt(e.target.value, 10) : parseFloat(e.target.value)
-            set(Number.isFinite(n) ? n : e.target.value)
+            set(Number.isFinite(n) ? n : e.target.value || null)
           }} />
       )
     }
@@ -262,13 +306,12 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
     return <input value={v === null ? '' : String(v)} disabled={disabled} style={style} onChange={(e) => set(e.target.value)} />
   }
 
-  // Mode, effort and agent of the brain's session: applied at once, like an ACP panel's menu.
   const setLive = async (configId: string, next: string) => {
     const r = await window.eurus?.acpSetSessionOption(ACP_LLM, configId, next).catch((e) => ({ error: String(e), options: null }))
     if (r?.error) setResult(r.error)
     else if (r?.options) setAcp((a) => ({ ...a, options: { ...a.options, ...r.options } as AcpOptionState }))
   }
-  const liveOptions = ([['mode', 'Modo'], ['effort', 'Esfuerzo'], ['agent', 'Agente']] as const).flatMap(([id, name]) => {
+  const liveOptions = ([['mode', 'Modo'], ['agent', 'Agente']] as const).flatMap(([id, name]) => {
     const o = acp.options?.[id]
     if (!o || !o.available.length) return []
     return [(
@@ -285,6 +328,24 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
       </div>
     )]
   })
+  const brainRow = (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--eu-gap)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--eu-gap)' }}>
+        <span style={{ ...hintStyle, flex: 1 }}>Con tu suscripción, sin clave. Vale para el chat y la voz.</span>
+        {(Object.keys(BRAINS) as Brain[]).map((id) => {
+          const b = BRAINS[id]
+          const on = isAcp && value('pipeline.acp.profile') === b.profile
+          return (
+            <Action key={b.profile} disabled={saving || on} onClick={() => {
+              setDraft({ ...draft, ...(value('pipeline.llm_effort') !== null && { 'pipeline.llm_effort': null }), 'pipeline.llm_provider': 'acp', 'pipeline.acp.profile': b.profile, 'pipeline.llm_model': b.model })
+              setViewing(({ 'pipeline.llm_provider': _, ...rest }) => rest)
+            }}><BrainLogo brain={id} />{on ? `${b.title} · elegido` : `Usar ${b.title}`}</Action>
+          )
+        })}
+      </div>
+      {isAcp && <BrainAccount profile={String(value('pipeline.acp.profile') ?? BRAINS.claude.profile)} onModels={setBrainModels} />}
+    </div>
+  )
   const acpRows = isAcp && config.values['pipeline.llm_provider'] === 'acp' && (
     liveOptions.length ? <>{liveOptions}</> : (
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -307,17 +368,17 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
   // A setting of an unused engine doesn't need a restart.
   const pendingInUse = config.pendingRestart.filter((p) => { const f = config.schema.find((x) => x.path === p); return !f || inUse(f) })
   const label = (p: string) => config.schema.find((f) => f.path === p)?.description.replace(/\.$/, '') ?? p
-  out.current = { dirty: configDirty, pending: pendingInUse.map(label) }
+  out.current = { changes: Object.keys(changes).length, pending: pendingInUse.map(label), result, saving }
 
   const reset = (f: Field) => config.origin[f.path] === 'client' && !f.readonly && (
-    <button className="eu-ghost" style={{ width: 22, height: 22 }} title="Restablecer al valor de config.yaml" disabled={saving} onClick={() => send({ [f.path]: null })}>
+    <button className="eu-ghost" style={{ width: 22, height: 22 }} title="Restablecer al valor de config.yaml" disabled={saving} onClick={() => send({ [f.path]: null }).then((why) => why && setResult(why))}>
       <RotateCcw size={11} strokeWidth={1.5} />
     </button>
   )
   // Only what is worth a look: waiting for a restart, applied at once among restart ones,
   // changed from here (with its reset). Where the value comes from is in the tooltip.
   const tags = (f: Field, mixed = false) => <>
-    {pendingInUse.includes(f.path) && <span style={{ ...tagStyle, color: '#fff' }}>reinicio pendiente</span>}
+    {pendingInUse.includes(f.path) && <span style={{ ...tagStyle, color: 'rgb(var(--ink))' }}>reinicio pendiente</span>}
     {mixed && f.apply === 'live' && <span style={tagStyle}>al instante</span>}
     {config.origin[f.path] === 'client' && !f.readonly && <span style={tagStyle} title="Cambiado desde aquí; config.yaml tiene otro valor">cambiado</span>}
     {reset(f)}
@@ -342,7 +403,7 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
   const strip = (f: Field) => {
     const chosen = value(f.path)
     const view = shown(f.path)
-    const set = (next: Value) => setDraft({ ...draft, [f.path]: next })
+    const set = (next: Value) => edit(f.path, next)
     return (
       <div key={f.path} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -356,8 +417,8 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
               <button key={String(c)} type="button" disabled={saving} onClick={() => setViewing({ ...viewing, [f.path]: c })}
                 style={{
                   flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, padding: '6px 10px', borderRadius: 8,
-                  border: `0.5px solid ${c === view ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.1)'}`,
-                  background: c === view ? 'rgba(255,255,255,0.08)' : 'transparent', color: 'var(--color-fg-2)', fontSize: 11,
+                  border: `0.5px solid ${c === view ? 'rgb(var(--ink) / 0.45)' : 'rgb(var(--ink) / 0.1)'}`,
+                  background: c === view ? 'var(--color-surface-active)' : 'transparent', color: 'var(--color-fg-2)', fontSize: 11,
                 }}>
                 <span style={{ fontFamily: 'monospace' }}>{String(c)}</span>
                 <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 9, color: active ? 'var(--color-fg-2)' : 'var(--color-fg-muted)' }}>
@@ -386,7 +447,7 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
     const mixed = new Set(fields.map((f) => f.apply)).size > 1
     return {
       heads,
-      rows: fields.filter((f) => !heads.includes(f) && visible(f)).map((f) => (isStrip(f) ? strip(f) : row(f, mixed))),
+      rows: fields.filter((f) => !heads.includes(f) && visible(f) && offered(f)).map((f) => (isStrip(f) ? strip(f) : row(f, mixed))),
       waiting: fields.some((f) => pendingInUse.includes(f.path)),
       when: mixed ? null : fields[0].apply === 'live' ? 'Al instante' : 'Al reiniciar',
     }
@@ -425,7 +486,7 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
             <button type="button" onClick={() => document.getElementById(`stage-${name}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })} title={name}
               style={{
                 flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 1, padding: '5px 10px', borderRadius: 8,
-                border: '0.5px solid rgba(255,255,255,0.14)', background: 'transparent', color: 'var(--color-fg-2)',
+                border: '0.5px solid rgb(var(--ink) / 0.14)', background: 'transparent', color: 'var(--color-fg-2)',
               }}>
               <span style={{ fontSize: 9, color: 'var(--color-fg-muted)', display: 'flex', alignItems: 'center', gap: 4 }}>
                 {short(name)}{model && provider ? ` · ${value(provider.path)}` : ''}
@@ -443,19 +504,20 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
   const stagePanels = stages.map(([name, fields], i) => {
     const { rows, waiting } = body(fields)
     return (
-      <div key={name} id={`stage-${name}`} style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 12, borderRadius: 10, border: '0.5px solid rgba(255,255,255,0.08)', background: 'rgba(255,255,255,0.02)' }}>
+      <div key={name} id={`stage-${name}`} style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 12, borderRadius: 10, border: '0.5px solid rgb(var(--ink) / 0.08)', background: 'rgb(var(--ink) / 0.02)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ fontSize: 10, color: 'var(--color-fg-muted)', fontFamily: 'monospace' }}>{i + 1}</span>
           <span style={{ fontSize: 11, color: 'var(--color-fg-2)', fontWeight: 600, flex: 1 }}>{name}</span>
           {waiting && <><span className="eu-dot" data-state="connecting" /><span style={hintStyle}>Reinicio pendiente</span></>}
         </div>
+        {fields.some((f) => f.path === 'pipeline.llm_provider') && brainRow}
         {rows}
         {fields.some((f) => f.path === 'pipeline.llm_provider') && acpRows}
       </div>
     )
   })
   const modeSwitch = modeField?.choices && (
-    <div style={{ display: 'flex', gap: '2px' }} title={modeField.description}>
+    <div className="eu-tabs" title={modeField.description}>
       {modeField.choices.map((c) => (
         <button key={String(c)} className="eu-tab" style={{ height: 24, fontSize: 11 }} data-active={mode === c} disabled={saving}
           onClick={() => setDraft({ ...draft, 'voice.mode': c })}>{String(c)}</button>
@@ -465,20 +527,13 @@ export default function AgentConfigEditor({ inputStyle, brain, onDirty, onPendin
   const rest = sections.filter(([name, fields]) => !stageSections.some(([s]) => s === name) && !fields.every((f) => f.path === 'voice.mode'))
 
   return (
-    <Tab footer={<>
-      {errors[''] && <span style={{ fontSize: '10px', color: '#ef4444' }}>{errors['']}</span>}
-      {result && <span style={{ ...hintStyle, alignSelf: 'flex-end' }}>{result}</span>}
-      <button className="eu-primary" style={{ height: 28, fontSize: '12px', alignSelf: 'flex-end' }} disabled={saving || !dirty} onClick={saveAll}>
-        {saving ? 'Guardando...' : 'Guardar'}
-      </button>
-    </>}>
+    <Tab>
       <Section key="eurus" title="Eurus" dot={pendingInUse.length ? 'connecting' : 'connected'} state={pendingInUse.length ? 'Reinicio pendiente' : 'Conectado'}
         actions={modeSwitch}>
         {pipeline}
         <span style={hintStyle}>Motores y voz se aplican al reiniciar Eurus. En cada etapa, el motor activo lleva el punto; toca otro para configurarlo.</span>
         {stagePanels}
       </Section>
-      {brain?.node}
       {rest.filter(([name]) => COMMON.includes(name)).map(([name, fields]) => section(name, fields))}
       <details key="advanced">
         <summary style={{ fontSize: '10px', color: 'var(--color-fg-tertiary)', textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600, cursor: 'pointer' }}>
