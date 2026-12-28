@@ -42,6 +42,7 @@ que pierda una tarea con id.
 | `resumen.md` | El agente; es lo único que recibe una sesión que sustituye a otra perdida |
 | `plan.md` | El agente; se revisa por partes (cada `##`) |
 | `checklist.md` | El agente; las marcas «validado» las pone Eurus |
+| `avance.md` | Solo Eurus: lo que dijo cada turno |
 | `estado.json` | Solo Eurus: cola, propuesta, partes aceptadas, comandos aceptados |
 
 Un punto de `checklist.md` es una casilla; con ``· comprobar: `orden` `` lo valida un comando,
@@ -61,10 +62,39 @@ Solo se ejecutan los comandos que estaban en la tarjeta de plan que el usuario a
 el análisis, sin poder escribir en el proyecto. El juez (`tasks.judge`) se llama al cierre, no
 aprueba nada si falla y al tercer rechazo pregunta al usuario.
 
+## El trabajo queda en una tarea
+
+Lo que tiene algo de complejidad o es de un proyecto se hace dentro de una tarea, salvo que se elija una sesión suelta. `acp_create_session`
+con mensaje y `acp_send` piden `task`; sin ella, y si la sesión no está ligada, responden
+`task_required` con las tareas abiertas. `task: "none"` vale siempre (una sesión suelta es legítima); no la piden
+las preguntas cortas (`waitForResponse`) ni las respuestas (`purpose: answer`). `code_start` la pide
+igual cuando `cwd` es de un proyecto. La ruta del proyecto es la `ruta` de su ficha.
+
+Un flujo (`flow_run`) siempre va en una tarea, con o sin proyecto: pide `task` (`task_required` con las
+abiertas) y guarda su ejecución en `runs` de `estado.json`; sus sesiones cuentan como de la tarea y
+completarla cancela la ejecución si sigue activa.
+
+Una tarea nueva empieza en una sesión nueva: `acp_send` a una sesión con conversación que no es de
+la tarea responde `new_session_preferred`, salvo `reuse: true` (cuando esa sesión ya tiene casi todo
+el contexto).
+
+Las sesiones ligadas se guardan en `estado.json` (`sessions`, con su conversación para retomarla).
+Cada turno terminado añade a `avance.md` la fecha, la sesión y el principio de la respuesta, y a
+`files` los archivos que git marca como cambiados desde que se ligó. Al terminar un trabajo de un
+proyecto con tareas abiertas, Eurus las cruza y propone completar las cubiertas; nunca las completa
+solo. `taskAction` `link` (`ref`, `session`) liga una sesión abierta a mano.
+
+Cada tarea lleva su contexto en `contexto.md` (`detail`) y las rutas de los archivos que le dan
+contexto (`files`). `task add` de Eurus exige `detail` (`detail_required`); el «+» de la app no, y se
+completa en la vista de la tarea. La sesión que se liga a la tarea recibe esas rutas.
+
+Completar o descartar termina sus sesiones: desaparecen de la lista. Un worktree con cambios se
+conserva y la conversación queda en `estado.json` para retomarla.
+
 ## Tools de Eurus
 
 - `task`: `list`, `show`, `add`, `update`, `complete`, `discard`, `reopen`, `start`, `check`,
-  `check_point`, `review_part`, `approve_rest`, `program`.
+  `link`, `check_point`, `review_part`, `approve_rest`, `program`.
 - `code_start`: abre una sesión de código limpia, en su worktree, con solo el encargo
   (`order`, `objective`, `validation`; `files`, `decisions` y un `context_file` opcionales).
   Sin una orden del usuario en ese turno, pregunta con una tarjeta: Aceptar, Rechazar o Dejar
@@ -79,7 +109,7 @@ chat si está a la vista, y si no (vista compacta, ventana oculta o mapa) en la 
 
 | RPC | Entrada | Respuesta |
 |---|---|---|
-| `taskList` | `done`, `query` | `{ok, tasks}` |
+| `taskList` | `done`, `query` | `{tasks, projects}` (`projects`: dónde se puede agregar, `general` primero) |
 | `taskGet` | `ref` | La tarea con etapa, checklist, documentos y partes |
 | `taskAction` | `action`, `ref` y lo de cada acción | `{ok, task, …}` o `{ok: false, code}` |
 

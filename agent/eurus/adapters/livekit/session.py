@@ -72,6 +72,10 @@ def gate_preemptive_generation() -> None:
         return
 
     def gated(activity, info) -> None:
+        external = getattr(activity._agent, "external", None)
+        if external is not None and external.takes(info.new_transcript):
+            logger.debug("Preemptive | voz externa: el turno es de otro agente")
+            return
         acp = getattr(activity._agent, "acp", None)
         if acp is not None and acp.takes(info.new_transcript):
             logger.debug("Preemptive | modo directo: el turno es del agente, no sale a la API")

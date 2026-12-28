@@ -131,3 +131,15 @@ async def test_eurus_mcp_is_marked_only_for_task_sessions(core, monkeypatch):
     assert S.session_mcp("t")[1][0]["env"] == [{"name": "EURUS_SESSION_KIND", "value": "task"}]
     assert S.session_mcp("p")[1][0]["env"] == []
     assert C.task_conversations() == {}
+
+
+def test_eurus_mcp_setting_and_memory(core, monkeypatch, tmp_path):
+    monkeypatch.setattr(C, "dir", lambda: tmp_path)
+    core.persisting = True
+    core.announce_mcp({"name": "eurus", "command": "x", "env": []})
+    core.eurus_mcp = None
+    core.recall_mcp()
+    monkeypatch.setattr(S.store, "read", lambda: {"mcpServers": {}})
+    assert [m["name"] for m in S.mcp_servers()] == ["eurus"]
+    monkeypatch.setattr(S.store, "read", lambda: {"mcpServers": {}, "eurusTools": False})
+    assert S.mcp_servers() == []

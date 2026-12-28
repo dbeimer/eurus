@@ -29,7 +29,8 @@ export function mentionedTask(title: string, output: string): { ref: string; tit
 /** A flow running in one of these tasks' sessions shows inside its task, not on its own. */
 export function looseRuns<R extends { sessions?: string[] }>(runs: R[], tasks: Task[]): R[] {
   const owned = new Set(tasks.flatMap((t) => t.codeSessions))
-  return runs.filter((r) => !r.sessions?.some((s) => owned.has(s)))
+  const own = new Set(tasks.flatMap((t) => t.runs ?? []))
+  return runs.filter((r) => !own.has((r as { run?: string }).run ?? '') && !r.sessions?.some((s) => owned.has(s)))
 }
 
 export function searchDone(tasks: Task[], query: string): Task[] {

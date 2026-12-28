@@ -331,7 +331,11 @@ async def test_build_llm_per_provider(monkeypatch, provider, env):
 
 @pytest.mark.parametrize(
     ("model", "expected"),
-    [("claude-sonnet-5-6", {"effort": "low"}), ("claude-haiku-5-5", None)],
+    [
+        ("claude-sonnet-5-6", {"output_config": {"effort": "low"}}),
+        ("claude-haiku-5-5", {"thinking": {"type": "disabled"}}),
+        ("claude-opus-5-6", {}),
+    ],
 )
 async def test_only_the_voice_sonnet_thinks_with_low_effort(monkeypatch, model, expected):
     from livekit.agents import APIConnectOptions, llm
@@ -361,9 +365,13 @@ async def test_only_the_voice_sonnet_thinks_with_low_effort(monkeypatch, model, 
     }
     session = await factory.create_session(config, "pipeline", interaction="text")
     voice = await sent(session.llm)
-    assert voice["model"] == model and voice.get("output_config") == expected
+    assert (
+        voice["model"] == model
+        and {k: voice[k] for k in ("thinking", "output_config") if k in voice} == expected
+    )
     judge = await sent(await factory.build_llm("anthropic", model))  # flows keep the default
     assert judge["model"] == model and "output_config" not in judge
+    assert "thinking" not in judge
 
 
 async def test_build_llm_ollama_loads_the_model_when_chosen(monkeypatch):

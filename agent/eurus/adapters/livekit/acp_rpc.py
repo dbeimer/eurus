@@ -23,10 +23,11 @@ from loguru import logger
 
 from eurus.adapters.livekit.acp_outbox import OUTBOX_LIMIT, AcpOutbox, compose  # noqa: F401
 from eurus.adapters.livekit.client_tools import CALL_TIMEOUT
+from eurus.adapters.livekit.live_reply import LiveReply
 from eurus.adapters.livekit.llm_text import complete
 from eurus.adapters.livekit.proactive import NOTICE_INSTRUCTIONS, notice_notes, queue_for
 from eurus.adapters.livekit.question_voice import QuestionVoice
-from eurus.application import context_files, transcript
+from eurus.adapters.livekit.speech_stream import say_unwritten
 from eurus.application import event_types as ET
 from eurus.application.bridge import addressed_to_assistant, strip_for_speech
 from eurus.application.mailbox import Drop, Keep, Merge
@@ -327,6 +328,7 @@ class AcpVoice(Source):
         self.questions = QuestionVoice(self, ROUND_TIMEOUT)
         self.queue = queue_for(runtime, room)
         self.queue.sources["acp"] = self
+        self.live = LiveReply(self)  # the bridged session's answer, spoken while it writes it
         # Messages for a busy panel wait here per session and go out together when its turn
         # ends; a flow's `flow-…` message keeps its turnId (no voice tag) through the wait.
         self.outbox = AcpOutbox(
@@ -355,6 +357,8 @@ class AcpVoice(Source):
         self.outbox_tool = function_tool(self._outbox_tool, raw_schema=OUTBOX_TOOL)
         # User turns seen so far (final transcripts and routed text); the queue keeps its own.
         self._user_turns = 0
+        # When the user last started to speak, and since when only newer phrases go to the agent.
+        self._spoke_at = self._fresh = 0.0
         # Summary written while Eurus still speaks: (instructions, user turns, LLM task).
         self._prefetch: tuple[str, int, asyncio.Task] | None = None
         self._signals: set[asyncio.Task] = set()
@@ -387,6 +391,7 @@ class AcpVoice(Source):
         """Listen to the core: this process is a voice client (it gets the notices)."""
         self.core.voice = True
         self.core.listeners.append(self._on_core_event)
+        self.core.listeners.append(self.live.on_event)
         self.core.on_connect.append(self._on_core_connect)
         # Connected before as a plain client: say it is a voice now.
         if getattr(self.core, "connected", False):
@@ -409,6 +414,8 @@ class AcpVoice(Source):
         """The session ended: this voice stops hearing the process-wide core client."""
         with contextlib.suppress(ValueError):
             self.core.listeners.remove(self._on_core_event)
+        with contextlib.suppress(ValueError):
+            self.core.listeners.remove(self.live.on_event)
         with contextlib.suppress(ValueError):
             self.core.on_connect.remove(self._on_core_connect)
 
@@ -459,6 +466,7 @@ class AcpVoice(Source):
             session, turn_id = "unknown", f"{hash(text[:200])}-{int(time.time() // 60)}"
         if (session, turn_id) in self.notices or (session, turn_id) in self.announced:
             return json.dumps({"ok": True, "duplicate": True})
+        cut = self.live.ended(session)
         if payload.get("stopReason") == "cancelled":
             # Stopped on request: kept in the activity for "what did it get done?", never
             # announced, and the outbox waits for the next finished turn or "continúa".
@@ -470,6 +478,8 @@ class AcpVoice(Source):
             if any(e.origin == origin and e.kind == "task" for e in self.queue.entries):
                 # Something about this chain still waits or sounds: it is no longer true.
                 await self._post(Notice(session, turn_id, "", "task_cancelled", origin=origin))
+            if cut:  # the user's own words stopped it: the agent gets them now
+                await self._flush(session)
             self._poke()
             return json.dumps({"ok": True, "cancelled": True})
         if self.flows is not None and self.flows.takes(session, turn_id):
@@ -497,7 +507,15 @@ class AcpVoice(Source):
         # Queued messages start a follow-up turn now; it often restates this one's results.
         follow_up = session != self.runtime.state.bridge and bool(self.outbox.pending(session))
         root = self._roots.get((session, turn_id), turn_id)
-        await self._post(Notice(session, turn_id, text, held=follow_up, origin=(session, root)))
+        notice = Notice(session, turn_id, text, held=follow_up, origin=(session, root))
+        told = self.live.told == (session, turn_id)  # already heard while it was written
+        if told and payload.get("stopReason") == "error":  # all but how it ended
+            notice.text, told = "Error: " + raw.rpartition("\n\nError: ")[2], False
+        if told:
+            notice.stage = "spoken"
+            await self.on_stage(notice, "spoken")
+        else:
+            await self._post(notice)
         await self._flush(session)  # the panel is idle now: hand it what waited
         if self.flows is not None and not self.outbox.pending(session):
             self.flows.delivered(session)  # a queued flow message went out with it
@@ -582,6 +600,8 @@ class AcpVoice(Source):
                 self.questions.resolved(rid)
         for request in pending:
             await self._request_from_core(request)
+        if self.live.session is not None:  # a new connection views nothing yet
+            await self.live.follow(self.live.session)
         self._relist()
 
     def _relist(self) -> None:
@@ -1012,12 +1032,16 @@ class AcpVoice(Source):
 
     # -- bridge: the user talks to one session directly ----------------------------------------
 
-    async def bridge_enter(self, session: str | None = None) -> str:
+    async def bridge_enter(self, session: str | None = None, fresh: bool = False) -> str:
+        """`fresh`: turned on by hand; a phrase already under way when it happened is not for the
+        agent (a video, a conversation in the room)."""
         target = await self._resolve(session)
         if target is None:
             return "no_session"
         sid = str(target.get("session"))
         state = self.runtime.state
+        if fresh:
+            self._fresh = time.monotonic()
         if state.bridge == sid:
             return "unchanged"
         self.queue.touch(sid)
@@ -1027,14 +1051,18 @@ class AcpVoice(Source):
         await self._flow_interrupt(sid, "el usuario entró en puente con la sesión")
         await self._emit(ET.BRIDGE_CHANGED, {"active": True, "session": sid})
         await self._publish_bridge(sid)
+        self._track(asyncio.create_task(self.live.follow(sid)))
         self._say(self.cfg["phrases"]["enter"])
         return "bridge_on"
 
     async def _publish_bridge(self, session: str | None) -> None:
-        """Participant attribute `eurus.bridge`: the desktop app puts that session first in its
-        multi-agent window. Cosmetic, so a failure never blocks the bridge."""
+        """Participant attributes `eurus.bridge` (session) and `eurus.bridge.label` (its project):
+        the desktop app puts that session first in its multi-agent window and its call label says
+        who hears the user. Cosmetic, so a failure never blocks the bridge."""
+        label = self.runtime.state.bridge_label if session else ""
         try:
-            await self.room.local_participant.set_attributes({"eurus.bridge": session or ""})
+            attrs = {"eurus.bridge": session or "", "eurus.bridge.label": label}
+            await self.room.local_participant.set_attributes(attrs)
         except Exception as exc:
             logger.debug("eurus.bridge attribute failed | {}", exc)
 
@@ -1045,6 +1073,7 @@ class AcpVoice(Source):
         state.bridge, state.bridge_label, state.bridge_cwd = None, "", ""
         await self._emit(ET.BRIDGE_CHANGED, {"active": False, "session": None})
         await self._publish_bridge(None)
+        self._track(asyncio.create_task(self.live.follow(None)))
         if not quiet:
             self._say(self.cfg["phrases"]["exit"])
         return "bridge_off"
@@ -1060,16 +1089,18 @@ class AcpVoice(Source):
 
         A pending permission always goes to the model. So does a turn with the assistant's
         name among its first words (returned without it). Everything else goes to the bridged
-        session; a busy panel queues it and a fixed phrase says so.
+        session; a busy panel queues it, silently, and the brain's model tells whether those
+        words cut the turn in progress.
         """
         self._user_turn()
         own = self._for_eurus(text)
         if own is not None:
             return own
+        if self._spoke_at < self._fresh:
+            logger.info("Puente | frase empezada antes de activarlo: descartada")
+            return None
         bridge = self.runtime.state.bridge
-        self.runtime.state.message("user", text)  # StopResponse keeps it out of the model history
-        transcript.save(self.runtime.state.messages)
-        context_files.set_title(text)
+        # Only the agent's panel keeps it: not Eurus' conversation, history or model.
         code = await self.send(bridge, text, attachments=attachments)
         if code == "waiting":  # the user is talking to the paused session: that is the answer
             asked = next((p for p in self.questions.open.waiting() if p.session == bridge), None)
@@ -1077,10 +1108,15 @@ class AcpVoice(Source):
                 await self.core.call("respond", request=asked.request_id, by="user", text=text)
         if code == "error":
             return text  # let the model see and report the failure (it is logged as its turn)
-        context_files.message("user", text)  # the model never sees it: log it here
         if code == "queued":
-            self._say(self.cfg["phrases"]["queued"])
+            self.live.heard(text)
         return None
+
+    async def cancel_turn(self, session: str) -> None:
+        try:
+            await self._rpc("cancelAcp", {"session": session})
+        except Exception as exc:
+            logger.warning("cancelAcp failed | {}", exc)
 
     def _for_eurus(self, text: str) -> str | None:
         """The one routing rule: the text Eurus answers (its name stripped), or None when the
@@ -1207,13 +1243,14 @@ class AcpVoice(Source):
     async def deliver(self, batch: list[Notice]):
         bridge = self.runtime.state.bridge
         direct = [n for n in batch if n.kind == "task" and n.session == bridge]
-        stored = await self._remember(batch)  # bridged replies too: the model keeps them whole
+        # A bridged reply is the agent's talk with the user: Eurus neither keeps nor shows it.
+        stored = False if direct else await self._remember(batch)
         items = "" if stored else self._items(batch)
         turns = self._user_turns
         answerable = self._eligible(batch)
         try:
             if direct:
-                handle = self.runtime.session.say(self._spoken(direct))
+                handle = say_unwritten(self.runtime.session, self._spoken(direct))
             elif answerable:
                 handle = self.runtime.session.generate_reply(
                     instructions=AUTO_REPLY_INSTRUCTIONS.format(count=len(batch), items=items)
@@ -1709,6 +1746,7 @@ class AcpVoice(Source):
 
     def _on_user_state(self, event) -> None:
         if getattr(event, "new_state", None) == "speaking":
+            self._spoke_at = time.monotonic()
             self.queue.on_user_speaking()
 
     def _on_transcript(self, event) -> None:
@@ -1717,6 +1755,9 @@ class AcpVoice(Source):
         wake = getattr(self.runtime.agent, "wake", None)
         if wake is not None and not wake.awake:
             return  # heard asleep: not a user turn, the brakes on autonomy stay on
+        external = getattr(self.runtime.agent, "external", None)
+        if external is not None and external.takes(event.transcript):
+            return  # said to an outside agent: it approves nothing here
         self._user_turn()
         for pending in self.pending.values():
             if pending.spoken and not pending.future.done():

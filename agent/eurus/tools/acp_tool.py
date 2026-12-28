@@ -11,6 +11,16 @@ from eurus.code_agents import client, ops
 from eurus.tools.recall_tool import offload
 
 RESPONSE_CAP = 1200
+RUNNING: dict[object, tuple[str, dict]] = {}
+TRACKER = None
+_TRACKED = ("acp_send", "acp_create_session")
+_TASK = {
+    "type": "string",
+    "description": "The task this work belongs to (ref, id or words of its title). Required "
+    "for anything with some complexity or about a project: reuse an open task, or `task` add "
+    "one first. 'none' when it is better as a loose session (trivial, exploratory, or the user "
+    "wants it so). Error task_required lists the open tasks.",
+}
 _SESSION = {
     "type": "string",
     "description": "Session id from acp_session list. Omit to use the active session.",
@@ -27,6 +37,13 @@ SPECS: tuple[tuple[str, str, str, dict, list[str]], ...] = (
         {
             "message": {"type": "string", "description": "Instruction or question for the agent."},
             "session": _SESSION,
+            "task": _TASK,
+            "reuse": {
+                "type": "boolean",
+                "description": "With task: true only when this existing session already holds "
+                "most of the context to solve it faster. Otherwise a task gets a new session "
+                "(acp_create_session).",
+            },
             "purpose": {
                 "type": "string",
                 "enum": ["answer", "same_work", "code", "other"],
@@ -162,6 +179,7 @@ SPECS: tuple[tuple[str, str, str, dict, list[str]], ...] = (
         "first instruction. In a git repo it works in its own worktree and branch. Returns "
         "session, cwd, isolated and branch.",
         {
+            "task": _TASK,
             "cwd": {
                 "type": "string",
                 "description": "Absolute working directory for the agent. Omit for the default.",
@@ -256,7 +274,17 @@ NAMES = (*(spec[0] for spec in SPECS), "acp_session")
 
 def _tool(name: str, method: str, description: str, properties: dict, required: list[str]):
     async def invoke(raw_arguments: dict) -> str:
-        result = await ops.call_checked(client.get(), method, raw_arguments)
+        tracker = TRACKER if name in _TRACKED else None
+        if tracker and (refused := await tracker.gate(name, raw_arguments)):
+            return json.dumps(refused, ensure_ascii=False)
+        key = object()
+        RUNNING[key] = (name, raw_arguments)
+        try:
+            result = await ops.call_checked(client.get(), method, raw_arguments)
+        finally:
+            del RUNNING[key]
+        if tracker:
+            await tracker.track(name, raw_arguments, result)
         if method == "readAcpLastTurns":
             for turn in result.get("turns") or []:  # one preview per reply, the rest in recall
                 turn["text"] = offload(str(turn.get("text") or ""), limit=RESPONSE_CAP)

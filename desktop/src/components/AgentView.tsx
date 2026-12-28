@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { Mic, Plus } from 'lucide-react'
+import { Mic, Plus, X } from 'lucide-react'
 import { createApi } from '../api'
 import { useAcp } from '../hooks/useAcp'
 import { useAgentEditQueue } from '../hooks/useAgentEditQueue'
@@ -13,6 +13,7 @@ import { fileToAttachment } from '../utils/files'
 import { AgentEditOverlay, DraftComposer, PlanBlock } from '../windows/PanelWindow'
 import { getDraft, setDraft } from '../lib/drafts'
 import AttachmentTray from './AttachmentTray'
+import CodeReviewPanel from './CodeReviewPanel'
 import { AgentInfo } from './InfoBar'
 import MessageBubble, { CardAnswers, cardAnswers, MediaOwners, mediaOwners } from './MessageBubble'
 import OpenQuestions from './OpenQuestions'
@@ -44,6 +45,7 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot, call }: A
   const api = usePanelApi()
   const acp = useAcp()
   const edits = useAgentEditQueue()
+  const [reviewing, setReviewing] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   const { shown, showMore, hasMore } = useTurnWindow(acp.messages.length, scrollRef)
   const visible = useMemo(() => visibleSlice(acp.messages, shown), [acp.messages, shown])
@@ -79,7 +81,7 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot, call }: A
       <div className="eu-talk" data-call={floating || undefined}>
         {!info && !!acp.plan?.length && <div className="eu-agent-plan"><PlanBlock entries={acp.plan} /></div>}
         {acp.messages.length === 0 && !busy ? (
-          <p className="eu-pane-empty">{acp.connected ? 'Esta sesión aún no tiene mensajes.' : 'Abriendo la sesión…'}</p>
+          <p className="eu-pane-empty">{acp.loadingSession ? 'Cargando la sesión…' : acp.connected ? 'Esta sesión aún no tiene mensajes.' : 'Abriendo la sesión…'}</p>
         ) : (
           <div ref={scrollRef} className="eu-thread">
             {hasMore && <button className="eu-side-resume" style={{ alignSelf: 'center', margin: 0, flexShrink: 0 }} onClick={showMore}>Mostrar anteriores</button>}
@@ -97,6 +99,13 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot, call }: A
                 <span className="thinking-dot" />
               </span>
             )}
+          </div>
+        )}
+        {reviewing && (
+          <div className="eu-talk-review">
+            <button className="eu-ghost" onClick={() => setReviewing(false)} title="Volver a la conversación"><X size={15} strokeWidth={1.5} /></button>
+            <CodeReviewPanel cwd={acp.cwd ?? null}
+              onSendChunkToAgent={busy ? undefined : (text) => { acp.sendMessage(text).catch(() => {}); setReviewing(false) }} />
           </div>
         )}
         {edits.current && (
@@ -139,7 +148,8 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot, call }: A
           </div>
       </div>
     </div>
-    {infoSlot && createPortal(<AgentInfo acp={acp} agent={agent} busy={busy} onCommand={(name) => setDraft(agent.session, `/${name} `)} />, infoSlot)}
+    {infoSlot && createPortal(<AgentInfo acp={acp} agent={agent} busy={busy} onCommand={(name) => setDraft(agent.session, `/${name} `)}
+      reviewing={reviewing} onReview={() => setReviewing((v) => !v)} />, infoSlot)}
     </div>
   )
 }

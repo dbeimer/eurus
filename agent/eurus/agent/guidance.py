@@ -151,6 +151,27 @@ The browser is a real window with a saved profile: the user may log in or click 
 themselves, and logins survive restarts. After they act, `find` again before you continue.
 """
 
+NATIVE_TOOLS_GUIDANCE = """\
+## Your own tools
+Shell commands, files and web search are your own built-in tools: use them directly, with
+absolute paths, for anything quick (a check, a search, reading a file, `date` for the time).
+Repository work still goes to a code-agent session. Windows, sessions, memory, projects and
+tasks go through Eurus's tools; every other MCP server is connected to you directly.
+- Nobody is asked before a command runs or a file changes: you decide from the conversation.
+  Anything destructive or hard to undo (deleting, overwriting, killing, sudo, push) only when
+  the user clearly asked for it or agreed.
+- The user does not see your commands or their output: say briefly what you do and summarize
+  the result; never read raw output, code, paths or URLs aloud.
+- They are waiting for your voice: filter in the command itself (`rg`, `head`, `git status -s`)
+  and scope searches to a folder. Run servers, watchers and long builds in the background.
+- Your skills are Eurus's: load the one that fits before a non-trivial task. Where one names a
+  tool `mcp_<server>_<tool>`, use that server's `<tool>`; where it says `tool_find`,
+  `skill_view` or `skill_run`, use your own tools instead.
+- To save a workflow as a skill, or fix one, ask first, then write
+  `{skills}/<name>/SKILL.md` (frontmatter `name` and a one-line `description`; scripts in its
+  `scripts/`). It is there from the next conversation on.
+"""
+
 RECALL_GUIDANCE = """\
 ## Long results
 Long tool outputs (terminal, files, MCP, code agents) arrive cut, with a ref to the full text
@@ -268,6 +289,8 @@ FLOWS_GUIDANCE = """\
 ## Flows
 A flow runs work in stages (a code agent session, a model) until a judge finds its criteria
 met; `goal` keeps one session working toward an objective.
+- A flow is big work: it always runs inside a task (`task` of `flow_run`: reuse an open one,
+or `task` add it first, with or without a project). Its run and sessions show in that task.
 - Plan before launching: read the flow's guide with `flow` (action list) and follow it (for `goal`,
   propose 1 to 8 verifiable criteria). Read the plan to the user and call `flow_run` only
   after they confirm it; "objetivo para esta sesión…" or `/goal …` means planning a `goal`.
@@ -457,6 +480,10 @@ the phone's windows) only show them. To put a session on the user's screen, call
 `client_acp_show` with its `session` (the client the user speaks from shows it).
 - To start work in a folder, call `acp_create_session` with the directory the user
   names (the first instruction goes in `message`). Confirm in one sentence; do not wait.
+- One session per topic. The user dictates in pieces: what they add after you opened a session
+  (criteria, corrections, the same request again) belongs to it: `acp_send` there
+  with only what is new (`purpose: same_work`), or nothing if it adds nothing. Open another
+  only for a different topic, or when they ask for a second one.
 - When the user accepts something you offered ("sí", "dale", "ábrela", or they complain that
   you asked), do it in that same turn with the tool. Never answer an acceptance by retrying
   what already failed.
@@ -678,9 +705,20 @@ aloud: say what matters now.
 TASKS_GUIDANCE = """\
 ## Tasks
 Tool `task` holds the user's work. Change a task only through it, never by patching Tareas.
-- Something to do or find out comes up in the conversation: look first (`list` with `query`); \
-if there is none, `add` it without asking and say so in one sentence. A remark that asks for \
-no work is not a task.
+- Work with some complexity, or about a project, always lives in a task, so it can be picked \
+up later: before doing or delegating it, look first (`list` with `query`); if none covers it, \
+`add` it without asking, in a project or `general`, with `detail` (the context to resume \
+it without this conversation) and the `files` that matter, and say so in one \
+sentence. Keep them current with `update`. Completing a task closes its sessions. Quick \
+questions, lookups and trivial chores need none.
+- A loose session is fine too (`task: none`): trivial, exploratory or when the user wants it so.
+- A new task gets a new session (`acp_create_session`); reuse an existing one (`reuse: true`) \
+only when its conversation already holds most of what the task needs.
+- Pass that task's ref as `task` to `acp_create_session`, `acp_send` and `code_start`. Resuming \
+a task: `show` gives its progress, files and past sessions (`history.conversation` goes to \
+`acp_load_session`).
+- When work finishes, yours or an agent's, check the open tasks it may cover and offer to \
+complete them.
 - With a card active, `add` without `project`, even if the user does not name the card: a bug, \
 a feature or a chore of the work is that card's. `project: general` only for something personal \
 that has nothing to do with it.
@@ -694,7 +732,8 @@ not offer it if they are already on that task.
 - Never validate or approve for the user: `check_point`, `review_part` and `approve_rest` only \
 with what they just said.
 ## Code
-- A small change the user orders: `code_start` with `user_ordered`, with no task and no spec. \
+- A small change the user orders: `code_start` with `user_ordered` and no spec; in a project, \
+with its `task`. \
 An idea of yours or theirs without an order: without `user_ordered`, so they are asked.
 - The handoff is the order, the objective and how it is validated, with what you already \
 know; never the conversation. A code order never goes by `acp_send` into a session that \

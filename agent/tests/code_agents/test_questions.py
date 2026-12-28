@@ -5,8 +5,8 @@ import json
 
 import pytest
 
+from eurus.code_agents.host import acp, server
 from eurus.code_agents.host import questions as Q
-from eurus.code_agents.host import server
 from eurus.code_agents.host import sessions as S
 from eurus.code_agents.host.core import Client, Core, saved
 
@@ -104,6 +104,23 @@ async def test_the_session_pauses_and_takes_only_one_answer(core):
     assert [a.get("error") for a in answers] == [None, "already_answered"]
     assert len(agent.prompts) == 2 and "A (`a`)" in agent.prompts[1]
     assert core.sessions["s"].question is None
+
+
+async def test_every_voice_turn_carries_its_rules_and_typed_ones_do_not(core):
+    agent = session(core)
+    agent.replies, sent, request = [], [], agent.request
+
+    async def spy(method, params):
+        sent.append([b["text"] for b in params["prompt"]])
+        return await request(method, params)
+
+    agent.request = spy
+    await run()
+    core.sessions["s"].viewers.add((1, "voice"))  # the bridge: Eurus reads it as it is written
+    await run("turn-2")
+    await run("direct-1")
+    assert sent == [[acp.VOICE_REPORT, "haz"], [acp.VOICE_LIVE, "haz"], ["haz"]]
+    assert all(r.startswith(acp.EURUS_VOICE_TAG) for r in (acp.VOICE_REPORT, acp.VOICE_LIVE))
 
 
 async def test_typing_in_the_session_answers_it(core):

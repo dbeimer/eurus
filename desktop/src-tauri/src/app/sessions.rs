@@ -47,18 +47,14 @@ fn hostable(data: &Value) -> bool {
 pub fn create_panel_window(app: &AppHandle, st: &mut State, id: &str, data: Value, steal_focus: bool) {
     let is_chat = data["isChat"] == true;
     let hidden = data["hidden"] == true;
-    let host_it = hostable(&data) && store::sessions_view() == "agents";
+    let host_it = hostable(&data);
+    let default = data["isDefaultAssistant"] == true;
     st.panels.insert(id.to_string(), Panel { data, acp: None, steal_focus, ended: false });
     st.panel_order.push(id.to_string());
     if host_it {
-        let from_agents = st.panels[id].data["fromAgents"] == true;
         st.hosted.insert(id.to_string());
-        windows::show_agents(app, st, false);
-        if !from_agents {
-            windows::input_show_inactive(app);
-        }
         broadcast_agents(app);
-    } else {
+    } else if !is_chat || default {
         open_native_panel(app, st, id, is_chat);
     }
     // A hidden panel becomes active only once shown and focused.
@@ -92,42 +88,39 @@ pub fn broadcast_agents(app: &AppHandle) {
     emit(app, "agents", "agents:changed", vec![]);
 }
 
-/// `sessionsView`: moves every open session to the other view. Visual only: agents, turns and
-/// pending permissions are untouched; the new view re-attaches and repaints the history.
-pub fn apply_sessions_view(app: &AppHandle, st: &mut State, mode: &str) -> Value {
-    if mode != "agents" && mode != "floating" {
-        return json!({ "ok": false, "code": "invalid_mode" });
+pub fn in_mosaic(app: &AppHandle, st: &State, id: &str) -> bool {
+    st.hosted.contains(id) && visible(app, "agents")
+}
+
+pub fn new_chat(app: &AppHandle, st: &mut State, cwd: Option<String>, from_agents: bool) {
+    let id = generate_chat_id(st);
+    let mut data = json!({ "id": id, "isChat": true });
+    if let Some(cwd) = cwd {
+        data["cwd"] = json!(cwd);
     }
-    store::set_sessions_view(mode);
-    for id in st.panel_order.clone() {
-        let Some(p) = st.panels.get(&id) else { continue };
-        if !hostable(&p.data) {
-            continue;
+    if from_agents || visible(app, "agents") {
+        data["fromAgents"] = json!(true);
+    }
+    create_panel_window(app, st, &id, data, true);
+    if from_agents {
+        return;
+    }
+    show_panel(app, st, &id, true);
+    if in_mosaic(app, st, &id) {
+        return;
+    }
+    let app = app.clone();
+    spawn(async move {
+        if let Err(e) = initialize_panel(&app, &id, None).await {
+            main(&app, move |app, st| {
+                if let Some(p) = st.panels.get_mut(&id) {
+                    p.ended = true;
+                }
+                close_panel(app, st, &id);
+                emit(app, "input", "agent-view:open", vec![json!({ "session": Value::Null, "error": e })]);
+            }).await;
         }
-        let label = panel_label(&id);
-        match (mode, st.hosted.contains(&id)) {
-            ("agents", false) => {
-                let Some(w) = win(app, &label) else { continue };
-                st.moving.insert(id.clone()); // the window goes, the session stays
-                st.hosted.insert(id.clone());
-                let _ = w.destroy(); // `on_closed` announces the box once the old channel is gone
-            }
-            ("floating", true) => {
-                st.hosted.remove(&id);
-                st.loaded.remove(&label);
-                app.state::<host::Channels>().forget(&label);
-                open_native_panel(app, st, &id, true);
-            }
-            _ => {}
-        }
-    }
-    if mode == "agents" && !st.hosted.is_empty() {
-        windows::show_agents(app, st, false);
-    } else if mode == "floating" && win(app, "agents").is_some() {
-        windows::close(app, st, "agents"); // its sessions now have their own windows: it only hides
-    }
-    broadcast_agents(app);
-    json!({ "ok": true })
+    });
 }
 
 /// The panel's renderer loaded for the first time.
@@ -145,16 +138,17 @@ pub fn on_panel_loaded(app: &AppHandle, st: &mut State, id: &str) {
     if p.data["hidden"] == true {
         return;
     }
-    let (focus, from_agents) = (p.steal_focus, p.data["fromAgents"] == true);
-    show_panel_window(app, st, id, focus);
-    if !from_agents {
-        windows::input_show_inactive(app); // keep the orb visible alongside new panels
+    let focus = p.steal_focus;
+    if st.hosted.contains(id) {
+        windows::track_show(app, st, &panel_label(id));
+        return;
     }
+    windows::show_here(app, st, &panel_label(id), focus);
+    windows::input_show_inactive(app);
 }
 
-/// Shows a hidden panel (e.g. the default assistant) without stealing focus by default.
 pub fn show_panel(app: &AppHandle, st: &mut State, id: &str, focus: bool) -> bool {
-    if !panel_open(app, st, id) {
+    if !st.panels.contains_key(id) {
         return false;
     }
     if let Some(p) = st.panels.get_mut(id) {
@@ -163,19 +157,44 @@ pub fn show_panel(app: &AppHandle, st: &mut State, id: &str, focus: bool) -> boo
         }
         p.data["hidden"] = json!(false);
     }
-    if !visible(app, &panel_host(st, id)) {
-        show_panel_window(app, st, id, focus);
+    if !panel_open(app, st, id) {
+        if hostable(&st.panels[id].data) {
+            st.hosted.insert(id.to_string());
+            broadcast_agents(app);
+        } else {
+            open_native_panel(app, st, id, true);
+            return true;
+        }
+    }
+    if !st.hosted.contains(id) {
+        if !visible(app, &panel_label(id)) {
+            windows::show_here(app, st, &panel_label(id), focus);
+        }
+    } else if visible(app, "agents") {
+        windows::focus_box(app, st, id);
+    } else {
+        windows::show_input(app, st);
+        windows::expand_input(app, st);
+        notify_panels_changed(app);
+        emit(app, "input", "agent-view:open", vec![json!({ "session": id })]);
     }
     true
 }
 
-/// Shows the window that holds panel `id` (its own, or `agents`).
-pub fn show_panel_window(app: &AppHandle, st: &mut State, id: &str, focus: bool) {
-    if st.hosted.contains(id) {
-        windows::show_agents(app, st, false); // a session opening never takes the focus
-        windows::track_show(app, st, &panel_label(id)); // a box is a window for Eurus too
+pub fn show_in_mosaic(app: &AppHandle, st: &mut State, id: &str) {
+    if st.panels.get(id).map_or(false, |p| p.data["isChat"] == true && p.data["isDefaultAssistant"] != true) {
+        windows::show_agents(app, st, true);
+        if visible(app, "agents") {
+            show_panel(app, st, id, true);
+        } else if st.hosted.insert(id.to_string()) {
+            if let Some(p) = st.panels.get_mut(id) {
+                p.data["hidden"] = json!(false);
+            }
+            core_link::send("hide", json!({ "id": id, "hidden": false }));
+            broadcast_agents(app);
+        }
     } else {
-        windows::show_here(app, st, &panel_label(id), focus);
+        show_panel(app, st, id, true);
     }
 }
 
@@ -221,8 +240,8 @@ pub fn on_panel_closed(app: &AppHandle, st: &mut State, id: &str) {
 }
 
 pub fn close_panel(app: &AppHandle, st: &mut State, id: &str) {
-    if st.hosted.contains(id) {
-        on_panel_closed(app, st, id); // a box has no window to destroy
+    if st.hosted.contains(id) || win(app, &panel_label(id)).is_none() {
+        on_panel_closed(app, st, id);
     } else {
         windows::close(app, st, &panel_label(id));
     }
@@ -253,6 +272,7 @@ pub fn sessions_list(app: &AppHandle, st: &State, all: bool) -> Vec<Value> {
     }).map(|s| {
         let mut s = s.clone();
         s["isActive"] = json!(st.active_chat_panel.as_deref() == s["session"].as_str());
+        s["mosaic"] = json!(s["session"].as_str().map_or(false, |id| in_mosaic(app, st, id)));
         s
     }).collect()
 }
@@ -417,8 +437,8 @@ fn on_request(app: &AppHandle, st: &mut State, request: Value) {
     let Some(rid) = request["id"].as_str().map(String::from) else { return };
     let session = request["session"].as_str().unwrap_or("").to_string();
     if request["kind"] == "write" {
-        if st.pending_edits.contains_key(&rid) || !panel_open(app, st, &session) {
-            return; // without a panel, another client or a later attach shows it
+        if !panel_open(app, st, &session) && st.viewing.as_deref() != Some(session.as_str()) {
+            return;
         }
         st.pending_edits.insert(rid.clone(), session.clone());
         emit_session(app, st, &session, "acp:edit-pending", edit_card(&request));
@@ -449,7 +469,9 @@ fn emit_session(app: &AppHandle, st: &State, id: &str, channel: &str, arg: Value
     if st.viewing.as_deref() == Some(id) {
         emit(app, &view_label(id), channel, vec![arg.clone()]);
     }
-    emit(app, &panel_label(id), channel, vec![arg]);
+    if ready(st, &panel_label(id)) {
+        emit(app, &panel_label(id), channel, vec![arg]);
+    }
 }
 
 fn on_session_event(app: &AppHandle, st: &mut State, id: &str, ev: &str, msg: Value) {
@@ -473,6 +495,8 @@ fn on_session_event(app: &AppHandle, st: &mut State, id: &str, ev: &str, msg: Va
     } else {
         panel_label(id)
     };
+    let live = msg["sub"] == VIEW || ready(st, &label);
+    let emit = |channel: &str, args: Vec<Value>| if live { emit(app, &label, channel, args) };
     match ev {
         "update" => {
             let update = msg["update"].clone();
@@ -484,7 +508,7 @@ fn on_session_event(app: &AppHandle, st: &mut State, id: &str, ev: &str, msg: Va
                         })).collect();
                         let commands = Value::Array(a.commands.clone());
                         if st.active_chat_panel.as_deref() == Some(id) && win(app, "input").is_some() {
-                            emit(app, "input", "slash:commands-updated", vec![commands]);
+                            super::emit(app, "input", "slash:commands-updated", vec![commands]);
                         }
                     }
                     "plan" => a.plan = Some(if update["entries"].is_array() { update["entries"].clone() } else { json!([]) }),
@@ -496,7 +520,7 @@ fn on_session_event(app: &AppHandle, st: &mut State, id: &str, ev: &str, msg: Va
                     _ => {}
                 }
             }
-            emit(app, &label, "acp:update", vec![update]);
+            emit("acp:update", vec![update]);
         }
         "turn_ended" => {
             if let Some(a) = st.panels.get_mut(id).and_then(|p| p.acp.as_mut()) {
@@ -504,7 +528,7 @@ fn on_session_event(app: &AppHandle, st: &mut State, id: &str, ev: &str, msg: Va
                 a.last_stop_reason = msg["stopReason"].clone();
             }
             notify_panels_changed(app);
-            emit(app, &label, "acp:turn-ended", vec![json!({ "stopReason": msg["stopReason"] })]);
+            emit("acp:turn-ended", vec![json!({ "stopReason": msg["stopReason"] })]);
             if let Some(tx) = msg["turnId"].as_str().and_then(|t| st.turn_waiters.remove(t)) {
                 let _ = tx.send(json!({ "stopReason": msg["stopReason"], "error": msg["error"] }));
             }
@@ -518,7 +542,7 @@ fn on_session_event(app: &AppHandle, st: &mut State, id: &str, ev: &str, msg: Va
                     a.busy = false;
                 }
             }
-            emit(app, &label, "acp:error", vec![json!(text)]);
+            emit("acp:error", vec![json!(text)]);
         }
         _ => {}
     }
@@ -607,6 +631,10 @@ pub fn end_view(app: &AppHandle, st: &mut State) {
 /// The running session as the main window paints it: what `acp:initialize` answers a reloaded
 /// panel, without opening or showing anything.
 pub async fn attach_view(app: &AppHandle, id: &str) -> Result<Value, String> {
+    let i = id.to_string();
+    if main(app, move |_, st| st.panels.get(&i).map_or(false, |p| p.acp.is_none())).await {
+        let _ = initialize_panel(app, id, None).await;
+    }
     let mut att = core_link::call("attach", json!({ "id": id, "sub": VIEW })).await;
     if !att.as_ref().map_or(false, |a| a["init"].is_object()) {
         // A session just made here (the sidebar's `+`) may not be open in the ACP host yet:

@@ -429,7 +429,8 @@ la ventana.
 
 El usuario habla directo con una sesión: lo que dice va al agente sin pasar por el modelo de
 Eurus y lo que el agente responde se lee tal cual. Se entra con la tool `bridge` (`enter`, con
-`session` opcional: por defecto el panel activo, o el único) o con el RPC `setBridge`; se sale
+`session` opcional: por defecto el panel activo, o el único) o con el RPC `setBridge`, que usa el
+botón «Hablar con este agente» de cada caja de la ventana Agentes y despierta a Eurus; se sale
 con `bridge exit`, `setBridge {"active": false}`, `resetContext`, cuando el panel puenteado deja
 de aparecer en `listAcpSessions` o cuando el participante anfitrión se desconecta. Entrada y
 salida se confirman con una frase fija (`bridge.phrases` en `config.yaml`) y emiten
@@ -442,11 +443,31 @@ Enrutado de cada turno (voz o texto `lk.chat`), en este orden:
    (`bridge.aliases`) o una palabra parecida por encima de `bridge.fuzzy_threshold` (`difflib`)
    → al modelo, sin el nombre ni lo que lo precede. "Ok, Eurus vuelve" sale del puente en ese
    mismo turno aunque el agente esté ocupado.
-3. Resto → `sendToAcp` en modo evento, tal cual lo dijo el usuario. El turno queda en la conversación como mensaje del usuario pero no en el
-   historial del modelo. Si el panel está ocupado entra al outbox y Eurus dice la frase de
-   encolado. Si el envío falla, el turno pasa al modelo para que lo explique.
+3. Resto → `sendToAcp` en modo evento, tal cual lo dijo el usuario. El turno queda solo en el panel del agente: ni en la
+   conversación de Eurus, ni en su historial, ni en su ventana (`eurus.turn` lo marca `dropped`). Si el panel está ocupado entra al outbox sin aviso
+   (ver «Interrumpir el turno»). Si el envío falla, el turno pasa al modelo para que lo explique.
 
-La respuesta de la sesión puenteada llega por `acpResponse`, espera en el mismo buzón y en un
+**Aparte de Eurus.** Lo que el agente dice en puente, en vivo o al final, suena con la misma marca que
+la voz de los agentes externos (`speech_stream.say_unwritten`): no se publica como transcripción de
+Eurus ni entra en su historial. Si luego se le pregunta, lo lee de la sesión con sus herramientas.
+
+**Respuesta en vivo** (`live_reply.py`). Al entrar, Eurus se suscribe a la sesión (`attach`, `sub`
+`voice`) y dice cada mensaje mientras el agente lo escribe, sin bloques de código ni tablas. Un
+mensaje acaba al empezar una herramienta o el turno, así una pregunta de permiso no espera. Pasado
+`bridge.spoken_cap` termina la frase y dice «hay más detalle». Si el usuario lo interrumpe se calla
+ese mensaje, no los siguientes. El aviso del final ya no se lee; si el turno falló, solo se dice el error. No
+se leen en vivo los turnos `direct-` ni `flow-`, ni el mensaje que ya iba a medias al entrar, que se
+lee entero al final. Necesita el `turnId` que el host pone en cada `update`: con un host anterior se
+lee al terminar, como se explica abajo.
+
+**Interrumpir el turno.** Lo que el usuario dice con el agente ocupado lo juzga el proveedor y el
+modelo del cerebro, en una conversación aparte (`voice_judge.py`, `TURN`), en cualquier idioma: si pide
+parar, se opone o corrige lo que está haciendo, se cancela el turno (`cancelAcp`) y el agente recibe
+esas palabras al momento; si no, o sin veredicto en 8 s, esperan a que termine. Una frase nueva
+cancela la evaluación en curso y se juzgan todas en orden, manda la última; el fin del turno también
+la cancela.
+
+Si no se dijo en vivo, la respuesta de la sesión puenteada llega por `acpResponse`, espera en el mismo buzón y en un
 momento seguro se dice con `say()`: sin bloques de código, código en línea ni marcas markdown,
 acotada a `bridge.spoken_cap` caracteres; si hubo recorte se añade la frase «hay más detalle» y
 el texto completo queda en `recall`. Una respuesta vacía se dice con su frase fija. Solo se
@@ -469,7 +490,9 @@ El tool `bridge` solo existe cuando algún participante declara `acp`; en la con
 hay puente. La consola conectada muestra `[puente: <proyecto>]` en la línea de estado.
 
 Al entrar o salir del puente, Eurus publica la sesión como atributo de su participante,
-`eurus.bridge` (id de sesión, o vacío al salir). El cliente de escritorio lo usa para poner esa
+`eurus.bridge` (id de sesión, o vacío al salir), y su proyecto en `eurus.bridge.label`: la etiqueta
+de la llamada de la ventana principal dice entonces «Agente <proyecto> te escucha», «habla» o
+«piensa», en lugar del estado de Eurus. El cliente de escritorio lo usa para poner esa
 sesión en el recuadro grande de su ventana multiagente. Es solo visual: si falla, el puente sigue.
 
 Varios clientes: el participante que declara `acp` en su manifiesto es el anfitrión; los envíos
@@ -500,8 +523,8 @@ durante un turno largo. Para los avisos: delegar una tarea larga, conversar de o
 comprobar que el aviso llega al cerrar el intercambio sin pisar nada; lanzar dos tareas en
 sesiones distintas que terminen juntas y oír un solo aviso agrupado; pedir parada con un aviso
 sonando y oírlo repetido después; preguntar "¿qué pasó con la tarea?" antes del aviso.
-Para el puente: "conéctame con el agente", tres frases seguidas mientras trabaja (frase de
-encolado y entrega unida al terminar), "Eurus, qué hora es" sin salir, "Eurus, vuelve" con el
+Para el puente: "conéctame con el agente", tres frases seguidas mientras trabaja (sin
+aviso y entrega unida al terminar), «para» mientras trabaja (se corta y contesta), "Eurus, qué hora es" sin salir, "Eurus, vuelve" con el
 agente ocupado, y un permiso durante el puente. Para retomar sesiones: pedir "qué conversaciones tengo aquí", elegir una por título, ver el
 historial en el panel y pedir "sigue con lo pendiente"; repetir sin panel abierto (debe crear
 uno) y con un perfil sin `loadSession` (debe decir `unsupported`).

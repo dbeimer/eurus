@@ -306,6 +306,7 @@ pub fn show_agents(app: &AppHandle, st: &mut State, focus: bool) {
     if win(app, "agents").is_some() {
         if focus || !visible(app, "agents") {
             show_here(app, st, "agents", focus);
+            sessions::notify_panels_changed(app);
         }
         return;
     }
@@ -416,8 +417,8 @@ pub fn on_loaded(app: &AppHandle, st: &mut State, label: &str, first: bool) {
             confirm::send_current(app, st);
         }
     } else if label == "agents" {
-        show_here(app, st, label, false); // a new session must not take the focus
-        input_show_inactive(app);
+        show_here(app, st, label, true);
+        sessions::notify_panels_changed(app);
     } else if matches!(label, "settings" | "flows" | "context" | "setup") {
         show_here(app, st, label, true);
         input_show_inactive(app);
@@ -494,6 +495,7 @@ pub fn close(app: &AppHandle, st: &mut State, label: &str) {
             if keep_agents(st.hosted.is_empty(), st.quitting) {
                 let _ = w.hide(); // closing only hides: the sessions inside stay alive
                 desktop_state::mark_dirty(app, st);
+                sessions::notify_panels_changed(app);
                 return;
             }
         }
@@ -525,17 +527,12 @@ pub fn on_closed(app: &AppHandle, st: &mut State, label: &str) {
         let next = if st.panels.is_empty() { "idle" } else { "showing" };
         set_assistant_state(app, st, next);
     } else if let Some(id) = label.strip_prefix("panel-") {
-        if st.moving.remove(id) {
-            sessions::broadcast_agents(app); // only the window left: the session lives on in `agents`
-        } else {
-            sessions::on_panel_closed(app, st, id);
-        }
+        sessions::on_panel_closed(app, st, id);
     } else if st.contents.contains_key(label) {
         content::on_closed(app, st, label);
     }
     st.halos.retain(|h| h != label);
-    // A session moving to `agents` keeps its layer entry: it is still a window for Eurus.
-    if let Some(id) = layer_id(label).filter(|id| !st.hosted.contains(id)) {
+    if let Some(id) = layer_id(label) {
         layer_remove(app, st, &id);
     }
 }
@@ -684,7 +681,7 @@ fn min_size(label: &str) -> (f64, f64) {
 }
 
 /// Brings session `id`'s box to the front: the `agents` window with focus, on its project's tab.
-fn focus_box(app: &AppHandle, st: &mut State, id: &str) {
+pub fn focus_box(app: &AppHandle, st: &mut State, id: &str) {
     show_agents(app, st, true);
     if let Some(w) = win(app, "agents") {
         let _ = w.set_focus();
@@ -709,7 +706,7 @@ pub fn window_action(app: &AppHandle, st: &mut State, id: &str, action: &str, ar
                 json!({ "ok": true, "code": "closed" })
             }
             "focus" => {
-                focus_box(app, st, id);
+                sessions::show_panel(app, st, id, true);
                 json!({ "ok": true, "code": "focused" })
             }
             _ => json!({ "ok": false, "code": "invalid_args" }),

@@ -91,6 +91,8 @@ pub struct State {
     pub assistant_state: String,
     pub voice_state: String,
     pub clipboard: Vec<Value>,
+    /// Outside agents the user let use Eurus' ears and voice, until the app closes.
+    pub voice_clients: std::collections::HashSet<String>,
     /// The Eurus transcript the orb shows (restore-desktop-state), newest last, at most 50.
     pub messages: Vec<Value>,
     pub quitting: bool,
@@ -156,8 +158,6 @@ pub struct State {
     pub hosted: HashSet<String>,
     /// The session shown in the main window's conversation: one more viewer (`view-<id>`) of it.
     pub viewing: Option<String>,
-    /// Panels whose native window is closing only to move them to `agents` (the agent stays alive).
-    pub moving: HashSet<String>,
     /// The session Eurus is bridged to, as Eurus last published it.
     pub bridge_session: Option<String>,
     pub chat_counter: u64,
@@ -309,11 +309,6 @@ pub fn caller_label(st: &State, window: &str, as_label: Option<&str>) -> String 
     }
 }
 
-/// Label of the window that shows panel `id`.
-pub fn panel_host(st: &State, id: &str) -> String {
-    if st.hosted.contains(id) { "agents".into() } else { panel_label(id) }
-}
-
 pub fn visible(app: &AppHandle, label: &str) -> bool {
     win(app, label).map_or(false, |w| w.is_visible().unwrap_or(false))
 }
@@ -331,7 +326,7 @@ pub fn ready(st: &State, label: &str) -> bool {
 
 pub fn broadcast_state(app: &AppHandle, st: &State) {
     let payload = json!({ "assistantState": st.assistant_state, "voiceState": st.voice_state, "clipboardHistory": st.clipboard });
-    let mut targets = vec!["input".to_string()];
+    let mut targets = vec!["input".to_string(), "agents".to_string()]; // agents: its talk button
     targets.extend(st.halos.iter().cloned());
     for label in targets {
         if win(app, &label).is_some() {

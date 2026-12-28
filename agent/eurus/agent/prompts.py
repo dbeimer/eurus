@@ -25,6 +25,7 @@ from eurus.agent.guidance import (
     MAC_USE_GUIDANCE,
     MCP_MANAGE_GUIDANCE,
     MEMORY_GUIDANCE,
+    NATIVE_TOOLS_GUIDANCE,
     PDF_GUIDANCE,
     PEEKABOO_GUIDANCE,
     PROJECT_RESUME_GUIDANCE,
@@ -165,6 +166,7 @@ def _build_stable_tier(
     windows: bool = False,
     tool_scripts: bool = False,
     tool_search: bool = False,
+    native_tools: bool = False,
     client: dict | None = None,
     client_contexts: list[tuple[str, str]] = (),
     projects_dir: Path | None = None,
@@ -185,9 +187,14 @@ def _build_stable_tier(
 
     # 2. Voice guidance (siempre, es lo que define el modo)
     add("VOICE_GUIDANCE", VOICE_GUIDANCE)
-    add("RECALL_GUIDANCE", RECALL_GUIDANCE)
+    recall, tool_contexts = RECALL_GUIDANCE, TOOL_CONTEXTS_GUIDANCE
+    if native_tools:
+        recall = recall.replace("(terminal, files, MCP, code agents)", "(code agents, documents)")
+        tool_contexts = tool_contexts.replace("editing skills and flows", "editing flows")
+        tool_contexts = tool_contexts.replace("(`skill_manage`,\n  `flow_manage`", "(`flow_manage`")
+    add("RECALL_GUIDANCE", recall)
     add("RESET_GUIDANCE", RESET_GUIDANCE)
-    add("TOOL_CONTEXTS_GUIDANCE", TOOL_CONTEXTS_GUIDANCE)
+    add("TOOL_CONTEXTS_GUIDANCE", tool_contexts)
     if client_contexts:
         lines = []
         for name, description in client_contexts:
@@ -207,7 +214,9 @@ def _build_stable_tier(
         )
 
     # 3. Guidance condicional según tools disponibles y contextos activos
-    if tool_scripts:  # code mode on: script_run is published with it
+    if native_tools:
+        add("NATIVE_TOOLS_GUIDANCE", NATIVE_TOOLS_GUIDANCE.format(skills=paths.SKILLS_DIR))
+    elif tool_scripts:
         add("TOOL_SCRIPTS_GUIDANCE", TOOL_SCRIPTS_GUIDANCE)
     if tool_search:  # the tools a request needs arrive with it (docs/tool-search.md)
         add("TOOL_SEARCH_GUIDANCE", TOOL_SEARCH_GUIDANCE)
@@ -237,8 +246,7 @@ def _build_stable_tier(
     if specs:  # a client with the Specs window; delegation only with a code-agent client too
         add("SPECS_GUIDANCE", SPECS_GUIDANCE + (SPECS_CODE_AGENTS_GUIDANCE if code_agents else ""))
 
-    # 4. Skills index (with tool search the skills come per request instead)
-    skills_index = "" if tool_search else build_skills_index()
+    skills_index = "" if tool_search or native_tools else build_skills_index()
     if skills_index:
         add(
             "SKILLS_INDEX",
@@ -376,6 +384,7 @@ def build_prompt(
     windows: bool = False,
     tool_scripts: bool = False,
     tool_search: bool = False,
+    native_tools: bool = False,
     tool_names: set[str] | None = None,
     contexts: set[str] = frozenset(),
     excluded: set[str] = frozenset(),
@@ -412,6 +421,7 @@ def build_prompt(
         windows=windows,
         tool_scripts=tool_scripts,
         tool_search=tool_search,
+        native_tools=native_tools,
         client=client,
         client_contexts=list(client_contexts),
         projects_dir=projects_dir,

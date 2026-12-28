@@ -244,7 +244,8 @@ Formato, ejemplos desactivados, comandos y límites: [MCP](mcp.md).
 
 Tras cada llamada al modelo, `SessionRuntime` guarda en el estado los tokens del prompt
 (`prompt_tokens` en pipeline, `input_tokens` en realtime; cuenta la última del turno).
-La ventana sale de `context_windows` en `config.yaml` por modelo, con `default`.
+La ventana sale de `context_windows` en `config.yaml` por modelo, con `default`. Con un agente
+ACP como cerebro, los tokens usados y la ventana son los que el agente informa (`usage_update`).
 El worker publica en los atributos del participante local de Eurus, como texto y solo
 al cambiar: `eurus.context.used` (fracción 0 a 1, dos decimales), `eurus.context.size`
 (ventana en tokens; `0` si se desconoce) y `eurus.context.tokens` (los `prompt_tokens` exactos

@@ -112,6 +112,8 @@ class McpManageHook:
         catalog = getattr(mcp, "catalog", {}) if mcp is not None else {}
 
         def session(server_id: str) -> dict:
+            if server_id in (getattr(mcp, "direct", None) or {}):
+                return {"session": "ready", "tools": "yours directly (your own MCP server)"}
             tools = sum(1 for key in catalog if key[0] == server_id)
             return {"session": status.get(server_id, "off"), "tools": tools}
 

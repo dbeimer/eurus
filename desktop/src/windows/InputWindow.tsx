@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react'
-import { Mic, Plus, AudioLines, ArrowUp, Check, MicOff, Square, Power, Keyboard, Moon, Sun, PanelLeft, PanelRight, ArrowLeft, ArrowUpRight, X, Maximize2, Minimize2 } from 'lucide-react'
+import { Mic, Plus, AudioLines, ArrowUp, Check, MicOff, Square, Power, Keyboard, Moon, Sun, PanelLeft, PanelRight, ArrowLeft, LayoutGrid, X, Maximize2, Minimize2 } from 'lucide-react'
 import type { ClipboardData, LauncherStatus } from '../types/api'
 import { RoomContext, type AgentState, useLocalParticipant, useTrackTranscription, useTrackVolume, useVoiceAssistant } from '@livekit/components-react'
 import { createAudioAnalyser, type RemoteAudioTrack, Track, type LocalAudioTrack } from 'livekit-client'
@@ -57,12 +57,14 @@ const VoiceStateRelay: React.FC<{ connected: boolean }> = ({ connected }) => {
     voiceDataRef.asleep = connected && agentAttributes?.['eurus.listening'] === 'asleep'
   })
   useEffect(() => {
+    const asleep = agentAttributes?.['eurus.listening'] === 'asleep'
     const voice = !connected ? 'disconnected'
+      : state === 'listening' && asleep ? 'asleep' // it hears only its name
       : state === 'listening' || state === 'thinking' || state === 'speaking' ? state
       : 'idle'
     window.eurus?.voiceState(voice)
     document.documentElement.dataset.voice = voice // drives the rim-glow motion (index.css)
-  }, [connected, state])
+  }, [connected, state, agentAttributes])
   return null
 }
 
@@ -137,7 +139,7 @@ const SystemMuteRelay: React.FC<{ micOn: boolean }> = ({ micOn }) => {
 // and unmount with their views and would otherwise only see what arrives after mounting.
 // Only what reached the model: Eurus tags each user turn `eurus.turn` = `<n>:heard|dropped`
 // (asleep and not called, dictation). The final segments not yet tagged take that verdict;
-// until then, those said while asleep or dictating stay hidden.
+// until then, those said while asleep, dictating, to an agent outside Eurus or to a bridged one stay hidden.
 const SpokenHistoryRelay: React.FC<{ dictating: boolean; onChange: (h: SpokenHistory) => void }> = ({ dictating, onChange }) => {
   const { agentTranscriptions, agentAttributes } = useVoiceAssistant()
   const { localParticipant } = useLocalParticipant()
@@ -155,7 +157,7 @@ const SpokenHistoryRelay: React.FC<{ dictating: boolean; onChange: (h: SpokenHis
     const verdict = turn.endsWith(':heard')
     for (const s of segmentsRef.current) if (s.final && !heard.current.has(s.id)) heard.current.set(s.id, verdict)
   }, [turn])
-  const pendingHidden = dictating || agentAttributes?.['eurus.listening'] === 'asleep'
+  const pendingHidden = dictating || agentAttributes?.['eurus.listening'] === 'asleep' || !!agentAttributes?.['eurus.external'] || !!agentAttributes?.['eurus.bridge']
   useEffect(() => {
     const user = segments.filter((s) => heard.current.get(s.id) ?? !pendingHidden)
     onChange({ user, agent: agentTranscriptions })
@@ -270,11 +272,23 @@ function useVoiceLabel(micOn: boolean, voiceStatus: string) {
   if (voiceStatus === 'error') return 'Sin conexión'
   if (voiceStatus === 'disconnected') return 'Llamada terminada'
   if (!micOn) return 'En espera'
-  if (state === 'listening' && !isMicrophoneEnabled) return 'Silenciado'
+  // `eurus.external`: an agent outside Eurus has the ears and the voice of this call.
+  const external = agentAttributes?.['eurus.external']
+  if (state === 'listening' && !isMicrophoneEnabled) return external ? `Silenciado para ${external}` : 'Silenciado'
   // `eurus.floor`: with another device connected, only the last to open its mic is heard.
   if (agentAttributes?.['eurus.floor'] === 'elsewhere') return 'Escucha otro dispositivo'
+  const doing = agentAttributes?.['eurus.external.state']
+  // Eurus itself may speak while the agent works (a notice of its own).
+  if (external && (doing === 'speaking' || state !== 'speaking')) {
+    return `${external} ${doing === 'speaking' ? 'habla' : doing === 'listening' ? 'te escucha' : 'trabaja'}`
+  }
   const asleep = agentAttributes?.['eurus.listening'] === 'asleep'
   if (asleep && (state === 'listening' || state === 'idle')) return 'Dormido'
+  // `eurus.bridge`: the user talks straight to a session of the panel; Eurus only if named.
+  if (agentAttributes?.['eurus.bridge']) {
+    const who = `Agente ${agentAttributes['eurus.bridge.label'] || ''}`.trim()
+    return `${who} ${state === 'speaking' ? 'habla' : state === 'thinking' ? 'piensa' : 'te escucha'}`
+  }
   // `eurus.tool`: the running tools' names (comma-separated), while one runs longer than ~0.5 s.
   const tools = agentAttributes?.['eurus.tool']
   if (tools && state !== 'speaking') return tools.split(',')[0]
@@ -651,7 +665,10 @@ const InputWindow: React.FC = () => {
   // One that ends, or that the ACP host no longer has, gives the place back to Eurus.
   const agents = useAgents()
   const [agentId, setAgentId] = useState<string | null>(null)
-  const agent = agents.find((a) => a.session === agentId) ?? null
+  const picked = agents.find((a) => a.session === agentId) ?? null
+  const agent = picked?.mosaic ? null : picked
+  const inMosaic = picked?.mosaic ? picked.session : null
+  useEffect(() => { if (inMosaic) { window.eurus?.panelShow(inMosaic); setAgentId(null) } }, [inMosaic])
   useEffect(() => { if (!agent) window.eurus?.agentViewEnd() }, [!agent]) // eslint-disable-line react-hooks/exhaustive-deps
   const openSession = (session: string | null) => { setTaskRef(agents.find((a) => a.session === session)?.task ?? null); setAgentId(session) }
   const openTask = (ref: string, session?: string | null, focus?: string) => {
@@ -665,13 +682,13 @@ const InputWindow: React.FC = () => {
   const openTaskRef = useRef(openTask)
   openTaskRef.current = openTask
   useEffect(() => window.eurus?.onTasksOpen(({ ref, focus }) => openTaskRef.current(ref, null, focus)), [])
-  // `+` of «Agentes»: the session it opens takes the conversation's place once the host lists it.
-  const newAgentFrom = useRef<Set<string> | null>(null)
-  const newAgent = () => { newAgentFrom.current = new Set(agents.map((a) => a.session)); window.eurus?.chatNew() }
-  useEffect(() => {
-    const fresh = newAgentFrom.current && agents.find((a) => !newAgentFrom.current!.has(a.session))
-    if (fresh) { newAgentFrom.current = null; setAgentId(fresh.session) }
-  }, [agents])
+  const newAgent = () => window.eurus?.chatNew()
+  const openSessionRef = useRef(openSession)
+  openSessionRef.current = openSession
+  useEffect(() => window.eurus?.onAgentViewOpen(({ session, error }) => {
+    openSessionRef.current(session)
+    if (error) setNotice(`No se pudo abrir la sesión: ${error}`)
+  }), [])
   // The text box in view: Eurus' or the session's (each keeps its draft while another is shown).
   const draftKey = agent && expanded ? agent.session : EURUS_DRAFT // the compact view's is always Eurus'
   const agentAttach = useRef<((paths?: string[]) => void) | null>(null)
@@ -1142,7 +1159,7 @@ const InputWindow: React.FC = () => {
             conversations={conversations} opening={opening} onConversation={openConversation} onNewAgent={newAgent} onDeleted={loadConversations} call={callControls} /> : null}
           sideBar={sideToggle}
           // A task's session shows the task beside its chat; its details come with «Detalles».
-          aside={tasksOpen ? <TasksBar current={taskRef} onOpen={(t) => openTask(t.ref, agents.some((a) => a.session === t.session) ? t.session : null)} />
+          aside={tasksOpen ? <TasksBar current={taskRef} onOpen={(t) => openTask(t.ref, [t.session, ...t.codeSessions].find((id) => agents.some((a) => a.session === id)) ?? null)} />
             : detailsOpen ? (agent ? <div ref={setInfoSlot} className="eu-info-slot" /> : <EurusInfo />)
               : agent ? taskView : null}
           asideBar={infoToggle}
@@ -1173,8 +1190,8 @@ const InputWindow: React.FC = () => {
             >
               {agent ? (
                 <>
-                <button className="eu-ghost" onClick={() => window.eurus?.panelShow(agent.session)} title="Abrir en su ventana">
-                  <ArrowUpRight size={16} strokeWidth={1.5} />
+                <button className="eu-ghost" onClick={() => window.eurus?.panelShow(agent.session, true)} title="Abrir en el mosaico">
+                  <LayoutGrid size={15} strokeWidth={1.5} />
                 </button>
                 </>
               ) : (
@@ -1196,7 +1213,7 @@ const InputWindow: React.FC = () => {
           <div className="eu-col">
           <div className="eu-talk">
             {hasConversation && showMap ? (
-              <EurusConversationMap userMessages={voiceUserMessages} brainEvents={brainEvents} onClose={() => setShowMap(false)} />
+              <EurusConversationMap spoken={spokenAll} userMessages={voiceUserMessages} brainEvents={brainEvents} onClose={() => setShowMap(false)} />
             ) : hasConversation ? (
               <EurusTranscript userMessages={voiceUserMessages} brainEvents={allBrainEvents} spoken={spokenAll} />
             ) : (

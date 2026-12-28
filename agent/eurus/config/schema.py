@@ -9,6 +9,7 @@ or `env`) so the client can show them but not change them.
 from dataclasses import dataclass
 from typing import Any
 
+from eurus.config.reasoning import EFFORTS, VERBOSITIES
 from eurus.config.settings import (
     ENDPOINTING_MODES,
     LLM_PROVIDERS,
@@ -127,6 +128,30 @@ FIELDS: tuple[Field, ...] = (
         "text",
         LLM,
         "Perfil de agente del host ACP (id o nombre).",
+        when=(*PIPELINE, ("pipeline.llm_provider", "acp")),
+    ),
+    _f(
+        "pipeline.llm_effort",
+        "choice",
+        LLM,
+        "Cuánto razona antes de responder: menos, más rápido.",
+        choices=EFFORTS,
+        when=PIPELINE,
+    ),
+    _f(
+        "pipeline.llm_max_tokens",
+        "integer",
+        LLM,
+        "Máximo de tokens por respuesta, con el razonamiento. Si se queda corto, puede fallar.",
+        min=1024,
+        when=PIPELINE,
+    ),
+    _f(
+        "pipeline.acp.verbosity",
+        "choice",
+        LLM,
+        "Extensión de las respuestas (solo ChatGPT).",
+        choices=VERBOSITIES,
         when=(*PIPELINE, ("pipeline.llm_provider", "acp")),
     ),
     _f(
@@ -442,13 +467,6 @@ FIELDS: tuple[Field, ...] = (
     ),
     _f("bridge.phrases.enter", "text", "Puente", "Frase al entrar en puente.", apply="live"),
     _f("bridge.phrases.exit", "text", "Puente", "Frase al salir del puente.", apply="live"),
-    _f(
-        "bridge.phrases.queued",
-        "text",
-        "Puente",
-        "Frase cuando el agente está ocupado.",
-        apply="live",
-    ),
     _f(
         "bridge.phrases.empty",
         "text",

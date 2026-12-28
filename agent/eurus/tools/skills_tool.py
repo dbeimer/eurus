@@ -138,6 +138,23 @@ def _listed() -> list[dict]:
     return [s for s in _iter_skills() if s["_folder"] not in off]
 
 
+def link_skills(root: Path) -> None:
+    links = root / "skills"
+    for folder in (links, root / ".claude-plugin", root / ".agents"):
+        folder.mkdir(parents=True, exist_ok=True)
+    (root / ".claude-plugin/plugin.json").write_text('{"name": "eurus", "version": "1.0.0"}')
+    agents = root / ".agents/skills"
+    if not agents.is_symlink():
+        agents.symlink_to("../skills")
+    wanted = {s["_folder"]: s["_path"].resolve() for s in _listed()}
+    for link in links.iterdir():
+        if link.is_symlink() and wanted.get(link.name) != link.readlink():
+            link.unlink()
+    for name, path in wanted.items():
+        if not (links / name).is_symlink():
+            (links / name).symlink_to(path)
+
+
 def _find_skill(name: str) -> Path | None:
     """Localiza la carpeta de un skill por nombre exacto de carpeta."""
     for s in _iter_skills():

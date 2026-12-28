@@ -85,6 +85,7 @@ async def test_worker_uses_shared_lifecycle_and_retains_host_greeting(monkeypatc
     ctx.connect.assert_awaited_once()
     ctx.shutdown.assert_called_once()  # a closed session does not stay in the room
     assert {call.args[0] for call in participant.register_rpc_method.call_args_list} == {
+        "externalVoice",
         "getAgentConfig",
         "notify",
         "noticeOpened",
@@ -407,6 +408,7 @@ async def test_set_bridge_rpc_and_bridged_text_input():
         bridge_exit=AsyncMock(return_value="bridge_off"),
         route_turn=AsyncMock(return_value=None),
         direct_note=lambda: None,
+        queue=SimpleNamespace(voice=Mock()),
     )
     runtime = SimpleNamespace(
         interaction=None,
@@ -418,12 +420,13 @@ async def test_set_bridge_rpc_and_bridged_text_input():
     payload = '{"active": true, "session": "acp-1", "participant": "desktop"}'
     reply = json.loads(await registered["setBridge"](SimpleNamespace(payload=payload)))
     assert reply == {"ok": True, "code": "bridge_on"} and voice.host == "desktop"
-    voice.bridge_enter.assert_awaited_once_with("acp-1")
+    voice.bridge_enter.assert_awaited_once_with("acp-1", fresh=True)
     reply = json.loads(await registered["setBridge"](SimpleNamespace(payload='{"active": false}')))
     assert reply == {"ok": True, "code": "bridge_off"}
     voice.bridge_enter.return_value = "no_session"
     reply = json.loads(await registered["setBridge"](SimpleNamespace(payload="{}")))
     assert reply == {"ok": False, "code": "no_session"}
+    voice.queue.voice.wake.assert_called_once_with()  # the button also works with Eurus asleep
     # chat text under the bridge goes to the agent; with the name it reaches the model
     await worker._on_text(runtime, "añade tests")
     runtime.session.generate_reply.assert_not_called()

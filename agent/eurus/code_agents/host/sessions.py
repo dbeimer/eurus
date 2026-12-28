@@ -10,14 +10,16 @@ import json
 import os
 import random
 import re
+import shlex
 import string
 import sys
 import time
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
 from eurus.application import questions as cards
-from eurus.code_agents.host import acp, confine, store
+from eurus.code_agents.host import acp, codex_brain, confine, store
 from eurus.code_agents.host import questions as Q
 from eurus.code_agents.host.acp import AcpError, Conn, dig
 from eurus.code_agents.host.core import (
@@ -111,7 +113,8 @@ def list_sessions() -> list[dict]:
             done = sum(1 for e in s.plan if dig(e, "status") == "completed")
             plan = {"done": done, "total": len(s.plan)}
         item = {
-            "session": s.id, "title": s.title, "cwd": s.cwd, "profileName": s.profile.get("name"),
+            "session": s.id, "sessionId": s.session_id, "title": s.title, "cwd": s.cwd,
+            "profileName": s.profile.get("name"),
             "profileId": s.profile.get("id"), "connected": s.connected(),
             "busy": s.busy or s.external, "external": s.external, "state": state, "plan": plan,
             "stopReason": s.last_stop,
@@ -162,6 +165,8 @@ class OpenOpts:
     title: str | None = None
     llm: bool = False
     mcp: list | None = None  # ACP `mcpServers` of an `llm` session
+    tuning: dict | None = None
+    skills: str | None = None
     mcp_off: list | None = None  # restored: shared MCP servers switched off in this session
     kind: str | None = None  # "task" | "code"
     task: str | None = None
@@ -179,6 +184,8 @@ class OpenOpts:
             hidden=m.get("hidden") is True, message=m.get("message"), turn_id=text(m.get("turnId")),
             resume=text(m.get("resume")), llm=m.get("llm") is True,
             mcp=m["mcpServers"] if isinstance(m.get("mcpServers"), list) else None,
+            tuning=m["tuning"] if isinstance(m.get("tuning"), dict) else None,
+            skills=text(m.get("skills")),
             kind=m["kind"] if m.get("kind") in ("task", "code") else None,
             task=text(m.get("task")), writable=paths(m.get("writable")),
             protected=paths(m.get("protected")),
@@ -187,6 +194,9 @@ class OpenOpts:
 
 def paths(v) -> list[str]:
     return [p for p in map(resolve_path, filter(text, v)) if p] if isinstance(v, list) else []
+
+
+ADAPTERS = {"claude code": "claude-agent-acp", "codex": "codex-acp"}
 
 
 def resolve_profile(profile: str | None) -> dict:
@@ -200,6 +210,9 @@ def resolve_profile(profile: str | None) -> dict:
         name = p.get("name")
         if p.get("id") == wanted or (isinstance(name, str) and name.lower() == lower):
             return p
+    if adapter := ADAPTERS.get(lower):
+        same = (p for p in profiles if p.get("command") == adapter)
+        return next(same, {"id": lower, "name": wanted, "command": adapter, "args": [], "env": {}})
     names = ", ".join(p["name"] for p in profiles if isinstance(p.get("name"), str))
     raise HostError(f'Unknown profile "{wanted}". Available: {names}')
 
@@ -252,6 +265,7 @@ async def open_session(o: OpenOpts) -> dict:
     c.sessions[sid] = Session(
         id=sid, profile=profile, cwd=base, default=o.default, hidden=o.hidden, gen=gen,
         starting=True, title=o.title, llm=o.llm, llm_mcp=o.mcp or [], mcp_off=o.mcp_off or [],
+        llm_tuning=o.tuning or {}, llm_skills=o.skills,
         kind=o.kind, task=o.task, writable=o.writable or [], protected=o.protected or [],
         question=o.question,
     )  # fmt: skip
@@ -279,10 +293,8 @@ async def _quiet(coro) -> None:
 async def _existing(sid: str, o: OpenOpts) -> dict:
     await wait_started(sid)
     s = CORE.sessions.get(sid)
-    # The voice brain's MCP server moved (new Eurus process): load the same agent session
-    # again with the new one.
     if o.mcp is not None and o.llm and s and s.llm and s.llm_mcp != o.mcp:
-        s.llm_mcp = o.mcp
+        s.llm_mcp, s.llm_skills = o.mcp, o.skills
         if s.session_id:
             try:
                 await load_into(sid, s.session_id)
@@ -341,22 +353,27 @@ async def start(sid: str, gen: int, o: OpenOpts, profile: dict, base: str) -> di
             launch = confine.wrap(profile, s.deny, s.writable)
         except confine.ConfineError as exc:
             raise HostError(str(exc)) from None
+    client = {"fs": {"readTextFile": True, "writeTextFile": True}}
+    if s and s.llm:
+        launch = llm_profile(profile, s.llm_tuning)
+        client |= LLM_CLIENT
     conn = await Conn.spawn(launch, cwd, _Inbound(sid, gen))
     try:
         init = await conn.request(
-            "initialize",
-            {"protocolVersion": 1,
-             "clientCapabilities": {"fs": {"readTextFile": True, "writeTextFile": True}}},
-        )  # fmt: skip
+            "initialize", {"protocolVersion": 1, "clientCapabilities": client}
+        )
         caps = acp.capabilities(init)
         llm, mcp = session_mcp(sid)
+        if llm and mcp and not caps["mcpHttp"]:
+            raise HostError("This agent takes no HTTP MCP servers: it cannot be the voice brain")
+        skills = s.llm_skills if s else None
         if o.resume and caps["loadSession"]:
             params = {"sessionId": o.resume, "cwd": cwd, "mcpServers": mcp}
-            session = await conn.request("session/load", session_params(llm, params, caps))
+            session = await conn.request("session/load", session_params(llm, params, caps, skills))
             session["sessionId"] = o.resume
         else:
             params = {"cwd": cwd, "mcpServers": mcp}
-            session = await conn.request("session/new", session_params(llm, params, caps))
+            session = await conn.request("session/new", session_params(llm, params, caps, skills))
     except BaseException:
         conn.kill()
         raise
@@ -395,6 +412,7 @@ async def start(sid: str, gen: int, o: OpenOpts, profile: dict, base: str) -> di
             await set_config(sid, "mode", o.mode)
         except Exception as exc:
             log(f"{sid}: mode {o.mode}: {exc}")
+    await ask_host(sid, profile)
     if worktree:
         patch = {"sessionId": session_id}
         if (s := CORE.sessions.get(sid)) and s.model():
@@ -434,9 +452,9 @@ async def protected_roots(cwd: str, extra: list[str]) -> list[str]:
 
 
 def mcp_servers() -> list[dict]:
-    """ACP `mcpServers`: the desktop's `eurus` entry (when it announced one) and the user's."""
-    servers = acp.mcp_servers(store.read())
-    return ([CORE.eurus_mcp] if CORE.eurus_mcp else []) + servers
+    settings = store.read()
+    ours = CORE.eurus_mcp if settings.get("eurusTools") is not False else None
+    return ([ours] if ours else []) + acp.mcp_servers(settings)
 
 
 def session_mcp(sid: str) -> tuple[bool, list]:
@@ -529,26 +547,102 @@ def restart(force: bool) -> dict:
     return {"ok": True, "sessions": len(CORE.sessions)}
 
 
-# Built-in tools an `llm` session keeps: reading the announced server's resources (skills).
-LLM_TOOLS = ["ListMcpResourcesTool", "ReadMcpResourceTool"]
+LLM_TOOLS = ["ListMcpResourcesTool", "ReadMcpResourceTool", "ToolSearch", "Skill"]
+LLM_NATIVE = [
+    "Bash", "TaskOutput", "TaskStop", "Read", "Write", "Edit", "Glob", "Grep",
+    "WebSearch", "WebFetch",
+]  # fmt: skip
+LLM_KINDS = ("execute", "read", "edit", "delete", "move", "search", "fetch")
 
 
-def session_params(llm: bool, params: dict, caps: dict) -> dict:
-    """`session/new` / `session/load` params. An `llm` session gets no Eurus instructions and
-    asks the agent to drop its own tools (Claude Code's `_meta`; other agents ignore it)."""
+LLM_CLIENT = {
+    "session": {"notices": {}},
+    "_meta": {"jetbrains": {"air": {"version": 1, "capabilities": ["sessionFailure"]}}},
+}
+CODEX_OFF = (
+    "apps", "plugins", "remote_plugin", "hooks", "goals", "multi_agent", "multi_agent_v2",
+    "image_generation",
+    "browser_use", "browser_use_external", "computer_use", "in_app_browser", "skill_search",
+    "tool_suggest", "sleep_tool", "workspace_dependencies", "worktrees",
+)  # fmt: skip
+
+
+def codex_off() -> dict:
+    home = Path(os.environ.get("CODEX_HOME") or Path(store.home()) / ".codex")
+    skills = [
+        {"path": str(p.resolve()), "enabled": False}
+        for root in (home / "skills", Path(store.home()) / ".agents/skills")
+        for p in sorted([*root.glob("*/SKILL.md"), *root.glob(".system/*/SKILL.md")])
+    ]
+    try:
+        user = tomllib.loads((home / "config.toml").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        user = {}
+    return {
+        "features": dict.fromkeys(CODEX_OFF, False),
+        "mcp_servers": {n: {"enabled": False} for n in user.get("mcp_servers") or {}},
+        "skills": {"include_instructions": True, "config": skills},
+        "project_doc_max_bytes": 0,
+        "web_search": "live",
+    }
+
+
+def llm_profile(profile: dict, tuning: dict | None = None) -> dict:
+    tuning = tuning or {}
+    env = {**(profile.get("env") or {}), "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
+    command = [str(profile.get("command") or ""), *map(str, profile.get("args") or [])]
+    if any("codex-acp" in c for c in command):
+        codex = [env["CODEX_PATH"]] if env.get("CODEX_PATH") else [*command, "cli"]
+        filter_ = [sys.executable, "-I", str(Path(__file__).with_name("codex_brain.py"))]
+        run = shlex.join([*filter_, json.dumps(codex_off()), *codex])
+        script = socket_path().with_name("codex-brain")
+        script.write_text(f'#!/bin/sh\nunset CODEX_PATH\nexec {run} "$@"\n', encoding="utf-8")
+        script.chmod(0o700)
+        env |= {"CODEX_PATH": str(script), "INITIAL_AGENT_MODE": "workspace-write"}
+        env["DISABLE_MCP_CONFIG_FILTERING"] = "true"
+        config = {}
+        if tuning.get("thinking"):
+            config["model_reasoning_effort"] = "none"
+        if tuning.get("verbosity"):
+            config["model_verbosity"] = tuning["verbosity"]
+        env[codex_brain.TUNING] = json.dumps(config)
+    else:
+        if tuning.get("thinking"):
+            body = {"thinking": {"type": tuning["thinking"]}}
+            env["CLAUDE_CODE_EXTRA_BODY"] = json.dumps(body)
+        if tuning.get("maxTokens"):
+            env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(tuning["maxTokens"])
+    return {**profile, "env": env}
+
+
+def llm_failure(result: dict | None) -> str | None:
+    failure = dig(result, "_meta", "jetbrains", "air", "sessionFailure")
+    if dig(failure, "severity") != "error":
+        return None
+    return text(dig(failure, "title")) or "agent error"
+
+
+def session_params(llm: bool, params: dict, caps: dict, skills: str | None = None) -> dict:
     if not llm:
         return acp.session_params(params, caps)
     names = [m["name"] for m in params.get("mcpServers") or [] if isinstance(dig(m, "name"), str)]
     allowed = [f"mcp__{n}" for n in names] + LLM_TOOLS
-    params["_meta"] = {
-        "disableBuiltInTools": True,
-        "claudeCode": {"options": {"tools": LLM_TOOLS, "allowedTools": allowed}},
+    options = {
+        "tools": LLM_TOOLS + LLM_NATIVE,
+        "allowedTools": allowed,
+        "settingSources": [],
+        "strictMcpConfig": True,
     }
+    if skills:
+        options["plugins"] = [{"type": "local", "path": skills}]
+        options["skills"] = [f"eurus:{p.name}" for p in sorted(Path(skills).glob("skills/*"))]
+        if caps.get("folders"):
+            params["additionalDirectories"] = [skills]
+    params["_meta"] = {"claudeCode": {"options": options}}
     return params
 
 
 def llm_permission(mcp: list, params: dict) -> str | None:
-    """An `llm` session's permission: allow a tool of an announced MCP server, reject the rest."""
     names = [m["name"] for m in mcp or [] if isinstance(dig(m, "name"), str)]
     tc = dig(params, "toolCall")
     cc = dig(tc, "_meta", "claudeCode")
@@ -556,7 +650,10 @@ def llm_permission(mcp: list, params: dict) -> str | None:
     if not isinstance(tool, str):
         tool = dig(tc, "title") if isinstance(dig(tc, "title"), str) else ""
     server = dig(cc, "mcpServer", "name")
-    ours = any(server == n or tool.startswith(f"mcp__{n}__") for n in names) or tool in LLM_TOOLS
+    ours = any(server == n or tool.startswith(f"mcp__{n}__") for n in names)
+    ours = ours or tool in LLM_TOOLS + LLM_NATIVE
+    if not isinstance(cc, dict):
+        ours = ours or dig(tc, "kind") in LLM_KINDS
     if not ours:
         return None
     options = dig(params, "options") or []
@@ -588,8 +685,13 @@ def command_of(params: dict) -> str:
 class _Inbound(acp.Inbound):
     def __init__(self, sid: str, gen: int) -> None:
         self.sid, self.gen = sid, gen
+        self.tools: dict = {}
 
     def update(self, update: dict) -> None:
+        s = CORE.sessions.get(self.sid)
+        if s and s.llm and update.get("sessionUpdate") == "tool_call":
+            call = {k: update[k] for k in ("kind", "_meta") if update.get(k)}
+            self.tools[update.get("toolCallId")] = call
         on_update(self.sid, self.gen, update)
 
     def permission(self, params: dict, reply: asyncio.Future) -> None:
@@ -598,12 +700,15 @@ class _Inbound(acp.Inbound):
         if s is None or s.cancelled or paused(s):
             reply.set_result(None)
             return
-        if s.llm:
-            reply.set_result(llm_permission(s.llm_mcp, params))  # nobody is asked
-            return
         command = command_of(params)
         if UNSIGNED_COMMIT.search(command):  # never allowed: a failed signature stops the work
             reply.set_result(None)
+            return
+        if s.llm:
+            tc = dig(params, "toolCall") or {}
+            params = {**params, "toolCall": {**self.tools.pop(tc.get("toolCallId"), {}), **tc}}
+            forced = FORCE_PUSH.search(command)
+            reply.set_result(None if forced else llm_permission(s.llm_mcp, params))
             return
         rid = f"perm-{now_ms()}-{rand36(6)}"
         request = {
@@ -616,8 +721,11 @@ class _Inbound(acp.Inbound):
 
     def write(self, path: str, old: str, is_new: bool, new: str, reply: asyncio.Future) -> None:
         s = live(self.sid, self.gen)
-        if s is None or s.llm or paused(s):
+        if s is None or paused(s):
             reply.set_result(None)
+            return
+        if s.llm:
+            reply.set_result(new)
             return
         if s.kind == "task":
             # The host itself writes this file, outside the sandbox: same rules here.
@@ -666,7 +774,8 @@ def emit_update(sid: str, update: dict) -> None:
         if isinstance(title, str) and title.strip():
             s.title = title.strip()
     s.replay.record(update)
-    CORE.to_viewers(s, {"ev": "update", "update": update})
+    turn = {"turnId": s.turn[0]} if s.turn is not None else {}
+    CORE.to_viewers(s, {"ev": "update", "update": update, **turn})
 
 
 def on_update(sid: str, gen: int, update: dict) -> None:
@@ -836,7 +945,7 @@ async def prompt(
     bubbles += [
         {"sessionUpdate": "user_message_chunk", "content": b}
         for b in blocks
-        if dig(b, "type") in ("image", "resource_link")
+        if dig(b, "type") in ("image", "resource_link") and not s.llm
     ]  # fmt: skip  (files as chips in the bubble, for viewers that open the session later)
     instructed, s.instructed = s.instructed, True
     s.last_task = typed
@@ -849,7 +958,9 @@ async def prompt(
     for b in bubbles:
         c.to_viewers(s, {"ev": "update", "update": b}, origin)
     if not (is_direct(turn) or is_flow(turn) or is_llm(turn)):
-        blocks.insert(0, {"type": "text", "text": acp.EURUS_VOICE_TAG})
+        live = any(sub == "voice" for _, sub in s.viewers)  # Eurus reads it aloud (LiveReply)
+        rules = acp.VOICE_LIVE if live else acp.VOICE_REPORT
+        blocks.insert(0, {"type": "text", "text": rules})
     if not instructed:
         blocks.insert(0, {"type": "text", "text": acp.EURUS_INSTRUCTIONS})
     c.changed()
@@ -936,6 +1047,8 @@ def turn_ended(sid: str, gen: int, turn: str, result: dict | None, error: str | 
     s = live(sid, gen)
     if s is None:
         return
+    if s.llm and error is None:
+        error = llm_failure(result)
     reply = s.turn[1] if s.turn else ""
     s.turn = None
     s.busy = False
@@ -1033,6 +1146,16 @@ async def set_config(sid: str, config: str, value) -> dict | None:
     if state is not None and (s := live(sid, gen)):
         s.options = state
     return state
+
+
+async def ask_host(sid: str, profile: dict) -> None:
+    s = CORE.sessions.get(sid)
+    if s is None or not s.llm or "claude" not in str(profile.get("command")):
+        return
+    try:
+        await set_config(sid, "mode", "default")
+    except Exception as exc:
+        log(f"{sid}: mode default: {exc}")
 
 
 async def set_model(sid: str, model: str) -> dict | None:
@@ -1210,7 +1333,7 @@ async def load_into(sid: str, session_id: str) -> dict:
     params = {"sessionId": session_id, "cwd": cwd, "mcpServers": mcp}
     s.loading = True
     try:
-        await conn.request("session/load", session_params(llm, params, caps))
+        await conn.request("session/load", session_params(llm, params, caps, s.llm_skills))
     except AcpError as exc:
         raise LoadError("load_failed", str(exc)) from None
     finally:
@@ -1218,6 +1341,7 @@ async def load_into(sid: str, session_id: str) -> dict:
     if s := live(sid, gen):
         s.session_id = session_id
         s.instructed = True
+        await ask_host(sid, s.profile)
     await publish_title(sid, session_id)
     CORE.changed()
     return {"success": True, "session": sid, "cwd": cwd}
@@ -1327,8 +1451,9 @@ async def reset(sid: str) -> dict:
     if s.busy:
         conn.notify("session/cancel", {"sessionId": session})
     llm, mcp = session_mcp(sid)
+    params = {"cwd": s.cwd, "mcpServers": mcp}
     fresh = await conn.request(
-        "session/new", session_params(llm, {"cwd": s.cwd, "mcpServers": mcp}, s.capabilities)
+        "session/new", session_params(llm, params, s.capabilities, s.llm_skills)
     )
     x = live(sid, gen)
     if x is None:
@@ -1347,6 +1472,7 @@ async def reset(sid: str) -> dict:
             await set_model(sid, keep)
         except Exception as exc:
             log(f"{sid}: model {keep} after reset: {exc}")
+    await ask_host(sid, x.profile)
     x = live(sid, gen)
     if x is None:
         raise HostError("Session closed")
@@ -1448,6 +1574,8 @@ def restore_opts(p: dict) -> OpenOpts:
         default=p.get("default") is True, hidden=p.get("hidden") is True,
         resume=text(p.get("sessionId")), title=text(p.get("title")), llm=p.get("llm") is True,
         mcp=p["mcpServers"] if isinstance(p.get("mcpServers"), list) else None,
+        tuning=p["tuning"] if isinstance(p.get("tuning"), dict) else None,
+        skills=text(p.get("skills")),
         mcp_off=[n for n in p.get("mcpOff") or [] if isinstance(n, str)],
         kind=p.get("kind"), task=text(p.get("task")), writable=paths(p.get("writable")),
         protected=paths(p.get("protected")),
@@ -1489,6 +1617,7 @@ def _saved_sessions() -> list[dict] | None:
 async def restore() -> None:
     """At start: each saved session comes back with `session/load`. A turn cut by the restart
     or a session that cannot come back becomes a notice for Eurus."""
+    CORE.recall_mcp()
     await prune_worktree_registry()
     saved = _saved_sessions()
     for p in saved if saved is not None else legacy_sessions():

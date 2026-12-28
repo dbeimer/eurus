@@ -15,6 +15,7 @@ async def entrypoint(ctx):
 
     from eurus.adapters.livekit import (
         acp_rpc,
+        external_voice,
         notice_rpc,
         notify_rpc,
         settings_rpc,
@@ -26,6 +27,7 @@ async def entrypoint(ctx):
     from eurus.adapters.livekit.screen import ScreenWatch
     from eurus.adapters.livekit.session import gate_preemptive_generation
     from eurus.adapters.livekit.terminal_relay import TerminalRelay
+    from eurus.adapters.livekit.voice_judge import TURN, VoiceJudge
     from eurus.adapters.observability.logging import logger, setup_logger
     from eurus.bootstrap.local import open_runtime
     from eurus.code_agents import client as code_agents_client
@@ -94,6 +96,10 @@ async def entrypoint(ctx):
         settings_registry.on_apply("code_agents.auto_reply", set_auto_reply)
         notify_rpc.register(ctx.room.local_participant, runtime)  # same queue as ACP
         notice_rpc.register(ctx.room.local_participant, runtime)
+        pipeline = settings.data.get("pipeline") or {}  # the brain's provider and model
+        judge = VoiceJudge(pipeline)
+        voice.live.judge = VoiceJudge(pipeline, TURN, "eurus-judge-panel")
+        external_voice.register(ctx.room.local_participant, runtime, voice, judge)
         # Flows: general tools; their ACP stages ride on `voice` (add-agent-flows D4, D8).
         flows = FlowEngine(
             voice=voice,
@@ -356,7 +362,22 @@ def _gate_backlog(ctx, runtime, participant) -> None:
     if not isinstance(stt, BacklogSTT):
         return
     room = ctx.room
-    stt.policy = backlog_policy(participant, runtime.wake, room.name)
+    external = runtime.agent.external
+
+    def listen_to(who) -> None:
+        stt.policy = backlog_policy(
+            who, runtime.wake, room.name, lambda: external is not None and bool(external.holder)
+        )
+        if external is not None:
+            external.blocked = lambda: (
+                "elsewhere"
+                if floor_holder() not in (None, room.name)
+                else "mic_muted"
+                if mic_muted(who)
+                else None
+            )
+
+    listen_to(participant)
     if not mic_muted(participant):
         claim_floor(room.name)
 
@@ -379,7 +400,7 @@ def _gate_backlog(ctx, runtime, participant) -> None:
     def on_rejoined(who) -> None:
         # The same client after its app restarted: a new object, with the microphone it has now.
         if who.identity == participant.identity:
-            stt.policy = backlog_policy(who, runtime.wake, room.name)
+            listen_to(who)
 
     async def release(*_) -> None:
         release_floor(room.name)
@@ -431,6 +452,7 @@ def _register_tasks(room, runtime, voice, flows, settings):
     """Task tracking: the `task` and `code_start` tools, its RPCs and its due notices."""
     from eurus.adapters.livekit.task_rpc import TaskEngine, users_turn
     from eurus.code_agents import client as code_agents_client
+    from eurus.tools import acp_tool
 
     def user_ordering() -> bool:
         """The turn is the user's, not a notice or an agent's answer being told."""
@@ -474,6 +496,7 @@ def _register_tasks(room, runtime, voice, flows, settings):
         active_card=lambda: runtime.agent.active_project,
     )
     engine.register(room.local_participant)
+    acp_tool.TRACKER = flows.tasks = engine
     runtime.agent.base_tools += engine.tools  # published by the `rebuild` that follows
     return engine
 
@@ -1064,8 +1087,12 @@ def _register_rpc(participant, runtime, on_reset=None, voice=None, config=None) 
                 voice.host = str(payload["participant"])
             active = payload.get("active", True)
             code = await (
-                voice.bridge_enter(payload.get("session")) if active else voice.bridge_exit()
+                voice.bridge_enter(payload.get("session"), fresh=True)
+                if active
+                else voice.bridge_exit()
             )
+            if active and code != "no_session":  # by hand it may be asleep: the next words count
+                voice.queue.voice.wake()
         return json.dumps({"ok": code != "no_session", "code": code})
 
     async def set_dictation(data) -> str:

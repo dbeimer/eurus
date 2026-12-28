@@ -28,7 +28,9 @@ disparadores de `code`; `create_session` acepta el primer mensaje en `message`, 
 `acp_read_last_turns` también son generales: sirven para encontrar la sesión que se va
 a cargar, así que no pueden esperar a que haya una abierta. `no_agent` (ningún panel abierto)
 no es `state_gone` y no libera nada. `terminal` es general porque
-localizar un archivo descrito sin ruta la necesita.
+localizar un archivo descrito sin ruta la necesita. Con un agente ACP como cerebro de voz no se
+publican las que él ya trae (`NATIVE_TOOLS`: terminal, web, hora, scripts, skills) y los
+servidores MCP van directos a él (ver [acp.md](acp.md)).
 
 ## Contextos
 

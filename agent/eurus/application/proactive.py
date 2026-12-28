@@ -32,6 +32,8 @@ class Source(Owner):
     """How one origin speaks its entries. Defaults fit a plain report source; `ready`,
     `merge` and `check` come from the mailbox owner."""
 
+    quiet = False  # True: it neither wakes Eurus, nor shows as a notice, nor leaves events
+
     def contradicts(self, playing: Entry, new: Entry) -> bool:
         """`new` has the origin of what is being said: does it make it false? By rule, never
         by model. Default no: it continues."""
@@ -103,6 +105,7 @@ class ProactiveQueue:
         self.handle: Any = None  # of the delivery in progress, once `deliver` returned it
         self._cut: Entry | None = None  # the entry that asked to cut what plays
         self._self_cut = False  # the last interruption was ours, not the user's
+        self.held: Callable[[str], bool] = lambda source: False  # sources that must wait now
         self.focus: tuple[Hashable, float] | None = None  # (subject, when the user addressed it)
         self.focus_window = FOCUS_WINDOW
         self.presented: set[Hashable] = set()  # subjects already named in this conversation
@@ -190,7 +193,8 @@ class ProactiveQueue:
         }
         if reason is not None:
             payload["reason"] = reason
-        await self.emit(NOTICE, payload)
+        if not self.source(entry.source).quiet:
+            await self.emit(NOTICE, payload)
         await self.source(entry.source).on_stage(entry, stage)
 
     # -- focus and format -----------------------------------------------------------------------
@@ -240,7 +244,7 @@ class ProactiveQueue:
             self.task = asyncio.create_task(self._drain())
 
     def waiting(self) -> list[Entry]:
-        return self.mailbox.ready()
+        return [e for e in self.mailbox.ready() if not self.held(e.source)]
 
     def _batch(self) -> list[Entry]:
         """The waiting reports of the oldest one's source: sources speak separately."""
@@ -249,11 +253,13 @@ class ProactiveQueue:
 
     def _blocked(self) -> bool:
         """Reports wait while any question is open."""
-        return any(e.priority == "question" for e in self.entries)
+        return any(e.priority == "question" and not self.held(e.source) for e in self.entries)
 
     def _question(self) -> Entry | None:
         """The oldest question not yet asked, while no asked one is still open."""
-        questions = [e for e in self.entries if e.priority == "question"]
+        questions = [
+            e for e in self.entries if e.priority == "question" and not self.held(e.source)
+        ]
         if any(q.asked for q in questions):
             return None
         return questions[0] if questions else None
@@ -321,7 +327,8 @@ class ProactiveQueue:
                 entry.playing = False
             if delivered:
                 source.done()
-        self.voice.wake()  # a notice wakes Eurus; the usual silence timer puts it back to sleep
+        if not source.quiet:
+            self.voice.wake()  # a notice wakes Eurus; the silence timer puts it back to sleep
         # The user moved on (a new message, or cut what had to be read once): never again.
         # Our own cut is neither: the entry that caused it carries what is still valid.
         moved_on = self.user_turns != turns or (handle.interrupted and cut_drops and not self_cut)
@@ -345,7 +352,7 @@ class ProactiveQueue:
                     await self.drop(entry, "user")
                 elif entry.stage == "stale":
                     entry.stage = "received"
-        if spoken and self.on_spoken is not None:
+        if spoken and self.on_spoken is not None and not source.quiet:
             await self.on_spoken(spoken)
         if (not handle.interrupted or self_cut) and (self._batch() or self._question()):
             self.task = asyncio.create_task(self._drain())

@@ -14,6 +14,22 @@ export function tabsOf(boxes: Boxed[]): string[] {
   return [...new Set(boxes.map(projectOf))]
 }
 
+export function projectGroups<T extends { cwd: string | null; repo?: string | null }>(sessions: T[], home: string): { key: string; name: string; sessions: T[] }[] {
+  const trim = (p: string) => p.replace(/\/+$/, '')
+  const by = new Map<string, T[]>()
+  for (const s of sessions) {
+    const path = trim(s.repo || s.cwd || '')
+    const key = path === trim(home) ? '' : path
+    by.set(key, [...(by.get(key) ?? []), s])
+  }
+  const last = (key: string, n: number) => key.split('/').slice(-n).join('/')
+  const names = [...by.keys()].map((k) => last(k, 1))
+  return [...by].map(([key, list]) => ({
+    key, sessions: list,
+    name: !key ? 'General' : last(key, names.filter((x) => x === last(key, 1)).length > 1 ? 2 : 1),
+  })).sort((a, b) => Number(!a.key) - Number(!b.key) || a.name.localeCompare(b.name, 'es'))
+}
+
 /**
  * The boxes of one tab in display order. With three, the first one gets the wide top box: the
  * session bridged to Eurus, else the oldest. The rest keep their opening order.

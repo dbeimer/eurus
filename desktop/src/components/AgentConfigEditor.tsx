@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { RotateCcw } from 'lucide-react'
 import { Action, hintStyle, Section, Tab, Toggle } from './SettingsSection'
+import BrainAccount, { BRAINS, BrainLogo, catalogEfforts, type Brain } from './BrainAccount'
+import type { BrainModel } from '../types/api'
 import type { AcpOptionState } from '../types/api'
 
 // Pestaña "Eurus" de Ajustes: formulario generado del esquema que publica Eurus
@@ -35,6 +37,8 @@ type SetReply =
 // The voice brain's session in the ACP host (`eurus-agent/eurus/adapters/livekit/acp_llm.py`).
 const ACP_LLM = 'eurus-llm'
 type Choice = { id: string; name: string }
+const EFFORT_NAMES: Record<string, string> = { none: 'Sin razonar', low: 'Bajo', medium: 'Medio', high: 'Alto', xhigh: 'Muy alto', max: 'Máximo' }
+const PICKS_MODEL = ['pipeline.llm_provider', 'pipeline.llm_model', 'pipeline.acp.profile']
 
 const sameValue = (a: Value | undefined, b: Value | undefined) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 
@@ -98,6 +102,9 @@ export default function AgentConfigEditor({ inputStyle, onState, saveRef, restar
   // With `llm_provider: acp`: the ACP profiles and the live options of the brain's session.
   const [acp, setAcp] = useState<{ profiles: string[]; options: AcpOptionState | null }>({ profiles: [], options: null })
 
+  const [brainModels, setBrainModels] = useState<BrainModel[]>([])
+  const [apiEfforts, setApiEfforts] = useState<string[] | null>(null)
+
   const loadAcp = useCallback(async () => {
     const [settings, live] = await Promise.all([
       window.eurus?.getSettings().catch(() => null),
@@ -154,6 +161,16 @@ export default function AgentConfigEditor({ inputStyle, onState, saveRef, restar
     const t = setTimeout(() => setResult(null), 5000)
     return () => clearTimeout(t)
   }, [result, saving])
+
+  const now = (path: string) => String((path in draft ? draft[path] : config && config !== 'loading' && config.values[path]) || '')
+  const [llmProvider, llmModel] = [now('pipeline.llm_provider'), now('pipeline.llm_model')]
+  useEffect(() => {
+    setApiEfforts(null)
+    if (!llmModel || !['openai', 'openrouter', 'anthropic'].includes(llmProvider)) return
+    let current = true
+    const t = setTimeout(() => catalogEfforts(llmProvider, llmModel).then((e) => current && setApiEfforts(e)), 400)
+    return () => { current = false; clearTimeout(t) }
+  }, [llmProvider, llmModel])
 
   const sections = useMemo(() => {
     if (!config || config === 'loading') return []
@@ -218,9 +235,22 @@ export default function AgentConfigEditor({ inputStyle, onState, saveRef, restar
 
   const isAcp = value('pipeline.llm_provider') === 'acp'
   // The models are the open session's: shown while its profile is the saved one.
-  const acpChoices = (f: Field): Choice[] | null => {
+  const efforts = isAcp ? brainModels.find((m) => m.id === llmModel)?.efforts : apiEfforts
+  const isCodex = isAcp && value('pipeline.acp.profile') === BRAINS.chatgpt.profile
+  const offered = (f: Field) => f.path === 'pipeline.llm_effort' ? !!efforts?.length
+    : f.path === 'pipeline.llm_max_tokens' ? llmProvider !== 'ollama' && !isCodex
+      : f.path === 'pipeline.acp.verbosity' ? isCodex : true
+  const liveChoices = (f: Field): Choice[] | null => {
+    if (f.path === 'pipeline.llm_effort') {
+      const auto = isAcp && efforts?.[0] ? `El mínimo del modelo (${EFFORT_NAMES[efforts[0]]?.toLowerCase()})` : 'Automático'
+      return [{ id: '', name: auto }, ...(efforts ?? []).map((e) => ({ id: e, name: EFFORT_NAMES[e] ?? e }))]
+    }
+    if (f.path === 'pipeline.acp.verbosity') {
+      return [{ id: '', name: 'La del modelo' }, { id: 'low', name: 'Corta' }, { id: 'medium', name: 'Media' }, { id: 'high', name: 'Larga' }]
+    }
     if (!isAcp) return null
-    if (f.path === 'pipeline.acp.profile' && acp.profiles.length) return acp.profiles.map((n) => ({ id: n, name: n }))
+    if (f.path === 'pipeline.acp.profile' && acp.profiles.length) return [...new Set([...Object.values(BRAINS).map((b) => b.profile), ...acp.profiles])].map((n) => ({ id: n, name: n }))
+    if (f.path === 'pipeline.llm_model' && brainModels.length) return brainModels
     const models = acp.options?.models?.availableModels ?? []
     if (f.path === 'pipeline.llm_model' && models.length && !('pipeline.acp.profile' in changes)) {
       return [{ id: '', name: 'El del perfil' }, ...models.map((m) => ({ id: m.modelId, name: m.name }))]
@@ -228,12 +258,16 @@ export default function AgentConfigEditor({ inputStyle, onState, saveRef, restar
     return null
   }
 
+  const edit = (path: string, next: Value) => setDraft({
+    ...draft, ...(PICKS_MODEL.includes(path) && value('pipeline.llm_effort') !== null && { 'pipeline.llm_effort': null }), [path]: next,
+  })
+
   const control = (f: Field, extra?: React.CSSProperties) => {
     const v = value(f.path)
     const disabled = f.readonly || saving
-    const set = (next: Value) => setDraft({ ...draft, [f.path]: next })
+    const set = (next: Value) => edit(f.path, next)
     const style = { ...inputStyle, opacity: disabled ? 0.5 : 1, ...extra }
-    const live = acpChoices(f)
+    const live = liveChoices(f)
     if (live) {
       const current = String(v ?? '')
       return (
@@ -261,7 +295,7 @@ export default function AgentConfigEditor({ inputStyle, onState, saveRef, restar
         <input type="number" value={v === null ? '' : String(v)} disabled={disabled} min={f.min} max={f.max} step={f.type === 'integer' ? 1 : 'any'} style={style}
           onChange={(e) => {
             const n = f.type === 'integer' ? parseInt(e.target.value, 10) : parseFloat(e.target.value)
-            set(Number.isFinite(n) ? n : e.target.value)
+            set(Number.isFinite(n) ? n : e.target.value || null)
           }} />
       )
     }
@@ -272,13 +306,12 @@ export default function AgentConfigEditor({ inputStyle, onState, saveRef, restar
     return <input value={v === null ? '' : String(v)} disabled={disabled} style={style} onChange={(e) => set(e.target.value)} />
   }
 
-  // Mode, effort and agent of the brain's session: applied at once, like an ACP panel's menu.
   const setLive = async (configId: string, next: string) => {
     const r = await window.eurus?.acpSetSessionOption(ACP_LLM, configId, next).catch((e) => ({ error: String(e), options: null }))
     if (r?.error) setResult(r.error)
     else if (r?.options) setAcp((a) => ({ ...a, options: { ...a.options, ...r.options } as AcpOptionState }))
   }
-  const liveOptions = ([['mode', 'Modo'], ['effort', 'Esfuerzo'], ['agent', 'Agente']] as const).flatMap(([id, name]) => {
+  const liveOptions = ([['mode', 'Modo'], ['agent', 'Agente']] as const).flatMap(([id, name]) => {
     const o = acp.options?.[id]
     if (!o || !o.available.length) return []
     return [(
@@ -295,6 +328,24 @@ export default function AgentConfigEditor({ inputStyle, onState, saveRef, restar
       </div>
     )]
   })
+  const brainRow = (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--eu-gap)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--eu-gap)' }}>
+        <span style={{ ...hintStyle, flex: 1 }}>Con tu suscripción, sin clave. Vale para el chat y la voz.</span>
+        {(Object.keys(BRAINS) as Brain[]).map((id) => {
+          const b = BRAINS[id]
+          const on = isAcp && value('pipeline.acp.profile') === b.profile
+          return (
+            <Action key={b.profile} disabled={saving || on} onClick={() => {
+              setDraft({ ...draft, ...(value('pipeline.llm_effort') !== null && { 'pipeline.llm_effort': null }), 'pipeline.llm_provider': 'acp', 'pipeline.acp.profile': b.profile, 'pipeline.llm_model': b.model })
+              setViewing(({ 'pipeline.llm_provider': _, ...rest }) => rest)
+            }}><BrainLogo brain={id} />{on ? `${b.title} · elegido` : `Usar ${b.title}`}</Action>
+          )
+        })}
+      </div>
+      {isAcp && <BrainAccount profile={String(value('pipeline.acp.profile') ?? BRAINS.claude.profile)} onModels={setBrainModels} />}
+    </div>
+  )
   const acpRows = isAcp && config.values['pipeline.llm_provider'] === 'acp' && (
     liveOptions.length ? <>{liveOptions}</> : (
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -352,7 +403,7 @@ export default function AgentConfigEditor({ inputStyle, onState, saveRef, restar
   const strip = (f: Field) => {
     const chosen = value(f.path)
     const view = shown(f.path)
-    const set = (next: Value) => setDraft({ ...draft, [f.path]: next })
+    const set = (next: Value) => edit(f.path, next)
     return (
       <div key={f.path} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -396,7 +447,7 @@ export default function AgentConfigEditor({ inputStyle, onState, saveRef, restar
     const mixed = new Set(fields.map((f) => f.apply)).size > 1
     return {
       heads,
-      rows: fields.filter((f) => !heads.includes(f) && visible(f)).map((f) => (isStrip(f) ? strip(f) : row(f, mixed))),
+      rows: fields.filter((f) => !heads.includes(f) && visible(f) && offered(f)).map((f) => (isStrip(f) ? strip(f) : row(f, mixed))),
       waiting: fields.some((f) => pendingInUse.includes(f.path)),
       when: mixed ? null : fields[0].apply === 'live' ? 'Al instante' : 'Al reiniciar',
     }
@@ -459,6 +510,7 @@ export default function AgentConfigEditor({ inputStyle, onState, saveRef, restar
           <span style={{ fontSize: 11, color: 'var(--color-fg-2)', fontWeight: 600, flex: 1 }}>{name}</span>
           {waiting && <><span className="eu-dot" data-state="connecting" /><span style={hintStyle}>Reinicio pendiente</span></>}
         </div>
+        {fields.some((f) => f.path === 'pipeline.llm_provider') && brainRow}
         {rows}
         {fields.some((f) => f.path === 'pipeline.llm_provider') && acpRows}
       </div>

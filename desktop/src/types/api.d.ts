@@ -15,7 +15,6 @@ export interface PanelData {
   isChat?: boolean
   /** The default assistant: never moves to the `agents` window. */
   isDefaultAssistant?: boolean
-  /** Opened with the «+» of `agents`: its box takes the keyboard. */
   fromAgents?: boolean
   cwd?: string
   initialMessage?: string
@@ -65,10 +64,8 @@ export interface Position {
   y: number
 }
 
-export type VoiceState = 'disconnected' | 'idle' | 'listening' | 'thinking' | 'speaking'
+export type VoiceState = 'disconnected' | 'idle' | 'asleep' | 'listening' | 'thinking' | 'speaking'
 export type Presentation = 'orb' | 'immersive'
-/** How code-agent sessions are shown: boxes in one window, or one floating window each. */
-export type SessionsView = 'agents' | 'floating'
 /** A session shown in the multi-agent window (the shape of `listAcpSessions`). */
 export interface AgentBox {
   session: string
@@ -203,6 +200,7 @@ export interface PanelInfo {
   /** `task` (analysis, confined) or `code`; `task` is the `<project>/<id>` it belongs to. */
   kind?: string | null
   task?: string | null
+  mosaic?: boolean
 }
 
 export type PanelState = 'starting' | 'needs_permission' | 'working' | 'waiting_answer' | 'error' | 'idle'
@@ -300,6 +298,13 @@ export interface VoiceAgent {
   command: string
 }
 
+/** Eurus' voice in the agents outside Eurus (src-tauri/src/voice_agents.rs). */
+export interface VoiceAgents {
+  /** What to paste in an agent that is not in the list. */
+  command: string
+  agents: { id: string; name: string; available: boolean; state: 'absent' | 'installed' | 'outdated' }[]
+}
+
 export interface McpServerStdio {
   command: string
   args?: string[]
@@ -366,6 +371,7 @@ export interface AppSettings {
   activeProfileId: string
   livekit?: LiveKitConfig
   mcpServers?: Record<string, McpServerEntry>
+  eurusTools?: boolean
   brainConfig?: BrainConfig
   appearance?: AppearanceConfig
 }
@@ -376,6 +382,15 @@ export interface SetupCheck {
   items: { id: 'livekit' | 'uv' | 'agent' | 'deps'; ok: boolean; detail: string; fix: string | null }[]
 }
 
+export interface AgentAuth {
+  supported: boolean
+  kind?: 'claude' | 'chatgpt'
+  installed?: boolean
+  signedIn?: boolean
+  pending?: boolean
+  models?: BrainModel[]
+}
+export interface BrainModel { id: string; name: string; efforts?: string[] }
 export interface SetupConfig {
   values: Record<string, string | boolean | null>
   keys: Record<string, boolean>
@@ -462,6 +477,7 @@ export interface EurusAPI {
   acpResetSession: () => Promise<{ sessionId: string; models: { availableModels: { modelId: string; name: string; description?: string }[]; currentModelId: string } | null; effort?: EffortState | null; agent?: EffortState | null }>
   acpGetSessionOptions: (session?: string) => Promise<AcpSessionOptions>
   acpSetSessionOption: (session: string, configId: string, value: string) => Promise<{ session?: string; options?: AcpOptionState | null; error?: string }>
+  acpAuth: (profile: string, login: boolean) => Promise<AgentAuth>
   /** The MCP servers a session gets; switching one loads the same agent session again without it. */
   acpGetSessionMcp: (session: string) => Promise<{ servers: { name: string; on: boolean }[] }>
   acpSetSessionMcp: (session: string, name: string, on: boolean) => Promise<{ servers: { name: string; on: boolean }[] }>
@@ -549,8 +565,12 @@ export interface EurusAPI {
   onSettingsChanged: (cb: (settings: AppSettings) => void) => () => void
   /** The main window stops showing a code agent's session. */
   agentViewEnd: () => void
-  panelShow: (panelId: string) => void
+  panelShow: (panelId: string, mosaic?: boolean) => void
+  onAgentViewOpen: (cb: (payload: { session: string | null; error?: string }) => void) => () => void
   mcpProbe: (config: McpServerEntry & { id?: string }) => Promise<{ tools?: { name: string; description: string }[]; error?: string; needsAuth?: boolean }>
+  voiceAgents: () => Promise<VoiceAgents>
+  /** Install, update or reinstall (`on`), or remove. */
+  voiceAgentSet: (id: string, on: boolean) => Promise<VoiceAgents>
   oauthStatus: (id: string) => Promise<OAuthStatus>
   /** Every OAuth server of the settings. */
   oauthStatusAll: () => Promise<OAuthStatus[]>
@@ -686,8 +706,6 @@ export interface EurusAPI {
   acpBridge: (session: string | null) => void
   /** This session box was focused: it is the one in use. */
   panelFocused: () => void
-  sessionsViewGet: () => Promise<SessionsView>
-  sessionsViewSet: (mode: SessionsView) => Promise<{ ok: boolean }>
 }
 
 export interface AgentEditRequest {

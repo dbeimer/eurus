@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { LayoutGrid, Plus } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { EuCard, EuHeader, Framed } from '../components/EuWindow'
 import { PanelContent } from './PanelWindow'
 import { createApi } from '../api'
 import { PanelApiProvider } from '../hooks/usePanelApi'
 import { useTheme } from '../hooks/useTheme'
+import { useSharedState } from '../hooks/useSharedState'
 import { arrange, gridFor, ordered, projectOf, resize, rowsFor, swap, tabsOf } from '../lib/agentsLayout'
 import { useAgentColor } from '../lib/agentColor'
 import type { AgentBox, PanelData } from '../types/api'
@@ -77,16 +78,23 @@ const Line: React.FC<{ axis: 'cols' | 'rows'; at: string; from: string; tracks: 
   )
 }
 
-// One session of a code agent: the same panel as the floating window, over its own API so the
-// backend routes its events and calls to this session.
-// `place`: its slot in the grid (CSS `order`: moving it never moves the DOM node, so the panel
-// keeps its scroll). `drag`: 'from' while it is carried (`lift`: how far it moved), 'over' while
-// another one hovers it.
-const Box: React.FC<{ session: string; place: number; wide: boolean; solo: boolean; busy: boolean; worktree: boolean; hidden: boolean; drag?: 'from' | 'over'; lift?: { x: number; y: number }; onFinished: () => void; onMinimize: () => void; onGrab: (e: React.PointerEvent) => void; onTitle: (title: string | null) => void }> = ({ session, place, wide, solo, busy, worktree, hidden, drag, lift, onFinished, onMinimize, onGrab, onTitle }) => {
+const Box: React.FC<{ session: string; talking: boolean; voice?: string; place: number; wide: boolean; solo: boolean; busy: boolean; worktree: boolean; hidden: boolean; drag?: 'from' | 'over'; lift?: { x: number; y: number }; onFinished: () => void; onMinimize: () => void; onGrab: (e: React.PointerEvent) => void; onTitle: (title: string | null) => void }> = ({ session, talking, voice, place, wide, solo, busy, worktree, hidden, drag, lift, onFinished, onMinimize, onGrab, onTitle }) => {
   const [{ api, connect }] = useState(() => createApi(`panel-${session}`))
   const [panel, setPanel] = useState<PanelData | null>(null)
   const [working, setWorking] = useState(false)
   const worked = useRef(false)
+  const [talkError, setTalkError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!talkError) return
+    const t = setTimeout(() => setTalkError(null), 4000)
+    return () => clearTimeout(t)
+  }, [talkError])
+  // Eurus answers by publishing the bridged session, which is what `talking` shows.
+  const talk = async () => {
+    const r = (await window.eurus!.agentRpc('setBridge', { active: !talking, session }).catch(() => null)) as { ok?: boolean } | null
+    setTalkError(r?.ok ? null : r?.ok === false ? 'Sesión no disponible' : 'Eurus no está en llamada')
+  }
 
   useEffect(() => {
     connect()
@@ -121,7 +129,7 @@ const Box: React.FC<{ session: string; place: number; wide: boolean; solo: boole
           // Inner ring, on top of the panel: an outer one merges with the neighbours' in the grid.
           <div className="eu-working-rim" />
         )}
-        {panel && <PanelContent panel={panel} panelId={session} onWorking={onWorking} hideTitle={!worktree} onMinimize={onMinimize} onGrab={onGrab} onTitle={onTitle} />}
+        {panel && <PanelContent panel={panel} panelId={session} talk={{ on: talking, voice, error: talkError, toggle: () => { void talk() } }} onWorking={onWorking} hideTitle={!worktree} onMinimize={onMinimize} onGrab={onGrab} onTitle={onTitle} />}
       </div>
     </PanelApiProvider>
   )
@@ -140,6 +148,7 @@ const AgentsWindow: React.FC = () => {
   const [sizes, setSizes] = useState<Record<string, Sizes>>({})
   const [orders, setOrders] = useState<Record<string, string[]>>({})
   const colorOf = useAgentColor()
+  const { voiceState } = useSharedState()
   const [titles, setTitles] = useState<Record<string, string | null>>({}) // session → conversation title
   const [drag, setDrag] = useState<{ from: string; over: string | null; x: number; y: number } | null>(null)
   const flip = useRef<Map<HTMLElement, DOMRect> | null>(null) // where boxes were when dropped
@@ -178,13 +187,20 @@ const AgentsWindow: React.FC = () => {
     select(projectOf(box))
   }, [bridge, boxes])
 
-  // Eurus focused a box as a window (`client_window` focus): its tab comes into view.
   const boxesRef = useRef(boxes)
   boxesRef.current = boxes
-  useEffect(() => window.eurus!.onAgentsFocus((session) => {
-    const box = boxesRef.current.find((b) => b.session === session)
-    if (box) select(projectOf(box))
-  }), [])
+  const wanted = useRef<string | null>(null)
+  const goTo = () => {
+    const box = boxesRef.current.find((b) => b.session === wanted.current)
+    if (!box) return
+    wanted.current = null
+    if (minimized.includes(box.session)) minimize(box.session, false)
+    select(projectOf(box))
+  }
+  const goToRef = useRef(goTo)
+  goToRef.current = goTo
+  useEffect(() => window.eurus!.onAgentsFocus((session) => { wanted.current = session; goToRef.current() }), [])
+  useEffect(() => goToRef.current(), [boxes])
 
   const tabs = tabsOf(boxes)
   const active = selected && tabs.includes(selected) ? selected : tabs[0] ?? null
@@ -287,9 +303,6 @@ const AgentsWindow: React.FC = () => {
         <button className="eu-ghost" onClick={() => window.eurus!.chatNew(active ?? undefined)} title={active ? `Nueva sesión en ${baseName(active)}` : 'Nueva sesión'}>
           <Plus size={15} strokeWidth={1.5} />
         </button>
-        <button className="eu-ghost" onClick={() => void window.eurus!.sessionsViewSet('floating')} title="Separar en ventanas">
-          <LayoutGrid size={15} strokeWidth={1.5} />
-        </button>
       </EuHeader>
       <div className="eu-well eu-bare eu-fill eu-agents" style={{ padding: 0, margin: `0 ${GAP}px ${GAP}px` }}>
         <Framed />
@@ -328,7 +341,7 @@ const AgentsWindow: React.FC = () => {
                   const i = mine.indexOf(b)
                   return (
                     <Box
-                      key={b.session} session={b.session} place={i} wide={wideFirst && i === 0} solo={mine.length === 1} busy={b.busy === true || b.state === 'working'} worktree={!!b.repo} hidden={i < 0}
+                      key={b.session} session={b.session} talking={bridge === b.session} voice={voiceState} place={i} wide={wideFirst && i === 0} solo={mine.length === 1} busy={b.busy === true || b.state === 'working'} worktree={!!b.repo} hidden={i < 0}
                       drag={drag?.from === b.session ? 'from' : drag?.over === b.session ? 'over' : undefined}
                       lift={drag?.from === b.session ? drag : undefined}
                       onGrab={grab(project, b.session)}

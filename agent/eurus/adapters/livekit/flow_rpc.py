@@ -190,6 +190,7 @@ class FlowEngine:
     ):
         self.voice = voice  # AcpVoice; None sin cliente con `acp`
         self.runs: dict[str, F.Run] = {}
+        self.tasks = None
         self._emit_fn, self._voice_llm, self._judge = emit, voice_llm, judge
         self._on_notice, self._known_tools, self.flows_dir = on_notice, known_tools, flows_dir
         self._llm_for, self._complete, self._available = llm_for, complete, available
@@ -1270,6 +1271,7 @@ class FlowEngine:
         cwd: str | None = None,
         stage: str | None = None,
         note: str | None = None,
+        task: str | None = None,
     ) -> str:
         """Launch a flow, only after planning it with the user and their explicit confirmation.
 
@@ -1286,7 +1288,11 @@ class FlowEngine:
                 `goto`: the first stage would start working for nothing.
             note: With `stage`, what it needs from the skipped stages (e.g. the spec's name
                 and path), sent with its message.
+            task: The task this run belongs to (ref, id or words of its title): a flow is big
+                work, so it always lives in a task. Reuse an open one or `task` add it first.
         """
+        if self.tasks is not None and (refused := self.tasks.require_for_flow(task)):
+            return json.dumps(refused, ensure_ascii=False)
         found = self.load().get(flow)
         if found is None:
             return json.dumps({"error": "unknown_flow", "flow": flow})
@@ -1304,6 +1310,8 @@ class FlowEngine:
             )
         except FlowError as exc:
             return json.dumps({"error": exc.code, "detail": exc.detail}, ensure_ascii=False)
+        if self.tasks is not None:
+            self.tasks.attach_run_to(task, run.id)
         self._touch(run.id)
         return json.dumps({"success": True, "run": run.id, "note": F.note(run)}, ensure_ascii=False)
 

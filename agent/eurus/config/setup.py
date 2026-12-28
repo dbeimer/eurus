@@ -34,6 +34,7 @@ PATHS = (
     "pipeline.stt_provider",
     "pipeline.llm_provider",
     "pipeline.llm_model",
+    "pipeline.acp.profile",
     "pipeline.tts_provider",
     "pipeline.phonon.voice",
     "pipeline.phonon.voice_path",

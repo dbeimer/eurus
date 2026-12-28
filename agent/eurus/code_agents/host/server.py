@@ -13,6 +13,7 @@ from eurus.application import questions as cards
 from eurus.code_agents.host import questions as Q
 from eurus.code_agents.host import sessions as S
 from eurus.code_agents.host.acp import LINE_LIMIT
+from eurus.code_agents.host.auth import auth
 from eurus.code_agents.host.core import CORE, Client, HostError, dir, socket_path
 from eurus.code_agents.host.sessions import text
 
@@ -85,7 +86,7 @@ async def handle(cid: int, op: str, m: dict):
             c.voices = [v for v in c.voices if v != cid] + [cid]
             c.flush_notices()
         if isinstance(m.get("eurusMcp"), dict):
-            c.eurus_mcp = m["eurusMcp"]
+            c.announce_mcp(m["eurusMcp"])
         return {"ok": True, "pid": os.getpid(), "host": "python"}
     if op == "ack":
         c.notices = [n for n in c.notices if n[0].get("key") != m.get("notice")]
@@ -147,6 +148,8 @@ async def handle(cid: int, op: str, m: dict):
         return {"question": Q.ask(s, cards.card(m["card"]), text(m.get("turnId")) or "")}
     if op == "options":
         return S.options(text(m.get("id")))
+    if op == "auth":
+        return await auth(S.resolve_profile(_required(m, "profile")), m.get("login") is True)
     if op == "set_option":
         return await S.set_option(text(m.get("id")), _required(m, "configId"), m.get("value"))
     if op == "mcp":

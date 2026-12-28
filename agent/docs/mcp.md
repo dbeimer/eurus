@@ -16,7 +16,8 @@ confianza: una herramienta puede modificar sistemas externos.
 
 La aplicación envía sus servidores activos en los metadatos de la sala y el agente los
 suma a los suyos. Los agentes de código (ACP) solo reciben los marcados «Agentes de código»
-(`codeAgents: true`), al abrir sesión. Si un id coincide, gana `config.yaml`.
+(`codeAgents: true`), al abrir sesión; si el cerebro de voz es un agente ACP, él conecta todos los de
+Eurus directamente ([acp.md](acp.md)). Si un id coincide, gana `config.yaml`.
 
 Eurus gestiona sus propios MCPs **solo en la aplicación**, con las herramientas del cliente
 `client_mcp` (`action`: `list`, `test`, `enable`, `disable`, `remove`; `id` salvo en `list`) y

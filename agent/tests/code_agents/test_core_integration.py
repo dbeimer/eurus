@@ -118,6 +118,9 @@ async def test_attach_replay_history_options_hide_and_errors(core_home):
     assert done["response"].startswith("hecho: ")  # only the text after the last tool call
     ended = await wait_event(events, "turn_ended", sub="panel")
     assert ended["stopReason"] == "end_turn" and ended["id"] == sid
+    updates = [e for e in events if e["ev"] == "update" and e.get("turnId")]
+    assert {e["turnId"] for e in updates} == {ended["turnId"]}  # what the live voice follows
+    assert updates[-1]["update"]["sessionUpdate"] == "agent_message_chunk"
     replay = (await client.call("attach", id=sid, sub="panel"))["replay"]
     assert [u["sessionUpdate"] for u in replay] == [
         "user_message_chunk",

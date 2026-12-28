@@ -113,6 +113,7 @@ export function createApi(asLabel?: string) {
     acpResetSession: () => invoke('acp:resetSession'),
     acpGetSessionOptions: (session) => invoke('acp:getSessionOptions', session),
     acpSetSessionOption: (session, configId, value) => invoke('acp:setSessionOption', session, configId, value),
+    acpAuth: (profile, login) => invoke('acp:auth', profile, login),
     acpGetSessionMcp: (session) => invoke('acp:getSessionMcp', session),
     acpSetSessionMcp: (session, name, on) => invoke('acp:setSessionMcp', session, name, on),
     acpReadFile: (filePath) => invoke('acp:readFile', filePath),
@@ -229,6 +230,8 @@ export function createApi(asLabel?: string) {
     openSettingsWindow: () => send('settings:open-window'),
     onSettingsChanged: (cb) => on('settings:changed', cb),
     mcpProbe: (config) => invoke('mcp:probe', config),
+    voiceAgents: () => invoke('voice-agents:list'),
+    voiceAgentSet: (id, on) => invoke('voice-agents:set', id, on),
     oauthStatus: (id) => invoke('oauth:status', { id }),
     oauthStatusAll: () => invoke('oauth:status', {}),
     oauthConnect: (id) => invoke('oauth:connect', { id }),
@@ -241,7 +244,8 @@ export function createApi(asLabel?: string) {
     getBrainConfig: () => invoke('settings:get-brain-config'),
     setBrainConfig: (value) => invoke('settings:set-brain-config', value),
     agentViewEnd: () => send('agent-view:end'),
-    panelShow: (panelId) => send('panel:show', panelId),
+    panelShow: (panelId, mosaic) => send('panel:show', panelId, mosaic === true),
+    onAgentViewOpen: (cb) => on('agent-view:open', cb),
 
     // LiveKit
     livekitGetConnectionDetails: (resume) => invoke('livekit:get-connection-details', resume),
@@ -309,8 +313,6 @@ export function createApi(asLabel?: string) {
     onAgentsFocus: (cb) => on('agents:focus', cb),
     acpBridge: (session) => send('acp:bridge', session),
     panelFocused: () => send('panel:focused'),
-    sessionsViewGet: () => invoke('sessions-view:get'),
-    sessionsViewSet: (mode) => invoke('sessions-view:set', mode),
   }
 
   const channel = new Channel<Incoming>()

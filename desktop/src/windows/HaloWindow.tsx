@@ -9,6 +9,7 @@ const LOOK: Record<VoiceState, { color: string; spread: number; opacity: number;
   disconnected: { color: 'rgb(var(--ink) / 0.2)', spread: 3, opacity: 0.35 },
   idle: { color: 'rgb(var(--ink) / 0.3)', spread: 4, opacity: 0.8 },
   listening: { color: 'rgb(var(--ink) / 0.6)', spread: 7, opacity: 1, pulse: true },
+  asleep: { color: 'rgb(var(--ink) / 0.6)', spread: 7, opacity: 1, pulse: true }, // as before: the halo does not tell
   thinking: { color: 'rgb(var(--ink) / 0.45)', spread: 6, opacity: 1 },
   speaking: { color: 'rgb(var(--ink) / 0.85)', spread: 8, opacity: 1, pulse: true },
 }

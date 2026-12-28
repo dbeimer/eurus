@@ -27,6 +27,10 @@ def state_file() -> Path:
     return dir() / "code-agents.json"
 
 
+def eurus_mcp_file() -> Path:
+    return dir() / "eurus-mcp.json"
+
+
 def now_ms() -> int:
     return time.time_ns() // 1_000_000
 
@@ -94,10 +98,10 @@ class Session:
     origin: tuple | None = None
     # Subagents seen per toolCallId: [name, report announced].
     subagents: dict = field(default_factory=dict)
-    # Eurus' voice brain (`open{llm: true}`): hidden, no worktree, only `llm_mcp`, no Eurus
-    # instructions, own tools off, permissions decided here, out of the working sessions.
     llm: bool = False
     llm_mcp: list = field(default_factory=list)
+    llm_skills: str | None = None
+    llm_tuning: dict = field(default_factory=dict)
     mcp_off: list = field(default_factory=list)  # names of shared MCP servers it goes without
     # "task" (analysis of a task, write-protected), "code" or None (a plain session).
     kind: str | None = None
@@ -136,7 +140,6 @@ class Core:
         # End-of-turn notices until a voice client acknowledges them: [notice, sent to].
         self.notices: list[list] = []
         self.active: str | None = None
-        # The `eurus` MCP entry the desktop app announces (its bridge); none without the app.
         self.eurus_mcp: dict | None = None
         self.gen = 0
         self.counter = 0
@@ -197,6 +200,24 @@ class Core:
 
     # ── Persist ─────────────────────────────────────────────────────────────
 
+    def announce_mcp(self, entry: dict) -> None:
+        self.eurus_mcp = entry
+        if not self.persisting:
+            return
+        try:
+            eurus_mcp_file().write_text(json.dumps(entry, ensure_ascii=False))
+        except OSError:
+            pass
+
+    def recall_mcp(self) -> None:
+        if self.eurus_mcp is not None:
+            return
+        try:
+            entry = json.loads(eurus_mcp_file().read_text())
+        except (OSError, ValueError):
+            return
+        self.eurus_mcp = entry if isinstance(entry, dict) else None
+
     def persist(self) -> None:
         """Open sessions, so a restarted host loads them again."""
         if not self.persisting:
@@ -220,8 +241,9 @@ def saved(s: Session) -> dict:
     return {
         "id": s.id, "profileId": s.profile.get("id"), "cwd": s.cwd, "worktree": s.worktree,
         "sessionId": s.session_id, "model": s.model(), "default": s.default, "hidden": s.hidden,
-        "title": s.title, "busy": s.busy, "llm": s.llm,
-        "mcpServers": s.llm_mcp if s.llm else None, "mcpOff": s.mcp_off,
+        "title": s.title, "busy": s.busy, "llm": s.llm, "tuning": s.llm_tuning,
+        "mcpServers": s.llm_mcp[:1] if s.llm else None, "mcpOff": s.mcp_off,
+        "skills": s.llm_skills,
         "kind": s.kind, "task": s.task, "writable": s.writable, "protected": s.protected,
         "question": s.question,
     }  # fmt: skip

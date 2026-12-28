@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react'
 import { useDraft } from '../lib/drafts'
-import { Square, History, Plus, Trash2, GitBranch, Eraser, MoreHorizontal, LayoutGrid, SendHorizontal, Minus } from 'lucide-react'
+import { Square, History, Plus, Trash2, GitBranch, Eraser, MoreHorizontal, SendHorizontal, Minus, AudioLines } from 'lucide-react'
 import CodeReviewPanel from '../components/CodeReviewPanel'
 import AgentEditCard from '../components/AgentEditCard'
 import { useAgentEditQueue } from '../hooks/useAgentEditQueue'
@@ -81,7 +81,22 @@ const PanelWindow: React.FC<PanelWindowProps> = ({ panelId }) => {
 // `onMinimize`: the box goes to its tab's dock (it stays mounted and keeps working).
 // `onGrab`: in a box the title bar moves the box (swap places), not the window.
 // `onTitle`: the conversation's title as the agent names it (the box's dock shows it).
-export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorking?: (working: boolean) => void; hideTitle?: boolean; onMinimize?: () => void; onGrab?: (e: React.PointerEvent) => void; onTitle?: (title: string | null) => void }> = ({ panel, panelId, onWorking, hideTitle, onMinimize, onGrab, onTitle }) => {
+// `talk`: in a box, the voice goes straight to this session (`on`) or to Eurus.
+// The panel's foot in voice mode: what the call is doing instead of a text box.
+// ponytail: a drawn wave, not the call's real sound (this window has no room); add the levels if it is missed.
+const VOICE_LABEL: Record<string, string> = {
+  listening: 'Te escucho', speaking: 'Hablando', thinking: 'Pensando',
+  asleep: 'Eurus duerme: di su nombre', disconnected: 'Sin llamada', idle: 'Modo voz',
+}
+const VoiceDock: React.FC<{ voice?: string }> = ({ voice = 'idle' }) => (
+  // Only the bars; the state is for screen readers and the tooltip.
+  <div className="eu-well eu-pill eu-agent-box eu-voice-dock" data-voice={voice} role="status"
+    aria-label={VOICE_LABEL[voice] ?? VOICE_LABEL.idle} title={VOICE_LABEL[voice] ?? VOICE_LABEL.idle}>
+    <span className="eu-voice-bars" aria-hidden>{Array.from({ length: 16 }, (_, i) => <i key={i} style={{ animationDelay: `${(i * 137) % 900}ms` }} />)}</span>
+  </div>
+)
+
+export const PanelContent: React.FC<{ panel: PanelData; panelId: string; talk?: { on: boolean; voice?: string; error: string | null; toggle: () => void }; onWorking?: (working: boolean) => void; hideTitle?: boolean; onMinimize?: () => void; onGrab?: (e: React.PointerEvent) => void; onTitle?: (title: string | null) => void }> = ({ panel, panelId, talk, onWorking, hideTitle, onMinimize, onGrab, onTitle }) => {
   const eurus = usePanelApi()
   const boxed = usePanelBoxed()
   const [armDelete, setArmDelete] = useState(false) // the bin's first click arms it
@@ -267,12 +282,17 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
           </details>
         </div>
         <div className="eu-sep" />
-        {!boxed && panel.isChat && !panel.isDefaultAssistant && (
-          <button className="eu-ghost" onClick={() => void eurus.sessionsViewSet('agents')} title="Juntar en Agentes">
-            <LayoutGrid size={15} strokeWidth={1.5} />
+        {!boxed && <PinButton className="eu-ghost" size={15} />}
+        {talk?.error && <span className="eu-subtitle" role="status" style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>{talk.error}</span>}
+        {talk && (
+          <button className="eu-ghost eu-talk-btn" data-active={talk.on} data-voice={talk.on ? talk.voice : undefined} aria-pressed={talk.on} onClick={talk.toggle}
+            title={!talk.on ? 'Hablar con este agente'
+              : talk.voice === 'listening' ? 'Te escucho · pulsa para volver a Eurus'
+              : talk.voice === 'asleep' ? 'Eurus está dormida: di su nombre para que te escuche · pulsa para volver a Eurus'
+              : 'Hablas con este agente · pulsa para volver a Eurus'}>
+            <AudioLines size={15} strokeWidth={1.5} />
           </button>
         )}
-        {!boxed && <PinButton className="eu-ghost" size={15} />}
         {onMinimize && (
           <button className="eu-ghost" onClick={onMinimize} title="Minimizar">
             <Minus size={15} strokeWidth={1.5} />
@@ -463,6 +483,7 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
           The only way to write straight to the agent: Eurus is not involved, the reply stays here. */}
       <OpenQuestions session={panelId} own />
       <div className="eu-dock eu-dock-panel">
+        {talk?.on ? <VoiceDock voice={talk.voice} /> : (
         <div className="eu-well eu-pill eu-agent-box">
           <AttachmentTray items={acp.attachments} onRemove={acp.removeAttachment} onClear={acp.clearAttachments} />
           <div className="eu-pill-row">
@@ -498,6 +519,7 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; onWorki
             </div>
           </div>
         </div>
+        )}
       </div>
 
       {/* Drag overlay */}

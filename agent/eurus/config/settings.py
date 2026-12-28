@@ -12,6 +12,7 @@ import yaml
 
 from eurus.config.mcp import ServerConfig, parse_servers
 from eurus.config.paths import CONFIG_PATH, PROJECT_DIR, package_path, project_path
+from eurus.config.reasoning import EFFORTS, VERBOSITIES
 
 
 class ConfigurationError(ValueError):
@@ -86,13 +87,14 @@ def _segment_options(options: dict, provider: str) -> dict:
 
 
 def acp_llm_options(value: Any) -> dict:
-    """`pipeline.acp`: the ACP host's agent profile (id or name) and the wait for its first
-    event. The profile list is the host's: it is checked when the session opens."""
-    options = {"profile": "Claude Code", "timeout": 30, **_mapping(value, "pipeline.acp")}
-    if options.keys() - {"profile", "timeout"}:
+    defaults = {"profile": "Claude Code", "verbosity": None, "timeout": 30}
+    options = {**defaults, **_mapping(value, "pipeline.acp")}
+    if options.keys() - defaults.keys():
         raise ConfigurationError("pipeline.acp: clave desconocida")
     if not isinstance(options["profile"], str) or not options["profile"].strip():
         raise ConfigurationError("pipeline.acp.profile: usa el id o el nombre de un perfil")
+    if options["verbosity"] is not None:
+        _choice(options["verbosity"], "pipeline.acp.verbosity", VERBOSITIES)
     timeout = options["timeout"]
     if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
         raise ConfigurationError("pipeline.acp.timeout: usa un número positivo de segundos")
@@ -196,7 +198,6 @@ def macos_tts_options(value: Any) -> dict:
 BRIDGE_PHRASES = {
     "enter": "Puente activo con el agente; di mi nombre para hablar conmigo.",
     "exit": "Vuelvo al modo normal.",
-    "queued": "Ocupado, se lo paso cuando termine.",
     "empty": "El agente terminó sin mensaje.",
     "more": "Hay más detalle disponible.",
 }
@@ -397,6 +398,7 @@ def bridge_options(value: Any) -> dict:
     options = {"name": "Eurus", "aliases": ["euros"], "fuzzy_threshold": 0.8, "spoken_cap": 600}
     supplied = dict(_mapping(value, "bridge"))
     phrases = BRIDGE_PHRASES | _mapping(supplied.pop("phrases", {}), "bridge.phrases")
+    phrases.pop("queued", None)  # no longer said; older configurations still carry it
     if supplied.keys() - options.keys():
         raise ConfigurationError("bridge: clave desconocida")
     options.update(supplied)
@@ -753,6 +755,11 @@ def settings_from_dict(
             not isinstance(pipeline["llm_model"], str) or not pipeline["llm_model"].strip()
         ):
             raise ConfigurationError("pipeline.llm_model: se requiere un nombre de modelo")
+        if pipeline.get("llm_effort") is not None:
+            _choice(pipeline["llm_effort"], "pipeline.llm_effort", EFFORTS)
+        limit = pipeline.get("llm_max_tokens")
+        if limit is not None and (type(limit) is not int or limit < 1024):
+            raise ConfigurationError("pipeline.llm_max_tokens: usa un entero desde 1024")
     logging = data.get("logging", {})
     if "file" in logging and not isinstance(logging["file"], str):
         raise ConfigurationError("logging.file: se requiere una ruta")
