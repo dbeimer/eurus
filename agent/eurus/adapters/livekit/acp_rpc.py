@@ -508,7 +508,10 @@ class AcpVoice(Source):
         follow_up = session != self.runtime.state.bridge and bool(self.outbox.pending(session))
         root = self._roots.get((session, turn_id), turn_id)
         notice = Notice(session, turn_id, text, held=follow_up, origin=(session, root))
-        if self.live.told == (session, turn_id):  # already heard while it was written
+        told = self.live.told == (session, turn_id)  # already heard while it was written
+        if told and payload.get("stopReason") == "error":  # all but how it ended
+            notice.text, told = "Error: " + raw.rpartition("\n\nError: ")[2], False
+        if told:
             notice.stage = "spoken"
             await self.on_stage(notice, "spoken")
         else:

@@ -638,3 +638,12 @@ async def test_a_flow_needs_a_task_and_shows_in_it(engine):
     assert engine.linked_task("f1")[1].id == "arreglar-login"
     assert (await act(engine, "complete", ref=ref))["ok"]
     flows.cancel.assert_awaited_once_with("r1")
+
+
+async def test_a_new_task_prefers_a_new_session(engine, host):
+    host.sessions.append({"session": "old", "used": True, "isActive": True})
+    ref = await add(engine)
+    args = {"message": "haz", "task": ref, "session": "old"}
+    assert (await engine.gate("acp_send", args))["error"] == "new_session_preferred"
+    assert await engine.gate("acp_send", {**args, "reuse": True}) is None
+    assert await engine.gate("acp_create_session", {"task": ref, "message": "haz"}) is None

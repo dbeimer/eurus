@@ -1159,7 +1159,7 @@ const InputWindow: React.FC = () => {
             conversations={conversations} opening={opening} onConversation={openConversation} onNewAgent={newAgent} onDeleted={loadConversations} call={callControls} /> : null}
           sideBar={sideToggle}
           // A task's session shows the task beside its chat; its details come with «Detalles».
-          aside={tasksOpen ? <TasksBar current={taskRef} onOpen={(t) => openTask(t.ref, agents.some((a) => a.session === t.session) ? t.session : null)} />
+          aside={tasksOpen ? <TasksBar current={taskRef} onOpen={(t) => openTask(t.ref, [t.session, ...t.codeSessions].find((id) => agents.some((a) => a.session === id)) ?? null)} />
             : detailsOpen ? (agent ? <div ref={setInfoSlot} className="eu-info-slot" /> : <EurusInfo />)
               : agent ? taskView : null}
           asideBar={infoToggle}

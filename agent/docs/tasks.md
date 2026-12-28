@@ -74,6 +74,10 @@ Un flujo (`flow_run`) siempre va en una tarea, con o sin proyecto: pide `task` (
 abiertas) y guarda su ejecución en `runs` de `estado.json`; sus sesiones cuentan como de la tarea y
 completarla cancela la ejecución si sigue activa.
 
+Una tarea nueva empieza en una sesión nueva: `acp_send` a una sesión con conversación que no es de
+la tarea responde `new_session_preferred`, salvo `reuse: true` (cuando esa sesión ya tiene casi todo
+el contexto).
+
 Las sesiones ligadas se guardan en `estado.json` (`sessions`, con su conversación para retomarla).
 Cada turno terminado añade a `avance.md` la fecha, la sesión y el principio de la respuesta, y a
 `files` los archivos que git marca como cambiados desde que se ligó. Al terminar un trabajo de un

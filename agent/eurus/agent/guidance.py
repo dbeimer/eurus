@@ -712,6 +712,8 @@ it without this conversation) and the `files` that matter, and say so in one \
 sentence. Keep them current with `update`. Completing a task closes its sessions. Quick \
 questions, lookups and trivial chores need none.
 - A loose session is fine too (`task: none`): trivial, exploratory or when the user wants it so.
+- A new task gets a new session (`acp_create_session`); reuse an existing one (`reuse: true`) \
+only when its conversation already holds most of what the task needs.
 - Pass that task's ref as `task` to `acp_create_session`, `acp_send` and `code_start`. Resuming \
 a task: `show` gives its progress, files and past sessions (`history.conversation` goes to \
 `acp_load_session`).

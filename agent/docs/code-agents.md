@@ -455,7 +455,7 @@ Eurus ni entra en su historial. Si luego se le pregunta, lo lee de la sesión co
 `voice`) y dice cada mensaje mientras el agente lo escribe, sin bloques de código ni tablas. Un
 mensaje acaba al empezar una herramienta o el turno, así una pregunta de permiso no espera. Pasado
 `bridge.spoken_cap` termina la frase y dice «hay más detalle». Si el usuario lo interrumpe se calla
-ese mensaje, no los siguientes. El aviso del final ya no se lee, solo se guarda en el historial. No
+ese mensaje, no los siguientes. El aviso del final ya no se lee; si el turno falló, solo se dice el error. No
 se leen en vivo los turnos `direct-` ni `flow-`, ni el mensaje que ya iba a medias al entrar, que se
 lee entero al final. Necesita el `turnId` que el host pone en cada `update`: con un host anterior se
 lee al terminar, como se explica abajo.

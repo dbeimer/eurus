@@ -38,6 +38,12 @@ SPECS: tuple[tuple[str, str, str, dict, list[str]], ...] = (
             "message": {"type": "string", "description": "Instruction or question for the agent."},
             "session": _SESSION,
             "task": _TASK,
+            "reuse": {
+                "type": "boolean",
+                "description": "With task: true only when this existing session already holds "
+                "most of the context to solve it faster. Otherwise a task gets a new session "
+                "(acp_create_session).",
+            },
             "purpose": {
                 "type": "string",
                 "enum": ["answer", "same_work", "code", "other"],

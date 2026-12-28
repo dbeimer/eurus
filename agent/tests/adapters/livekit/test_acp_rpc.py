@@ -870,6 +870,39 @@ async def test_direct_mode_speaks_the_answer_while_it_is_written_and_only_once()
 
 
 @pytest.mark.asyncio
+async def test_a_turn_that_fails_after_speaking_only_adds_the_error():
+    w = await bridged()
+    w.core.write("Ya cambié el login.")
+    w.core.emit("turn_ended", error="se cayó")
+    await ticks()
+    end = {"session": "acp-1", "turnId": "t1", "stopReason": "error"}
+    await w.voice.acp_response(rpc({**end, "response": "Ya cambié el login.\n\nError: se cayó"}))
+    await ticks()
+    assert [s.heard for s in w.spoken] == [["Ya cambié el login."], ["Error: se cayó"]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spoken", [True, False])
+async def test_a_question_the_agent_asked_aloud_is_not_asked_again(spoken):
+    w = await bridged()
+    w.runtime.agent.base_tools = []
+    if spoken:
+        w.core.write("¿Reinicio el agente?\n")
+    w.core.write('```eurus-card\n{"kind": "choice"}\n```')
+    card = {"kind": "choice", "title": "¿Reinicio?", "options": [{"id": "a", "label": "Sí"}]}
+    request = {"id": "q1", "kind": "question", "session": "acp-1", "turn": "t1", "card": card}
+    await w.voice._on_core_event({"ev": "request", "request": request})
+    w.core.emit("turn_ended")
+    for _ in range(3):
+        await ticks()
+        await asyncio.sleep(0.01)
+    assert w.runtime.session.generate_reply.called is not spoken
+    assert w.voice.questions.open["q1"].asked  # still open for the answer
+    if spoken:
+        assert w.voice.queue.entries == []  # and it holds nothing back
+
+
+@pytest.mark.asyncio
 async def test_a_long_answer_stops_at_a_sentence_and_offers_the_rest():
     w = await bridged(spoken_cap=20)
     w.core.write("Una frase corta. ", "Otra frase más larga", " que termina. ", "Y sobra", " esto.")

@@ -22,7 +22,9 @@ Código: `eurus/adapters/livekit/external_voice.py`; en el escritorio, `mcp.rs` 
 | `eurus_speak` | Dice un texto. Vuelve al momento; con `more: true` la frase siguiente continúa la misma voz. Es la única forma de responder. |
 | `eurus_voice_stop` | Devuelve la voz y el micrófono a Eurus. |
 
-Las sesiones que Eurus aloja no las ven (`EURUS_HOSTED`): Eurus ya habla por ellas.
+Las sesiones que Eurus aloja no las ven (`EURUS_HOSTED`): Eurus ya habla por ellas. La marca va en el
+servidor que la app les da y en el proceso del agente, para que tampoco las ofrezca el `eurus` instalado
+en la configuración del propio agente cuando el de la app está apagado.
 
 ## Habla mientras se escribe
 

@@ -99,7 +99,7 @@ class LiveReply(Source):
 
     def _turn_ended(self, msg: dict) -> None:
         turn = msg.get("turnId")
-        if turn == self.turn and self.size and not msg.get("error"):
+        if turn == self.turn and self.size:
             self.told = (self.session, turn)
         self._stop_judging()
         self._new_message()

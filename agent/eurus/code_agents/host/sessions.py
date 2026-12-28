@@ -958,7 +958,9 @@ async def prompt(
     for b in bubbles:
         c.to_viewers(s, {"ev": "update", "update": b}, origin)
     if not (is_direct(turn) or is_flow(turn) or is_llm(turn)):
-        blocks.insert(0, {"type": "text", "text": acp.EURUS_VOICE_TAG})
+        live = any(sub == "voice" for _, sub in s.viewers)  # Eurus reads it aloud (LiveReply)
+        rules = acp.VOICE_LIVE if live else acp.VOICE_REPORT
+        blocks.insert(0, {"type": "text", "text": rules})
     if not instructed:
         blocks.insert(0, {"type": "text", "text": acp.EURUS_INSTRUCTIONS})
     c.changed()

@@ -93,6 +93,11 @@ class QuestionVoice:
 
     async def ask(self, pending: PendingQuestion) -> bool:
         pending.asked, pending.asked_at_turn = True, self.voice._user_turns
+        heard = (pending.session, pending.request.get("turn"))
+        if pending.session == self.voice.runtime.state.bridge and self.voice.live.told == heard:
+            # The agent just asked it aloud. After this delivery: `said` wakes the queue.
+            asyncio.get_running_loop().call_soon(self.said)
+            return True
         card = pending.request.get("card") or {}
         options = "\n".join(
             f"- {o.get('id')}: {o.get('label')}"

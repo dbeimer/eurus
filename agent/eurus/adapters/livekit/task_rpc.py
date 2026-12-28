@@ -1110,7 +1110,15 @@ class TaskEngine:
             except TaskError as exc:
                 return {"success": False, **_error(exc)}
             sid = target.get("session")
-            if not (sid and self._linked_entry(project, task.id, sid)):
+            linked = bool(sid and self._linked_entry(project, task.id, sid))
+            if (name == "acp_send" and sid and not linked and target.get("used")
+                    and not target.get("default") and not args.get("reuse")
+                    and target.get("task") != f"{project}/{task.id}"):  # fmt: skip
+                return {"success": False, "error": "new_session_preferred", "session": sid,
+                        "detail": "A new task starts in a new session. Reuse this one only if "
+                        "its conversation already holds most of what the task needs: then "
+                        "repeat with reuse=true."}  # fmt: skip
+            if not linked:
                 _hand_context(name, args, self.context_paths(project, task.id))
             return None
         if target.get("session") and self.linked_task(target["session"]):
