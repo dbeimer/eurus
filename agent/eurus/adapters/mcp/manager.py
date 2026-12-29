@@ -319,11 +319,6 @@ class MCPManager:
             async with asyncio.timeout(config.connect_timeout_seconds):
                 await client.initialize()
                 tools = await client.list_tools()
-            self.read_only |= {
-                published_name(server_id, tool.name)
-                for tool in getattr(client, "_raw_tools", None) or ()
-                if tool.annotations and tool.annotations.read_only_hint
-            }
             discovered = []
             names = self.reserved_names | {t.published_name for t in self.catalog.values()}
             originals = set()
@@ -345,6 +340,11 @@ class MCPManager:
             for remote in discovered:
                 self.catalog[(server_id, remote.original_name)] = remote
                 self.tools.append(self._wrapper(remote))
+            self.read_only |= {
+                published_name(server_id, tool.name)
+                for tool in getattr(client, "_raw_tools", None) or ()
+                if tool.annotations and tool.annotations.read_only_hint
+            }
             self.status[server_id] = "ready"
             label = f"eurus-{os.getpid()}-{next(_CONNECTIONS)}"
             self.defaults[server_id] = _fill(config.default_arguments, label)
