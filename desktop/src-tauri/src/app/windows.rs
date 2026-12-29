@@ -225,7 +225,7 @@ pub fn call_bar(app: &AppHandle, st: &mut State) {
             host::set_bounds(&w, place);
         }
         st.called_bar = Some(CalledBar {
-            keyboard_from: host::frontmost_app(),
+            keyboard_from: host::frontmost_app().or(st.capture_from.take()),
             was_hidden,
             normal_bounds,
             moved_from: bar.filter(|_| elsewhere.is_some()),

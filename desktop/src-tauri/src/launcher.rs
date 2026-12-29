@@ -28,6 +28,7 @@ static SERVER: Slot = Mutex::new(None);
 static AGENT: Slot = Mutex::new(None);
 
 const LOCAL_PORT: u16 = 7880;
+const LOCAL_SERVER: &str = "livekit-server --dev --bind 0.0.0.0 --config-body 'rtc: {enable_loopback_candidate: true}'";
 
 /// The `{ name, cwd, command }` entry to run, if one is chosen and has a command.
 pub fn chosen(livekit: &Value) -> Option<Value> {
@@ -40,17 +41,10 @@ pub fn chosen(livekit: &Value) -> Option<Value> {
 /// Makes what runs match the settings, in order: server up first, then the agent (only if the
 /// server came up), and reports each step on `launcher:log`. Blocking: call it off the main thread.
 pub fn sync(app: AppHandle) {
-    let in_call = crate::app::in_call(&app);
-    sync_in(app, in_call);
-}
-
-/// `in_call`: the app was in a room before this. If the server or the agent started anew that
-/// room is gone or empty, so the app goes to a fresh one and the conversation is resumed.
-fn sync_in(app: AppHandle, in_call: bool) {
     STARTED.store(false, Ordering::Relaxed);
     sync_all(&app);
-    if in_call && STARTED.load(Ordering::Relaxed) && !LOG.lock().unwrap().failed {
-        crate::app::reconnect(&app);
+    if crate::app::in_call(&app) && STARTED.load(Ordering::Relaxed) && !LOG.lock().unwrap().failed {
+        crate::app::on_main(&app, |app, st| crate::app::livekit_command(app, st, "reconnect"));
     }
 }
 
@@ -81,7 +75,7 @@ fn sync_steps(app: &AppHandle) -> bool {
     let server_gone = || livekit["localServer"] == true && !port_open();
     let server = (livekit["localServer"] == true).then(|| json!(true));
     match reconcile(&SERVER, server, |_| port_open(), |_| {
-        spawn("livekit-server --dev --bind 0.0.0.0", None, &[], "livekit-server.log")
+        spawn(LOCAL_SERVER, None, &[], "livekit-server.log")
     }) {
         Outcome::Elsewhere => say(app, false, format!("LiveKit ya estaba corriendo en :{LOCAL_PORT}")),
         Outcome::Failed(e) => {
@@ -186,7 +180,9 @@ fn registered(log: &str) -> bool {
 /// Settings → LiveKit: `action` (start | restart | stop) on `target` (server | agent). Starting
 /// either runs `sync`, which brings up whatever is missing, server first. Blocking.
 pub fn command(app: AppHandle, target: &str, action: &str) {
-    let in_call = crate::app::in_call(&app);
+    if action == "stop" && crate::app::in_call(&app) {
+        crate::app::on_main(&app, |app, st| crate::app::livekit_command(app, st, "disconnect"));
+    }
     if action != "start" {
         let slot = if target == "server" { &SERVER } else { &AGENT };
         // Only ours: one found running stays, and `sync` reports it as such.
@@ -208,7 +204,7 @@ pub fn command(app: AppHandle, target: &str, action: &str) {
         refresh(&app);
         return;
     }
-    sync_in(app.clone(), in_call);
+    sync(app.clone());
     refresh(&app);
 }
 

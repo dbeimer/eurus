@@ -280,7 +280,7 @@ REJOIN_ATTRIBUTE = "eurus.rejoin"  # set by a client that restarts into the same
 def _keep_for_rejoin(room, runtime):
     """A client with `eurus.rejoin` that leaves without clearing it (its app restarts) finds the
     session as it was: only then the SDK does not close it. Hanging up clears it first. If nobody
-    comes back, LiveKit closes the empty room (20 s) and the job ends with it.
+    comes back, LiveKit closes the empty room (`departure_timeout`) and the job ends with it.
 
     While it is away `runtime.client_away` holds the notices (`LiveKitVoice.is_safe`).
     """
@@ -471,7 +471,7 @@ def _wire_listening(participant, runtime, wake) -> None:
 
 def _register_tasks(room, runtime, voice, flows, settings):
     """Task tracking: the `task` and `code_start` tools, its RPCs and its due notices."""
-    from eurus.adapters.livekit.task_rpc import TaskEngine, TaskNotices, users_turn
+    from eurus.adapters.livekit.task_rpc import TaskEngine, TaskNotices, users_turn, users_words
     from eurus.code_agents import client as code_agents_client
     from eurus.tools import acp_tool
 
@@ -510,6 +510,7 @@ def _register_tasks(room, runtime, voice, flows, settings):
         queue=voice.queue,
         publish=lambda attrs: room.local_participant.set_attributes(attrs),
         user_ordering=user_ordering,
+        users_words=lambda: users_words(runtime.session.history.items),
         flows=flows,
         voice_llm=lambda: runtime.session.llm,
         connected=lambda: bool(room.remote_participants),

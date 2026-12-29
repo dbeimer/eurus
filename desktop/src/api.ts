@@ -71,6 +71,7 @@ export function createApi(asLabel?: string) {
     inputExpand: (focus = true) => send('input:expand', { focus }),
     inputFocus: () => send('input:focus'),
     inputCollapse: () => send('input:collapse'),
+    captureDone: () => send('capture:done'),
     inputFit: (height) => send('input:fit', height),
     barDone: (how) => send('bar:done', how),
     onBarCalled: (cb) => on('bar:called', cb),
@@ -239,7 +240,7 @@ export function createApi(asLabel?: string) {
     voiceAgentSet: (id, on) => invoke('voice-agents:set', id, on),
     oauthStatus: (id) => invoke('oauth:status', { id }),
     oauthStatusAll: () => invoke('oauth:status', {}),
-    oauthConnect: (id) => invoke('oauth:connect', { id }),
+    oauthConnect: (id, clientSecret) => invoke('oauth:connect', { id, clientSecret }),
     oauthPaste: (id, url) => invoke('oauth:paste', { id, url }),
     oauthDisconnect: (id) => invoke('oauth:disconnect', { id }),
     oauthToken: (id, refresh) => invoke('oauth:token', { id, refresh }),
@@ -253,7 +254,7 @@ export function createApi(asLabel?: string) {
     onAgentViewOpen: (cb) => on('agent-view:open', cb),
 
     // LiveKit
-    livekitGetConnectionDetails: (resume) => invoke('livekit:get-connection-details', resume),
+    livekitGetConnectionDetails: (how) => invoke('livekit:get-connection-details', how),
 
     // Active window tracking
     onActiveWindowUpdated: (cb) => on('active-window:updated', cb),

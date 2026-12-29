@@ -335,6 +335,7 @@ export interface OAuthStatus {
   url?: string | null
   /** The last sign-in failure. */
   error?: string | null
+  hasSecret?: boolean
 }
 
 export type McpServerEntry = McpServerStdio | McpServerHttp
@@ -422,6 +423,7 @@ export interface EurusAPI {
   /** The keyboard for the main window without leaving the compact view (typing in it). */
   inputFocus: () => void
   inputCollapse: () => void
+  captureDone: () => void
   /** The height the compact view's content needs; ignored in the normal window. */
   inputFit: (height: number) => void
   barDone: (how: 'back' | 'answer') => void
@@ -576,14 +578,14 @@ export interface EurusAPI {
   agentViewEnd: () => void
   panelShow: (panelId: string, mosaic?: boolean) => void
   onAgentViewOpen: (cb: (payload: { session: string | null; error?: string }) => void) => () => void
-  mcpProbe: (config: McpServerEntry & { id?: string }) => Promise<{ tools?: { name: string; description: string }[]; error?: string; needsAuth?: boolean }>
+  mcpProbe: (config: McpServerEntry & { id?: string; timeoutSecs?: number }) => Promise<{ tools?: { name: string; description: string }[]; error?: string; needsAuth?: boolean }>
   voiceAgents: () => Promise<VoiceAgents>
   /** Install, update or reinstall (`on`), or remove. */
   voiceAgentSet: (id: string, on: boolean) => Promise<VoiceAgents>
   oauthStatus: (id: string) => Promise<OAuthStatus>
   /** Every OAuth server of the settings. */
   oauthStatusAll: () => Promise<OAuthStatus[]>
-  oauthConnect: (id: string) => Promise<OAuthStatus>
+  oauthConnect: (id: string, clientSecret?: string) => Promise<OAuthStatus>
   oauthPaste: (id: string, url: string) => Promise<{ ok: boolean }>
   oauthDisconnect: (id: string) => Promise<OAuthStatus>
   /** A current access token; never the refresh token. */
@@ -591,9 +593,7 @@ export interface EurusAPI {
   onOAuthStatus: (callback: (status: OAuthStatus) => void) => () => void
 
   // LiveKit
-  // `rejoined`: the token goes back to the call open before a self-relaunch. `resume`: ask Eurus
-  // to resume the conversation in the (fresh) room.
-  livekitGetConnectionDetails: (resume?: boolean) => Promise<{ serverUrl: string; participantToken: string; rejoined?: boolean }>
+  livekitGetConnectionDetails: (how?: 'rejoin' | 'resume') => Promise<{ serverUrl: string; participantToken: string; rejoined: boolean }>
 
   // Content windows
   contentShow: (data: Omit<import('./content').ContentWindowData, 'id' | 'state' | 'createdAt'>) => Promise<string | null>

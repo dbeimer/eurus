@@ -4,8 +4,9 @@ Eurus admite herramientas por **stdio**, **Streamable HTTP** y **SSE** explícit
 Las herramientas se suman a las integradas, tanto en texto como en voz y en consola
 como en worker. Los servidores HTTP con OAuth se conectan desde la app (ver
 [Servidores con OAuth](#servidores-con-oauth)). No admite recursos/prompts MCP, sampling,
-elicitation, inicio de sesión por device code ni instalación automática de servidores. Configura solo servidores de
-confianza: una herramienta puede modificar sistemas externos.
+elicitation ni inicio de sesión por device code. Los servidores se buscan e instalan en la app (ver
+[Tienda MCP](#tienda-mcp)). Configura solo servidores de confianza: una herramienta puede modificar
+sistemas externos.
 
 ## Dos fuentes: la aplicación y el agente
 
@@ -35,13 +36,33 @@ Eurus gestiona sus propios MCPs **solo en la aplicación**, con las herramientas
   puede agregar un id que ya exista en cualquiera de las dos fuentes.
 - **Eventos:** cada acción emite `TOOL_MCP` con `stage: "manage"`, `action`, `origin` y `code`.
 
+## Tienda MCP
+
+Ajustes → Tienda MCP busca en el [registro oficial de MCP](https://registry.modelcontextprotocol.io)
+e instala en Ajustes → MCP (`desktop/src/lib/mcpRegistry.ts`, `components/McpStore.tsx`).
+
+- **Qué comprueba el registro:** que quien publica controla la cuenta de GitHub o el dominio de su
+  nombre, y que el paquete es suyo. No revisa el código ni la descripción, y casi no modera. La
+  tienda muestra siempre la cuenta o el dominio completos, junto al título.
+- **«Para empezar»:** una lista corta y fija (`FEATURED`) de servidores que publica la propia empresa
+  del servicio. Sus datos se leen del registro.
+- **Instalar:** guarda el servidor desactivado; no ejecuta nada. Si es una URL, prueba la conexión y,
+  si pide iniciar sesión, lo deja con OAuth para pulsar «Conectar». Se activa en Ajustes → MCP.
+- **En este Mac:** npm (`npx`), PyPI (`uvx`) y Docker, siempre stdio y con la versión publicada. El
+  comando completo se ve antes de instalar, y corre con los permisos del usuario al activarlo.
+- **No se instalan desde aquí:** los que solo ofrecen SSE, MCPB, NuGet o Cargo, ni las URL sin https o
+  con parámetros, que Eurus no admite.
+- **Búsqueda:** el registro solo busca un trozo del nombre, de tres letras o más. Su API está en vista
+  previa y sin garantía de disponibilidad: si no responde, los servidores ya instalados siguen igual.
+
 ## Servidores con OAuth
 
 Los servidores que piden iniciar sesión (Linear, Notion, GitHub…) se añaden **en la app**:
 Ajustes → MCP, servidor HTTP, «Autenticación: OAuth» y «Conectar». La app abre el navegador,
 recibe el código en `127.0.0.1`, guarda los tokens en el Llavero y los renueva. Si el navegador
 no vuelve a la app, se pega la dirección de vuelta en el mismo panel. Sin registro automático
-en el servidor, se indica un `client_id` en «Cliente registrado a mano».
+en el servidor, se indica un `client_id`, y su secreto si lo tiene, en «Cliente registrado a
+mano» (ver [Gmail, Calendar y Drive](#gmail-calendar-y-drive)).
 
 - **Eurus no guarda tokens:** pide uno vigente a la app por RPC cada vez que lo necesita y lo
   mantiene solo en memoria. Contrato en [oauth.md](oauth.md).
@@ -54,6 +75,52 @@ en el servidor, se indica un `client_id` en «Cliente registrado a mano».
 - **`config.yaml`:** no admite OAuth (`auth` se rechaza con un mensaje), porque sin la app no
   hay tokens. Eurus en consola sin la app ve esos servidores en `needs_auth`.
 - **Agentes de código:** reciben la URL del servidor, nunca los tokens de la app.
+
+### Gmail, Calendar y Drive
+
+Google no permite el registro automático: cada persona crea su propio cliente OAuth, una sola vez
+para los tres.
+
+1. Abre la [guía de Google](https://developers.google.com/workspace/guides/configure-mcp-servers) y
+   usa la configuración rápida en **modo personal**, con el tipo **Desktop app** (no Web: Eurus
+   recibe el código en un puerto que cambia). Deja marcado «Use this client for an AI-powered
+   agent» y copia el Client ID y el Client Secret.
+2. En Ajustes → MCP agrega un servidor HTTP con OAuth y pega esto en su configuración:
+
+   ```json
+   {
+     "type": "http",
+     "url": "https://gmailmcp.googleapis.com/mcp/v1self",
+     "auth": "oauth",
+     "oauth": {
+       "clientId": "….apps.googleusercontent.com",
+       "scopes": [
+         "https://www.googleapis.com/auth/gmail.readonly",
+         "https://www.googleapis.com/auth/gmail.compose",
+         "https://www.googleapis.com/auth/gmail.modify"
+       ]
+     }
+   }
+   ```
+
+3. Escribe el secreto en «Cliente registrado a mano» y pulsa «Conectar».
+
+Para los otros dos cambian la URL y los permisos; con el mismo `clientId` no hace falta repetir el
+secreto.
+
+| Servidor | URL | `scopes` (prefijo `https://www.googleapis.com/auth/`) |
+| --- | --- | --- |
+| Calendar | `https://calendarmcp.googleapis.com/mcp/v1self` | `calendar.calendarlist.readonly`, `calendar.events.freebusy`, `calendar.events.readonly`, `calendar.events` |
+| Drive | `https://drivemcp.googleapis.com/mcp/v1self` | `drive.readonly`, `drive.file` |
+
+- **`scopes`:** sin ellos se piden todos los que anuncia el servidor, incluido borrar correos para
+  siempre.
+- **`/v1self`:** es la dirección de Google para clientes sin elicitation, como Eurus. Deja fuera lo
+  que Google pide confirmar: enviar, responder y reenviar correos, compartir archivos o borrar
+  eventos. Los borradores sí se pueden crear.
+- **Modo personal:** solo entra la cuenta que creó el cliente, sin verificación ni aviso de app no
+  verificada. Un proyecto «External» en estado «Testing» obliga a conectar de nuevo cada siete días.
+- **Al cambiar la contraseña de Google,** hay que volver a conectar Gmail.
 
 ## Ejemplo local listo para ejecutar
 

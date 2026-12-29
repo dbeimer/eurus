@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { useVoiceAssistant } from '@livekit/components-react'
 import type { Criterion, ModelOffer } from '../lib/eurusCard'
 
@@ -62,15 +62,35 @@ export function useTasksState(): { connected: boolean; rev: number; waiting: num
 }
 
 /** `null` until Eurus answers: not the same as no tasks. */
-export function useTasks(done: boolean): { tasks: Task[] | null; projects: string[]; reload: () => void } {
+export function useTasks(done: boolean): { tasks: Task[] | null; projects: string[]; active: string | null; reload: () => void } {
   const { connected, rev } = useTasksState()
   const [tasks, setTasks] = useState<Task[] | null>(null)
   const [projects, setProjects] = useState<string[]>([])
+  const [active, setActive] = useState<string | null>(null)
   const reload = useCallback(() => {
-    void taskRpc<{ tasks: Task[]; projects?: string[] }>('taskList', { done }).then((r) => { setTasks(r?.tasks ?? null); setProjects(r?.projects ?? []) })
+    void taskRpc<{ tasks: Task[]; projects?: string[]; active?: string | null }>('taskList', { done }).then((r) => {
+      setTasks(r?.tasks ?? null); setProjects(r?.projects ?? []); setActive(r?.active ?? null)
+    })
   }, [done])
   useEffect(() => { if (connected) reload(); else setTasks(null) }, [connected, rev, reload])
-  return { tasks, projects, reload }
+  return { tasks, projects, active, reload }
+}
+
+export function useNewTask(project: string, onAdded: () => void) {
+  const [title, setTitle] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const clear = () => { setTitle(''); setError(null) }
+  const add = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!title.trim() || busy) return
+    setBusy(true)
+    const r = await taskRpc('taskAction', { action: 'add', title, project })
+    setBusy(false)
+    setError(whyNot(r))
+    if (r?.ok) { clear(); onAdded() }
+  }
+  return { title, setTitle, busy, error, add, clear }
 }
 
 export function useTask(ref: string) {

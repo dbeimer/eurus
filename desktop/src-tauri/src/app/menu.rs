@@ -8,7 +8,7 @@ use tauri::{AppHandle, Wry};
 use super::{on_main, relaunch, windows, State};
 
 /// Items handled by the main window (InputWindow.tsx, `onMenuCommand`).
-const IN_WINDOW: [&str; 9] = ["new", "new-agent", "compact", "history", "map", "call", "sidebar", "details", "updates"];
+const IN_WINDOW: [&str; 10] = ["new", "new-agent", "task", "compact", "history", "map", "call", "sidebar", "details", "updates"];
 
 pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let item = |id: &str, text: &str, key: Option<&str>| {
@@ -44,6 +44,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let file = SubmenuBuilder::new(app, "Archivo")
         .item(&item("new", "Nueva conversación", Some("CmdOrCtrl+N"))?)
         .item(&item("new-agent", "Nueva sesión de agente", Some("CmdOrCtrl+Shift+N"))?)
+        .item(&item("task", "Nueva tarea", Some("CmdOrCtrl+Alt+T"))?)
         .separator()
         .item(&item("compact", "Compactar conversación", None)?)
         .separator()
@@ -97,11 +98,11 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
     on_main(app, move |app, st| run(app, st, &id));
 }
 
-fn run(app: &AppHandle, st: &mut State, id: &str) {
+pub fn run(app: &AppHandle, st: &mut State, id: &str) {
     if IN_WINDOW.contains(&id) {
         // The main window in its normal view, then the command (its state lives there).
         windows::show_input(app, st);
-        if id != "call" {
+        if !matches!(id, "call" | "task") {
             windows::expand_input(app, st);
         }
         super::emit(app, "input", "menu:command", vec![id.into()]);

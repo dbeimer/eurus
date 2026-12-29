@@ -203,15 +203,17 @@ async fn route(app: &AppHandle, method: &str, path: &str, b: Value) -> (u16, Val
     }
 }
 
+const DEPARTURE_SECS: u32 = 120;
+
 /// A room (and who joins it) nobody has used: Eurus starts a new session there.
 pub fn fresh_room() -> (String, String) {
     (format!("voice_room_{}", fastrand::u32(..10_000)), format!("voice_user_{}", fastrand::u32(..10_000)))
 }
 
 /// `livekit:get-connection-details`: a 15-minute token for a fresh room, with the brain's
-/// runtime config (selected MCPs + ACP profile/cwd/model) as room metadata. `resume` goes only
-/// on the first connection after a self-restart. `room`: the room and identity to join.
-pub fn livekit_connection_details(resume: bool, (room, identity): (String, String)) -> Result<Value, String> {
+/// runtime config (selected MCPs + ACP profile/cwd/model) as room metadata. `room`: the room and
+/// identity to join.
+pub fn livekit_connection_details(resume: bool, rejoin: bool, (room, identity): (String, String)) -> Result<Value, String> {
     use livekit_api::access_token::{AccessToken, VideoGrants};
     let settings = crate::store::read();
     let lk = &settings["livekit"];
@@ -254,8 +256,9 @@ pub fn livekit_connection_details(resume: bool, (room, identity): (String, Strin
         })
         .with_room_config(livekit_protocol::RoomConfiguration {
             metadata,
+            departure_timeout: DEPARTURE_SECS,
             // With a name only the worker registered under it joins; empty = automatic dispatch.
-            agents: lk["agentName"].as_str().filter(|n| !n.is_empty()).map(|name| livekit_protocol::RoomAgentDispatch {
+            agents: lk["agentName"].as_str().filter(|n| !rejoin && !n.is_empty()).map(|name| livekit_protocol::RoomAgentDispatch {
                 agent_name: name.into(),
                 ..Default::default()
             }).into_iter().collect(),
@@ -263,7 +266,7 @@ pub fn livekit_connection_details(resume: bool, (room, identity): (String, Strin
         })
         .to_jwt()
         .map_err(|e| e.to_string())?;
-    Ok(json!({ "serverUrl": url, "participantToken": token }))
+    Ok(json!({ "serverUrl": url, "participantToken": token, "rejoined": rejoin }))
 }
 
 #[cfg(test)]
@@ -285,16 +288,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    fn claims(resume: bool, rejoin: bool) -> serde_json::Value {
+        use base64::Engine;
+        let token = super::livekit_connection_details(resume, rejoin, super::fresh_room()).expect("defaults have keys");
+        let jwt = token["participantToken"].as_str().unwrap();
+        let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(jwt.split('.').nth(1).unwrap()).unwrap();
+        serde_json::from_slice(&raw).unwrap()
+    }
+
     #[test]
     fn token_carries_room_and_metadata() {
-        let token = super::livekit_connection_details(true, super::fresh_room()).expect("defaults have keys");
-        let jwt = token["participantToken"].as_str().unwrap();
-        let claims = jwt.split('.').nth(1).unwrap();
-        use base64::Engine;
-        let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(claims).unwrap();
-        let claims: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        let claims = claims(true, false);
         assert_eq!(claims["video"]["roomJoin"], true);
         assert!(claims["video"]["room"].as_str().unwrap().starts_with("voice_room_"));
         assert!(claims["roomConfig"]["metadata"].as_str().unwrap().contains("\"resume\":true"));
+        assert_eq!(claims["roomConfig"]["departureTimeout"], super::DEPARTURE_SECS);
+    }
+
+    #[test]
+    fn rejoining_dispatches_no_agent() {
+        assert!(claims(false, true)["roomConfig"]["agents"].as_array().is_none_or(|agents| agents.is_empty()));
     }
 }

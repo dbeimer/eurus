@@ -2,7 +2,7 @@ import React, { Suspense, lazy, useState, useRef, useEffect, useLayoutEffect, us
 import { Mic, Plus, AudioLines, ArrowUp, Check, MicOff, Square, Power, Keyboard, Moon, Sun, PanelLeft, PanelRight, ArrowLeft, LayoutGrid, X, Maximize2, Minimize2 } from 'lucide-react'
 import type { ClipboardData, LauncherStatus } from '../types/api'
 import { RoomContext, type AgentState, useLocalParticipant, useTrackTranscription, useRoomContext, useTrackVolume, useVoiceAssistant } from '@livekit/components-react'
-import { createAudioAnalyser, type RemoteAudioTrack, Track, type LocalAudioTrack } from 'livekit-client'
+import { ConnectionState, createAudioAnalyser, type RemoteAudioTrack, Track, type LocalAudioTrack } from 'livekit-client'
 import { fileToAttachment } from '../utils/files'
 import type { Attachment } from '../types/acp'
 import { useFileDrop } from '../hooks/useFileDrop'
@@ -17,6 +17,7 @@ import { asFlowCommand } from '../components/flows/flowGraph'
 import { useTheme } from '../hooks/useTheme'
 import { openUpdates } from '../hooks/useUpdate'
 import { closeMic, useLiveKit } from '../hooks/useLiveKit'
+import { useRejoin } from '../hooks/useRejoin'
 import ContextBadges from '../components/ContextBadges'
 import ClipboardSuggestions from '../components/ClipboardSuggestions'
 import { keyImpulseRef, voiceDataRef } from '../components/CubeCanvas'
@@ -44,6 +45,7 @@ import { EurusInfo } from '../components/InfoBar'
 import OpenQuestions from '../components/OpenQuestions'
 import TasksBar, { TasksToggle } from '../components/TasksBar'
 import TaskView from '../components/TaskView'
+import CaptureBar from '../components/CaptureBar'
 import { isSpeaking, useMicOnSound } from '../hooks/useSounds'
 import { EuCard, EuHeader, EuSplit, Framed } from '../components/EuWindow'
 
@@ -87,6 +89,7 @@ const COMMAND_HELP: Record<string, string> = {
   '/flujos': 'Abrir los flujos',
   '/contexto': 'Ver el prompt y el registro del contexto',
   '/diseño': 'Abrir el lienzo de diseño',
+  '/tarea': 'Anotar una tarea sin pasar por Eurus',
 }
 
 // `/skill args` → a request Eurus understands; flows are rewritten first, so they win a name clash.
@@ -310,7 +313,7 @@ const MuteButton: React.FC<{ micOn: boolean; className: string; size: number }> 
   const { localParticipant, isMicrophoneEnabled } = useLocalParticipant()
   const muted = micOn && !isMicrophoneEnabled
   return (
-    <button className={className} data-active={muted} aria-pressed={muted} disabled={!micOn}
+    <button className={className} data-active={muted} aria-pressed={muted} disabled={!micOn || room.state === ConnectionState.Disconnected}
       onClick={() => { wakeIntent.current = muted; void (isMicrophoneEnabled ? closeMic(room) : localParticipant.setMicrophoneEnabled(true)) }}
       title={muted ? 'Activar micrófono' : 'Silenciar micrófono'}>
       {muted ? <MicOff size={size} strokeWidth={1.5} /> : <Mic size={size} strokeWidth={1.5} />}
@@ -418,7 +421,9 @@ const CompactView: React.FC<{
   onExpand: () => void; onText: () => void; onEnd: () => void
   /** The text box, as in the normal window (EurusComposer compact): out of a call, you can write. */
   composer: React.ReactNode
-}> = ({ micOn, inCall, voiceStatus, dragHandlers, onExpand, onText, onEnd, composer }) => {
+  capture: React.ReactNode
+}> = ({ micOn, inCall, voiceStatus, dragHandlers, onExpand, onText, onEnd, composer, capture }) => {
+  const capturing = !!capture
   const boxRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const pill = boxRef.current?.firstElementChild
@@ -426,12 +431,12 @@ const CompactView: React.FC<{
     const fit = new ResizeObserver(() => window.eurus?.inputFit(pill.clientHeight + 4 * 9)) // --eu-gap, twice above and below
     fit.observe(pill)
     return () => fit.disconnect()
-  }, [inCall])
+  }, [inCall, capturing])
   return (
     <div className="eu-compact" {...dragHandlers}>
       <Framed />
       <div ref={boxRef} className="eu-box eu-dock">
-        {inCall ? <VoiceBar micOn={micOn} voiceStatus={voiceStatus} onText={onText} onEnd={onEnd} onExpand={onExpand} /> : composer}
+        {capture || (inCall ? <VoiceBar micOn={micOn} voiceStatus={voiceStatus} onText={onText} onEnd={onEnd} onExpand={onExpand} /> : composer)}
       </div>
     </div>
   )
@@ -655,15 +660,17 @@ const InputWindow: React.FC = () => {
     const t = setTimeout(() => setShowLaunch(false), 2500)
     return () => clearTimeout(t)
   }, [launchLines, launch?.running, launch?.failed]) // eslint-disable-line react-hooks/exhaustive-deps
-  const voiceConnect = async () => {
-    // Only with the agent connected to LiveKit: a room created before never gets it.
-    if (!(await window.eurus?.launcherEnsure())) return false
-    return connectRoom()
-  }
-  const { room, status: voiceStatus, error: voiceError, connect: connectRoom, disconnect: voiceDisconnect, setMicEnabled, setOutputMode, setDictation, setAwake, brainEvents, resetVoiceContext, clearBrainEvents } = useLiveKit()
-  const isConnected = voiceStatus === 'connected'
+  const link = useLiveKit()
+  const { room, error: voiceError, setMicEnabled, setOutputMode, setDictation, setAwake, brainEvents, resetVoiceContext, clearBrainEvents } = link
   // The mic. LiveKit connection is separate — Eurus stays connected even when mic is off.
   const [micOn, setMicOn] = useState(false)
+  const { status: voiceStatus, connect: voiceConnect, disconnect: voiceDisconnect, reconnect: voiceReconnect } = useRejoin(link, {
+    launch, micOn,
+    openMic: () => openMic(),
+    onGiveUp: () => { setNotice('No se pudo volver a conectar con Eurus'); void stopMic() },
+    onServerBack: () => { if (callWanted.current) void startCall(false) },
+  })
+  const isConnected = voiceStatus === 'connected'
   // In a call (from the moment it is asked for): the voice bar takes the text box's place.
   const [inCall, setInCall] = useState(false)
   // Sidebar (conversations and agents), as the user left it.
@@ -681,6 +688,8 @@ const InputWindow: React.FC = () => {
   const detailsOpen = infoOpen && asideTab === 'info'
   const showDetails = () => { setInfoOpen(!detailsOpen); setAsideTab('info') }
   const showTasks = () => { setInfoOpen(!tasksOpen); setAsideTab('tasks') }
+  const [capturing, setCapturing] = useState(false)
+  const capture = capturing && <CaptureBar onClose={() => setCapturing(false)} />
   // The task in view: beside its session's chat, or in the chat's place while it has none.
   const [taskRef, setTaskRef] = useState<string | null>(null)
   // Where question cards go: here while the chat is in view, else the confirmation window.
@@ -823,6 +832,7 @@ const InputWindow: React.FC = () => {
     '/compact': () => compact(),
     '/historial': () => setSideOpen(true),
     '/mapa': () => setShowMap((v) => !v),
+    '/tarea': () => setCapturing(true),
   }
   const loadFlows = () => {
     window.eurus?.agentRpc('flowList', {}).then((r) => {
@@ -846,8 +856,8 @@ const InputWindow: React.FC = () => {
   }
 
   useEffect(() => {
-    if (expanded && !inCall) inputRef.current?.focus()
-  }, [expanded, inCall])
+    if (expanded && !inCall && !capturing) inputRef.current?.focus()
+  }, [expanded, inCall, capturing])
 
   // Receive typed messages that main has redirected to the voice agent.
   // We publish them via LiveKit text stream on the standard `lk.chat` topic
@@ -900,26 +910,14 @@ const InputWindow: React.FC = () => {
   useEffect(() => {
     window.eurus?.livekitStatus({ status: voiceStatus, error: voiceError })
   }, [voiceStatus, voiceError])
-  const reconnecting = useRef(false)
   const livekitControl = useRef<(action: 'connect' | 'disconnect' | 'reconnect') => void>(() => {})
-  livekitControl.current = async (action) => {
+  livekitControl.current = (action) => {
     if (action === 'connect') { startCall(); return }
     if (action === 'disconnect') { endCall(); return }
     // Fresh room, same mic: Eurus loads its settings per session (main resumes the conversation).
-    reconnecting.current = true
-    try {
-      await voiceDisconnect()
-      if ((await voiceConnect()) && micOn) await setMicEnabled(true)
-    } finally {
-      reconnecting.current = false
-    }
+    void voiceReconnect()
   }
   useEffect(() => window.eurus?.onLivekitCommand((action) => livekitControl.current(action)), [])
-  // The room dropped or never came up: no call without it, back to the text box.
-  useEffect(() => {
-    if (reconnecting.current) return
-    if (voiceStatus === 'error' || (voiceStatus === 'disconnected' && micOn)) stopMic()
-  }, [voiceStatus]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Mirror micOn into the voice data ref so CubeCanvas can render a persistent
   // listening look while the user has the mic on, even if the agent is silent.
@@ -1023,6 +1021,12 @@ const InputWindow: React.FC = () => {
     await setMicEnabled(false)
   }
 
+  const openMic = async () => {
+    if (await setMicEnabled(true)) return setMicOn(true)
+    setNotice('No se pudo abrir el micrófono')
+    await stopMic()
+  }
+
   // To the text box, in the view in use; a call ends first (its box mounts then, and is focused).
   const focusText = useRef(false)
   useEffect(() => {
@@ -1039,10 +1043,7 @@ const InputWindow: React.FC = () => {
   }
 
   // Mic button of the text box = dictation into it.
-  const startDictation = async () => {
-    await setMicEnabled(true)
-    setMicOn(true)
-  }
+  const startDictation = () => openMic()
 
   const dictateToAgent = async () => {
     callAfterDictation.current = inCall ? { mic: room.localParticipant.isMicrophoneEnabled } : null
@@ -1058,17 +1059,16 @@ const InputWindow: React.FC = () => {
     wakeIntent.current = wake
     if (!isConnected && !(await voiceConnect())) return setInCall(false)
     if (!callWanted.current) return
-    await setMicEnabled(true)
-    setMicOn(true)
+    await openMic()
   }
 
   const [called, setCalled] = useState(false)
   useEffect(() => window.eurus?.onBarCalled(setCalled), [])
+  useEffect(() => { if (called) setCapturing(false) }, [called])
   const talk = async () => {
     window.eurus?.barDone('back')
-    if (!inCall) return startCall()
-    await setMicEnabled(true)
-    setAwake(true)
+    await startCall()
+    if (inCall) void setAwake(true)
   }
   const sentFromBar = () => window.eurus?.barDone(inCall ? 'back' : 'answer')
 
@@ -1124,6 +1124,7 @@ const InputWindow: React.FC = () => {
     sidebar: () => setSideOpen((v) => !v),
     details: showDetails,
     updates: openUpdates,
+    task: commands['/tarea'],
   } as Record<string, () => void>)[id]?.()
   useEffect(() => window.eurus?.onMenuCommand((id) => menuRef.current(id)), [])
   // Finder's «Enviar a Eurus»: same as attaching them with the clip button.
@@ -1202,7 +1203,7 @@ const InputWindow: React.FC = () => {
         </div>
       )}
       {!expanded && (
-        <CompactView micOn={micOn} inCall={inCall && !called} voiceStatus={voiceStatus} dragHandlers={dragHandlers}
+        <CompactView capture={capture} micOn={micOn} inCall={inCall && !called} voiceStatus={voiceStatus} dragHandlers={dragHandlers}
           onExpand={() => window.eurus?.inputExpand()} onText={openText} onEnd={endCall}
           composer={
             <EurusComposer compact called={called} connect={called ? voiceConnect : undefined} onSent={sentFromBar}
@@ -1307,7 +1308,7 @@ const InputWindow: React.FC = () => {
 
           <OpenQuestions questionsOnly />
           <div className="eu-dock">
-          {inCall ? (
+          {capture || (inCall ? (
             <VoiceBar micOn={micOn} voiceStatus={voiceStatus} onText={openText} onEnd={endCall} />
           ) : (
           <EurusComposer inputRef={inputRef} clipboardHistory={clipboardHistory} beforeSend={beforeSend}
@@ -1316,11 +1317,12 @@ const InputWindow: React.FC = () => {
             attachPaths={attachPaths} pasteFiles={pasteFiles} dictationControls={dictationControls}
             startDictation={startDictation} startCall={() => startCall()} cancelDictation={cancelDictation}
             commands={commands} slashItems={slashItems} pickSlash={pickSlash} onSlash={() => { loadFlows(); loadSkills() }} />
-          )}
+          ))}
           </div>
           </div>
           </div>
           )}
+          {capture && (agent || taskRef) && <div className="eu-dock">{capture}</div>}
         </EuSplit>
       )}
 

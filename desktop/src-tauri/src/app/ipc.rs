@@ -88,6 +88,12 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
             }
         }
         "input:collapse" => windows::collapse_input(app, st),
+        "capture:done" if st.called_bar.is_some() => windows::end_bar(app, st, "back"),
+        "capture:done" => {
+            if let Some(pid) = st.capture_from.take().filter(|_| focused(app, "input")) {
+                host::activate_app(pid);
+            }
+        }
         "input:fit" => {
             if let Some(height) = a(0).as_f64() {
                 windows::fit_compact(app, st, height);
@@ -128,10 +134,8 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
         "shared:set-enabled" => emit(app, "input", "shared:set-enabled", vec![a(0)]),
         "livekit:command" => {
             let action = a(0).as_str().unwrap_or("").to_string();
-            if win(app, "input").is_some() && matches!(action.as_str(), "connect" | "disconnect" | "reconnect") {
-                // A fresh room is a new Eurus session: bring the conversation back.
-                st.resume_next = action == "reconnect";
-                emit(app, "input", "livekit:command", vec![json!(action)]);
+            if matches!(action.as_str(), "connect" | "disconnect" | "reconnect") {
+                livekit_command(app, st, &action);
             }
         }
         "launcher:command" => {
@@ -631,7 +635,7 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
             let id = s(&a(0)["id"]).unwrap_or_default();
             match c {
                 "oauth:status" => ok(if id.is_empty() { crate::oauth::status_all() } else { crate::oauth::status(&id) }),
-                "oauth:connect" => later(crate::oauth::connect(id)),
+                "oauth:connect" => later(crate::oauth::connect(id, a(0)["clientSecret"].as_str().map(String::from))),
                 "oauth:paste" => ok(crate::oauth::paste(&id, a(0)["url"].as_str().unwrap_or(""))),
                 "oauth:disconnect" => ok(crate::oauth::disconnect(&id)),
                 "oauth:token" => {
@@ -723,16 +727,13 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
         "shared:get-state" => ok(if st.shared_tools.is_null() { json!({ "tools": null, "enabled": [] }) } else { st.shared_tools.clone() }),
         "livekit:get-status" => ok(if st.livekit_status.is_null() { json!({ "status": "disconnected", "error": null }) } else { st.livekit_status.clone() }),
         "livekit:get-connection-details" => {
-            // `true`: the room to rejoin had no agent left, so resume in a fresh one.
-            let resume = std::mem::take(&mut st.resume_next) || a(0) == json!(true);
-            let rejoin = st.rejoin.take();
+            let resume = std::mem::take(&mut st.resume_next) || a(0) == "resume";
+            let last_room = if a(0) == "rejoin" { st.room.clone() } else { None };
+            let rejoin = st.rejoin.take().or(last_room);
             let rejoined = rejoin.is_some();
             let room = rejoin.unwrap_or_else(crate::bridge::fresh_room);
             st.room = Some(room.clone());
-            Reply::Now(crate::bridge::livekit_connection_details(resume, room).map(|mut details| {
-                details["rejoined"] = json!(rejoined);
-                details
-            }))
+            Reply::Now(crate::bridge::livekit_connection_details(resume, rejoined, room))
         }
         other => Reply::Now(Err(format!("No handler registered for '{other}'"))),
     }
