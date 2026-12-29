@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { installedId, installOptions, localId, publisherOf, rank, type RegistryServer } from '../src/lib/mcpRegistry.ts'
+import { iconsOf, installedId, installOptions, localId, publisherOf, rank, type RegistryServer } from '../src/lib/mcpRegistry.ts'
 import { targetOf } from '../src/lib/mcpManage.ts'
 import { wordsOf } from '../src/lib/tasks.ts'
 
@@ -65,4 +65,7 @@ assert.equal(installedId(both, { c: { command: 'npx', args: ['@acme/mcp-other'] 
 
 assert.equal(targetOf({ type: 'http', url: 'https://mcp.acme.com/mcp' }), 'https://mcp.acme.com/mcp')
 assert.equal(targetOf({ command: 'npx', args: ['-y', '@acme/mcp@1.0.0', "/tmp/it's mine"] }), `npx -y @acme/mcp@1.0.0 '/tmp/it'\\''s mine'`)
+const icons = [{ src: 'https://a/16.png', sizes: ['16x16'] }, { src: 'http://a/no.png' }, { src: 'https://a/light.png', theme: 'light' }, { src: 'https://a/64.png', sizes: ['64x64'] }]
+assert.deepEqual(iconsOf(server({ icons })), ['https://a/64.png', 'https://a/16.png', 'https://acme.com/favicon.ico'])
+assert.deepEqual(iconsOf(server({ name: 'io.github.ana/x' })), [])
 console.log('mcp registry: ok')

@@ -60,6 +60,7 @@ export interface RegistryServer {
   version: string
   websiteUrl?: string
   repository?: { url?: string }
+  icons?: { src: string; sizes?: string[]; theme?: string }[]
   remotes?: Remote[]
   packages?: Package[]
   deprecated?: boolean
@@ -152,6 +153,14 @@ export function rank(servers: RegistryServer[], words: string[]): RegistryServer
 export function publisherOf(name: string): string {
   const ns = name.split('/')[0]
   return ns.startsWith('io.github.') ? `github.com/${ns.slice('io.github.'.length)}` : ns.split('.').reverse().join('.')
+}
+
+/** Where to look for a server's icon, best first: the registry's, then the publisher domain's favicon. */
+export function iconsOf({ name, icons = [] }: RegistryServer): string[] {
+  const size = (i: { sizes?: string[] }) => (i.sizes?.includes('any') ? Infinity : parseInt(i.sizes?.[0] ?? '') || 0)
+  const own = icons.filter((i) => i.theme !== 'light' && /^https:\/\//i.test(i.src)).sort((a, b) => size(b) - size(a)).map((i) => i.src)
+  const publisher = publisherOf(name)
+  return publisher.startsWith('github.com/') ? own : [...own, `https://${publisher}/favicon.ico`]
 }
 
 type Resolved = { fields: Field[]; text: (values: Values) => string }

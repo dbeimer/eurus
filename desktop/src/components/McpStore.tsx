@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
 import {
-  featuredServers, installedId, installOptions, localId, MIN_QUERY, publisherOf, searchServers,
+  featuredServers, iconsOf, installedId, installOptions, localId, MIN_QUERY, publisherOf, searchServers,
   type Field as RegistryField, type InstallOption, type RegistryServer, type Values,
 } from '../lib/mcpRegistry'
 import { installServer, isHttpServer, targetOf } from '../lib/mcpManage'
 import { wordsOf } from '../lib/tasks'
 import type { McpServerEntry } from '../types/api'
 import Field from './Field'
-import { rowLine, RowText } from './SettingsRow'
+import { RowText } from './SettingsRow'
 import { Action, hintStyle, Section, Tab } from './SettingsSection'
 
 const TYPING_PAUSE_MS = 400
@@ -96,6 +96,21 @@ function InstallForm({ server, options, taken, onInstalled }: {
   )
 }
 
+const iconBox: React.CSSProperties = { width: 28, height: 28, flexShrink: 0, borderRadius: 6, background: 'rgb(var(--ink) / 0.08)' }
+
+function ServerIcon({ server, title }: { server: RegistryServer; title: string }) {
+  const [failed, setFailed] = useState(0)
+  const src = iconsOf(server)[failed]
+  return src ? (
+    <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(failed + 1)}
+      style={{ ...iconBox, padding: 4, boxSizing: 'border-box', objectFit: 'contain' }} />
+  ) : (
+    <span aria-hidden style={{ ...iconBox, display: 'grid', placeItems: 'center', fontSize: 12, fontWeight: 600, color: 'var(--color-fg-muted)' }}>
+      {title.charAt(0).toUpperCase()}
+    </span>
+  )
+}
+
 function StoreItem({ server, servers, onOpen }: {
   server: RegistryServer
   servers: Record<string, McpServerEntry>
@@ -105,16 +120,17 @@ function StoreItem({ server, servers, onOpen }: {
   const options = installOptions(server)
   const installed = installedId(server, servers)
   const publisher = publisherOf(server.name)
+  const title = server.title ?? localId(server.name, [])
   const status = installed ? 'Instalado' : server.deprecated ? 'Obsoleto' : null
   const links = [['Web', server.websiteUrl], ['Código', server.repository?.url]].filter((l): l is [string, string] => isWeb(l[1]))
 
   return (
-    <div style={rowLine}>
+    <div style={{ minWidth: 0, gridColumn: expanded ? '1 / -1' : undefined }}>
       <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
-        style={{ display: 'flex', alignItems: 'baseline', gap: 10, width: '100%', padding: '9px 2px', border: 0, background: 'none', cursor: 'pointer' }}>
-        <RowText title={server.title ?? localId(server.name, [])} description={server.description}
-          note={<span style={{ fontSize: 11, color: 'var(--color-fg-secondary)', overflowWrap: 'anywhere' }}>de {publisher}</span>} />
-        {status && <span style={{ fontSize: 10.5, color: 'var(--color-fg-muted)', flexShrink: 0 }}>{status}</span>}
+        style={{ display: 'flex', alignItems: 'flex-start', gap: 8, width: '100%', padding: '6px 2px', border: 0, background: 'none', cursor: 'pointer' }}>
+        <ServerIcon server={server} title={title} />
+        <RowText title={title} byline={publisher} description={server.description} lines={expanded ? undefined : 1}
+          note={status && <span style={{ fontSize: 10, color: 'var(--color-fg-muted)', flexShrink: 0 }}>{status}</span>} />
       </button>
       {expanded && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--eu-gap)', padding: '2px 2px 14px' }}>
@@ -172,7 +188,7 @@ export default function McpStore({ query, servers, onOpen }: {
       <Section title={list?.search ? `Resultados de «${list.search}»` : search ? 'Resultados' : 'Para empezar'} state={list?.search ? `${list.servers.length}` : null}>
         <span style={hintStyle}>
           {tooShort ? `Escribe al menos ${MIN_QUERY} letras para buscar.`
-            : `${search ? '' : 'Publicados por la propia empresa de cada servicio; con la lupa buscas otros por su nombre. '}Los datos vienen del registro oficial de MCP, que comprueba quién publica cada servidor, no si es seguro: instala solo los de quien confíes.`}
+            : `${search ? '' : 'De la empresa de cada servicio. '}El registro oficial comprueba quién publica, no si es seguro.`}
         </span>
         <div aria-live="polite">
           {result === 'loading' && <span style={hintStyle}>Buscando…</span>}
@@ -180,7 +196,11 @@ export default function McpStore({ query, servers, onOpen }: {
             <span style={hintStyle}>El registro de MCP no responde. <Action onClick={() => setAttempt(attempt + 1)}>Reintentar</Action></span>
           )}
           {list?.servers.length === 0 && <span style={hintStyle}>Nada con ese nombre. El registro solo busca por el nombre del servidor, casi siempre en inglés.</span>}
-          {list?.servers.map((s) => <StoreItem key={s.name} server={s} servers={servers} onOpen={onOpen} />)}
+          {!!list?.servers.length && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gridAutoFlow: 'row dense', columnGap: 18 }}>
+              {list.servers.map((s) => <StoreItem key={s.name} server={s} servers={servers} onOpen={onOpen} />)}
+            </div>
+          )}
           {list?.more && <span style={hintStyle}>Hay más de los que se muestran: escribe un nombre más concreto.</span>}
         </div>
       </Section>
