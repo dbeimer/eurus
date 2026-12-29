@@ -829,6 +829,8 @@ def on_update(sid: str, gen: int, update: dict) -> None:
     elif kind == "session_info_update":
         changed = True
     elif kind in ("tool_call", "tool_call_update"):
+        if update.get("status") == "failed" and update.get("toolCallId") in s.refused:
+            update["status"] = s.refused[update["toolCallId"]]
         ev = subagent_event(s, update)  # always: a replayed one is remembered, not announced
         if ev and not s.loading:
             CORE.broadcast(ev)
@@ -877,8 +879,23 @@ def subagent_event(s: Session, update: dict) -> dict | None:
 
 def add_request(rid: str, request: dict, proposed: str | None, reply: asyncio.Future) -> None:
     CORE.pending[rid] = Pending(request, proposed, reply)
+    _show_permission(request, "needs_approval")
     CORE.broadcast({"ev": "request", "request": request})
     CORE.changed()
+
+
+def _show_permission(request: dict, status: str) -> None:
+    """The call a permission is about, in its session's panels: `needs_approval` while it waits,
+    then `in_progress`, `rejected` or `cancelled`."""
+    s = CORE.sessions.get(request.get("session"))
+    tid = dig(request, "toolCall", "toolCallId")
+    if s is None or request.get("kind") != "permission" or not isinstance(tid, str):
+        return
+    if status in ("rejected", "cancelled"):
+        s.refused[tid] = status
+    else:
+        s.refused.pop(tid, None)
+    emit_update(s.id, {"sessionUpdate": "tool_call_update", "toolCallId": tid, "status": status})
 
 
 def _answer(fut: asyncio.Future, value) -> None:
@@ -908,6 +925,8 @@ def respond(rid: str, m: dict) -> bool:
         if p.request.get("userOnly") and _kind_of(p.request, answer) == "allow_always":
             answer = None  # a force push is allowed once at a time
     option = m.get("option") if answer is not None else None
+    allowed = (_kind_of(p.request, answer) or "").startswith("allow")
+    _show_permission(p.request, "in_progress" if allowed else "rejected")
     _answer(p.reply, answer)
     CORE.broadcast(
         {"ev": "resolved", "request": rid, "session": p.request.get("session"), "option": option}
@@ -920,6 +939,7 @@ def release_requests(sid: str) -> None:
     """Everything session `sid` waits on is rejected (cancel, exit, end)."""
     for rid in [k for k, p in CORE.pending.items() if p.request.get("session") == sid]:
         p = CORE.pending.pop(rid)
+        _show_permission(p.request, "cancelled")
         _answer(p.reply, None)
         CORE.broadcast({"ev": "resolved", "request": rid, "session": sid, "option": None})
 

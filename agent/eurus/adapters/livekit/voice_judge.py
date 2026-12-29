@@ -34,7 +34,8 @@ COMMAND = (
     "there are none; no code, paths, symbols, markdown or quotes, and nothing else.\n"
     "REPLY: what the user said after your last ASK. Answer YES only if they clearly approve that "
     "action as it is. Answer NO if they refuse it, correct it, set a condition, want something "
-    "else or ask something before deciding. Answer OTHER if it has nothing to do with it.\n"
+    "else or ask something before deciding, or if the lines of the assistant, when there are any, "
+    "told them another action. Answer OTHER if it has nothing to do with it.\n"
     "Judge each message on its own; for STOP, GO, YES, NO and OTHER answer only that word." + DATA
 )
 # A session of the panel: its whole turn.

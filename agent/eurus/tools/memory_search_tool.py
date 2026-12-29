@@ -12,6 +12,10 @@ from eurus.tools.recall_tool import TOOL_LIMIT, TOOL_PREVIEW, offload
 ARCHIVE = "archive"
 MAX_LISTED = 20
 SPEAKERS = {"user": "Usuario", "assistant": "Eurus", "summary": "Resumen"}
+UNSAID_NOTE = (
+    "(In no saved text of the period: {words}. The matches only resemble the question: a name in"
+    " that list was not talked about, and searching for it again will not find it.)"
+)
 WORDS_ONLY_NOTE = "(Searched by words only this time: other words may find more.)"
 
 
@@ -106,15 +110,22 @@ async def _answer(
             return f"{today} {await notes.changed(start, end)}"
         return f"{today} {await _period(index, start, end)}"
     if notes and where == "notes":
+        searched = [notes.index]
         in_notes, by_meaning = await notes.found(query, start, end)
         found = [in_notes or "Nothing found in the user's notes."]
     else:
-        in_notes = ""
+        searched, in_notes = [index], ""
         if notes and where != "memory":
+            searched.append(notes.index)
             in_notes, _ = await notes.found(query, start, end, sections=3, linked=1)
         hits, by_meaning = await index.search(query, start, end, k=3 if in_notes else 6)
         found = ["Best matches first:", *map(_hit_text, hits)] if hits else ["Nothing found."]
         found += [in_notes] if in_notes else []
+    unsaid = await searched[0].unsaid(query, start, end)
+    for other in searched[1:]:
+        unsaid = await other.unsaid(" ".join(unsaid), start, end)
+    if unsaid:
+        found.append(UNSAID_NOTE.format(words=", ".join(unsaid)))
     return "\n\n".join([today, *found, *([] if by_meaning else [WORDS_ONLY_NOTE])])
 
 

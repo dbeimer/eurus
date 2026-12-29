@@ -587,6 +587,10 @@ html.eu-framed #root > .eu-card { background: none; }
 .eu-dot[data-state="connecting"] { animation: border-pulse 1.2s ease-in-out infinite; }
 .eu-dot[data-state="error"] { background: var(--color-danger); }
 .eu-dot[data-state="disconnected"] { background: rgb(var(--ink) / 0.25); }
+.eu-progress { appearance: none; display: block; width: 100%; height: 4px; border: 0; border-radius: 2px; overflow: hidden; background: none; }
+.eu-progress::-webkit-progress-bar { background: rgb(var(--ink) / 0.12); }
+.eu-progress::-webkit-progress-value { background: rgb(var(--ink) / 0.75); transition: width 0.3s; }
+.eu-progress:indeterminate { animation: border-pulse 1.2s ease-in-out infinite; }
 .eu-menu { display: flex; align-items: center; gap: 2px; }
 .eu-ghost {
   width: 32px;
@@ -1295,6 +1299,7 @@ html.eu-framed #root > .eu-card { background: none; }
   border: 0.5px solid var(--color-edge-secondary);
   background: var(--color-surface-alt);
   color: var(--color-fg-secondary);
+  font-size: 12px;
 }
 .eu-ctx-search:focus-within { border-color: rgb(var(--ink) / 0.4); }
 /* At rest only its icon, like the other header actions; it opens to type and stays open with text. */
@@ -1471,6 +1476,7 @@ html.eu-framed #root > .eu-card { background: none; }
 textarea.eu-field { resize: vertical; field-sizing: content; max-height: 320px; }
 .eu-field:focus { border-color: rgb(var(--ink) / 0.4); }
 .eu-field[aria-invalid="true"] { border-color: var(--color-danger); }
+.eu-field:disabled { opacity: 0.45; cursor: default; }
 .eu-field-label { display: flex; flex-direction: column; gap: 5px; font-size: 11px; line-height: 1.4; color: var(--color-fg-secondary); }
 
 /* A card with fields (FormCard.tsx): native inputs, drawn as pills and a filled track. */
@@ -1848,6 +1854,8 @@ mark strong, mark em, mark code { color: inherit !important; }
 .eu-dock .eu-voice-bar { min-height: 36px; }
 .eu-dock .eu-voice-bar .eu-voice-wave { margin: calc((36px - 85px) / 2) 0; }
 .eu-compact .eu-dock .eu-voice-bar .eu-voice-wave { height: calc(36px + 2 * var(--eu-gap)); margin: calc(-1 * var(--eu-gap)) 0; } /* its glow fades inside the box */
+.eu-pill-row > :is(input, .eu-select, .eu-hint) { align-self: center; }
+.eu-pill-row > input { flex: 1; min-width: 0; padding: 0; border: 0; outline: none; background: transparent; font-size: 14px; }
 /* A dashed grey line between the conversation and its text box (every .eu-dock but the compact view):
    inset to the column like the row under it, --eu-gap above the row. */
 :not(.eu-compact) > .eu-dock::before {

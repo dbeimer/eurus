@@ -192,3 +192,16 @@ async def test_cards_created_in_a_vault_are_named_for_obsidian(root):
         "patch", "web", section="Metas", content="Lanzar", projects_dir=projects
     )
     assert pt.load_card(projects / "web/web.md").meta["tags"] == ["a"]
+
+
+@pytest.mark.asyncio
+async def test_a_word_is_unsaid_only_if_neither_memory_nor_notes_have_it(
+    notes, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(mt, "MEMORY_DIR", tmp_path / "memory")
+    await mt.memory(None, "add", "archive", "La panadería abre los lunes")
+    index = ms.open_index()
+    both = await ms.memory_search(index, "harina panadería Forjandi", notes=notes)
+    assert "of the period: Forjandi." in both
+    alone = await ms.memory_search(index, "harina panadería", notes=notes, where="notes")
+    assert "of the period: panadería." in alone
