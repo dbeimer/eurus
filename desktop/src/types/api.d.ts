@@ -569,7 +569,6 @@ export interface EurusAPI {
   agentViewEnd: () => void
   panelShow: (panelId: string, mosaic?: boolean) => void
   onAgentViewOpen: (cb: (payload: { session: string | null; error?: string }) => void) => () => void
-  /** `timeoutSecs`, 10 by default: a local server downloads its package the first time. */
   mcpProbe: (config: McpServerEntry & { id?: string; timeoutSecs?: number }) => Promise<{ tools?: { name: string; description: string }[]; error?: string; needsAuth?: boolean }>
   voiceAgents: () => Promise<VoiceAgents>
   /** Install, update or reinstall (`on`), or remove. */

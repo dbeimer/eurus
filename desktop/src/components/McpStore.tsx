@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { Search } from 'lucide-react'
 import {
-  featuredServers, installedId, installOptions, localId, MIN_QUERY, publisherOf, searchServers, wordsOf,
+  featuredServers, installedId, installOptions, localId, MIN_QUERY, publisherOf, searchServers,
   type Field, type InstallOption, type RegistryServer, type Values,
 } from '../lib/mcpRegistry'
-import type { McpServerEntry, McpServerHttp } from '../types/api'
-import { hintStyle, Section, Tab } from './SettingsSection'
+import { installServer, isHttpServer, targetOf } from '../lib/mcpManage'
+import { wordsOf } from '../lib/tasks'
+import type { McpServerEntry } from '../types/api'
+import { hintStyle, rowLine, RowText, Section, Tab } from './SettingsSection'
 
 const mono: React.CSSProperties = { fontFamily: 'ui-monospace, monospace', fontSize: 11, color: 'var(--color-fg-2)', overflowWrap: 'anywhere' }
 
 const isWeb = (url?: string): url is string => !!url && /^https:\/\//i.test(url)
-const quoted = (arg: string) => (/^[\w@%+=:,./{}-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`)
 
 function FieldInput({ field, value, onChange }: { field: Field; value: string; onChange: (v: string) => void }) {
   return (
@@ -30,18 +31,11 @@ function FieldInput({ field, value, onChange }: { field: Field; value: string; o
   )
 }
 
-/** A server that asks to sign in is saved with OAuth, so «Conectar» is there once installed. */
-async function withSignIn(id: string, entry: McpServerEntry): Promise<McpServerEntry> {
-  if (!('url' in entry) || Object.keys(entry.headers ?? {}).some((h) => h.toLowerCase() === 'authorization')) return entry
-  const probe = await window.eurus?.mcpProbe({ ...entry, id })
-  return probe?.needsAuth ? ({ ...entry, auth: 'oauth' } satisfies McpServerHttp) : entry
-}
-
-function InstallForm({ server, options, taken, onInstall }: {
+function InstallForm({ server, options, taken, onInstalled }: {
   server: RegistryServer
   options: InstallOption[]
   taken: string[]
-  onInstall: (id: string, entry: McpServerEntry) => Promise<boolean>
+  onInstalled: (id: string) => void
 }) {
   const [optionId, setOptionId] = useState(options[0].id)
   const option = options.find((o) => o.id === optionId) ?? options[0]
@@ -59,8 +53,8 @@ function InstallForm({ server, options, taken, onInstall }: {
     setBusy(true)
     setFailed(false)
     const id = localId(server.name, taken)
-    const ok = await withSignIn(id, option.build(values)).then((entry) => onInstall(id, { ...entry, disabled: true }), () => false)
-    if (ok) return
+    const reply = await installServer(id, option.build(values)).catch(() => null)
+    if (reply?.ok) return onInstalled(id)
     setBusy(false)
     setFailed(true)
   }
@@ -77,11 +71,11 @@ function InstallForm({ server, options, taken, onInstall }: {
       )}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
         <span style={hintStyle}>
-          {'url' in shown
+          {isHttpServer(shown)
             ? 'Se conecta por internet a esta dirección, que recibe lo que Eurus le pida:'
             : `Al activarlo se ejecuta este programa en tu Mac, con tus permisos. Necesita ${option.runtime}:`}
         </span>
-        <code style={mono}>{'url' in shown ? shown.url : [shown.command, ...(shown.args ?? [])].map(quoted).join(' ')}</code>
+        <code style={mono}>{targetOf(shown)}</code>
       </div>
       {option.fields.filter((f) => f.required).map(input)}
       {optional.length > 0 && (
@@ -101,10 +95,9 @@ function InstallForm({ server, options, taken, onInstall }: {
   )
 }
 
-function StoreItem({ server, servers, onInstall, onOpen }: {
+function StoreItem({ server, servers, onOpen }: {
   server: RegistryServer
   servers: Record<string, McpServerEntry>
-  onInstall: (id: string, entry: McpServerEntry) => Promise<boolean>
   onOpen: (id: string) => void
 }) {
   const [expanded, setExpanded] = useState(false)
@@ -115,16 +108,11 @@ function StoreItem({ server, servers, onInstall, onOpen }: {
   const links = [['Web', server.websiteUrl], ['Código', server.repository?.url]].filter((l): l is [string, string] => isWeb(l[1]))
 
   return (
-    <div style={{ borderTop: '1px solid transparent', borderImage: 'var(--eu-line)' }}>
+    <div style={rowLine}>
       <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
-        style={{ display: 'flex', alignItems: 'baseline', gap: 10, width: '100%', padding: '9px 2px', border: 0, background: 'none', textAlign: 'left', cursor: 'pointer' }}>
-        <span style={{ flex: 1, minWidth: 0 }}>
-          <span style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-            <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--color-fg-2)' }}>{server.title ?? localId(server.name, [])}</span>
-            <span style={{ fontSize: 11, color: 'var(--color-fg-secondary)', overflowWrap: 'anywhere' }}>de {publisher}</span>
-          </span>
-          <span style={{ display: 'block', marginTop: 1, fontSize: 11, lineHeight: 1.45, color: 'var(--color-fg-muted)' }}>{server.description}</span>
-        </span>
+        style={{ display: 'flex', alignItems: 'baseline', gap: 10, width: '100%', padding: '9px 2px', border: 0, background: 'none', cursor: 'pointer' }}>
+        <RowText title={server.title ?? localId(server.name, [])} description={server.description}
+          note={<span style={{ fontSize: 11, color: 'var(--color-fg-secondary)', overflowWrap: 'anywhere' }}>de {publisher}</span>} />
         {status && <span style={{ fontSize: 10.5, color: 'var(--color-fg-muted)', flexShrink: 0 }}>{status}</span>}
       </button>
       {expanded && (
@@ -144,7 +132,7 @@ function StoreItem({ server, servers, onInstall, onOpen }: {
           {installed ? (
             <button type="button" className="eu-outline-btn" style={{ alignSelf: 'flex-start' }} onClick={() => onOpen(installed)}>Abrir en MCP</button>
           ) : options.length ? (
-            <InstallForm server={server} options={options} taken={Object.keys(servers)} onInstall={onInstall} />
+            <InstallForm server={server} options={options} taken={Object.keys(servers)} onInstalled={onOpen} />
           ) : (
             <span style={hintStyle}>No se puede instalar desde aquí: no publica una forma de conectarlo que Eurus admita.</span>
           )}
@@ -154,11 +142,8 @@ function StoreItem({ server, servers, onInstall, onOpen }: {
   )
 }
 
-// Ajustes → Tienda MCP: looks for servers in the official MCP Registry (lib/mcpRegistry.ts) and
-// adds them, off, to the ones in Ajustes → MCP.
-export default function McpStore({ servers, onInstall, onOpen }: {
+export default function McpStore({ servers, onOpen }: {
   servers: Record<string, McpServerEntry>
-  onInstall: (id: string, entry: McpServerEntry) => Promise<boolean>
   onOpen: (id: string) => void
 }) {
   const [query, setQuery] = useState('')
@@ -201,7 +186,7 @@ export default function McpStore({ servers, onInstall, onOpen }: {
             </span>
           )}
           {list?.servers.length === 0 && <span style={hintStyle}>Nada con ese nombre. El registro solo busca por el nombre del servidor, casi siempre en inglés.</span>}
-          {list?.servers.map((s) => <StoreItem key={s.name} server={s} servers={servers} onInstall={onInstall} onOpen={onOpen} />)}
+          {list?.servers.map((s) => <StoreItem key={s.name} server={s} servers={servers} onOpen={onOpen} />)}
           {list?.more && <span style={hintStyle}>Hay más de los que se muestran: escribe un nombre más concreto.</span>}
         </div>
       </Section>

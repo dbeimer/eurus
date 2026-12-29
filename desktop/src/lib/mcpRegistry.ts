@@ -1,13 +1,13 @@
 import type { McpServerEntry } from '../types/api'
+import { freeId } from './freeId.ts'
+import { isHttpServer, sameServerId } from './mcpManage.ts'
+import { hasWords, plain, wordsOf } from './tasks.ts'
 
-// The official MCP Registry. It proves who publishes a server (its GitHub account or its domain)
-// and that the package is theirs; it does not review what the server does.
 const REGISTRY = 'https://registry.modelcontextprotocol.io/v0.1/servers'
 const META = 'io.modelcontextprotocol.registry/official'
 const PAGE = 100
 export const MIN_QUERY = 3
 
-/** Published by the company behind each service, under its own domain or GitHub account. */
 export const FEATURED = [
   'app.linear/linear',
   'com.notion/mcp',
@@ -80,14 +80,11 @@ export type Values = Record<string, string>
 
 export interface InstallOption {
   id: string
-  /** What the user needs on this Mac to run it; none for a server on the internet. */
   runtime?: string
   label: string
   fields: Field[]
   build: (values: Values) => McpServerEntry
 }
-
-// ── Search ──────────────────────────────────────────────────────────────────
 
 type Row = { server: RegistryServer; _meta?: Record<string, { status?: string }> }
 
@@ -120,10 +117,6 @@ export function featuredServers(): Promise<RegistryServer[]> {
   return featured
 }
 
-export const wordsOf = (query: string) => query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
-
-/** The registry matches a piece of the name and answers in alphabetical order, so several words
- *  are matched here, and the servers of the service itself go first. */
 export async function searchServers(query: string): Promise<{ servers: RegistryServer[]; more: boolean }> {
   const words = wordsOf(query)
   const longest = words.reduce((a, b) => (b.length > a.length ? b : a), '')
@@ -142,7 +135,7 @@ export function rank(servers: RegistryServer[], words: string[]): RegistryServer
   const score = (s: RegistryServer) => {
     const [ns, own = ''] = s.name.toLowerCase().split('/')
     const labels = ns.split('.')
-    const title = (s.title ?? '').toLowerCase()
+    const title = plain(s.title ?? '')
     const place = FEATURED.includes(s.name) || ns === `io.github.${slug}` || (labels.length === 2 && labels[1] === slug) ? 0
       : labels[1] === slug ? 1
       : own === slug || title === words.join(' ') ? 2
@@ -150,21 +143,16 @@ export function rank(servers: RegistryServer[], words: string[]): RegistryServer
     return place + (s.deprecated ? 10 : 0)
   }
   return servers
-    .filter((s) => words.every((w) => `${s.name} ${s.title ?? ''} ${s.description ?? ''}`.toLowerCase().includes(w)))
+    .filter((s) => hasWords(`${s.name} ${s.title ?? ''} ${s.description ?? ''}`, words))
     .map((s) => ({ s, n: score(s) }))
     .sort((a, b) => a.n - b.n || a.s.name.localeCompare(b.s.name))
     .map(({ s }) => s)
 }
 
-// ── Who publishes ───────────────────────────────────────────────────────────
-
-/** `io.github.ana/x` → github.com/ana, `com.notion/mcp` → notion.com: whole, never shortened. */
 export function publisherOf(name: string): string {
   const ns = name.split('/')[0]
   return ns.startsWith('io.github.') ? `github.com/${ns.slice('io.github.'.length)}` : ns.split('.').reverse().join('.')
 }
-
-// ── Install ─────────────────────────────────────────────────────────────────
 
 type Resolved = { fields: Field[]; text: (values: Values) => string }
 
@@ -179,7 +167,6 @@ const field = (key: string, label: string, input: Input, required = !!input.isRe
   choices: input.choices,
 })
 
-/** A fixed value, one with `{variables}` to fill in, or a blank one the user writes. */
 function resolve(key: string, label: string, input: Input): Resolved {
   if (input.value == null) {
     return { fields: [field(key, label, input)], text: (v) => (v[key] ?? '').trim() }
@@ -222,8 +209,7 @@ const RUNTIMES: Record<string, { command: string; needs: string }> = {
   oci: { command: 'docker', needs: 'Docker' },
 }
 
-/** `npx --package <id> <bin>` and `uvx --from <id> <bin>` already name the package. */
-const namesPackage = (p: Package) =>
+const alreadyNamesPackage = (p: Package) =>
   (p.runtimeArguments ?? []).some((a) => a.value?.startsWith(p.identifier) && (a.type === 'positional' || ['-p', '--package', '--from'].includes(a.name ?? '')))
 
 function localOption(p: Package, i: number): InstallOption | null {
@@ -247,19 +233,20 @@ function localOption(p: Package, i: number): InstallOption | null {
       }[p.registryType as 'npm' | 'pypi' | 'oci']()
       return {
         command: runtime.command,
-        args: [...args, ...(namesPackage(p) ? [] : [pinned]), ...after.args(v)],
+        args: [...args, ...(alreadyNamesPackage(p) ? [] : [pinned]), ...after.args(v)],
         ...(Object.keys(values).length && { env: values }),
       }
     },
   }
 }
 
-const withScheme = (headers: Record<string, string>) =>
+const withBearerScheme = (headers: Record<string, string>) =>
   Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, k.toLowerCase() === 'authorization' && !v.includes(' ') ? `Bearer ${v}` : v]))
 
+const URL_EURUS_ACCEPTS = /^https:\/\/[^?#@]+$/
+
 function remoteOption(r: Remote, i: number): InstallOption | null {
-  // Eurus (agent/eurus/config/mcp.py) takes no query, fragment or credentials in the URL.
-  if (r.type !== 'streamable-http' || !/^https:\/\/[^?#@]+$/.test(r.url)) return null
+  if (r.type !== 'streamable-http' || !URL_EURUS_ACCEPTS.test(r.url)) return null
   const url = resolve(`u${i}`, 'URL', { value: r.url, variables: r.variables, isRequired: true })
   const headers = namedOf(`h${i}`, r.headers)
   return {
@@ -267,7 +254,7 @@ function remoteOption(r: Remote, i: number): InstallOption | null {
     label: `En internet · ${r.url.replace('https://', '')}`,
     fields: [...url.fields, ...headers.fields],
     build: (v) => {
-      const values = withScheme(headers.record(v))
+      const values = withBearerScheme(headers.record(v))
       return { type: 'http', url: url.text(v), ...(Object.keys(values).length && { headers: values }) }
     },
   }
@@ -278,24 +265,18 @@ export function installOptions(server: RegistryServer): InstallOption[] {
   return [...remotes.map(remoteOption), ...(server.packages ?? []).map(localOption)].filter((o) => o !== null)
 }
 
-/** The id it gets in the settings: short, valid by voice (lib/mcpManage.ts) and not taken. */
 export function localId(name: string, taken: string[]): string {
   const [ns, own = ''] = name.toLowerCase().split('/')
-  const plain = (s: string) => s.split(/[^a-z0-9]+/).filter((w) => w && w !== 'mcp' && w !== 'server').join('-')
-  const words = plain(own) || plain(ns.split('.').slice(1).filter((l) => l !== 'mcp').pop() ?? '') || 'mcp'
+  const withoutGenericWords = (s: string) => s.split(/[^a-z0-9]+/).filter((w) => w && w !== 'mcp' && w !== 'server').join('-')
+  const service = ns.split('.').slice(1).filter((label) => label !== 'mcp').pop() ?? ''
+  const words = withoutGenericWords(own) || withoutGenericWords(service) || 'mcp'
   const id = (/^[a-z]/.test(words) ? words : `mcp-${words}`).slice(0, 48)
-  // Eurus reads `-` as `_`: two ids that differ only in that are the same server for it.
-  const same = (s: string) => s.toLowerCase().replace(/[^a-z0-9_]/g, '_')
-  const used = new Set(taken.map(same))
-  let free = id
-  for (let n = 2; used.has(same(free)); n++) free = `${id}-${n}`
-  return free
+  return freeId(id, (candidate) => taken.some((other) => sameServerId(other, candidate)))
 }
 
-/** The settings' id of a server that is already there, by its address or its package. */
 export function installedId(server: RegistryServer, servers: Record<string, McpServerEntry>): string | undefined {
   const urls = new Set((server.remotes ?? []).map((r) => r.url))
   const ids = (server.packages ?? []).map((p) => p.identifier)
   return Object.entries(servers).find(([, e]) =>
-    'url' in e ? urls.has(e.url) : (e.args ?? []).some((a) => ids.some((id) => a === id || a.startsWith(`${id}@`))))?.[0]
+    isHttpServer(e) ? urls.has(e.url) : (e.args ?? []).some((a) => ids.some((id) => a === id || a.startsWith(`${id}@`))))?.[0]
 }
