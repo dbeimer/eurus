@@ -367,6 +367,30 @@ def routines_options(value: Any) -> dict:
     return options
 
 
+def reviews_options(value: Any) -> dict:
+    from eurus.application.reviews import NO_WEEK, QUESTIONS, WEEKDAYS
+
+    options = {
+        "day_at": "",
+        "week_day": NO_WEEK,
+        "day_questions": QUESTIONS["day"],
+        "week_questions": QUESTIONS["week"],
+        **_mapping(value, "reviews"),
+    }
+    if len(options) != 4:
+        raise ConfigurationError("reviews: clave desconocida")
+    at = options["day_at"] = options["day_at"] or ""
+    if not isinstance(at, str) or (at and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at)):
+        raise ConfigurationError("reviews.day_at: usa una hora HH:MM, o déjala vacía")
+    _choice(options["week_day"], "reviews.week_day", (NO_WEEK, *WEEKDAYS))
+    for key in ("day_questions", "week_questions"):
+        asked = options[key]
+        if not isinstance(asked, list) or not all(isinstance(q, str) for q in asked):
+            raise ConfigurationError(f"reviews.{key}: usa una lista de preguntas")
+        options[key] = [" ".join(q.split()) for q in asked if q.strip()]
+    return options
+
+
 def tool_context_options(value: Any) -> dict:
     """`tool_contexts.exclude`: per context, the tools the user handles in the window. A list
     present replaces the default; an empty one re-enables everything (docs/tool-contexts.md)."""
@@ -572,11 +596,11 @@ class _UniqueLoader(yaml.SafeLoader):
 
 # Direct by default only the tools the user's words do not ask for, so a search on them would
 # miss: saving to memory unasked and looking back in it, reading an offloaded result
-# (`recall ref`), the "yes" to the offer of the last conversation, going quiet, and code mode's
-# chains. Everything else is found.
+# (`recall ref`), the "yes" to the offer of the last conversation, going quiet, the review when
+# they say goodbye for the day, and code mode's chains. Everything else is found.
 TOOL_SEARCH_CORE = [
     "memory", "memory_search", "recall", "resume_last_conversation", "sleep", "stay_silent",
-    "script_run",
+    "goals_review", "script_run",
 ]  # fmt: skip
 # evals/tool_search/sweep.py with embeddings, chosen on half the queries.
 TOOL_SEARCH_RANKING = {
@@ -693,6 +717,10 @@ class Settings:
     @property
     def routines(self) -> dict:
         return routines_options(self.data.get("routines", {}))
+
+    @property
+    def reviews(self) -> dict:
+        return reviews_options(self.data.get("reviews", {}))
 
     @property
     def projects_dir(self) -> Path:
@@ -820,6 +848,8 @@ def settings_from_dict(
         tasks_options(data["tasks"])
     if "routines" in data:
         routines_options(data["routines"])
+    if "reviews" in data:
+        reviews_options(data["reviews"])
     if "reading" in data:
         reading_options(data["reading"])
     if "conversation" in data:

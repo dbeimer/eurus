@@ -22,7 +22,7 @@ from eurus.adapters.livekit import judging
 from eurus.adapters.livekit.factory import build_llm
 from eurus.adapters.livekit.llm_text import complete as llm_complete
 from eurus.adapters.livekit.proactive import TextSource
-from eurus.adapters.task_file import GENERAL, TaskError, TaskFiles
+from eurus.adapters.task_file import GENERAL, PROGRESS, TaskError, TaskFiles
 from eurus.agent.tool_search import live_list, without_empty
 from eurus.application import flows as F
 from eurus.application import questions as Q
@@ -34,7 +34,6 @@ from eurus.code_agents.host import confine
 from eurus.tools.projects_tool import iter_cards
 
 RESUME = "resumen.md"
-PROGRESS = "avance.md"
 CONTEXT = "contexto.md"
 PROGRESS_CAP = 600
 STATE = "estado.json"

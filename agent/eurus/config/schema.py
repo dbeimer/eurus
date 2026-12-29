@@ -9,6 +9,7 @@ or `env`) so the client can show them but not change them.
 from dataclasses import dataclass
 from typing import Any
 
+from eurus.application.reviews import NO_WEEK, WEEKDAYS
 from eurus.config.reasoning import EFFORTS, VERBOSITIES
 from eurus.config.settings import (
     ENDPOINTING_MODES,
@@ -23,7 +24,7 @@ from eurus.config.settings import (
     VOICE_MODES,
 )
 
-# text | number | integer | boolean | choice | list (of text)
+# text | number | integer | boolean | choice | list (of text) | lines (a list, one per line)
 
 
 @dataclass(frozen=True)
@@ -534,6 +535,36 @@ FIELDS: tuple[Field, ...] = (
         "Rutinas",
         "Modelo «proveedor/modelo» que hace las rutinas; vacío, el de la voz. Con un agente ACP "
         "como modelo hay que elegir otro.",
+        apply="live",
+    ),
+    # Cierre del día y de la semana
+    _f(
+        "reviews.day_at",
+        "text",
+        "Cierre del día",
+        "Hora (HH:MM) a la que Eurus te lo ofrece; vacío, solo cuando lo pides o te despides.",
+        apply="live",
+    ),
+    _f(
+        "reviews.week_day",
+        "choice",
+        "Cierre del día",
+        "Día en que esa oferta incluye el cierre de la semana.",
+        choices=(NO_WEEK, *WEEKDAYS),
+        apply="live",
+    ),
+    _f(
+        "reviews.day_questions",
+        "lines",
+        "Cierre del día",
+        "Preguntas del día, una por línea.",
+        apply="live",
+    ),
+    _f(
+        "reviews.week_questions",
+        "lines",
+        "Cierre del día",
+        "Preguntas de la semana, una por línea.",
         apply="live",
     ),
     # Conversación

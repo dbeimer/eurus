@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import datetime, timedelta
@@ -27,7 +27,7 @@ RESUME_OFFER_SECONDS = 20.0
 COMPUTER_ASLEEP = timedelta(minutes=10)
 MAX_STEPS = 12
 LISTED_TEXT_CHARS = 240
-NO_NEWS = "NOTHING"
+NEWS, NO_NEWS = "routine", "NOTHING"
 
 INSTRUCTIONS = f"""\
 You run a routine for the user in the background: they are not in this conversation. Check what \
@@ -74,7 +74,7 @@ class RoutineSource(TextSource):
 
     async def on_stage(self, entry: Entry, stage: str) -> None:
         await super().on_stage(entry, stage)
-        if stage == "spoken" and entry.kind == "routine":
+        if stage == "spoken" and entry.kind == NEWS:
             self.on_heard(entry)
 
 
@@ -97,6 +97,7 @@ class RoutineEngine:
         self._llm_for, self._chat, self.clock = llm_for, chat, clock
         self.running: set[str] = set()
         self._ticker: asyncio.Task | None = None
+        self.before: Callable[[datetime, bool], Awaitable[None]] | None = None
         queue.sources[SOURCE] = RoutineSource(runtime, self._heard)
 
     def register(self, participant) -> None:
@@ -120,8 +121,11 @@ class RoutineEngine:
         while True:
             if self.connected():
                 now = self.clock()
+                starting = now - last_tick > COMPUTER_ASLEEP
+                if self.before is not None:
+                    await self.before(now, starting)
                 try:
-                    await self.run_due(now, starting=now - last_tick > COMPUTER_ASLEEP)
+                    await self.run_due(now, starting=starting)
                     failing = False
                 except Exception:
                     if not failing:
@@ -250,7 +254,7 @@ class RoutineEngine:
         await self.queue.post(
             Entry(
                 SOURCE,
-                "routine_failed" if failed else "routine",
+                "routine_failed" if failed else NEWS,
                 (routine.id, at),
                 f"No se pudo revisar: {text}" if failed else offload(text),
                 subject=routine.id,
