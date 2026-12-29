@@ -90,3 +90,11 @@ async def test_a_conversation_without_messages_gives_its_summary(index):
 async def test_a_wrong_date_or_id_is_said(index):
     assert "take a date" in await ms.memory_search(index, "x", since="ayer")
     assert "No saved conversation" in await ms.memory_search(index, conversation="../last")
+
+
+@pytest.mark.asyncio
+async def test_a_name_nobody_said_is_told(index):
+    conversation(3, ("user", "Renueva los contratos"), ("assistant", "Listo."))
+    out = await ms.memory_search(index, "el contrato de Forjandi")
+    assert "Renueva los contratos" in out and "of the period: Forjandi." in out
+    assert "of the period" not in await ms.memory_search(index, "el contrato")

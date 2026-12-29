@@ -14,6 +14,7 @@ import os
 import re
 import time
 from collections import defaultdict
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -53,6 +54,7 @@ ANNOUNCED_CAP = 200
 RESPONSE_CAP = 1200
 # The client closes each round at 20 s and re-invokes while the user is undecided.
 ROUND_TIMEOUT = 19.0
+CARD_TIMEOUT = 3600.0
 # Finished-turn notices wait in the proactive queue (source "acp") until a safe moment.
 # A turn that ends while messages wait for its session is held until the follow-up turn they
 # start ends too: one report of both, not the same results twice. Released after this long.
@@ -176,6 +178,7 @@ class PendingPermission(Asked):
     cwd: str | None = None
     auto: bool = False  # approved without a user turn since it was asked
     user_only: bool = False  # the host marked it (force push): never approved without the user
+    on_choice: Callable[[dict], Awaitable[str]] | None = None
     # `session` empty (old clients): never approved without the user.
 
     @property
@@ -428,10 +431,10 @@ class AcpVoice(Source):
                     del self.announced[next(iter(self.announced))]
             await self._emit(ET.CODE_AGENT_TURN_DONE, self._labelled(entry.event(), entry.session))
 
-    async def _enter(self, cause: str) -> None:
-        """A signal that a code agent is in play: the `code` context activates (design D9)."""
+    async def _enter(self, cause: str, context: str = "code") -> None:
+        """A signal that `context` is in play: it activates (design D9)."""
         agent = self.runtime.agent
-        if agent.registry.activate({"code"}, cause):
+        if agent.registry.activate({context}, cause):
             await agent.rebuild()
 
     async def _post(self, notice: Notice) -> None:
@@ -613,7 +616,8 @@ class AcpVoice(Source):
         else:
             # Requests the core no longer holds (it restarted) would block the queue forever.
             alive = {str(r.get("id") or "") for r in pending}
-            for rid in [r for r in self.pending if r not in alive]:
+            of_agents = [r for r, p in self.pending.items() if p.on_choice is None]
+            for rid in [r for r in of_agents if r not in alive]:
                 await self.cancel_permission({"requestId": rid})
             for rid in [r for r in self.questions.open if r not in alive]:
                 await self.questions.resolved(rid)
@@ -680,15 +684,32 @@ class AcpVoice(Source):
             except Exception as exc:
                 logger.warning("Permission answer not delivered | {}", exc)
 
-    async def _client_rpc(self, method: str, payload: dict) -> dict:
+    async def _client_rpc(self, method: str, payload: dict, timeout: float = CALL_TIMEOUT) -> dict:
         raw = await self.room.local_participant.perform_rpc(
             destination_identity=self._client_identity(),
             method=method,
             payload=json.dumps(payload, ensure_ascii=False),
-            response_timeout=CALL_TIMEOUT,
+            response_timeout=timeout,
         )
         result = json.loads(raw or "{}")
         return result if isinstance(result, dict) else {}
+
+    async def ask_card(self, request_id: str, question: str, options: list[dict]) -> str | None:
+        """A card in the client's confirmation window; None if nobody chose."""
+        title, _, detail = question.partition("\n")
+        kinds = {"accept": "allow_once", "reject": "reject_once"}
+        payload = {
+            "requestId": request_id,
+            "question": title,
+            # With a card the client asks inside its chat while that is in view.
+            "card": {"title": title, "detail": detail},
+            "options": [
+                {"optionId": o["id"], "name": o["label"], "kind": kinds.get(o["id"], "")}
+                for o in options
+            ],
+        }
+        answer = await self._client_rpc("requestPermissionFromBrain", payload, CARD_TIMEOUT)
+        return answer.get("optionId")
 
     async def _sessions(self) -> list[dict]:
         """Open panels, or [] when the client could not say."""
@@ -1759,7 +1780,7 @@ class AcpVoice(Source):
         reason: Literal["trusted", "ordered", "task"] = "task",
         note: str = "",
     ) -> str:
-        """Resolve a pending code-agent permission.
+        """Resolve a pending permission, of a code agent or of an action of yours that waits.
 
         Choose the allow-once option yourself when the command is trusted (a test or build),
         the user explicitly ordered it, or it is part of the task and not reserved; otherwise
@@ -1791,6 +1812,8 @@ class AcpVoice(Source):
             )
             if refused:
                 return "needs_user: only the user can approve this. Ask them in one plain sentence."
+        if pending.on_choice is not None:
+            return await pending.on_choice(option)
         pending.auto = alone and option.get("intent") == "allow"
         pending.future.set_result(option_id)
         if pending.auto:

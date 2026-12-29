@@ -32,8 +32,8 @@ class Notes:
         )
 
     async def index_vault(self) -> None:
-        if self.files.vault:
-            await (await self.index.prepare())
+        if self.files.vault and (embedding := await self.index.build()):
+            await embedding
 
     async def search(
         self, query: str, since: float | None, until: float | None, sections: int, linked: int

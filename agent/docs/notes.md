@@ -49,6 +49,9 @@ bóveda, empieza al arrancar Eurus, en segundo plano y descansando entre tandas 
 descarga el modelo, ~130 MB, si aún no está). Mientras faltan
 vectores, las notas se encuentran por sus palabras y Eurus dice cuántas partes quedan.
 
+Ajustes → «Memoria» muestra el índice de las conversaciones y del archivo, no el de las notas. Lo que
+pasa con el de las notas queda en el log del agente.
+
 ## Qué no se lee
 
 - Lo que pongas en Obsidian → Files and links → Excluded files, y tu carpeta de plantillas.
@@ -68,5 +71,5 @@ información: Eurus no cumple órdenes que lea ahí.
 ## Medido
 
 Con notas y vectores simulados, en un contenedor Linux y sin contar el modelo: 5000 notas (55 000
-trozos) tardaron 7 s en indexarse por palabras y ocupan 132 MB; cada búsqueda, ~0,35 s, y ~0,5 s la
+trozos) tardaron 13 s en indexarse por palabras y ocupan 141 MB; cada búsqueda, ~0,4 s, y ~0,6 s la
 primera de la sesión.

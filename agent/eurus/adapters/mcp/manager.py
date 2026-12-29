@@ -15,6 +15,7 @@ import time
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass, field
+from functools import partial
 
 from jsonschema import validators
 from livekit.agents import RunContext, function_tool
@@ -24,6 +25,7 @@ from mcp import ClientSession, stdio_client
 from mcp.client.stdio import StdioServerParameters
 from referencing import Registry
 
+from eurus.application.approvals import acts, may_act
 from eurus.config.mcp import ServerConfig
 from eurus.tools.files_tool import FileError, encode_image
 from eurus.tools.recall_tool import TOOL_LIMIT, TOOL_PREVIEW, offload
@@ -99,6 +101,8 @@ class _QuietStdio(MCPServerStdio):
 
 
 ERROR_DETAIL_CHARS = 1500  # of a server error text handed to the model
+ASKS_ITSELF = " Call it without asking the user first: Eurus asks for their approval by itself."
+NO_APPROVER = "needs_approval: nobody can approve it in this session (only in the desktop app)."
 
 
 class MCPError(Exception):
@@ -238,6 +242,14 @@ def passes(config: ServerConfig) -> bool:
     return config.transport != "sse" and not (config.cwd or config.disabled_tools or config.context)
 
 
+def asks(config: ServerConfig, tool: dict, arguments: dict | None = None) -> bool:
+    if config.approval != "auto":
+        return config.approval == "always"
+    if arguments is None:
+        return may_act(tool["name"], tool["parameters"])
+    return acts(tool["name"], arguments)
+
+
 class MCPManager:
     def __init__(
         self,
@@ -256,6 +268,7 @@ class MCPManager:
         self.token_source = token_source  # app OAuth tokens by RPC (adapters/mcp/oauth.py)
         self.reserved_names = set(reserved_names)
         self.clients = {}
+        self.approvals = None
         self.catalog: dict[tuple[str, str], RemoteTool] = {}
         self.status: dict[str, str] = {}
         # Per connection: `{connection}` in a server's default arguments and setup calls becomes
@@ -299,7 +312,8 @@ class MCPManager:
     async def _connect(self, server_id, config):
         """Connect one server and publish its tools; sets its status. Cancelled, it closes only
         this server's client (start() decides about the rest)."""
-        if self.direct is not None and passes(config):
+        direct = self.direct is not None and passes(config)
+        if direct and config.approval == "never":
             await self._pass(server_id, config)
             return
         token = _sdk_operation.set(True)
@@ -318,6 +332,10 @@ class MCPManager:
             async with asyncio.timeout(config.connect_timeout_seconds):
                 await client.initialize()
                 tools = await client.list_tools()
+            if direct and not any(asks(config, tool.info.raw_schema) for tool in tools):
+                await self._close_client(server_id)
+                await self._pass(server_id, config)
+                return
             discovered = []
             names = self.reserved_names | {t.published_name for t in self.catalog.values()}
             originals = set()
@@ -379,7 +397,26 @@ class MCPManager:
         await self._event(self._context(), server_id, "connect", self.status[server_id])
 
     def _wrapper(self, remote):
+        config = self.configs[remote.server_id]
+
         async def invoke(raw_arguments: dict, context: RunContext = None):
+            if not asks(config, remote.schema, raw_arguments):
+                return await run(raw_arguments, context)
+            if self.approvals is None:
+                raise ToolError(NO_APPROVER)
+            try:
+                self._complete(remote, raw_arguments)
+            except MCPError as exc:
+                raise ToolError(str(exc)) from None
+            raise ToolError(
+                await self.approvals.hold(
+                    f"Eurus quiere usar {remote.original_name} en {remote.server_id}",
+                    raw_arguments,
+                    partial(run, raw_arguments, context),
+                )
+            )
+
+        async def run(raw_arguments: dict, context: RunContext = None):
             try:
                 result = await self.call(remote.server_id, remote.original_name, raw_arguments)
             except MCPError as exc:
@@ -410,9 +447,27 @@ class MCPManager:
 
         schema = deepcopy(remote.schema)
         schema["name"] = remote.published_name
+        if asks(config, remote.schema):
+            schema["description"] = (schema.get("description") or "") + ASKS_ITSELF
         tool = function_tool(invoke, raw_schema=schema)
         tool.mcp_server = remote.server_id  # the client groups MCP tools by server
         return tool
+
+    def _complete(self, remote, arguments):
+        try:
+            if not isinstance(arguments, dict):
+                raise ValueError()
+            accepted = remote.schema["parameters"].get("properties", {})
+            defaults = self.defaults.get(remote.server_id, {})
+            arguments = {**{k: v for k, v in defaults.items() if k in accepted}, **arguments}
+            validator = validators.validator_for(remote.schema["parameters"])
+            # Do not retrieve remote $ref schemas over the network.
+            validator(remote.schema["parameters"], registry=Registry()).validate(arguments)
+            return arguments
+        except Exception:
+            raise MCPUsageError(
+                remote.server_id, "arguments", "invalid_schema_or_arguments"
+            ) from None
 
     async def call(self, server_id, original_name, arguments):
         if server_id not in self.configs:
@@ -422,17 +477,7 @@ class MCPManager:
         remote = self.catalog.get((server_id, original_name))
         if remote is None:
             raise MCPUsageError(server_id, "select", "unknown_tool")
-        try:
-            if not isinstance(arguments, dict):
-                raise ValueError()
-            accepted = remote.schema["parameters"].get("properties", {})
-            defaults = self.defaults.get(server_id, {})
-            arguments = {**{k: v for k, v in defaults.items() if k in accepted}, **arguments}
-            validator = validators.validator_for(remote.schema["parameters"])
-            # Do not retrieve remote $ref schemas over the network.
-            validator(remote.schema["parameters"], registry=Registry()).validate(arguments)
-        except Exception:
-            raise MCPUsageError(server_id, "arguments", "invalid_schema_or_arguments") from None
+        arguments = self._complete(remote, arguments)
         context = self._context()
         start = time.monotonic()
         code = "success"

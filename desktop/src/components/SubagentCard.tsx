@@ -1,6 +1,7 @@
-import { Bot, CheckCircle, AlertCircle, Loader, Wrench } from 'lucide-react'
+import { Bot, CheckCircle, AlertCircle, Loader } from 'lucide-react'
 import type { ToolCallPart } from '../types/acp'
 import MarkdownRenderer from './MarkdownRenderer'
+import ToolStatus from './ToolStatus'
 
 // A Claude Code subagent delegation (`Agent` tool call) with the tool calls it ran nested
 // underneath. Animated while the subagent is still working.
@@ -9,7 +10,7 @@ interface Props {
   children: ToolCallPart[]
 }
 
-const working = (status: string) => status !== 'completed' && status !== 'error'
+const working = (status: string) => !['completed', 'error', 'rejected', 'cancelled'].includes(status)
 
 export default function SubagentCard({ part, children }: Props) {
   const active = working(part.status)
@@ -72,9 +73,7 @@ export default function SubagentCard({ part, children }: Props) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', padding: '0 10px 8px 22px' }}>
             {visible.map((c) => (
               <div key={c.toolCallId} style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--color-fg-tertiary)' }}>
-                {working(c.status)
-                  ? <Loader size={10} strokeWidth={1.5} style={{ animation: 'spin 2s linear infinite', flexShrink: 0 }} />
-                  : <Wrench size={10} strokeWidth={1.5} style={{ flexShrink: 0 }} />}
+                <ToolStatus status={c.status} size={10} />
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.title}</span>
               </div>
             ))}

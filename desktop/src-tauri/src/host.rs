@@ -722,6 +722,33 @@ fn make_panel(win: &WebviewWindow) {
     let _ = win;
 }
 
+pub fn frontmost_app() -> Option<i32> {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use objc::{class, msg_send, runtime::Object, sel, sel_impl};
+        let workspace: *mut Object = msg_send![class!(NSWorkspace), sharedWorkspace];
+        let front: *mut Object = msg_send![workspace, frontmostApplication];
+        if !front.is_null() {
+            let pid: i32 = msg_send![front, processIdentifier];
+            return (pid != std::process::id() as i32).then_some(pid);
+        }
+    }
+    None
+}
+
+pub fn activate_app(pid: i32) {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use objc::{class, msg_send, runtime::{Object, BOOL}, sel, sel_impl};
+        let target: *mut Object = msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
+        if !target.is_null() {
+            let _: BOOL = msg_send![target, activateWithOptions: 0usize];
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = pid;
+}
+
 /// Window drag from the page: the window follows the mouse from the press on. Not AppKit's
 /// `performWindowDragWithEvent` (Tauri's `startDragging`): on macOS 27 it takes about a second
 /// to take hold, even with the right event, so a normal, shorter drag never moved the window.

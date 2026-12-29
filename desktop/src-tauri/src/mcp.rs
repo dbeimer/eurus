@@ -1,5 +1,5 @@
 
-use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock as Content, ListToolsResult, PaginatedRequestParams, ServerCapabilities, Tool};
+use rmcp::model::{CallToolRequestParams, CallToolResult, ClientConfig, ContentBlock as Content, ListToolsResult, PaginatedRequestParams, ProtocolVersion, ServerCapabilities, Tool};
 use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, ServiceExt};
 use serde_json::{json, Map, Value};
@@ -493,7 +493,8 @@ pub async fn probe(config: &Value) -> Value {
         };
         config["headers"]["Authorization"] = json!(format!("Bearer {token}"));
     }
-    let listed = tokio::time::timeout(std::time::Duration::from_secs(10), list_remote_tools(&config)).await;
+    let wait = std::time::Duration::from_secs(config["timeoutSecs"].as_u64().unwrap_or(10));
+    let listed = tokio::time::timeout(wait, list_remote_tools(&config)).await;
     match listed {
         Ok(Ok(tools)) => json!({ "tools": tools }),
         Ok(Err(e)) if is_unauthorized(&e) => json!({ "needsAuth": true, "error": e }),
@@ -508,6 +509,8 @@ fn is_unauthorized(error: &str) -> bool {
 }
 
 async fn list_remote_tools(config: &Value) -> Result<Vec<Value>, String> {
+    // rmcp's default is the latest version, which has no `initialize`: Google answers -32601.
+    let me = ClientConfig::default().with_protocol_version(ProtocolVersion::LATEST_WITH_INITIALIZE);
     let client = if is_http(config) {
         use rmcp::transport::{streamable_http_client::StreamableHttpClientTransportConfig, StreamableHttpClientTransport};
         let mut headers = std::collections::HashMap::new();
@@ -517,7 +520,7 @@ async fn list_remote_tools(config: &Value) -> Result<Vec<Value>, String> {
             }
         }
         let cfg = StreamableHttpClientTransportConfig::with_uri(config["url"].as_str().unwrap_or("")).custom_headers(headers);
-        ().serve(StreamableHttpClientTransport::from_config(cfg)).await.map_err(|e| e.to_string())?
+        me.serve(StreamableHttpClientTransport::from_config(cfg)).await.map_err(|e| e.to_string())?
     } else {
         let mut cmd = tokio::process::Command::new(config["command"].as_str().unwrap_or(""));
         for a in config["args"].as_array().into_iter().flatten() {
@@ -527,7 +530,7 @@ async fn list_remote_tools(config: &Value) -> Result<Vec<Value>, String> {
             cmd.env(k, v.as_str().unwrap_or(""));
         }
         let transport = rmcp::transport::TokioChildProcess::new(cmd).map_err(|e| e.to_string())?;
-        ().serve(transport).await.map_err(|e| e.to_string())?
+        me.serve(transport).await.map_err(|e| e.to_string())?
     };
     let tools = client.list_all_tools().await.map_err(|e| e.to_string())?;
     let _ = client.cancel().await;
@@ -612,5 +615,34 @@ mod tests {
         assert!(!is_http(&json!({ "type": "stdio", "url": "https://x" })));
         assert!(is_unauthorized("HTTP status client error (401 Unauthorized)"));
         assert!(!is_unauthorized("connection refused"));
+    }
+
+    /// Google's servers answer -32601 to `initialize` with a protocol version that no longer has it.
+    #[tokio::test]
+    async fn probe_asks_for_a_version_with_initialize() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}/mcp", server.server_addr().to_ip().unwrap().port());
+        std::thread::spawn(move || {
+            for mut req in server.incoming_requests() {
+                let msg: Value = serde_json::from_reader(req.as_reader()).unwrap_or_default();
+                let answer = match msg["method"].as_str() {
+                    Some("initialize") if msg["params"]["protocolVersion"] != "2026-07-28" => json!({ "result": {
+                        "protocolVersion": msg["params"]["protocolVersion"], "capabilities": { "tools": {} }, "serverInfo": { "name": "fake", "version": "1" } } }),
+                    Some("tools/list") => json!({ "result": { "tools": [{ "name": "search", "inputSchema": { "type": "object" } }] } }),
+                    _ if msg["id"].is_null() => {
+                        let _ = req.respond(tiny_http::Response::empty(202));
+                        continue;
+                    }
+                    _ => json!({ "error": { "code": -32601, "message": "Method not supported" } }),
+                };
+                let mut body = json!({ "jsonrpc": "2.0", "id": msg["id"] });
+                body.as_object_mut().unwrap().extend(answer.as_object().unwrap().clone());
+                let kind = tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+                let _ = req.respond(tiny_http::Response::from_string(body.to_string()).with_header(kind));
+            }
+        });
+        let out = probe(&json!({ "url": url })).await;
+        assert_eq!(out["tools"][0]["name"], "search", "{out}");
     }
 }

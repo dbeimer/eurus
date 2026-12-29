@@ -88,7 +88,7 @@ async def test_delete_a_saved_conversation_but_never_the_current(monkeypatch, tm
     assert (await call("conversationDelete", id="20260102-100000"))["code"] == "current"
     assert (await call("conversationDelete", id="20260101-100000"))["code"] == "deleted"
     assert not list(cf.DIR.glob("20260101-100000.*"))
-    assert b"vieja" not in paths.MEMORY_INDEX_PATH.read_bytes()
+    assert b"viej" not in paths.MEMORY_INDEX_PATH.read_bytes()  # neither the text nor its stem
     listed = (await call("conversationList"))["conversations"]
     assert [c["id"] for c in listed] == ["20260102-100000"]
     assert (await call("conversationDelete", id="../last"))["code"] == "not_found"
