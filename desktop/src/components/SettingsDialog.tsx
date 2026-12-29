@@ -8,6 +8,7 @@ import { rowLine, RowText } from './SettingsRow'
 import AgentConfigEditor, { fetchConfig, NO_STATE, type EditorState } from './AgentConfigEditor'
 import AgentSwitches from './AgentSwitches'
 import McpStore from './McpStore'
+import MemoryTab from './MemoryTab'
 import SharedToolsSection from './SharedToolsSection'
 import UpdatesTab from './UpdatesTab'
 import VoiceAgentsSection from './VoiceAgentsSection'
@@ -876,7 +877,7 @@ function AppearanceEditor({
   )
 }
 
-const SECTIONS = [['eurus', 'Eurus'], ['agents', 'Agentes de código'], ['mcp', 'MCP'], ['store', 'Tienda MCP'], ['voice', 'Conexión'], ['sounds', 'Sonidos'], ['appearance', 'Apariencia'], ['updates', 'Actualizaciones']] as const
+const SECTIONS = [['eurus', 'Eurus'], ['memory', 'Memoria'], ['agents', 'Agentes de código'], ['mcp', 'MCP'], ['store', 'Tienda MCP'], ['voice', 'Conexión'], ['sounds', 'Sonidos'], ['appearance', 'Apariencia'], ['updates', 'Actualizaciones']] as const
 
 export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly, onProfileActivated }: SettingsDialogProps) {
   const [settings, _setSettings] = useState<AppSettings | null>(null)
@@ -1199,6 +1200,8 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
             />
           </div>
         )}
+
+        {activeTab === 'memory' && !profilesOnly && <MemoryTab inputStyle={inputStyle} />}
 
         {activeTab === 'sounds' && !profilesOnly && <SoundsTab inputStyle={inputStyle} />}
 

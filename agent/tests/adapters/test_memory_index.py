@@ -1,3 +1,4 @@
+import contextlib
 import sqlite3
 import threading
 
@@ -147,3 +148,129 @@ def test_pieces_cut_between_sentences_and_lose_nothing():
     assert all(len(p) <= 200 for p in cut)
     assert "".join("".join(cut).split()) == "".join(text.split())
     assert mi.pieces("corto") == ["corto"] and mi.pieces("") == []
+
+
+@pytest.mark.asyncio
+async def test_an_index_from_before_is_cleaned_of_what_it_had_deleted(tmp_path):
+    path = tmp_path / "memory.db"
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        db.executescript(
+            "PRAGMA secure_delete = OFF; CREATE TABLE pieces (text TEXT);"
+            "INSERT INTO pieces VALUES ('secreto'); DELETE FROM pieces; PRAGMA user_version = 1;"
+        )
+    assert b"secreto" in path.read_bytes()
+    await mi.MemoryIndex(path, dict).search("algo")
+    assert b"secreto" not in path.read_bytes()
+
+
+@pytest.mark.asyncio
+async def test_looking_at_the_index_never_creates_it(tmp_path, notes):
+    index = index_of(tmp_path, notes, FakeEmbedder())
+    assert index.status()["state"] == "none"
+    assert index.sources_page(0, 10) == [] and index.pieces_page("a", 0, 10) == []
+    assert not index.path.exists()
+    index.path.write_bytes(b"not a database" * 100)
+    assert index.status()["state"] == "none"
+
+
+@pytest.mark.asyncio
+async def test_build_and_rebuild(tmp_path, notes):
+    notes["b"] = [(300.0, "Cena de pizza")]
+    embedder = FakeEmbedder()
+    index = index_of(tmp_path, notes, embedder)
+    for rebuild in (False, True):
+        await index.build(rebuild)
+        assert index.status()["state"] == "indexing"
+        await index._embedding
+        status = index.status()
+        assert (status["state"], status["sources"]) == ("ready", 2)
+        assert (status["pieces"], status["vectors"]) == (3, 3)
+    assert len(embedder.texts) == 6  # the second time, all of them again
+    assert index.sources_page(0, 10) == [("b", 1, 1, 300.0), ("a", 2, 2, 200.0)]
+    assert index.sources_page(1, 1) == [("a", 2, 2, 200.0)]
+    assert index.pieces_page("a", 1, 10) == [(200.0, "El doctor atiende los martes", 1)]
+    del notes["a"]
+    await index.refresh()
+    assert index.sources_page(0, 10) == [("b", 1, 1, 300.0)]
+
+
+@pytest.mark.asyncio
+async def test_progress_is_seen_while_it_reads(tmp_path):
+    seen = []
+
+    def read(name):
+        seen.append(index.status())
+        return [(1.0, name)]
+
+    sources = {n: ("", lambda n=n: read(n)) for n in "ab"}
+    index = mi.MemoryIndex(tmp_path / "memory.db", lambda: sources)
+    await index.build()
+    assert [(s["state"], s["read"], s["total"], s["pieces"]) for s in seen] == [
+        ("indexing", 0, 2, 0),
+        ("indexing", 1, 2, 1),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_model_that_fails_is_told(tmp_path, notes):
+    def broken():
+        raise OSError("offline")
+
+    index = index_of(tmp_path, notes)
+    index._embedder_factory = broken
+    await index.build()
+    await index._embedding
+    status = index.status()
+    assert status["state"] == "words" and status["pieces"] == 2
+    assert status["log"][-1][1] == "warning" and "offline" in status["log"][-1][2]
+    lines = len(index.log)
+    await index.search("auto")
+    assert len(index.log) == lines  # a search with nothing new leaves no line
+
+
+@pytest.mark.asyncio
+async def test_what_was_just_saved_is_found_before_it_has_a_vector(tmp_path):
+    notes = {"old": [(float(i), f"Beimer pidió el auto {i}") for i in range(40)]}
+    index = index_of(tmp_path, notes, FakeEmbedder())
+    await index.search("auto")
+    notes["archive"] = [(100.0, "La fruta favorita de Beimer es el plátano")]
+    index._sync()  # its vector is still to be made
+    hits, meaning = index._rank("fruta favorita de Beimer", mi._span(None, None), 6)
+    assert meaning and hits[0].source == "archive"
+
+
+@pytest.mark.asyncio
+async def test_refresh_makes_the_vectors_of_what_is_new(tmp_path, notes):
+    index = index_of(tmp_path, notes, FakeEmbedder())
+    await index.search("auto")
+    notes["b"] = [(300.0, "Cena de pizza")]
+    await index.refresh()
+    await index._embedding
+    assert index.status()["vectors"] == 3
+
+
+@pytest.mark.asyncio
+async def test_a_repeated_text_is_embedded_once_and_found_once(tmp_path, notes):
+    embedder = FakeEmbedder()
+    notes["b"] = list(notes["a"])
+    index = index_of(tmp_path, notes, embedder)
+    await index.build()
+    await index._embedding
+    assert len(embedder.texts) == 2 and index.status()["vectors"] == 4
+    notes["c"] = list(notes["a"])  # later on, its vector is taken from the others
+    await index.build()
+    await index._embedding
+    assert len(embedder.texts) == 2 and index.status()["vectors"] == 6
+    assert (await texts(index, "coche")).count("Vendió el auto en marzo") == 1
+
+
+def test_what_all_the_pieces_share_does_not_count():
+    common = [[1.0, 0.0, 0.1], [1.0, 0.0, -0.1]] * 30
+    vectors = np.array([*common, [1.0, 0.5, 0.5]])
+    vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
+    query = np.array([1.0, 0.3, 0.0]) / np.linalg.norm([1.0, 0.3, 0.0])
+    assert np.argmax(vectors @ query) != 60
+    centred_query, centred = mi._centred(query, vectors)
+    assert np.argmax(centred @ centred_query) == 60
+    same = np.ones((60, 3))
+    assert not np.isnan(mi._centred(query, same)[1]).any()
