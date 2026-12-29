@@ -95,7 +95,7 @@ casi solo el significado. Con el
 modelo, pendiente de medir en un Mac.
 
 En un contenedor Linux con vectores simulados, sin contar el tiempo del modelo: 5 ms por búsqueda
-con 30 conversaciones y ~125 ms con 1000 (30 000 intercambios); la primera indexación de esas 1000
+con 30 conversaciones y ~140 ms con 1000 (30 000 intercambios); la primera indexación de esas 1000
 tardó ~8 s.
 
 ## Por qué no un grafo
