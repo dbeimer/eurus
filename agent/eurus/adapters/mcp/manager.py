@@ -242,12 +242,12 @@ def passes(config: ServerConfig) -> bool:
     return config.transport != "sse" and not (config.cwd or config.disabled_tools or config.context)
 
 
-def asks(config: ServerConfig, remote: RemoteTool, arguments: dict | None = None) -> bool:
+def asks(config: ServerConfig, tool: dict, arguments: dict | None = None) -> bool:
     if config.approval != "auto":
         return config.approval == "always"
     if arguments is None:
-        return may_act(remote.original_name, remote.schema["parameters"])
-    return acts(remote.original_name, arguments)
+        return may_act(tool["name"], tool["parameters"])
+    return acts(tool["name"], arguments)
 
 
 class MCPManager:
@@ -332,6 +332,10 @@ class MCPManager:
             async with asyncio.timeout(config.connect_timeout_seconds):
                 await client.initialize()
                 tools = await client.list_tools()
+            if direct and not any(asks(config, tool.info.raw_schema) for tool in tools):
+                await self._close_client(server_id)
+                await self._pass(server_id, config)
+                return
             discovered = []
             names = self.reserved_names | {t.published_name for t in self.catalog.values()}
             originals = set()
@@ -350,10 +354,6 @@ class MCPManager:
                     raise ValueError("catalog collision")
                 names.add(name)
                 discovered.append(RemoteTool(server_id, original, name, schema, tool))
-            if direct and not any(asks(config, remote) for remote in discovered):
-                await self._close_client(server_id)
-                await self._pass(server_id, config)
-                return
             for remote in discovered:
                 self.catalog[(server_id, remote.original_name)] = remote
                 self.tools.append(self._wrapper(remote))
@@ -400,7 +400,7 @@ class MCPManager:
         config = self.configs[remote.server_id]
 
         async def invoke(raw_arguments: dict, context: RunContext = None):
-            if not asks(config, remote, raw_arguments):
+            if not asks(config, remote.schema, raw_arguments):
                 return await run(raw_arguments, context)
             if self.approvals is None:
                 raise ToolError(NO_APPROVER)
@@ -447,7 +447,7 @@ class MCPManager:
 
         schema = deepcopy(remote.schema)
         schema["name"] = remote.published_name
-        if asks(config, remote):
+        if asks(config, remote.schema):
             schema["description"] = (schema.get("description") or "") + ASKS_ITSELF
         tool = function_tool(invoke, raw_schema=schema)
         tool.mcp_server = remote.server_id  # the client groups MCP tools by server

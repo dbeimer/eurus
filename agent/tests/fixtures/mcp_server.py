@@ -34,14 +34,19 @@ SCHEMA = {
     "additionalProperties": False,
 }
 
-DEFAULT_TOOLS = dict.fromkeys(("echo", "fail", "disconnect", "media"), SCHEMA)
-
 
 async def list_tools(context, params):
+    if args.tools:
+        tools = [
+            types.Tool(name=name, description="Local test tool", input_schema=schema)
+            for name, schema in args.tools.items()
+        ]
+        return types.ListToolsResult(tools=tools)
+
     return types.ListToolsResult(
         tools=[
-            types.Tool(name=name, description="Local test tool", input_schema=schema)
-            for name, schema in (args.tools or DEFAULT_TOOLS).items()
+            types.Tool(name=name, description="Local test tool", input_schema=SCHEMA)
+            for name in ("echo", "fail", "disconnect", "media")
         ]
     )
 
