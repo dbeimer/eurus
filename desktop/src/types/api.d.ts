@@ -335,6 +335,7 @@ export interface OAuthStatus {
   url?: string | null
   /** The last sign-in failure. */
   error?: string | null
+  hasSecret?: boolean
 }
 
 export type McpServerEntry = McpServerStdio | McpServerHttp
@@ -569,14 +570,14 @@ export interface EurusAPI {
   agentViewEnd: () => void
   panelShow: (panelId: string, mosaic?: boolean) => void
   onAgentViewOpen: (cb: (payload: { session: string | null; error?: string }) => void) => () => void
-  mcpProbe: (config: McpServerEntry & { id?: string }) => Promise<{ tools?: { name: string; description: string }[]; error?: string; needsAuth?: boolean }>
+  mcpProbe: (config: McpServerEntry & { id?: string; timeoutSecs?: number }) => Promise<{ tools?: { name: string; description: string }[]; error?: string; needsAuth?: boolean }>
   voiceAgents: () => Promise<VoiceAgents>
   /** Install, update or reinstall (`on`), or remove. */
   voiceAgentSet: (id: string, on: boolean) => Promise<VoiceAgents>
   oauthStatus: (id: string) => Promise<OAuthStatus>
   /** Every OAuth server of the settings. */
   oauthStatusAll: () => Promise<OAuthStatus[]>
-  oauthConnect: (id: string) => Promise<OAuthStatus>
+  oauthConnect: (id: string, clientSecret?: string) => Promise<OAuthStatus>
   oauthPaste: (id: string, url: string) => Promise<{ ok: boolean }>
   oauthDisconnect: (id: string) => Promise<OAuthStatus>
   /** A current access token; never the refresh token. */

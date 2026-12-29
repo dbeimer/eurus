@@ -235,7 +235,7 @@ export function createApi(asLabel?: string) {
     voiceAgentSet: (id, on) => invoke('voice-agents:set', id, on),
     oauthStatus: (id) => invoke('oauth:status', { id }),
     oauthStatusAll: () => invoke('oauth:status', {}),
-    oauthConnect: (id) => invoke('oauth:connect', { id }),
+    oauthConnect: (id, clientSecret) => invoke('oauth:connect', { id, clientSecret }),
     oauthPaste: (id, url) => invoke('oauth:paste', { id, url }),
     oauthDisconnect: (id) => invoke('oauth:disconnect', { id }),
     oauthToken: (id, refresh) => invoke('oauth:token', { id, refresh }),

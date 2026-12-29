@@ -5,6 +5,10 @@ La app de escritorio es la dueña de las conexiones OAuth del usuario
 Llavero de macOS (servicio `ai.eurus.oauth`, una entrada por conexión) y los renueva. Eurus
 nunca guarda tokens: los pide cuando los usa.
 
+Un cliente registrado a mano puede tener secreto. Se escribe en Ajustes → MCP y va al Llavero
+(servicio `ai.eurus.oauth.client`, una entrada por `client_id`): los servidores que usan el mismo
+cliente lo comparten. No va en el JSON del servidor, que viaja en los metadatos de la sala.
+
 Hoy una conexión es un servidor MCP HTTP de Ajustes → MCP con `auth: "oauth"`, y su id es el
 del servidor. La misma pieza servirá para proveedores de modelos («presets» con endpoints
 fijos).
@@ -24,7 +28,8 @@ fijos).
 
 En la app, por `window.eurus`: `oauth:status`, `oauth:connect`, `oauth:paste`,
 `oauth:disconnect` y `oauth:token`, más el evento `oauth:status`. Los estados son
-`connected`, `pending` (navegador abierto), `needs_auth` y `disconnected`.
+`connected`, `pending` (navegador abierto), `needs_auth` y `disconnected`; `hasSecret` dice si el
+cliente tiene un secreto guardado, nunca cuál.
 
 ## Límites
 

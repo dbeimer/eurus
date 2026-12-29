@@ -1295,6 +1295,7 @@ html.eu-framed #root > .eu-card { background: none; }
   border: 0.5px solid var(--color-edge-secondary);
   background: var(--color-surface-alt);
   color: var(--color-fg-secondary);
+  font-size: 12px;
 }
 .eu-ctx-search:focus-within { border-color: rgb(var(--ink) / 0.4); }
 /* At rest only its icon, like the other header actions; it opens to type and stays open with text. */
@@ -1471,6 +1472,7 @@ html.eu-framed #root > .eu-card { background: none; }
 textarea.eu-field { resize: vertical; field-sizing: content; max-height: 320px; }
 .eu-field:focus { border-color: rgb(var(--ink) / 0.4); }
 .eu-field[aria-invalid="true"] { border-color: var(--color-danger); }
+.eu-field:disabled { opacity: 0.45; cursor: default; }
 .eu-field-label { display: flex; flex-direction: column; gap: 5px; font-size: 11px; line-height: 1.4; color: var(--color-fg-secondary); }
 
 /* A card with fields (FormCard.tsx): native inputs, drawn as pills and a filled track. */

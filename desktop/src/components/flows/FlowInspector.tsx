@@ -1,4 +1,4 @@
-import type React from 'react'
+import Field from '../Field'
 import type { FlowData, StageData } from './flowGraph'
 
 export interface FlowOptions {
@@ -13,16 +13,6 @@ const field = (error?: string) => ({ className: 'eu-field', 'aria-invalid': !!er
 
 const lines = (v: unknown) => (Array.isArray(v) ? v.join('\n') : typeof v === 'string' ? v : '')
 const toLines = (s: string) => s.split('\n').map((l) => l.trim()).filter(Boolean)
-
-function Field({ label, error, children }: { label: string; error?: string; children: React.ReactNode }) {
-  return (
-    <label className="eu-field-label">
-      {label}
-      {children}
-      {error && <span style={{ color: 'var(--color-danger)' }}>{error}</span>}
-    </label>
-  )
-}
 
 type Choice = string | { value: string; label: string }
 
