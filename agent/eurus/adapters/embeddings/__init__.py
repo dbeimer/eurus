@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 from pathlib import Path
 
-_loaded: dict[str, object] = {}  # by `embeddings_id`: tool search and memory share the model
+_loaded: dict[str, object] = {}
 _loading = threading.Lock()
 
 
@@ -44,14 +44,14 @@ def build(options: dict, base: Path):
 
 
 def factory(options: dict, base: Path):
-    """`build` deferred, for `ToolSearch` and `MemoryIndex` to call in a thread (it may download
-    and load a model). Loaded once per process."""
+    """`build` deferred, to call in a thread (it may download and load a model). The process
+    loads each model once."""
 
     def load():
-        key = options["embeddings_id"]
+        model = options["embeddings_id"]
         with _loading:
-            if key not in _loaded:
-                _loaded[key] = build(options["embeddings"], base)
-            return _loaded[key]
+            if model not in _loaded:
+                _loaded[model] = build(options["embeddings"], base)
+            return _loaded[model]
 
     return load

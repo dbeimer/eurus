@@ -1,8 +1,7 @@
-"""eurus/adapters/memory_index.py: kept up to date from its sources, by words and by meaning."""
-
 import sqlite3
 import threading
 
+import numpy as np
 import pytest
 
 from eurus.adapters import memory_index as mi
@@ -11,8 +10,6 @@ CONCEPTS = (("coche", "auto", "vehículo"), ("médico", "doctor", "consulta"), (
 
 
 class FakeEmbedder:
-    """One axis per concept: words of the same one are close without sharing a letter."""
-
     def __init__(self):
         self.texts = []
 
@@ -25,10 +22,13 @@ class FakeEmbedder:
             out.append([x / norm for x in v])
         return out
 
+    @staticmethod
+    def dot(query, stacked):
+        return stacked @ np.asarray(query, dtype=np.float32)
+
 
 @pytest.fixture
 def notes():
-    """Mutable sources: name → list of (at, text)."""
     return {"a": [(100.0, "Vendió el auto en marzo"), (200.0, "El doctor atiende los martes")]}
 
 
@@ -69,7 +69,6 @@ async def test_changes_and_deletions_reach_the_next_search(tmp_path, notes):
     notes["a"][0] = (100.0, "El auto sigue en venta")
     notes["b"] = [(300.0, "Cena de pizza")]
     assert "El auto sigue en venta" in await texts(index, "auto")
-    # Two new pieces and the query: what did not change keeps its vector.
     assert len(embedder.texts) == embedded + 3
     del notes["a"]
     assert await texts(index, "auto") == ["Cena de pizza"]
@@ -79,7 +78,7 @@ async def test_changes_and_deletions_reach_the_next_search(tmp_path, notes):
 async def test_refresh_takes_out_what_was_deleted(tmp_path, notes):
     index = index_of(tmp_path, notes)
     await index.refresh()
-    assert not index.path.exists()  # nobody has searched yet
+    assert not index.path.exists()
     await index.search("auto")
     notes.clear()
     await index.refresh()
@@ -94,13 +93,13 @@ async def test_period(tmp_path, notes):
     index = index_of(tmp_path, notes, FakeEmbedder())
     assert await texts(index, "coche", since=150, until=300) == ["El doctor atiende los martes"]
     assert (await texts(index, "coche", since=300))[0] == "Otro auto"
-    assert await index.between(150, None) == [("b", 300.0), ("a", 200.0)]
-    assert await index.between(None, 150) == [("a", 100.0)]
+    assert await index.sources_between(150, None) == [("b", 300.0), ("a", 200.0)]
+    assert await index.sources_between(None, 150) == [("a", 100.0)]
 
 
 @pytest.mark.asyncio
 async def test_a_slow_model_does_not_hold_the_answer(tmp_path, notes, monkeypatch):
-    monkeypatch.setattr(mi, "WAIT", 0.05)
+    monkeypatch.setattr(mi, "VECTORS_WAIT_SECONDS", 0.05)
     ready = threading.Event()
 
     def slow():

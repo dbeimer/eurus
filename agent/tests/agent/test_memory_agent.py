@@ -1,5 +1,3 @@
-"""Memory in the agent: a saved fact counts in the same session; the rest is searched."""
-
 import pytest
 
 from eurus.adapters import embeddings

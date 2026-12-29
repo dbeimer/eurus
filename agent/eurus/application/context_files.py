@@ -6,7 +6,6 @@
 `summary` marks where it was compacted; role `tool` is one tool call, its `text` the tool's name
 and `tool` its details (`id`, `name`, `args`, `status`, `output`), for the client only:
 the model's history never gets it back. `last` holds the id of the last conversation written.
-Beyond `KEEP`, the oldest go to `archive/`: out of the list, still found by `memory_search`.
 Both are born with the user's first words, an event or a summary: an empty conversation leaves
 nothing. See docs/conversation-resume.md.
 """
@@ -67,7 +66,6 @@ def current() -> str:
 
 
 def active() -> str | None:
-    """`current`, without starting one."""
     return _current
 
 
@@ -179,7 +177,7 @@ def listing() -> list[dict]:
     """Every saved conversation, newest first: `{id, at, title, summary, events, current}`. The
     summary is cut so the whole list fits one RPC reply."""
     out = []
-    for path in DIR.glob("*.md"):
+    for path in saved(archived=False).values():
         try:
             at = path.stat().st_mtime
         except OSError:
@@ -199,13 +197,9 @@ def listing() -> list[dict]:
     return sorted(out, key=lambda c: c["at"], reverse=True)
 
 
-def saved() -> dict[str, Path]:
-    """The file of every conversation on disk by its id, the archived ones too."""
-    return {p.stem: p for folder in (DIR / ARCHIVE, DIR) for p in folder.glob("*.md")}
-
-
-def saved_at(conversation_id: str) -> float:
-    return _saved(f"{conversation_id}.md").stat().st_mtime
+def saved(*, archived: bool = True) -> dict[str, Path]:
+    folders = (DIR / ARCHIVE, DIR) if archived else (DIR,)
+    return {path.stem: path for folder in folders for path in folder.glob("*.md")}
 
 
 def last() -> tuple[str, float] | None:
@@ -226,8 +220,7 @@ def forget(conversation_id: str) -> None:
 
 
 def prune() -> None:
-    """The list keeps the `KEEP` newest; the others move to `archive/`."""
-    files = sorted(DIR.glob("*.md"), key=lambda p: p.stat().st_mtime)
+    files = sorted(saved(archived=False).values(), key=lambda p: p.stat().st_mtime)
     for path in files[: max(len(files) - KEEP, 0)]:
         (DIR / ARCHIVE).mkdir(exist_ok=True)
         for file in (_log(path.stem), path):

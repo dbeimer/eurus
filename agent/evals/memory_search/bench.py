@@ -1,28 +1,17 @@
-"""Memory search benchmark: does each question find its fact, with few words in common?
-
-    uv run python evals/memory_search/bench.py [--words]
-
-Downloads the embeddings model of `tool_search.embeddings` if it is missing; `--words` runs
-without it. Prints success@1, @3 and @6 (what `memory_search` returns) and ms per search.
-See docs/memory.md."""
-
 from __future__ import annotations
 
 import argparse
 import asyncio
-import sys
 import tempfile
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from eurus.adapters import embeddings
+from eurus.adapters.memory_index import MemoryIndex
+from eurus.config.paths import PROJECT_DIR
+from eurus.config.settings import tool_search_options
 
-from eurus.adapters import embeddings  # noqa: E402
-from eurus.adapters.memory_index import MemoryIndex  # noqa: E402
-from eurus.config.paths import PROJECT_DIR  # noqa: E402
-from eurus.config.settings import tool_search_options  # noqa: E402
-
-FACTS = [  # (what was saved or said, how it is asked weeks later)
+FACTS = [
     ("Su hermana Carla cumple años el 14 de mayo", "¿qué día le compro un regalo a Carla?"),
     ("Vendió el auto en marzo", "¿cuándo me deshice del coche?"),
     ("El doctor Paredes atiende los martes por la tarde", "¿qué día puedo ir al médico?"),
@@ -51,10 +40,9 @@ async def main() -> None:
     parser.add_argument("--words", action="store_true")
     words = parser.parse_args().words
     options = tool_search_options({})
-    factory = None
-    if not words:
-        embedder = embeddings.factory(options, PROJECT_DIR)()  # a failed download stops here
-        factory = lambda: embedder  # noqa: E731
+    factory = None if words else embeddings.factory(options, PROJECT_DIR)
+    if factory:
+        factory()
     facts = [(float(i), text) for i, (text, _) in enumerate(FACTS)]
     with tempfile.TemporaryDirectory() as folder:
         index = MemoryIndex(

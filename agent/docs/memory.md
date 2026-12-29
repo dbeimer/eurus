@@ -59,8 +59,10 @@ esa lista, añádela en «Contexto en vivo» → Tools.
 rehace. Cada búsqueda lo pone al día con los que cambiaron.
 
 1. Cada conversación se parte en intercambios (lo que dijo el usuario y lo que se le respondió) y
-   cada uno en trozos de hasta 450 caracteres. Las salidas de las tools no se indexan.
-2. **Palabras:** BM25 de FTS5, sin tildes ni terminaciones.
+   cada uno en trozos de hasta 450 caracteres, con el mismo corte de frases que la lectura en voz
+   alta. Las salidas de las tools no se indexan.
+2. **Palabras:** BM25 de FTS5, sin tildes ni terminaciones, con el normalizador de la búsqueda de
+   tools.
 3. **Significado:** embeddings locales con el mismo modelo que la búsqueda de tools
    (`tool_search.embeddings`, por defecto `multilingual-e5-small`), cargado una sola vez.
 4. Las dos listas se funden por *reciprocal rank fusion*.
@@ -69,6 +71,14 @@ El modelo (~130 MB) se descarga la primera vez que se busca, no al arrancar. Una
 los vectores 2 s como mucho: mientras faltan, responde solo por palabras, lo dice, y el resto se
 calcula en segundo plano para la siguiente. Sin conexión ni modelo sigue buscando por palabras.
 Nada sale del equipo, salvo lo que el modelo de voz lee en la respuesta.
+
+Para buscar en otra fuente, `MemoryIndex` recibe una función que devuelve
+`{nombre: (sello, leer)}`: `sello` es un texto que cambia cuando cambia la fuente y `leer` da sus
+textos con su fecha. Solo se vuelve a leer lo que cambió, y un trozo que sigue igual conserva su
+vector.
+
+No se usa el BM25 en memoria de la búsqueda de tools: con cientos de tools basta, pero con 30 000
+intercambios tarda ~5 s en construirse y habría que rehacerlo en cada arranque y cada cambio.
 
 ## Borrar
 

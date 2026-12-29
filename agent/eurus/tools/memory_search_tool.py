@@ -1,131 +1,144 @@
-"""`memory_search`: the archive and the past conversations, by meaning, by date or whole.
-
-What is always loaded (USER.md, MEMORY.md) is in the prompt and is not searched. Of the
-current conversation only what a compaction took out of the model's context is. See
-docs/memory.md.
-"""
-
+from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
+from pathlib import Path
 
-from eurus.adapters.memory_index import Hit, MemoryIndex, Text
+from eurus.adapters.memory_index import DatedText, Hit, MemoryIndex, Sources
 from eurus.application import context_files
 from eurus.config import paths
 from eurus.tools import memory_tool
 from eurus.tools.recall_tool import TOOL_LIMIT, TOOL_PREVIEW, offload
 
-NOTES = "archive"
-LISTED = 20  # conversations a period without a topic shows
+ARCHIVE = "archive"
+MAX_LISTED = 20
 SPEAKERS = {"user": "Usuario", "assistant": "Eurus", "summary": "Resumen"}
+WORDS_ONLY_NOTE = "(Searched by words only this time: other words may find more.)"
 
 
-def open_index(embedder_factory=None, model: str = "") -> MemoryIndex:
-    return MemoryIndex(paths.MEMORY_INDEX_PATH, sources, embedder_factory, model)
+def open_index(
+    embedder_factory: Callable[[], object] | None = None, model: str = ""
+) -> MemoryIndex:
+    return MemoryIndex(paths.MEMORY_INDEX_PATH, searchable, embedder_factory, model)
 
 
-def sources() -> dict:
+def searchable() -> Sources:
     out = {}
-    path = memory_tool.path_for("archive")
-    if path.exists():
-        out[NOTES] = (_stamp(path), memory_tool.archived)
+    archive = memory_tool.path_for(ARCHIVE)
+    if archive.exists():
+        out[ARCHIVE] = (_stamp(archive), memory_tool.archived)
     for conversation_id, path in context_files.saved().items():
-        live = conversation_id == context_files.active()
-        out[conversation_id] = (
-            f"{_stamp(path)}{' live' if live else ''}",
-            lambda c=conversation_id, live=live: _exchanges(c, live),
-        )
+        if conversation_id == context_files.active():
+            stamp, said = f"{_stamp(path)} live", _said_before_compaction
+        else:
+            stamp, said = _stamp(path), _said
+        out[conversation_id] = (stamp, lambda said=said, c=conversation_id: said(c))
     return out
 
 
-def _stamp(path) -> str:
+def _stamp(path: Path) -> str:
     stat = path.stat()
     return f"{stat.st_mtime_ns} {stat.st_size}"
 
 
-def _exchanges(conversation_id: str, live: bool) -> list[Text]:
-    """What the user said with what was answered, one text per exchange."""
-    messages = [m for m in context_files.messages(conversation_id) if m["role"] in SPEAKERS]
-    if live:  # the model still has what came after the last compaction
-        cut = max((i for i, m in enumerate(messages) if m["role"] == "summary"), default=0)
-        messages = messages[:cut]
-    elif not messages:  # saved by an older Eurus, without its messages
-        about = [context_files.title(conversation_id), context_files.summary(conversation_id)]
-        return [(context_files.saved_at(conversation_id), "\n".join(filter(None, about)))]
-    out: list[Text] = []
-    last = ""
-    for m in messages:
-        line = f"{SPEAKERS[m['role']]}: {m['text']}"
-        if not out or m["role"] == "summary" or (m["role"] == "user" and last != "user"):
-            out.append((m["at"], line))
+def _spoken(conversation_id: str) -> list[dict]:
+    return [m for m in context_files.messages(conversation_id) if m["role"] in SPEAKERS]
+
+
+def _said(conversation_id: str) -> list[DatedText]:
+    return _exchanges(_spoken(conversation_id)) or _title_and_summary(conversation_id)
+
+
+def _said_before_compaction(conversation_id: str) -> list[DatedText]:
+    messages = _spoken(conversation_id)
+    compactions = [i for i, m in enumerate(messages) if m["role"] == "summary"]
+    return _exchanges(messages[: compactions[-1]]) if compactions else []
+
+
+def _title_and_summary(conversation_id: str) -> list[DatedText]:
+    parts = context_files.title(conversation_id), context_files.summary(conversation_id)
+    at = context_files.saved()[conversation_id].stat().st_mtime
+    return [(at, "\n".join(filter(None, parts)))]
+
+
+def _exchanges(messages: list[dict]) -> list[DatedText]:
+    out: list[DatedText] = []
+    previous = None
+    for message in messages:
+        role, line = message["role"], _line(message)
+        opens = role == "summary" or (role == "user" and previous != "user")
+        if opens or not out:
+            out.append((message["at"], line))
         else:
-            out[-1] = (out[-1][0], f"{out[-1][1]}\n{line}")
-        last = m["role"]
+            at, text = out[-1]
+            out[-1] = (at, f"{text}\n{line}")
+        previous = role
     return out
+
+
+def _line(message: dict) -> str:
+    return f"{SPEAKERS[message['role']]}: {message['text']}"
 
 
 async def memory_search(
     index: MemoryIndex, query: str = "", since: str = "", until: str = "", conversation: str = ""
 ) -> str:
+    answer = await _answer(index, query, since, until, conversation)
+    return offload(answer, preview=TOOL_PREVIEW, limit=TOOL_LIMIT)
+
+
+async def _answer(index: MemoryIndex, query: str, since: str, until: str, conversation: str) -> str:
     if conversation:
         return _whole(conversation)
     try:
-        start, end = _day(since), _day(until, end=True)
+        start, end = _midnight(since), _midnight(until, days_later=1)
     except (ValueError, OverflowError):
         return "since and until take a date (2026-12-18) or a number of days ago (7)."
     today = f"Today is {datetime.now():%A %Y-%m-%d}."
     if not query.strip():
-        found = [c for c in await index.between(start, end) if c[0] != NOTES]
-        if not found:
-            return f"{today} No saved conversation in that period."
-        lines = [_title_line(c, at) for c, at in found[:LISTED]]
-        more = f"\n({len(found) - LISTED} older ones not shown.)" if len(found) > LISTED else ""
-        return _bounded(f"{today} Conversations, newest first:\n" + "\n".join(lines) + more)
-    hits, meaning = await index.search(query, start, end)
-    if not hits:
-        return f"{today} Nothing found." + ("" if meaning else _WORDS_ONLY)
-    text = f"{today} Best matches first:\n\n" + "\n\n".join(_hit_text(h) for h in hits)
-    return _bounded(text + ("" if meaning else "\n\n" + _WORDS_ONLY))
+        return f"{today} {await _period(index, start, end)}"
+    hits, by_meaning = await index.search(query, start, end)
+    found = ["Best matches first:", *map(_hit_text, hits)] if hits else ["Nothing found."]
+    return "\n\n".join([today, *found, *([] if by_meaning else [WORDS_ONLY_NOTE])])
 
 
-_WORDS_ONLY = " (Searched by words only this time: other words may find more.)"
+async def _period(index: MemoryIndex, start: float | None, end: float | None) -> str:
+    found = [s for s in await index.sources_between(start, end) if s[0] != ARCHIVE]
+    if not found:
+        return "No saved conversation in that period."
+    lines = ["Conversations, newest first:", *(_title_line(*s) for s in found[:MAX_LISTED])]
+    if len(found) > MAX_LISTED:
+        lines.append(f"({len(found) - MAX_LISTED} older ones not shown.)")
+    return "\n".join(lines)
 
 
-def _bounded(text: str) -> str:
-    return offload(text, preview=TOOL_PREVIEW, limit=TOOL_LIMIT)
-
-
-def _day(value: str, end: bool = False) -> float | None:
-    """Midnight of a date or of N days ago; the following one with `end`, which is included."""
+def _midnight(value: str, days_later: int = 0) -> float | None:
     value = value.strip()
     if not value:
         return None
-    ago = value.isdigit() and len(value) < 8
-    day = date.today() - timedelta(days=int(value)) if ago else date.fromisoformat(value)
-    return datetime.combine(day + timedelta(days=end), time()).timestamp()
+    is_days_ago = value.isdigit() and len(value) < len("YYYYMMDD")
+    day = date.today() - timedelta(days=int(value)) if is_days_ago else date.fromisoformat(value)
+    return datetime.combine(day + timedelta(days=days_later), time()).timestamp()
 
 
-def _when(at: float) -> str:
-    return f"{datetime.fromtimestamp(at):%a %Y-%m-%d %H:%M}"
+def _heading(conversation_id: str, at: float) -> str:
+    title = context_files.title(conversation_id)
+    return (
+        f"{datetime.fromtimestamp(at):%a %Y-%m-%d %H:%M} · conversation {conversation_id} «{title}»"
+    )
 
 
 def _title_line(conversation_id: str, at: float) -> str:
-    title, summary = context_files.title(conversation_id), context_files.summary(conversation_id)
-    line = f"- {_when(at)} · conversation {conversation_id} «{title}»"
-    return f"{line}: {' '.join(summary.split())}" if summary else line
+    summary = " ".join(context_files.summary(conversation_id).split())
+    return f"- {_heading(conversation_id, at)}" + (f": {summary}" if summary else "")
 
 
 def _hit_text(hit: Hit) -> str:
-    if hit.source == NOTES:
+    if hit.source == ARCHIVE:
         return f"[{datetime.fromtimestamp(hit.at):%Y-%m-%d} · archive] {hit.text}"
-    title = context_files.title(hit.source)
-    return f"[{_when(hit.at)} · conversation {hit.source} «{title}»]\n{hit.text}"
+    return f"[{_heading(hit.source, hit.at)}]\n{hit.text}"
 
 
 def _whole(conversation_id: str) -> str:
     if conversation_id not in context_files.saved():
         return f"No saved conversation '{conversation_id}'."
-    said = [
-        f"{SPEAKERS[m['role']]}: {m['text']}"
-        for m in context_files.messages(conversation_id)
-        if m["role"] in SPEAKERS
-    ]
-    return _bounded("\n".join(said) or context_files.read(conversation_id))
+    said = "\n".join(map(_line, _spoken(conversation_id)))
+    return said or context_files.read(conversation_id)

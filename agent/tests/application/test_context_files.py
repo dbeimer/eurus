@@ -233,7 +233,8 @@ def test_beyond_keep_the_oldest_leave_the_list_but_not_the_disk(folder, monkeypa
     cf.message("user", "la segunda")
     assert [c["id"] for c in cf.listing()] == ["20260102-100000"]
     assert set(cf.saved()) == {"20260101-100000", "20260102-100000"}
-    assert cf.title("20260101-100000") == "la primera" and cf.saved_at("20260101-100000") == 1
+    assert set(cf.saved(archived=False)) == {"20260102-100000"}
+    assert cf.title("20260101-100000") == "la primera"
     assert [m["text"] for m in cf.messages("20260101-100000")] == ["la primera"]
     cf.forget("20260101-100000")
     assert set(cf.saved()) == {"20260102-100000"} and not list((folder / "archive").iterdir())

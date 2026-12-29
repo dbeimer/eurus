@@ -1,5 +1,3 @@
-"""`memory`: two levels, a limit on what is loaded and nothing lost on the way."""
-
 from datetime import date
 
 import pytest
@@ -34,7 +32,7 @@ async def test_a_note_that_does_not_fit_goes_to_the_archive(folder):
     (folder / "MEMORY.md").write_text("# MEMORY\n- " + "x" * mt.GLOBAL_MEMORY_CAP + "\n")
     before = (folder / "MEMORY.md").read_text()
     assert "MEMORY is full" in await run("add", "memory", "Usa pnpm")
-    assert (folder / "MEMORY.md").read_text() == before  # what was there stays
+    assert (folder / "MEMORY.md").read_text() == before
     assert mt.archived()[0][1] == "Usa pnpm"
     assert "MEMORY is full" in await run("move", "archive", old_text="pnpm", to="memory")
     assert mt.archived()[0][1] == "Usa pnpm"
@@ -53,10 +51,10 @@ async def test_the_user_block_is_never_refused_only_warned(folder):
 async def test_move_keeps_the_entry_in_one_place(folder):
     await run("add", "memory", "El servidor es alfa")
     await run("move", "memory", old_text="alfa")
-    assert mt._list_entries("memory") == []
-    assert mt._list_entries("archive") == [f"{TODAY}: El servidor es alfa"]
+    assert mt._entries("memory") == []
+    assert mt._entries("archive") == [f"{TODAY}: El servidor es alfa"]
     await run("move", "archive", old_text="alfa", to="user")
-    assert mt._list_entries("archive") == [] and mt._list_entries("user") == ["El servidor es alfa"]
+    assert mt._entries("archive") == [] and mt._entries("user") == ["El servidor es alfa"]
     assert "between two" in await run("move", "user", old_text="alfa", to="user")
 
 
@@ -66,9 +64,9 @@ async def test_an_ambiguous_text_changes_nothing(folder):
         await run("add", "user", content)
     for action in ("remove", "move"):
         assert "2 entries" in await run(action, "user", old_text="té")
-    assert len(mt._list_entries("user")) == 2
+    assert len(mt._entries("user")) == 2
     assert await run("remove", "user", old_text="té negro") == "Removed."
-    assert mt._list_entries("user") == ["Le gusta el té verde"]
+    assert mt._entries("user") == ["Le gusta el té verde"]
 
 
 @pytest.mark.asyncio

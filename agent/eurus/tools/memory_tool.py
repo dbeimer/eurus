@@ -5,9 +5,6 @@ One tool, four actions. Only `action` and `target` are required, so the model
 can call memory(action='remove', target='user') first to LIST entries, then
 call again with old_text to actually remove one.
 
-Dos niveles (docs/memory.md): USER y MEMORY van enteros en el prompt; ARCHIVE crece sin límite
-y se busca con `memory_search`. Nada pasa de un nivel a otro sin una llamada a `move`.
-
 Patrón: tools/memory_tool.py en hermes-agent original.
 """
 
@@ -22,15 +19,14 @@ from eurus.adapters.observability.logging import logger
 from eurus.application import event_types as ET
 from eurus.application.events import emit
 from eurus.config.paths import MEMORY_DIR
+from eurus.tools.markdown_docs import write_document
 from eurus.tools.recall_tool import TOOL_LIMIT, TOOL_PREVIEW, offload
 
-# Characters of each block of the prompt. USER is never refused nor cut, only warned about.
 USER_MEMORY_CAP = 1375
 GLOBAL_MEMORY_CAP = 2200
 CAPS = {"user": USER_MEMORY_CAP, "memory": GLOBAL_MEMORY_CAP}
-ENTRY_SEPARATOR = "\n§\n"  # between the entries of a block
-
-DATED = re.compile(r"(\d{4}-\d{2}-\d{2}): ")  # an archived entry starts with its day
+ENTRY_SEPARATOR = "\n§\n"
+DAY_PREFIX = re.compile(r"(\d{4}-\d{2}-\d{2}): ")
 
 # ─── Helpers internos ─────────────────────────────────────────────────────────
 
@@ -44,91 +40,90 @@ def _read(target: str) -> str:
     return path.read_text(encoding="utf-8") if path.exists() else ""
 
 
-def _list_entries(target: str) -> list[str]:
-    """Lista las entradas bullet del archivo (sin el '- ' inicial)."""
+def parse_entries(raw: str) -> list[str]:
+    """Las entradas de un .md tipo lista de bullets, sin el '- ' inicial ni los títulos."""
     return [
         line.strip().lstrip("- ").strip()
-        for line in _read(target).splitlines()
-        if line.strip().startswith("- ")
+        for line in raw.splitlines()
+        if line.strip() and not line.startswith("#")
     ]
 
 
+def _entries(target: str) -> list[str]:
+    return parse_entries(_read(target))
+
+
+def _bullets(entries: list[str]) -> str:
+    return "\n".join(f"  - {e}" for e in entries)
+
+
 def _render_entries(target: str) -> str:
-    entries = _list_entries(target)
+    entries = _entries(target)
     if not entries:
         return f"{target.upper()} memory is empty."
-    listed = "Current {} entries:\n{}".format(
-        target.upper(),
-        "\n".join(f"  - {e}" for e in entries),
-    )
-    return offload(listed, preview=TOOL_PREVIEW, limit=TOOL_LIMIT)
+    return f"Current {target.upper()} entries:\n{_bullets(entries)}"
+
+
+def _split_day(entry: str) -> tuple[float, str]:
+    prefix = DAY_PREFIX.match(entry)
+    if prefix is None:
+        return 0.0, entry
+    try:
+        return datetime.fromisoformat(prefix[1]).timestamp(), entry[prefix.end() :]
+    except ValueError:
+        return 0.0, entry
 
 
 def archived() -> list[tuple[float, str]]:
-    """The archive's entries with the time of their day (0: written by hand, without one)."""
-    out = []
-    for entry in _list_entries("archive"):
-        dated = DATED.match(entry)
-        try:
-            at = datetime.fromisoformat(dated[1]).timestamp() if dated else 0.0
-        except ValueError:
-            at = 0.0
-        out.append((at, entry[dated.end() :] if at else entry))
-    return out
+    return [_split_day(entry) for entry in _entries("archive")]
 
 
-def _used(target: str, *more: str) -> int:
-    return len(ENTRY_SEPARATOR.join([*_list_entries(target), *more]))
+def _chars(entries: list[str]) -> int:
+    return len(ENTRY_SEPARATOR.join(entries))
+
+
+def _fits_in_memory(content: str) -> bool:
+    return _chars([*_entries("memory"), content]) <= GLOBAL_MEMORY_CAP
 
 
 def _append(target: str, content: str) -> None:
-    if target == "archive" and not DATED.match(content):
+    if target == "archive" and not DAY_PREFIX.match(content):
         content = f"{date.today()}: {content}"
-    path = path_for(target)
-    path.parent.mkdir(parents=True, exist_ok=True)
     current = _read(target).rstrip() or f"# {target.upper()}"
-    path.write_text(f"{current}\n- {content}\n", encoding="utf-8")
+    write_document(path_for(target), f"{current}\n- {content}\n")
 
 
-def _saved(target: str) -> str:
-    """What the model is told of a target it changed."""
+def _when_it_counts(target: str) -> str:
     if target == "vocabulary":
         return "Speech recognition uses it from the next utterance."
     if target == "archive":
         return "It is not loaded: memory_search finds it."
-    text, used, cap = "You have it from now on.", _used(target), CAPS[target]
-    if used > cap:
-        text += (
-            f" {target.upper()} takes {used} of {cap} characters and always travels whole: merge "
-            "or shorten entries with 'replace', and 'move' to the archive what is not needed in "
-            "every conversation. Ask the user before moving something essential about them."
-        )
-    return text
+    used, cap = _chars(_entries(target)), CAPS[target]
+    if used <= cap:
+        return "You have it from now on."
+    return (
+        f"You have it from now on. {target.upper()} takes {used} of {cap} characters and always "
+        "travels whole: merge or shorten entries with 'replace', and 'move' to the archive what "
+        "is not needed in every conversation. Ask the user before moving something essential "
+        "about them."
+    )
 
 
 def _find(target: str, old_text: str) -> tuple[str, str]:
-    """The one entry with `old_text`, or why there is none: (entry, problem)."""
     if not path_for(target).exists():
         return "", f"Section '{target.upper()}' not found."
-    found = [e for e in _list_entries(target) if old_text in e]
-    if len(found) == 1:
-        return found[0], ""
-    if not found:
-        return "", f"Couldn't find '{old_text[:40]}' in {target.upper()}.\n\n" + _render_entries(
-            target
-        )
-    listed = "\n".join(f"  - {e}" for e in found)
-    text = f"{len(found)} entries have '{old_text[:40]}'; use a longer old_text:\n{listed}"
-    return "", offload(text, preview=TOOL_PREVIEW, limit=TOOL_LIMIT)
+    matches = [entry for entry in dict.fromkeys(_entries(target)) if old_text in entry]
+    if len(matches) == 1:
+        return matches[0], ""
+    if matches:
+        problem = f"{len(matches)} entries have '{old_text[:40]}'; use a longer old_text:"
+        return "", f"{problem}\n{_bullets(matches)}"
+    return "", f"Couldn't find '{old_text[:40]}' in {target.upper()}.\n\n{_render_entries(target)}"
 
 
 def _drop(target: str, entry: str) -> None:
-    lines = [
-        line
-        for line in _read(target).splitlines()
-        if not (line.strip().startswith("- ") and line.strip().lstrip("- ").strip() == entry)
-    ]
-    path_for(target).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    lines = [line for line in _read(target).splitlines() if parse_entries(line) != [entry]]
+    write_document(path_for(target), "\n".join(lines) + "\n")
 
 
 # ─── Acciones ─────────────────────────────────────────────────────────────────
@@ -141,21 +136,21 @@ async def _do_add(target: str, content: str) -> str:
     if content in _read(target):
         return "Already in memory."
 
-    full = target == "memory" and _used(target, content) > GLOBAL_MEMORY_CAP
-    if full:
+    overflows = target == "memory" and not _fits_in_memory(content)
+    if overflows:
         target = "archive"
         if content in _read(target):
             return "Already in the archive; MEMORY is full."
     _append(target, content)
     await emit(ET.MEMORY_UPDATED, {"target": target, "action": "add", "content": content[:80]})
     logger.info("memory add | target={} content={}", target, content[:60])
-    if full:
+    if overflows:
         return (
             "MEMORY is full, so it was saved to ARCHIVE: kept, and memory_search finds it. If it "
             "is needed in every conversation, 'move' a less needed MEMORY entry to the archive "
             "and then move this one with to='memory'."
         )
-    return f"Saved to {target.upper()}. {_saved(target)}"
+    return f"Saved to {target.upper()}. {_when_it_counts(target)}"
 
 
 async def _do_replace(target: str, old_text: str, content: str) -> str:
@@ -173,10 +168,10 @@ async def _do_replace(target: str, old_text: str, content: str) -> str:
     if old_text not in current:
         return f"Couldn't find '{old_text[:40]}' in {target.upper()}.\n\n" + _render_entries(target)
 
-    path.write_text(current.replace(old_text, content, 1), encoding="utf-8")
+    write_document(path, current.replace(old_text, content, 1))
     await emit(ET.MEMORY_UPDATED, {"target": target, "action": "replace"})
     logger.info("memory replace | target={}", target)
-    return f"Updated. {_saved(target)}"
+    return f"Updated. {_when_it_counts(target)}"
 
 
 async def _do_remove(target: str, old_text: str) -> str:
@@ -201,15 +196,15 @@ async def _do_move(target: str, old_text: str, to: str) -> str:
     entry, problem = _find(target, old_text)
     if problem:
         return problem
-    content = DATED.sub("", entry, count=1) if target == "archive" else entry
-    if content not in _list_entries(to):
-        if to == "memory" and _used(to, content) > GLOBAL_MEMORY_CAP:
+    content = _split_day(entry)[1] if target == "archive" else entry
+    if content not in _entries(to):
+        if to == "memory" and not _fits_in_memory(content):
             return "MEMORY is full: 'move' a less needed entry to the archive first."
         _append(to, content)
-    _drop(target, entry)  # after it is safe in its new place
+    _drop(target, entry)
     await emit(ET.MEMORY_UPDATED, {"target": target, "action": "move", "content": content[:80]})
     logger.info("memory move | {} -> {}", target, to)
-    return f"Moved to {to.upper()}. {_saved(to)}"
+    return f"Moved to {to.upper()}. {_when_it_counts(to)}"
 
 
 # ─── Tool unificada (la única que ve el LLM) ──────────────────────────────────
@@ -281,12 +276,13 @@ new value).
         to: Where 'move' takes the entry: 'archive' (default), 'memory' or 'user'.
     """
     if action == "add":
-        return await _do_add(target, content)
+        out = await _do_add(target, content)
     elif action == "replace":
-        return await _do_replace(target, old_text, content)
+        out = await _do_replace(target, old_text, content)
     elif action == "remove":
-        return await _do_remove(target, old_text)
+        out = await _do_remove(target, old_text)
     elif action == "move":
-        return await _do_move(target, old_text, to)
+        out = await _do_move(target, old_text, to)
     else:
-        return f"Unknown action '{action}'. Use 'add', 'replace', 'remove' or 'move'."
+        out = f"Unknown action '{action}'. Use 'add', 'replace', 'remove' or 'move'."
+    return offload(out, preview=TOOL_PREVIEW, limit=TOOL_LIMIT)

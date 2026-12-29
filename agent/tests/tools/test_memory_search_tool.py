@@ -1,5 +1,3 @@
-"""`memory_search`: archive and past conversations, by topic, by period or one whole."""
-
 import json
 from datetime import datetime, timedelta
 
@@ -19,7 +17,6 @@ def index(tmp_path, monkeypatch):
 
 
 def conversation(days_ago: int, *said: tuple[str, str]) -> str:
-    """A finished conversation of some days ago."""
     then = datetime.now() - timedelta(days=days_ago)
     cid = cf.start(f"{then:%Y%m%d-%H%M%S}")
     for role, text in said:

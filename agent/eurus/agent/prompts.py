@@ -56,7 +56,12 @@ from eurus.agent.guidance import (
 from eurus.config import paths
 from eurus.config.paths import MEMORY_DIR, TRACES_DIR
 from eurus.tools import projects_tool
-from eurus.tools.memory_tool import ENTRY_SEPARATOR, GLOBAL_MEMORY_CAP, USER_MEMORY_CAP
+from eurus.tools.memory_tool import (
+    ENTRY_SEPARATOR,
+    GLOBAL_MEMORY_CAP,
+    USER_MEMORY_CAP,
+    parse_entries,
+)
 from eurus.tools.skills_tool import build_skills_index
 
 GENERAL_CAP = 2200  # general.md, like MEMORY.md
@@ -136,18 +141,6 @@ def _render_block(title: str, body: str, cap: int) -> str:
     pct = int((used / cap) * 100) if cap else 0
     bar = "═" * 47
     return f"{bar}\n{title} [{pct}% — {used}/{cap} chars]\n{bar}\n{body}"
-
-
-def _normalize_entries(raw: str) -> str:
-    """Convierte un .md tipo lista de bullets en formato con separador §."""
-    if not raw:
-        return ""
-    lines = [
-        line.strip().lstrip("- ").strip()
-        for line in raw.splitlines()
-        if line.strip() and not line.startswith("#")
-    ]
-    return ENTRY_SEPARATOR.join(lines)
 
 
 # ─── Tier ensemblers ──────────────────────────────────────────────────────────
@@ -326,14 +319,14 @@ def _build_volatile_tier(
 
     user_raw = _read("USER.md")
     if user_raw:
-        body = _normalize_entries(user_raw)
+        body = ENTRY_SEPARATOR.join(parse_entries(user_raw))
         block = _render_block("USER PROFILE (who the user is)", body, USER_MEMORY_CAP)
         if block:
             parts.append(Block("USER", "volatile", "USER.md", block, len(body), USER_MEMORY_CAP))
 
     memory_raw = _read("MEMORY.md")
     if memory_raw:
-        body = _normalize_entries(memory_raw)
+        body = ENTRY_SEPARATOR.join(parse_entries(memory_raw))
         block = _render_block("MEMORY (your personal notes)", body, GLOBAL_MEMORY_CAP)
         if block:
             parts.append(
