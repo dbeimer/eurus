@@ -1,22 +1,23 @@
-import { useEffect, useRef, useState } from 'react'
-import { Search } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import {
   featuredServers, installedId, installOptions, localId, MIN_QUERY, publisherOf, searchServers,
-  type Field, type InstallOption, type RegistryServer, type Values,
+  type Field as RegistryField, type InstallOption, type RegistryServer, type Values,
 } from '../lib/mcpRegistry'
 import { installServer, isHttpServer, targetOf } from '../lib/mcpManage'
 import { wordsOf } from '../lib/tasks'
 import type { McpServerEntry } from '../types/api'
-import { hintStyle, rowLine, RowText, Section, Tab } from './SettingsSection'
+import Field from './Field'
+import { Action, hintStyle, rowLine, RowText, Section, Tab } from './SettingsSection'
+
+const TYPING_PAUSE_MS = 400
 
 const mono: React.CSSProperties = { fontFamily: 'ui-monospace, monospace', fontSize: 11, color: 'var(--color-fg-2)', overflowWrap: 'anywhere' }
 
 const isWeb = (url?: string): url is string => !!url && /^https:\/\//i.test(url)
 
-function FieldInput({ field, value, onChange }: { field: Field; value: string; onChange: (v: string) => void }) {
+function FieldInput({ field, value, onChange }: { field: RegistryField; value: string; onChange: (v: string) => void }) {
   return (
-    <label className="eu-field-label">
-      <span>{field.label}{field.required ? '' : ' (opcional)'}</span>
+    <Field label={field.required ? field.label : `${field.label} (opcional)`}>
       {field.choices ? (
         <select className="eu-field" value={value} onChange={(e) => onChange(e.target.value)}>
           <option value="">Sin elegir</option>
@@ -27,7 +28,7 @@ function FieldInput({ field, value, onChange }: { field: Field; value: string; o
           autoComplete="off" spellCheck={false} onChange={(e) => onChange(e.target.value)} />
       )}
       {field.hint && <span style={hintStyle}>{field.hint}</span>}
-    </label>
+    </Field>
   )
 }
 
@@ -46,7 +47,7 @@ function InstallForm({ server, options, taken, onInstalled }: {
   const values = Object.fromEntries(option.fields.map((f) => [f.key, typed[f.key] ?? f.initial]))
   const missing = option.fields.some((f) => f.required && !values[f.key].trim())
   const shown = option.build(Object.fromEntries(option.fields.map((f) => [f.key, values[f.key] || (f.required ? `{${f.label}}` : '')])))
-  const input = (f: Field) => <FieldInput key={f.key} field={f} value={values[f.key]} onChange={(v) => setTyped({ ...typed, [f.key]: v })} />
+  const input = (f: RegistryField) => <FieldInput key={f.key} field={f} value={values[f.key]} onChange={(v) => setTyped({ ...typed, [f.key]: v })} />
   const optional = option.fields.filter((f) => !f.required)
 
   const install = async () => {
@@ -62,12 +63,11 @@ function InstallForm({ server, options, taken, onInstalled }: {
   return (
     <>
       {options.length > 1 && (
-        <label className="eu-field-label">
-          Dónde se ejecuta
+        <Field label="Dónde se ejecuta">
           <select className="eu-field" value={option.id} onChange={(e) => setOptionId(e.target.value)}>
             {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
           </select>
-        </label>
+        </Field>
       )}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
         <span style={hintStyle}>
@@ -81,7 +81,7 @@ function InstallForm({ server, options, taken, onInstalled }: {
       {optional.length > 0 && (
         <details>
           <summary style={{ ...hintStyle, cursor: 'pointer', width: 'fit-content' }}>Datos opcionales ({optional.length})</summary>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 8 }}>{optional.map(input)}</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--eu-gap)', marginTop: 'var(--eu-gap)' }}>{optional.map(input)}</div>
         </details>
       )}
       {option.fields.some((f) => f.secret) && <span style={hintStyle}>Lo que escribas se guarda en los ajustes de la app, como al añadirlo a mano.</span>}
@@ -116,7 +116,7 @@ function StoreItem({ server, servers, onOpen }: {
         {status && <span style={{ fontSize: 10.5, color: 'var(--color-fg-muted)', flexShrink: 0 }}>{status}</span>}
       </button>
       {expanded && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '2px 2px 14px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--eu-gap)', padding: '2px 2px 14px' }}>
           <span style={hintStyle}>
             {publisher.startsWith('github.com/')
               ? `Publicado desde la cuenta ${publisher}, comprobada por el registro.`
@@ -124,11 +124,11 @@ function StoreItem({ server, servers, onOpen }: {
             {' '}Versión {server.version}. El registro no revisa su código ni su descripción.
           </span>
           {links.length > 0 && (
-            <span style={{ display: 'flex', gap: 12, fontSize: 11 }}>
-              {links.map(([label, url]) => <a key={label} href={url} title={url} className="eu-origin">{label}</a>)}
+            <span style={{ display: 'flex', gap: 'var(--eu-gap)' }}>
+              {links.map(([label, url]) => <a key={label} href={url} title={url} className="eu-info-link eu-origin">{label}</a>)}
             </span>
           )}
-          {server.deprecated && <span style={{ ...hintStyle, color: 'var(--color-danger)' }}>Quien lo publica lo ha marcado como obsoleto.</span>}
+          {server.deprecated && <span style={hintStyle}>Quien lo publica lo ha marcado como obsoleto.</span>}
           {installed ? (
             <button type="button" className="eu-outline-btn" style={{ alignSelf: 'flex-start' }} onClick={() => onOpen(installed)}>Abrir en MCP</button>
           ) : options.length ? (
@@ -142,48 +142,41 @@ function StoreItem({ server, servers, onOpen }: {
   )
 }
 
-export default function McpStore({ servers, onOpen }: {
+export default function McpStore({ query, servers, onOpen }: {
+  query: string
   servers: Record<string, McpServerEntry>
   onOpen: (id: string) => void
 }) {
-  const [query, setQuery] = useState('')
-  const [searched, setSearched] = useState('')
-  const [result, setResult] = useState<{ servers: RegistryServer[]; more: boolean } | 'loading' | 'error'>('loading')
-  const last = useRef(0)
-
-  const load = (text: string) => {
-    const turn = ++last.current
-    setSearched(text)
-    setResult('loading')
-    const found = text ? searchServers(text) : featuredServers().then((list) => ({ servers: list, more: false }))
-    found.then((r) => { if (turn === last.current) setResult(r) }, () => { if (turn === last.current) setResult('error') })
-  }
-  useEffect(() => load(''), [])
-
   const text = query.trim()
   const tooShort = !!text && !wordsOf(text).some((w) => w.length >= MIN_QUERY)
+  const search = tooShort ? '' : text
+  const [attempt, setAttempt] = useState(0)
+  const [result, setResult] = useState<{ search: string; servers: RegistryServer[]; more: boolean } | 'loading' | 'error'>('loading')
+
+  useEffect(() => {
+    let current = true
+    const show = (next: typeof result) => { if (current) setResult(next) }
+    const load = () => {
+      show('loading')
+      const found = search ? searchServers(search) : featuredServers().then((list) => ({ servers: list, more: false }))
+      found.then((r) => show({ search, ...r }), () => show('error'))
+    }
+    const timer = setTimeout(load, search ? TYPING_PAUSE_MS : 0)
+    return () => { current = false; clearTimeout(timer) }
+  }, [search, attempt])
+
   const list = typeof result === 'string' ? null : result
   return (
     <Tab>
-      <Section key="search" title="Buscar servidores MCP">
-        <form style={{ display: 'flex', gap: 6 }} onSubmit={(e) => { e.preventDefault(); if (!tooShort) load(text) }}>
-          <input className="eu-field" type="search" value={query} placeholder="Nombre del servicio: notion, calendar, postgres…" aria-label="Buscar servidores MCP" spellCheck={false}
-            onChange={(e) => { setQuery(e.target.value); if (!e.target.value && searched) load('') }} />
-          <button type="submit" className="eu-outline-btn" style={{ height: 'auto' }} title="Buscar" aria-label="Buscar" disabled={tooShort}><Search size={12} strokeWidth={1.5} /></button>
-        </form>
+      <Section title={list?.search ? `Resultados de «${list.search}»` : search ? 'Resultados' : 'Para empezar'} state={list?.search ? `${list.servers.length}` : null}>
         <span style={hintStyle}>
-          {tooShort ? `Escribe al menos ${MIN_QUERY} letras.`
-            : 'Los datos vienen del registro oficial de MCP. El registro comprueba quién publica cada servidor, no si es seguro: instala solo los de quien confíes.'}
+          {tooShort ? `Escribe al menos ${MIN_QUERY} letras para buscar.`
+            : `${search ? '' : 'Publicados por la propia empresa de cada servicio; con la lupa buscas otros por su nombre. '}Los datos vienen del registro oficial de MCP, que comprueba quién publica cada servidor, no si es seguro: instala solo los de quien confíes.`}
         </span>
-      </Section>
-      <Section key="list" title={searched ? `Resultados de «${searched}»` : 'Para empezar'} state={list && searched ? `${list.servers.length}` : null}>
-        {!searched && <span style={hintStyle}>Publicados por la propia empresa de cada servicio.</span>}
         <div aria-live="polite">
           {result === 'loading' && <span style={hintStyle}>Buscando…</span>}
           {result === 'error' && (
-            <span style={hintStyle}>
-              El registro de MCP no responde. <button type="button" className="eu-text-btn" style={{ fontSize: 11 }} onClick={() => load(searched)}>Reintentar</button>
-            </span>
+            <span style={hintStyle}>El registro de MCP no responde. <Action onClick={() => setAttempt(attempt + 1)}>Reintentar</Action></span>
           )}
           {list?.servers.length === 0 && <span style={hintStyle}>Nada con ese nombre. El registro solo busca por el nombre del servidor, casi siempre en inglés.</span>}
           {list?.servers.map((s) => <StoreItem key={s.name} server={s} servers={servers} onOpen={onOpen} />)}

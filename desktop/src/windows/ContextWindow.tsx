@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ChevronRight, Search } from 'lucide-react'
-import { EuCard, EuHeader, EuSplit } from '../components/EuWindow'
+import { ChevronRight } from 'lucide-react'
+import { EuCard, EuHeader, EuSplit, HeaderSearch } from '../components/EuWindow'
 import { Toggle } from '../components/SettingsSection'
 import ToolGroups from '../components/EurusToolGroups'
 import { useEurusTools, type Tool } from '../hooks/useEurusTools'
@@ -125,12 +125,7 @@ const ContextWindow: React.FC = () => {
               </button>
             ))}
           >
-            {listed && (
-              <label className="eu-ctx-search" data-filled={query ? '' : undefined} title={`Filtrar ${tab}`}>
-                <Search size={15} strokeWidth={1.5} />
-                <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Filtrar ${tab}`} aria-label={`Filtrar ${tab}`} spellCheck={false} />
-              </label>
-            )}
+            {listed && <HeaderSearch label={`Filtrar ${tab}`} value={query} onChange={setQuery} />}
           </EuHeader>
         }
       >

@@ -1,15 +1,15 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { X, Plus, Trash2, Pencil, FolderOpen } from 'lucide-react'
 import { profileColor } from '../lib/agentColor'
+import { freeId } from '../lib/freeId'
+import { isHttpServer, targetOf } from '../lib/mcpManage'
 import AgentConfigEditor, { fetchConfig, NO_STATE, type EditorState } from './AgentConfigEditor'
 import AgentSwitches from './AgentSwitches'
 import McpStore from './McpStore'
 import SharedToolsSection from './SharedToolsSection'
 import UpdatesTab from './UpdatesTab'
 import VoiceAgentsSection from './VoiceAgentsSection'
-import { EuHeader, EuSplit } from './EuWindow'
-import { freeId } from '../lib/freeId'
-import { isHttpServer, targetOf } from '../lib/mcpManage'
+import { EuHeader, EuSplit, HeaderSearch } from './EuWindow'
 import { Action, hintStyle, rowLine, RowText, Section, Tab, Toggle } from './SettingsSection'
 import SoundsTab from './SoundsTab'
 import type { AgentProfile, AppearanceConfig, AppSettings, LauncherStatus, LiveKitConfig, LiveKitState, McpServerEntry, McpServerHttp, OAuthStatus, VoiceAgent } from '../types/api'
@@ -877,6 +877,7 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
   }, [])
   const [editingId, setEditingId] = useState<string | null>(null)
   const [openServer, setOpenServer] = useState<string>()
+  const [storeQuery, setStoreQuery] = useState('')
   const [saving, setSaving] = useState(false)
   type TabKey = (typeof SECTIONS)[number][0]
   const [activeTab, setActiveTab] = useState<TabKey>('eurus')
@@ -1172,7 +1173,7 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
         )}
 
         {activeTab === 'store' && !profilesOnly && (
-          <McpStore servers={settings.mcpServers ?? {}} onOpen={showServer} />
+          <McpStore query={storeQuery} servers={settings.mcpServers ?? {}} onOpen={showServer} />
         )}
 
         {/* ── Tab: Eurus: stays mounted, so its draft survives switching tabs ── */}
@@ -1262,7 +1263,9 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
         sideLabel="Secciones de ajustes"
         width={148}
         side={navItems}
-        header={<EuHeader lights={false} title={SECTIONS.find(([key]) => key === activeTab)?.[1] ?? 'Ajustes'} subtitle="Ajustes" />}
+        header={<EuHeader lights={false} title={SECTIONS.find(([key]) => key === activeTab)?.[1] ?? 'Ajustes'} subtitle="Ajustes">
+          {activeTab === 'store' && <HeaderSearch label="Buscar servidores MCP" value={storeQuery} onChange={setStoreQuery} />}
+        </EuHeader>}
       >
         {body}
         {saveBar}
