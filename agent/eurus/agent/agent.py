@@ -45,6 +45,8 @@ from eurus.tools import projects_tool
 from eurus.tools import terminal_tool as terminal_tools
 from eurus.tools.acp_tool import RUNNING, acp_tools
 from eurus.tools.files_tool import FileError, load_image, resolve_allowed
+from eurus.tools.memory_search_tool import memory_search as _memory_search
+from eurus.tools.memory_search_tool import open_index
 from eurus.tools.memory_tool import memory as _memory_action
 from eurus.tools.pdf_comments_tool import (
     add_comment,
@@ -208,7 +210,9 @@ class EurusVoiceAgent(Agent):
     ):
         self.event_context = event_context
         self.native_tools = native_tools
-        self.search = self._new_search(tool_search or tool_search_options({}), embedder_factory)
+        tool_search = tool_search or tool_search_options({})
+        self.search = self._new_search(tool_search, embedder_factory)
+        self.memory_index = open_index(embedder_factory, tool_search["embeddings_id"])
         self.search.on_ready = self._search_ready
         self._ready_task = None
         # Only these tools, whatever the contexts say (`pipeline.<llm_provider>.tools`): a small
@@ -1239,25 +1243,53 @@ class EurusVoiceAgent(Agent):
     async def memory(
         self,
         context: RunContext,
-        action: Literal["add", "replace", "remove"],
-        target: Literal["user", "memory", "vocabulary"],
+        action: Literal["add", "replace", "remove", "move"],
+        target: Literal["user", "memory", "archive", "vocabulary"],
         content: str = "",
         old_text: str = "",
+        to: Literal["user", "memory", "archive"] = "archive",
     ) -> str:
         """
-        Save, update or remove a durable fact in persistent memory (rules: Memory guidance).
-        Targets: 'user' (who the user is), 'memory' (your notes: environment, conventions),
-        'vocabulary' (one proper noun or jargon term, spelled exactly; speech recognition
-        uses it from the next utterance). Call with action+target only to list the entries.
+        Save, update, remove or move a durable fact in persistent memory (rules: Memory guidance).
+        Targets: 'user' (who the user is; always loaded), 'memory' (the few notes needed in any
+        conversation; always loaded, limited), 'archive' (every other fact; found with
+        memory_search), 'vocabulary' (one proper noun or jargon term, spelled exactly; speech
+        recognition uses it from the next utterance). Call with action+target only to list the
+        entries.
 
         Args:
-            action: 'add', 'replace', or 'remove'.
-            target: 'user', 'memory' or 'vocabulary'.
+            action: 'add', 'replace', 'remove' or 'move'.
+            target: 'user', 'memory', 'archive' or 'vocabulary'.
             content: New entry text. Required for 'add' and 'replace'.
-            old_text: Substring identifying an existing entry. Required for 'replace' and 'remove'.
+            old_text: Substring identifying an existing entry. Required except for 'add'.
+            to: Where 'move' takes the entry.
         """
         with self.event_context().bind() if self.event_context else contextlib.nullcontext():
-            return await _memory_action(context, action, target, content, old_text)
+            out = await _memory_action(context, action, target, content, old_text, to)
+        await self.memory_index.refresh()
+        await self.rebuild()
+        return out
+
+    @function_tool()
+    async def memory_search(
+        self,
+        context: RunContext,
+        query: str = "",
+        since: str = "",
+        until: str = "",
+        conversation: str = "",
+    ) -> str:
+        """
+        Look back: search by meaning in the memory archive and in every past conversation.
+        Without `query`, the conversations of a period.
+
+        Args:
+            query: What to look for, in a few words, e.g. 'el dominio de la peluquería'.
+            since: First day: a date (2026-12-18) or how many days ago (14). Empty: any.
+            until: Last day, the same way. Empty: today.
+            conversation: Id of one conversation, to read it whole. The rest is ignored.
+        """
+        return await _memory_search(self.memory_index, query, since, until, conversation)
 
     @function_tool()
     async def settings(

@@ -2,10 +2,9 @@
 System prompt builder con el patrón de 3 capas de Eurus:
 
     stable    → identity + guidance + skills index  (no cambia mid-session)
-    volatile  → memory blocks + timestamp           (puede cambiar entre sesiones)
+    volatile  → memory blocks                       (cambia al guardar en memoria)
 
-Las escrituras a memoria mid-session se guardan en disco pero NO mutan
-el prompt actual (frozen snapshot pattern) — eso mantiene la sesión coherente.
+Lo que no se carga (el archivo y las conversaciones pasadas) se busca: docs/memory.md.
 """
 
 from datetime import datetime
@@ -26,6 +25,7 @@ from eurus.agent.guidance import (
     MAC_USE_GUIDANCE,
     MCP_MANAGE_GUIDANCE,
     MEMORY_GUIDANCE,
+    MEMORY_SEARCH_GUIDANCE,
     NATIVE_TOOLS_GUIDANCE,
     NOTICES_GUIDANCE,
     PDF_GUIDANCE,
@@ -56,16 +56,11 @@ from eurus.agent.guidance import (
 from eurus.config import paths
 from eurus.config.paths import MEMORY_DIR, TRACES_DIR
 from eurus.tools import projects_tool
+from eurus.tools.memory_tool import ENTRY_SEPARATOR, GLOBAL_MEMORY_CAP, USER_MEMORY_CAP
 from eurus.tools.skills_tool import build_skills_index
 
-# Char limits para los bloques de memoria — inspirado en Eurus original
-USER_MEMORY_CAP = 1375
-GLOBAL_MEMORY_CAP = 2200
 GENERAL_CAP = 2200  # general.md, like MEMORY.md
 ACTIVE_PROJECT_CAP = 3000  # the active card, `Tareas` first (D6)
-
-# Separador entre entradas dentro de un bloque
-ENTRY_SEPARATOR = "\n§\n"
 
 # Una línea por contexto del cliente en el prompt (client-context-protocol D5)
 CLIENT_DESCRIPTION_CAP = 200
@@ -277,6 +272,7 @@ def _build_stable_tier(
 GUIDANCE_BY_TOOL: dict[str, tuple[str, str]] = {
     "sleep": ("WAKE_GUIDANCE", WAKE_GUIDANCE),
     "memory": ("MEMORY_GUIDANCE", MEMORY_GUIDANCE),
+    "memory_search": ("MEMORY_SEARCH_GUIDANCE", MEMORY_SEARCH_GUIDANCE),
     "skill_view": ("SKILLS_GUIDANCE", SKILLS_GUIDANCE),
     "settings": ("SETTINGS_GUIDANCE", SETTINGS_GUIDANCE),
     "terminal": ("TERMINAL_GUIDANCE", TERMINAL_GUIDANCE),
@@ -320,11 +316,10 @@ def _build_volatile_tier(
     projects_dir: Path | None = None, active_project: str | None = None
 ) -> list["Block"]:
     """
-    Volatile tier: bloques de memoria.
-    Capturado UNA VEZ por sesión — escrituras posteriores no mutan esto.
+    Volatile tier: bloques de memoria, enteros. Se leen en cada `rebuild()`, también tras
+    guardar en memoria.
 
-    Nota: no inyectamos timestamp porque el system prompt queda congelado
-    durante toda la sesión (Gemini Live realtime no permite mutarlo mid-session).
+    Nota: no inyectamos timestamp: cambiaría el prompt en cada construcción.
     Para la hora actual, el agente usa la tool get_time().
     """
     parts: list[Block] = []

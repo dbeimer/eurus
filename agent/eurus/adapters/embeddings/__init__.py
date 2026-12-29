@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
+
+_loaded: dict[str, object] = {}  # by `embeddings_id`: tool search and memory share the model
+_loading = threading.Lock()
 
 
 def download(options: dict, folder: Path) -> None:
@@ -14,7 +18,7 @@ def download(options: dict, folder: Path) -> None:
 
     from eurus.adapters.observability.logging import logger
 
-    logger.info("tool search | downloading {} into {}", options["repo"], folder)
+    logger.info("embeddings | downloading {} into {}", options["repo"], folder)
     for name in files:
         hf_hub_download(options["repo"], name, local_dir=folder)
 
@@ -40,6 +44,14 @@ def build(options: dict, base: Path):
 
 
 def factory(options: dict, base: Path):
-    """`build` deferred, for `ToolSearch` to call in a thread (it may download and load a
-    model)."""
-    return lambda: build(options["embeddings"], base)
+    """`build` deferred, for `ToolSearch` and `MemoryIndex` to call in a thread (it may download
+    and load a model). Loaded once per process."""
+
+    def load():
+        key = options["embeddings_id"]
+        with _loading:
+            if key not in _loaded:
+                _loaded[key] = build(options["embeddings"], base)
+            return _loaded[key]
+
+    return load

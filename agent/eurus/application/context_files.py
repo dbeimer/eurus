@@ -6,6 +6,7 @@
 `summary` marks where it was compacted; role `tool` is one tool call, its `text` the tool's name
 and `tool` its details (`id`, `name`, `args`, `status`, `output`), for the client only:
 the model's history never gets it back. `last` holds the id of the last conversation written.
+Beyond `KEEP`, the oldest go to `archive/`: out of the list, still found by `memory_search`.
 Both are born with the user's first words, an event or a summary: an empty conversation leaves
 nothing. See docs/conversation-resume.md.
 """
@@ -25,6 +26,7 @@ from eurus.config.paths import project_path
 DIR = project_path("storage/conversations")
 MAX_BYTES = 8192
 KEEP = 30
+ARCHIVE = "archive"
 WINDOW = 20
 TITLE_MAX = 80
 
@@ -62,6 +64,11 @@ def start(conversation_id: str | None = None) -> str:
 
 def current() -> str:
     return _current or start()
+
+
+def active() -> str | None:
+    """`current`, without starting one."""
+    return _current
 
 
 def hold() -> None:
@@ -118,7 +125,7 @@ def messages(conversation_id: str) -> list[dict]:
     """The whole conversation, oldest first; a line cut by a crash is skipped."""
     out = []
     try:
-        lines = _log(conversation_id).read_text(encoding="utf-8").splitlines()
+        lines = _saved(f"{conversation_id}.jsonl").read_text(encoding="utf-8").splitlines()
     except OSError:
         return out
     for line in lines:
@@ -151,9 +158,13 @@ def set_summary(text: str) -> None:
 
 def read(conversation_id: str) -> str:
     try:
-        return (DIR / f"{conversation_id}.md").read_text(encoding="utf-8")
+        return _saved(f"{conversation_id}.md").read_text(encoding="utf-8")
     except OSError:
         return ""
+
+
+def title(conversation_id: str) -> str:
+    return _stored_title(read(conversation_id))
 
 
 def summary(conversation_id: str) -> str:
@@ -188,6 +199,15 @@ def listing() -> list[dict]:
     return sorted(out, key=lambda c: c["at"], reverse=True)
 
 
+def saved() -> dict[str, Path]:
+    """The file of every conversation on disk by its id, the archived ones too."""
+    return {p.stem: p for folder in (DIR / ARCHIVE, DIR) for p in folder.glob("*.md")}
+
+
+def saved_at(conversation_id: str) -> float:
+    return _saved(f"{conversation_id}.md").stat().st_mtime
+
+
 def last() -> tuple[str, float] | None:
     """The last conversation written and its modification time, if its file still exists."""
     if KEEP <= 0:
@@ -201,15 +221,23 @@ def last() -> tuple[str, float] | None:
 
 def forget(conversation_id: str) -> None:
     """Deletes a saved conversation: its summary and its messages."""
-    (DIR / f"{conversation_id}.md").unlink(missing_ok=True)
-    _log(conversation_id).unlink(missing_ok=True)
+    _saved(f"{conversation_id}.md").unlink(missing_ok=True)
+    _saved(f"{conversation_id}.jsonl").unlink(missing_ok=True)
 
 
 def prune() -> None:
+    """The list keeps the `KEEP` newest; the others move to `archive/`."""
     files = sorted(DIR.glob("*.md"), key=lambda p: p.stat().st_mtime)
     for path in files[: max(len(files) - KEEP, 0)]:
-        path.unlink(missing_ok=True)
-        _log(path.stem).unlink(missing_ok=True)
+        (DIR / ARCHIVE).mkdir(exist_ok=True)
+        for file in (_log(path.stem), path):
+            if file.exists():
+                os.replace(file, DIR / ARCHIVE / file.name)
+
+
+def _saved(name: str) -> Path:
+    path, archived = DIR / name, DIR / ARCHIVE / name
+    return archived if archived.exists() and not path.exists() else path
 
 
 def _log(conversation_id: str) -> Path:

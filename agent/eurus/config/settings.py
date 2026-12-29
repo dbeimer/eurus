@@ -561,10 +561,12 @@ class _UniqueLoader(yaml.SafeLoader):
 
 
 # Direct by default only the tools the user's words do not ask for, so a search on them would
-# miss: saving to memory unasked, reading an offloaded result (`recall ref`), the "yes" to the
-# offer of the last conversation, going quiet, and code mode's chains. Everything else is found.
+# miss: saving to memory unasked and looking back in it, reading an offloaded result
+# (`recall ref`), the "yes" to the offer of the last conversation, going quiet, and code mode's
+# chains. Everything else is found.
 TOOL_SEARCH_CORE = [
-    "memory", "recall", "resume_last_conversation", "sleep", "stay_silent", "script_run",
+    "memory", "memory_search", "recall", "resume_last_conversation", "sleep", "stay_silent",
+    "script_run",
 ]  # fmt: skip
 # evals/tool_search/sweep.py with embeddings, chosen on half the queries.
 TOOL_SEARCH_RANKING = {

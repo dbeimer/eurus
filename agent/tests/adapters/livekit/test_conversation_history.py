@@ -6,6 +6,8 @@ import pytest
 from eurus.adapters.livekit import conversation_history
 from eurus.application import context_files as cf
 from eurus.application.state import ConversationState
+from eurus.config import paths
+from eurus.tools.memory_search_tool import memory_search, open_index
 
 
 def rpc(monkeypatch, tmp_path):
@@ -13,7 +15,8 @@ def rpc(monkeypatch, tmp_path):
     monkeypatch.setattr(cf, "KEEP", 30)
     methods = {}
     participant = SimpleNamespace(register_rpc_method=lambda name, fn: methods.setdefault(name, fn))
-    conversation_history.register(participant, runtime=None)
+    runtime = SimpleNamespace(agent=SimpleNamespace(memory_index=open_index()))
+    conversation_history.register(participant, runtime)
 
     async def call(name, **payload):
         return json.loads(await methods[name](SimpleNamespace(payload=json.dumps(payload))))
@@ -81,9 +84,11 @@ async def test_delete_a_saved_conversation_but_never_the_current(monkeypatch, tm
     cf.message("user", "vieja")
     cf.start("20260102-100000")
     cf.message("user", "actual")
+    assert "20260101-100000" in await memory_search(open_index(), "vieja")
     assert (await call("conversationDelete", id="20260102-100000"))["code"] == "current"
     assert (await call("conversationDelete", id="20260101-100000"))["code"] == "deleted"
     assert not list(cf.DIR.glob("20260101-100000.*"))
+    assert b"vieja" not in paths.MEMORY_INDEX_PATH.read_bytes()
     listed = (await call("conversationList"))["conversations"]
     assert [c["id"] for c in listed] == ["20260102-100000"]
     assert (await call("conversationDelete", id="../last"))["code"] == "not_found"

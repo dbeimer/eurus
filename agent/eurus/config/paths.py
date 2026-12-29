@@ -16,6 +16,8 @@ SKILL_APPROVALS_PATH = PACKAGE_DIR / "storage/skill_approvals.json"
 ACP_LLM_PATH = PACKAGE_DIR / "storage/acp_llm.json"
 ACP_SKILLS_DIR = PACKAGE_DIR / "storage/acp_skills"
 TOOL_SCRIPTS_DIR = PACKAGE_DIR / "storage/tool_scripts"
+# Index of what `memory_search` looks in; built again from its sources if it is deleted.
+MEMORY_INDEX_PATH = PROJECT_DIR / "storage/memory.db"
 # Voice switches (`settings` tool), applied over config.yaml at startup.
 SETTINGS_OVERLAY_PATH = PROJECT_DIR / "storage/settings.json"
 # Tools the user switched off in the client (`toolSet` RPC): a JSON list of names.
