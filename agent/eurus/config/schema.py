@@ -608,7 +608,8 @@ FIELDS: tuple[Field, ...] = (
         "projects.dir",
         "text",
         "Proyectos",
-        "Carpeta de las fichas de proyectos y metas (Markdown; relativa al repositorio).",
+        "Carpeta de las fichas de proyectos y metas (Markdown; relativa al repositorio). Dentro "
+        "de una bóveda de Obsidian, Eurus busca también en tus notas y guarda ahí las nuevas.",
     ),
     # Búsqueda web
     _f(

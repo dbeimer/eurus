@@ -41,16 +41,26 @@ Formato corto decidido; nada de directos.
 | Ritmo, Metas, Contexto | Con tu «sí» |
 | Tareas, Materiales | Eurus, sin preguntar |
 
-Una ficha con frontmatter inválido, sin `tipo`/`estado`, con `name` distinto de su carpeta o con
+Las propiedades que Eurus no conoce (`tags`, las de un plugin de Obsidian) se conservan. Una ficha
+con frontmatter inválido, sin `tipo`/`estado`, con `name` distinto de su carpeta o con
 `ruta` en una `personal` se omite del índice con un aviso en el log; las demás siguen. Las fichas
 `cerrado` no aparecen en el índice. Lo que contiene un material o cómo se abre no es asunto de la
 ficha: solo enlaza.
+
+### En una bóveda de Obsidian
+
+Si `projects.dir` está dentro de una bóveda, las fichas nuevas se llaman como su carpeta
+(`mi-canal/mi-canal.md`), porque Obsidian muestra y enlaza cada nota por el nombre de su archivo.
+Las `PROJECT.md` que ya existen siguen valiendo; si las renombras en Obsidian al nombre de su
+carpeta, Eurus las reconoce igual. Cómo mover las fichas y qué hace con las notas:
+[notes.md](notes.md).
 
 ### Recursos
 
 Lo que Eurus guarda para una ficha (notas, referencias, borradores) va en su carpeta, nunca suelto
 en `projects.dir`; un `proyecto` con `ruta` deja sus archivos de trabajo en `ruta`. Los enlaces
-relativos de Materiales parten de `ruta`, o de la carpeta de la ficha si no la tiene.
+relativos de Materiales parten de `ruta`, o de la carpeta de la ficha si no la tiene. Un
+`[[enlace]]` es una nota: Eurus la lee con `memory_search`.
 `<active_project>` lleva `ficha:` (el `PROJECT.md`) y `carpeta:`.
 
 ### `general.md`

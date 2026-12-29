@@ -1,11 +1,12 @@
+import asyncio
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
-from pathlib import Path
 
-from eurus.adapters.memory_index import DatedText, Hit, MemoryIndex, Sources
+from eurus.adapters.memory_index import DatedText, Hit, MemoryIndex, Sources, stamp_of
 from eurus.application import context_files
 from eurus.config import paths
 from eurus.tools import memory_tool
+from eurus.tools.notes import Notes
 from eurus.tools.recall_tool import TOOL_LIMIT, TOOL_PREVIEW, offload
 
 ARCHIVE = "archive"
@@ -24,19 +25,14 @@ def searchable() -> Sources:
     out = {}
     archive = memory_tool.path_for(ARCHIVE)
     if archive.exists():
-        out[ARCHIVE] = (_stamp(archive), memory_tool.archived)
+        out[ARCHIVE] = (stamp_of(archive.stat()), memory_tool.archived)
     for conversation_id, path in context_files.saved().items():
         if conversation_id == context_files.active():
-            stamp, said = f"{_stamp(path)} live", _said_before_compaction
+            stamp, said = f"{stamp_of(path.stat())} live", _said_before_compaction
         else:
-            stamp, said = _stamp(path), _said
+            stamp, said = stamp_of(path.stat()), _said
         out[conversation_id] = (stamp, lambda said=said, c=conversation_id: said(c))
     return out
-
-
-def _stamp(path: Path) -> str:
-    stat = path.stat()
-    return f"{stat.st_mtime_ns} {stat.st_size}"
 
 
 def _spoken(conversation_id: str) -> list[dict]:
@@ -79,24 +75,46 @@ def _line(message: dict) -> str:
 
 
 async def memory_search(
-    index: MemoryIndex, query: str = "", since: str = "", until: str = "", conversation: str = ""
+    index: MemoryIndex,
+    query: str = "",
+    since: str = "",
+    until: str = "",
+    conversation: str = "",
+    notes: Notes | None = None,
+    where: str = "",
+    note: str = "",
 ) -> str:
-    answer = await _answer(index, query, since, until, conversation)
+    if conversation:
+        answer = _whole(conversation)
+    elif note and notes:
+        answer = await asyncio.to_thread(notes.read, note)
+    else:
+        answer = await _answer(index, query, since, until, notes, where)
     return offload(answer, preview=TOOL_PREVIEW, limit=TOOL_LIMIT)
 
 
-async def _answer(index: MemoryIndex, query: str, since: str, until: str, conversation: str) -> str:
-    if conversation:
-        return _whole(conversation)
+async def _answer(
+    index: MemoryIndex, query: str, since: str, until: str, notes: Notes | None, where: str
+) -> str:
     try:
         start, end = _midnight(since), _midnight(until, days_later=1)
     except (ValueError, OverflowError):
         return "since and until take a date (2026-12-18) or a number of days ago (7)."
     today = f"Today is {datetime.now():%A %Y-%m-%d}."
     if not query.strip():
+        if notes and where == "notes":
+            return f"{today} {await notes.changed(start, end)}"
         return f"{today} {await _period(index, start, end)}"
-    hits, by_meaning = await index.search(query, start, end)
-    found = ["Best matches first:", *map(_hit_text, hits)] if hits else ["Nothing found."]
+    if notes and where == "notes":
+        in_notes, by_meaning = await notes.found(query, start, end)
+        found = [in_notes or "Nothing found in the user's notes."]
+    else:
+        in_notes = ""
+        if notes and where != "memory":
+            in_notes, _ = await notes.found(query, start, end, sections=3, linked=1)
+        hits, by_meaning = await index.search(query, start, end, k=3 if in_notes else 6)
+        found = ["Best matches first:", *map(_hit_text, hits)] if hits else ["Nothing found."]
+        found += [in_notes] if in_notes else []
     return "\n\n".join([today, *found, *([] if by_meaning else [WORDS_ONLY_NOTE])])
 
 

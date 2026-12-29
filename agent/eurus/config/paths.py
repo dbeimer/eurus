@@ -28,6 +28,7 @@ SKILLS_OFF_PATH = PROJECT_DIR / "storage/skills_off.json"
 TRACES_DIR = PACKAGE_DIR / "storage/traces"
 FLOW_RUNS_DIR = PACKAGE_DIR / "storage/flow_runs"
 MEMORY_INDEX_PATH = PROJECT_DIR / "storage/memory.db"
+NOTES_INDEX_PATH = PROJECT_DIR / "storage/notes.db"
 CONSOLE_LOG_PATH = PACKAGE_DIR / "storage/logs/console_v2.log"
 
 

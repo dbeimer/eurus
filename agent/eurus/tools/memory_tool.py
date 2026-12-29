@@ -8,6 +8,7 @@ call again with old_text to actually remove one.
 Patrón: tools/memory_tool.py en hermes-agent original.
 """
 
+import asyncio
 import re
 from datetime import date, datetime
 from pathlib import Path
@@ -15,6 +16,7 @@ from typing import Literal
 
 from livekit.agents import RunContext
 
+from eurus.adapters.note_files import NoteFiles
 from eurus.adapters.observability.logging import logger
 from eurus.application import event_types as ET
 from eurus.application.events import emit
@@ -96,7 +98,7 @@ def _append(target: str, content: str) -> None:
 def _when_it_counts(target: str) -> str:
     if target == "vocabulary":
         return "Speech recognition uses it from the next utterance."
-    if target == "archive":
+    if target in ("archive", "note"):
         return "It is not loaded: memory_search finds it."
     used, cap = _chars(_entries(target)), CAPS[target]
     if used <= cap:
@@ -127,6 +129,24 @@ def _drop(target: str, entry: str) -> None:
 
 
 # ─── Acciones ─────────────────────────────────────────────────────────────────
+
+
+async def add_note(files: NoteFiles, project: str | None, title: str, content: str) -> str:
+    if not content.strip():
+        return "Cannot add an empty note. Provide its content."
+    try:
+        path = await asyncio.to_thread(files.create, title, content, project)
+    except ValueError:
+        return "Give the note a title: a few words to find it by."
+    except FileExistsError as exc:
+        return (
+            f"The user already has a note with that name ({exc}) and notes are never rewritten. "
+            "Use a title that says what is new, and link the other one with [[its name]]."
+        )
+    await emit(ET.MEMORY_UPDATED, {"target": "note", "action": "add", "content": path.stem[:80]})
+    logger.info("memory add | target=note file={}", path)
+    linked = f", linked from the card {project}" if project else ""
+    return f"Saved as the note «{path.stem}» ({path}){linked}. {_when_it_counts('note')}"
 
 
 async def _do_add(target: str, content: str) -> str:
