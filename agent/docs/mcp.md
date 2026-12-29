@@ -139,6 +139,61 @@ Para usarla con el asistente, cambia `mcp.servers.local_example.enabled` a `true
 en `eurus/config/config.yaml` y reinicia la sesión. Esa entrada ya apunta al mismo
 servidor local; los ejemplos HTTP y SSE permanecen desactivados.
 
+## Aprobación antes de actuar
+
+Una llamada que actúa en nombre del usuario (enviar un correo, crear un evento) no se ejecuta
+hasta que él la aprueba. La retiene Eurus, no el modelo (`MCPManager`,
+`adapters/livekit/action_approval.py`):
+
+1. La llamada queda guardada con sus argumentos exactos, como un permiso más de los que ya piden
+   los agentes de código (`AcpVoice.pending`), y el modelo recibe `needs_approval`.
+2. El usuario ve una tarjeta con el contenido y Eurus le pregunta. Responde en la tarjeta, de voz
+   o escribiendo.
+3. De palabra, el modelo llama a `permission_choose` y el juez de la voz externa
+   ([external-voice.md](external-voice.md)) lee lo que dijo el usuario desde que se le preguntó.
+   Sin un sí claro a esa acción no pasa nada, y si el juez no responde queda la tarjeta.
+4. Se ejecuta lo que quedó guardado. Un cambio es otra llamada, con otra aprobación.
+
+Nadie espera por ella: una rutina, un flujo o un script reciben `needs_approval` como error y
+siguen; la tarjeta queda una hora. Una conversación nueva retira lo pendiente.
+
+**Qué espera.** Decide el verbo del nombre de la herramienta, o el de su argumento `action`,
+`operation` o `method`: enviar, responder, reenviar, publicar, compartir, invitar, pagar o borrar,
+y crear o cambiar eventos, mensajes, issues o comentarios (`application/approvals.py`). Leer,
+crear borradores, mover el ratón o escribir archivos no esperan. Las anotaciones de MCP no sirven
+para distinguirlos: son opcionales y un clic puede llevar las mismas que un correo.
+
+`approval` (opcional, en `config.yaml` o en la aplicación) lo cambia para un servidor: `auto` (por
+defecto), `always` (cada llamada, también las de leer) o `never`. Pon `always` en un servidor cuyos
+nombres no digan lo que hacen.
+
+| Quién llama | Qué pasa |
+| --- | --- |
+| Modelo directo, búsqueda de tools, flujos y scripts | Pasan por `MCPManager`: esperan |
+| Cerebro ACP | Un servidor que puede actuar no va directo al agente: sigue por Eurus y espera ([acp.md](acp.md)) |
+| Agentes de código (`codeAgents: true`) | Lo conectan ellos: valen los permisos de cada agente, no esta aprobación |
+| Consola, sin la aplicación | Nadie puede aprobar: la llamada se rechaza |
+| `eurus mcp call` | Se ejecuta: la escribe el usuario |
+
+**Límites.** Cubre los MCP, no la terminal, con la que un modelo puede actuar por otra vía. De voz,
+la pregunta la redacta el modelo; el contenido exacto está en la tarjeta. No es elicitation: los
+servidores que la exigen (Google en `/mcp/v1`) siguen sin poder usarse para enviar.
+
+## Calendario de macOS
+
+La entrada `calendar` de `config.yaml` lee y, con tu aprobación, cambia los calendarios de
+Calendario.app, incluidas las cuentas de iCloud, Google o Exchange que tengas ahí. No usa OAuth.
+Es [mcp-server-apple-events](https://github.com/FradSer/mcp-server-apple-events) (MIT, de
+terceros), con la versión fija, por EventKit; necesita Node 20 o posterior.
+
+1. Pon `enabled: true` en `mcp.servers.calendar` y reinicia la sesión.
+2. La primera vez, macOS pide acceso completo al calendario a nombre de quien lanza el agente:
+   Eurus, o la terminal si lo arrancas a mano. Se cambia en Ajustes del Sistema → Privacidad y
+   seguridad → Calendarios.
+
+Quedan apagadas sus herramientas de Recordatorios. Invitar a otras personas pasa además por
+Calendario.app y pide el permiso de Automatización, que la aplicación no declara.
+
 ## Agregar un servidor
 
 Edita `eurus/config/config.yaml`: `mcp.servers` es un mapa por identificador estable

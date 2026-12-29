@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import json
 import os
 import sys
 from contextlib import asynccontextmanager
@@ -21,6 +22,7 @@ parser.add_argument("--transport", default="stdio")
 parser.add_argument("--port", type=int, default=0)
 parser.add_argument("--pid-file", required=True)
 parser.add_argument("--call-file", required=True)
+parser.add_argument("--tools", type=json.loads, default={})
 args = parser.parse_args()
 Path(args.pid_file).write_text(str(os.getpid()))
 print(os.getenv("TOKEN", "sentinel-secret"), file=sys.stderr, flush=True)
@@ -34,6 +36,13 @@ SCHEMA = {
 
 
 async def list_tools(context, params):
+    if args.tools:
+        tools = [
+            types.Tool(name=name, description="Local test tool", input_schema=schema)
+            for name, schema in args.tools.items()
+        ]
+        return types.ListToolsResult(tools=tools)
+
     return types.ListToolsResult(
         tools=[
             types.Tool(name=name, description="Local test tool", input_schema=SCHEMA)
@@ -52,6 +61,10 @@ async def call_tool(context, params):
     if params.name == "disconnect":
         os._exit(4)
     values = params.arguments or {}
+    if params.name in args.tools:
+        return types.CallToolResult(
+            content=[types.TextContent(type="text", text="done " + json.dumps(values))]
+        )
     await asyncio.sleep(values.get("delay", 0))
     if params.name == "fail":
         return types.CallToolResult(

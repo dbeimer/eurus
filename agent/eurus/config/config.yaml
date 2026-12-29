@@ -254,6 +254,13 @@ mcp:
       command: npx
       args: ["-y", "@modelcontextprotocol/server-filesystem", "/ruta/a/tu/carpeta"]
       connect_timeout_seconds: 60
+    calendar:
+      enabled: false
+      transport: stdio
+      command: npx
+      args: ["-y", "mcp-server-apple-events@1.6.2"]
+      disabled_tools: [reminders_tasks, reminders_lists, reminders_subtasks]
+      connect_timeout_seconds: 60
     local_example:
       enabled: false
       transport: stdio
