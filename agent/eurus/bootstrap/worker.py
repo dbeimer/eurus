@@ -61,9 +61,11 @@ async def entrypoint(ctx):
     screen = ScreenWatch(ctx.room, screen_options(settings.data.get("screen", {}))["width"])
     # The desktop client ships its selected MCP servers in the room metadata.
     extra = servers_from_client(ctx.room.metadata)
-    servers = settings.mcp_servers + tuple(
-        s for s in extra if s.id not in {c.id for c in settings.mcp_servers}
-    )
+    # A disabled config.yaml entry yields to the client's entry with the same id.
+    enabled_ids = {c.id for c in settings.mcp_servers if c.enabled}
+    servers = tuple(
+        c for c in settings.mcp_servers if c.enabled or c.id not in {s.id for s in extra}
+    ) + tuple(s for s in extra if s.id not in enabled_ids)
     from eurus.adapters.livekit.oauth import room_token_source
 
     async with open_runtime(
@@ -284,7 +286,7 @@ REJOIN_ATTRIBUTE = "eurus.rejoin"  # set by a client that restarts into the same
 def _keep_for_rejoin(room, runtime):
     """A client with `eurus.rejoin` that leaves without clearing it (its app restarts) finds the
     session as it was: only then the SDK does not close it. Hanging up clears it first. If nobody
-    comes back, LiveKit closes the empty room (20 s) and the job ends with it.
+    comes back, LiveKit closes the empty room (`departure_timeout`) and the job ends with it.
 
     While it is away `runtime.client_away` holds the notices (`LiveKitVoice.is_safe`).
     """
@@ -475,7 +477,7 @@ def _wire_listening(participant, runtime, wake) -> None:
 
 def _register_tasks(room, runtime, voice, flows, settings):
     """Task tracking: the `task` and `code_start` tools, its RPCs and its due notices."""
-    from eurus.adapters.livekit.task_rpc import TaskEngine, TaskNotices, users_turn
+    from eurus.adapters.livekit.task_rpc import TaskEngine, TaskNotices, users_turn, users_words
     from eurus.code_agents import client as code_agents_client
     from eurus.tools import acp_tool
 
@@ -492,6 +494,7 @@ def _register_tasks(room, runtime, voice, flows, settings):
         queue=voice.queue,
         publish=lambda attrs: room.local_participant.set_attributes(attrs),
         user_ordering=user_ordering,
+        users_words=lambda: users_words(runtime.session.history.items),
         flows=flows,
         voice_llm=lambda: runtime.session.llm,
         connected=lambda: bool(room.remote_participants),

@@ -1,6 +1,6 @@
 // Check for groupToolRuns (src/components/toolGroups.ts). Run: node scripts/check-tool-groups.ts
 import assert from 'node:assert/strict'
-import { groupToolRuns, summarizeCounts } from '../src/components/toolGroups.ts'
+import { groupToolRuns, summarizeCounts, toolState } from '../src/components/toolGroups.ts'
 import { toolMedia } from '../src/components/toolMedia.ts'
 import type { Part, ToolCallPart } from '../src/types/acp.ts'
 
@@ -23,6 +23,10 @@ if (run[0].type === 'group') {
 
 // Lone exploration call stays its own row.
 assert.deepEqual(shape([text, tc('read'), text]), ['text', 'read', 'text'])
+
+// Neither does a call that waits for approval, or did not get it.
+assert.deepEqual(shape([tc('read'), tc('read'), tc('execute', 'needs_approval'), tc('other', 'rejected')]), ['G2', 'execute', 'other'])
+assert.deepEqual(['in_progress', 'failed', 'needs_approval', 'completed'].map(toolState), ['running', 'error', 'needs_approval', 'completed'])
 
 // An edit cuts the run: 3 reads, edit, 2 reads.
 assert.deepEqual(shape([tc('read'), tc('read'), tc('read'), tc('edit'), tc('read'), tc('read')]), ['G3', 'edit', 'G2'])

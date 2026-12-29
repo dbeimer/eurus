@@ -4,6 +4,10 @@ import os
 import sys
 
 
+def always_available() -> float:
+    return 0.0
+
+
 def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "mcp":
         from eurus.presentation.mcp_cli import main as mcp_main
@@ -28,4 +32,8 @@ def main() -> None:
     # Set by the desktop app when it launches this worker: only rooms that ask for this name
     # get it. Empty keeps automatic dispatch (every new room).
     agent_name = os.environ.get("EURUS_AGENT_NAME", "")
-    agents.cli.run_app(agents.WorkerOptions(entrypoint_fnc=entrypoint, agent_name=agent_name))
+    agents.cli.run_app(
+        agents.WorkerOptions(
+            entrypoint_fnc=entrypoint, agent_name=agent_name, load_fnc=always_available
+        )
+    )

@@ -48,6 +48,9 @@ ANSWERED = "Already answered on screen or withdrawn."
 class ActionApprovals:
     def __init__(self, voice, judge) -> None:
         self.voice, self.judge = voice, judge
+        # (request id, status, text) of what happens to a held call; `tool_events` sets it.
+        self.on_status: Callable[[str, str, str], None] | None = None
+        self._unanswered: set[str] = set()
         voice.labels[OWN] = "Eurus"
 
     async def hold(self, question: str, arguments: dict, run: Callable[[], Awaitable[str]]) -> str:
@@ -68,6 +71,21 @@ class ActionApprovals:
         """Asks for one that no call of the model is waiting to hear about."""
         await self.voice.queue.post(Entry(SOURCE, "action_pending", uuid.uuid4().hex, text))
 
+    def _report(self, held: PendingPermission, status: str, text: str = "") -> None:
+        self._unanswered.discard(held.request_id)
+        if self.on_status is not None:
+            self.on_status(held.request_id, status, text)
+
+    async def _run(self, held: PendingPermission, run) -> str:
+        self._report(held, "in_progress")
+        try:
+            text = await run()
+        except BaseException as exc:  # an interrupted call too: its card never stays running
+            self._report(held, "failed", str(exc))
+            raise
+        self._report(held, "completed", text)
+        return text
+
     async def _open(self, question: str, arguments: dict, run) -> PendingPermission:
         held = PendingPermission(
             request_id=uuid.uuid4().hex[:8],
@@ -82,6 +100,7 @@ class ActionApprovals:
         held.on_choice = partial(self._chosen_by_voice, held, run, time.time())
         held.future.add_done_callback(lambda _: self._closed(held))
         self.voice.pending[held.request_id] = held
+        self._unanswered.add(held.request_id)
         asyncio.get_running_loop().call_later(
             CARD_TIMEOUT, self.voice.pending.cancel, held.request_id
         )
@@ -92,6 +111,8 @@ class ActionApprovals:
         return held
 
     def _closed(self, held: PendingPermission) -> None:
+        if held.request_id in self._unanswered:  # expired or withdrawn
+            self._report(held, "cancelled")
         self.voice._signal("withdrawPermissionFromBrain", held.request_id)
         self.voice._forget(held.request_id)
         self.voice._track(asyncio.create_task(self.judge.close()))
@@ -106,13 +127,17 @@ class ActionApprovals:
         if held.future.done():
             return
         logger.info("Aprobación | {} en pantalla | {}", option, held.question)
+        if option == "accept":
+            self._unanswered.discard(held.request_id)  # `_run` reports it
+        else:
+            self._report(held, "rejected" if option == "reject" else "cancelled")
         await self.voice.cancel_permission({"requestId": held.request_id, "option": option})
         if option == "accept":
             await self._run_and_tell(held, run)
 
     async def _run_and_tell(self, held: PendingPermission, run) -> None:
         try:
-            kind, text = "action_done", await run()
+            kind, text = "action_done", await self._run(held, run)
         except Exception as exc:
             kind, text = "action_failed", str(exc)
         text = outside.mark(offload(text, limit=RESULT_CAP), held.question)
@@ -133,9 +158,13 @@ class ActionApprovals:
                 return NOT_CLEAR
         if held.future.done():
             return ANSWERED
+        if accepted:
+            self._unanswered.discard(held.request_id)  # `_run` reports it
+        else:
+            self._report(held, "rejected")
         held.future.set_result(option["id"])
         logger.info("Aprobación | {} de palabra | {}", option["id"], held.question)
-        return await run() if accepted else REJECTED
+        return await self._run(held, run) if accepted else REJECTED
 
     def _said(self, since: float) -> str:
         return "\n".join(

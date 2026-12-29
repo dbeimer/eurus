@@ -1,9 +1,10 @@
 import { createContext, memo, useContext, useSyncExternalStore } from 'react'
 import { sentOfCard, watchSent } from '../lib/sentCards'
 import { usePanelApi } from '../hooks/usePanelApi'
-import { Wrench, FileText, FilePen, Loader, CheckCircle, AlertCircle, ArrowUpRight, Play, Music, Film, Image as ImageIcon } from 'lucide-react'
+import { FileText, FilePen, ArrowUpRight, Play, Music, Film, Image as ImageIcon } from 'lucide-react'
 import type { Message, Part } from '../types/acp'
-import { diffsOf, groupToolRuns, summarizeCounts } from './toolGroups'
+import { diffsOf, groupToolRuns, HELD_LABEL, summarizeCounts, toolState } from './toolGroups'
+import ToolStatus, { statusColor } from './ToolStatus'
 import { toolMedia, type ToolMedia } from './toolMedia'
 import MarkdownRenderer from './MarkdownRenderer'
 import QuestionCard from './QuestionCard'
@@ -29,13 +30,6 @@ interface MessageBubbleProps {
   raw?: boolean
 }
 
-function ToolStatusIcon({ status }: { status: string }) {
-  if (status === 'running') return <Loader size={11} strokeWidth={1.5} style={{ color: 'var(--color-orange)', animation: 'spin 2s linear infinite' }} />
-  if (status === 'completed') return <CheckCircle size={11} strokeWidth={1.5} style={{ color: 'var(--color-status-done)' }} />
-  if (status === 'error') return <AlertCircle size={11} strokeWidth={1.5} style={{ color: 'var(--color-danger)' }} />
-  return <Wrench size={11} strokeWidth={1.5} style={{ color: 'var(--color-fg-muted)' }} />
-}
-
 // A tool's output: content[] text blocks, or rawOutput as a string / text-block list.
 const blockTexts = (blocks: unknown): string[] =>
   Array.isArray(blocks)
@@ -46,11 +40,6 @@ const blockTexts = (blocks: unknown): string[] =>
     : typeof blocks === 'string' ? [blocks] : []
 const outputOf = (part: ToolCallPart) =>
   [...blockTexts(part.content), ...(part.content?.length ? [] : blockTexts(part.rawOutput))].join('\n')
-const statusColor = (status: string) =>
-  status === 'running' ? 'var(--color-status-running)'
-    : status === 'completed' ? 'var(--color-status-done)'
-      : status === 'error' ? 'var(--color-status-error)'
-        : 'var(--color-fg-ghost)'
 const mono = 'ui-monospace, SFMono-Regular, Menlo, monospace'
 
 /** Any tool call, opened like the terminal's: what it was given and what it answered. */
@@ -59,15 +48,16 @@ function ToolDetails({ part, quiet }: { part: ToolCallPart; quiet?: boolean }) {
   const diffs = diffsOf(part)
   const args = !diffs.length && input && Object.keys(input).length ? JSON.stringify(input, null, 2) : null
   const output = outputOf(part)
-  const verb = part.status === 'running' ? 'Usando' : part.status === 'error' ? 'Falló' : 'Usó'
+  const state = toolState(part.status)
+  const verb = state in HELD_LABEL ? '' : state === 'running' ? 'Usando ' : state === 'error' ? 'Falló ' : 'Usó '
   const pre: React.CSSProperties = { margin: '4px 0 0', fontSize: '10px', color: 'var(--color-fg-tertiary)', whiteSpace: 'pre-wrap', maxHeight: '240px', overflow: 'auto', lineHeight: 1.5, fontFamily: mono }
   const label: React.CSSProperties = { margin: '6px 0 0', fontSize: '9px', fontWeight: 600, letterSpacing: '0.05em', textTransform: 'uppercase', color: 'var(--color-fg-placeholder)' }
   return (
     <details open={diffs.length > 0 || undefined} style={{ margin: 0, fontSize: '11px', borderLeft: `2px solid ${statusColor(part.status)}`, paddingLeft: '10px' }}>
       <summary style={{ cursor: 'pointer', listStyle: 'none', display: 'flex', alignItems: 'center', gap: '6px', userSelect: 'none', color: 'var(--color-fg-tertiary)', minWidth: 0 }}>
-        <ToolStatusIcon status={part.status} />
+        <ToolStatus status={part.status} />
         <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-          {quiet ? `${verb} ${part.title.replace(/_/g, ' ')}` : <code style={{ fontFamily: mono, color: 'var(--color-fg-2)' }}>{part.title}</code>}
+          {quiet ? `${verb}${part.title.replace(/_/g, ' ')}` : <code style={{ fontFamily: mono, color: 'var(--color-fg-2)' }}>{part.title}</code>}
         </span>
       </summary>
       {diffs.map((d, i) => <DiffView key={i} path={d.path} oldText={d.oldText ?? null} newText={d.newText} />)}
@@ -271,17 +261,12 @@ function MessageBubble({ message, agentName, panelId, quiet, raw = !quiet }: Mes
           : typeof blocks === 'string' ? [blocks] : []
       const output = [...texts(part.content), ...(part.content?.length ? [] : texts(part.rawOutput))]
         .map((t) => t.replace(/^```\w*\n|\n```\s*$/g, '')).join('\n') // Claude Code fences it
-      const statusColor =
-        part.status === 'running' ? 'var(--color-status-running)'
-          : part.status === 'completed' ? 'var(--color-status-done)'
-            : part.status === 'error' ? 'var(--color-status-error)'
-              : 'var(--color-fg-ghost)'
       content = (
-        <details style={{ margin: 0, fontSize: '11px', borderLeft: `2px solid ${statusColor}`, paddingLeft: '10px' }}>
+        <details style={{ margin: 0, fontSize: '11px', borderLeft: `2px solid ${statusColor(part.status)}`, paddingLeft: '10px' }}>
           <summary style={{ cursor: 'pointer', listStyle: 'none', display: 'flex', alignItems: 'center', gap: '6px', userSelect: 'none' }}>
             {quiet && part.status === 'completed'
               ? <span style={{ fontSize: '8px' }} className="thought-arrow">{'\u25B6'}</span> // like a group: it opens
-              : <ToolStatusIcon status={part.status} />}
+              : <ToolStatus status={part.status} />}
             <code style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '11px', color: 'var(--color-fg-faint)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%' }}>
               {input.command}
             </code>
@@ -420,7 +405,7 @@ function MessageBubble({ message, agentName, panelId, quiet, raw = !quiet }: Mes
             return ( // Edits of one file in a row: one block, their diffs in order.
               <details key={seg.items[0].part.toolCallId} open style={{ margin: 0, fontSize: '11px', borderLeft: '2px solid var(--color-edge-secondary)', paddingLeft: '10px' }}>
                 <summary style={{ cursor: 'pointer', listStyle: 'none', display: 'flex', alignItems: 'center', gap: '6px', userSelect: 'none', color: 'var(--color-fg-tertiary)' }} title={seg.path}>
-                  {seg.running ? <ToolStatusIcon status="running" /> : <FilePen size={11} strokeWidth={1.5} />}
+                  {seg.running ? <ToolStatus status="running" /> : <FilePen size={11} strokeWidth={1.5} />}
                   {seg.items.length} ediciones · {seg.path.split('/').pop()}
                 </summary>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '6px' }}>
@@ -433,7 +418,7 @@ function MessageBubble({ message, agentName, panelId, quiet, raw = !quiet }: Mes
             <div key={seg.items[0].part.toolCallId}>
             <details style={{ margin: 0, fontSize: '11px', borderLeft: '2px solid var(--color-edge-secondary)', paddingLeft: '10px' }}>
               <summary style={{ cursor: 'pointer', listStyle: 'none', display: 'flex', alignItems: 'center', gap: '6px', userSelect: 'none', color: 'var(--color-fg-tertiary)' }}>
-                {seg.running ? <ToolStatusIcon status="running" /> : <span style={{ fontSize: '8px' }} className="thought-arrow">{'\u25B6'}</span>}
+                {seg.running ? <ToolStatus status="running" /> : <span style={{ fontSize: '8px' }} className="thought-arrow">{'\u25B6'}</span>}
                 {summarizeCounts(seg.counts)}
               </summary>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '6px' }}>

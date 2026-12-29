@@ -17,6 +17,7 @@ from livekit.agents.llm import ToolError
 from livekit.agents.utils import http_context
 from livekit.plugins import openai
 
+from eurus.adapters.livekit import tool_events
 from eurus.adapters.livekit.acp_rpc import AcpVoice
 from eurus.adapters.livekit.action_approval import ActionApprovals
 from eurus.adapters.livekit.session import SessionRuntime
@@ -68,12 +69,17 @@ class World:
         self.calls_path, self.verdict, self.asked = calls, "YES", []
         self.answer = asyncio.get_running_loop().create_future()
         self.rpcs: list[tuple[str, dict]] = []
+        self.shown: list[tuple[str, str]] = []
 
     async def rpc(self, *, method, payload, **_):
         self.rpcs.append((method, json.loads(payload)))
         if method == "requestPermissionFromBrain":
             return json.dumps({"optionId": await self.answer})
         return "{}"
+
+    async def send_text(self, text: str, **_) -> None:
+        event = json.loads(text)
+        self.shown.append((event["title"], event["status"]))
 
     async def ask(self, message: str) -> str:
         self.asked.append(message)
@@ -85,6 +91,10 @@ class World:
 
     def tool(self, original: str):
         return self.mcp.catalog[("calendar", original)].published_name
+
+    def states(self, name: str) -> list[str]:
+        """What the chat showed of a tool's call, in order."""
+        return [status for title, status in self.shown if title == name]
 
     async def say(self, text: str, *script) -> None:
         self.agent.script = deque(script)
@@ -142,6 +152,8 @@ async def world(tmp_path, **kw):
             await runtime.start(w.agent)
             w.voice = w.agent.acp = AcpVoice(room, runtime)
             w.mcp.approvals = ActionApprovals(w.voice, judge)
+            room.local_participant.send_text = w.send_text
+            tool_events.register(room, runtime)
             await w.agent.rebuild()
             yield w
     finally:
@@ -204,6 +216,30 @@ async def test_rejecting_or_closing_the_card_does_nothing(tmp_path, answer):
         await until(lambda: not w.voice.pending)
         await w.say("sí", w.approve())
         assert w.calls == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "spoken", "end"),
+    [
+        ("accept", None, ["in_progress", "completed"]),
+        ("reject", None, ["rejected"]),
+        (None, None, ["cancelled"]),
+        (None, True, ["in_progress", "completed"]),
+        (None, False, ["rejected"]),
+    ],
+)
+async def test_the_chat_shows_it_waiting_and_then_the_outcome(tmp_path, answer, spoken, end):
+    async with world(tmp_path) as w:
+        events = w.tool("calendar_events")
+        await w.say("agenda dentista", (events, EVENT), "¿Lo creo?")
+        await until(lambda: w.states(events) == ["in_progress", "needs_approval"])
+        if spoken is None:
+            w.answer.set_result(answer)
+        else:
+            await w.say("respuesta", w.approve(spoken), "Listo.")
+        await until(lambda: len(w.states(events)) >= 2 + len(end))
+        await asyncio.sleep(0.05)
+        assert w.states(events)[2:] == end
 
 
 async def test_reading_does_not_wait_and_repeating_the_call_does_not_ask_twice(tmp_path):

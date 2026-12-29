@@ -35,9 +35,9 @@ texto de otros va en `BRINGS`.
 Un sí a un clic en el navegador vale para ese sitio hasta que vuelvas a hablar.
 
 Pregunta con la aprobación de [mcp.md](mcp.md#aprobación-antes-de-actuar): la misma tarjeta, la
-misma voz y el mismo juez. La tarjeta dice además después de leer qué lo pide. Enviar un correo o
-crear un evento espera siempre, se haya leído algo o no. Sin la aplicación nadie puede aprobar y la
-acción se rechaza.
+misma voz, el mismo juez y el mismo «Esperando aprobación» en el chat. La tarjeta dice además
+después de leer qué lo pide. Enviar un correo o crear un evento espera siempre, se haya leído algo
+o no. Sin la aplicación nadie puede aprobar y la acción se rechaza.
 
 ## Cerebro ACP
 

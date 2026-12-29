@@ -522,3 +522,29 @@ def test_models_come_from_the_option_that_sets_them():
     ] == "m"
     only = acp.extract_models({"models": legacy})
     assert only["currentModelId"] == "m[low]"
+
+
+@pytest.mark.parametrize(
+    ("answer", "shown", "end"),
+    [("yes", "in_progress", "failed"), ("no", "rejected", "rejected"),
+     (None, "rejected", "rejected"), ("stop", "cancelled", "cancelled")],
+)  # fmt: skip
+def test_a_call_that_asks_permission_shows_it_in_its_panel(core, answer, shown, end):
+    add(core, ("a", {}))
+    options = [{"optionId": "yes", "kind": "allow_once"}, {"optionId": "no", "kind": "reject_once"}]
+    states = lambda: [u["status"] for u in core.sessions["a"].replay.items]  # noqa: E731
+
+    async def go():
+        reply = asyncio.get_running_loop().create_future()
+        params = {"toolCall": {"toolCallId": "t"}, "options": options}
+        S._Inbound("a", 0).permission(params, reply)
+        assert states() == ["needs_approval"]
+        if answer == "stop":
+            S.release_requests("a")
+        else:
+            S.respond(next(iter(core.pending)), {"option": answer})
+        failed = {"sessionUpdate": "tool_call_update", "toolCallId": "t", "status": "failed"}
+        S.on_update("a", 0, failed)  # what the agent says after a no
+        assert states()[1:] == [shown, end]
+
+    asyncio.run(go())
