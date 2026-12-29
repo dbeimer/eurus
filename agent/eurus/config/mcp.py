@@ -34,7 +34,6 @@ class ServerConfig:
     # App OAuth connection (its id in the app's settings): the access token comes from the app
     # by RPC on each use (docs/oauth.md). Only app servers have one.
     oauth: str | None = None
-    # Whether its calls wait for the user's yes: `auto` = those that act for them.
     approval: str = "auto"
 
 

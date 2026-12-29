@@ -15,6 +15,7 @@ import time
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass, field
+from functools import partial
 
 from jsonschema import validators
 from livekit.agents import RunContext, function_tool
@@ -242,7 +243,6 @@ def passes(config: ServerConfig) -> bool:
 
 
 def asks(config: ServerConfig, remote: RemoteTool, arguments: dict | None = None) -> bool:
-    """This call waits for the user's approval; without `arguments`, whether some call would."""
     if config.approval != "auto":
         return config.approval == "always"
     if arguments is None:
@@ -268,7 +268,7 @@ class MCPManager:
         self.token_source = token_source  # app OAuth tokens by RPC (adapters/mcp/oauth.py)
         self.reserved_names = set(reserved_names)
         self.clients = {}
-        self.approvals = None  # ActionApprovals: who asks the user before acting for them
+        self.approvals = None
         self.catalog: dict[tuple[str, str], RemoteTool] = {}
         self.status: dict[str, str] = {}
         # Per connection: `{connection}` in a server's default arguments and setup calls becomes
@@ -410,14 +410,13 @@ class MCPManager:
                 raise ToolError(str(exc)) from None
             raise ToolError(
                 await self.approvals.hold(
-                    remote.server_id,
-                    remote.original_name,
+                    f"Eurus quiere usar {remote.original_name} en {remote.server_id}",
                     raw_arguments,
-                    lambda context: run(raw_arguments, context),
+                    partial(run, raw_arguments, context),
                 )
             )
 
-        async def run(raw_arguments: dict, context: RunContext | None):
+        async def run(raw_arguments: dict, context: RunContext = None):
             try:
                 result = await self.call(remote.server_id, remote.original_name, raw_arguments)
             except MCPError as exc:
@@ -455,7 +454,6 @@ class MCPManager:
         return tool
 
     def _complete(self, remote, arguments):
-        """The arguments the server gets, with its defaults, checked against the schema."""
         try:
             if not isinstance(arguments, dict):
                 raise ValueError()

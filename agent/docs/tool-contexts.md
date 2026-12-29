@@ -37,8 +37,7 @@ servidores MCP van directos a él (ver [acp.md](acp.md)).
 | Contexto | Herramientas | Entra por | Sale por |
 |---|---|---|---|
 | `code` | `acp_send`, `acp_session`, `acp_outbox`, `acp_set_option`, `bridge` | `acp_create_session` o `acp_load_session` con éxito; RPC `setBridge` activo; aviso ACP entrante; `tool_context enable code` | señal `acp_sessions` en 0 (el host ACP no tiene sesiones); error `state_gone` de sus herramientas; reinicio |
-| `permission` | `permission_choose`, `permission_describe` | evento `request` del host ACP (permiso) | sin permisos pendientes; reinicio |
-| `approval` | `action_approve` | una llamada MCP que espera la aprobación del usuario ([mcp.md](mcp.md)) | ninguna pendiente; reinicio |
+| `permission` | `permission_choose`, `permission_describe` | evento `request` del host ACP (permiso); una llamada MCP que espera la aprobación del usuario ([mcp.md](mcp.md)) | sin permisos pendientes; reinicio |
 | `reading` | `reading` | `tool_context enable reading` | reinicio |
 | `pdf` | `pdf_comments`, `reading` | `client_content_show` con `type: "pdf"` y éxito; `tool_context enable pdf` | señal `windows.pdf` en 0 (retenido mientras se lee en voz alta); salida del cliente con visor; reinicio |
 | `admin` | `skill_manage`, `client_app_restart` | `tool_context enable admin` | reinicio |
@@ -83,7 +82,7 @@ Herramienta general con dos acciones:
   active: client_content_close_by_source`).
 - `enable` con `name`: activa el contexto. Responde `enabled <nombre>: <herramientas>…`,
   `unchanged <nombre>` si ya estaba activo o `error unknown-context: valid: code, pdf,
-  reading, admin, approval, permission` si no existe.
+  reading, admin, permission` si no existe.
 
 No hay acción para desactivar ni para reactivar una herramienta excluida.
 

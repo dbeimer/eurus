@@ -25,7 +25,6 @@ async def test_worker_uses_shared_lifecycle_and_retains_host_greeting(monkeypatc
         state=SimpleNamespace(session_id="worker"),
         wake=None,
         mcp=Mock(),
-        interaction=Mock(before_reset=[]),
         _spawn=lambda coro: coro.close(),
     )
 
@@ -181,7 +180,6 @@ async def test_worker_resumes_only_on_request_with_a_saved_transcript(
         state=ConversationState(),
         wake=None,
         mcp=Mock(),
-        interaction=Mock(before_reset=[]),
         _spawn=lambda coro: coro.close(),
     )
 

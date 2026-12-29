@@ -15,7 +15,6 @@ async def entrypoint(ctx):
 
     from eurus.adapters.livekit import (
         acp_rpc,
-        action_approval,
         card_orders,
         external_voice,
         notice_rpc,
@@ -25,11 +24,12 @@ async def entrypoint(ctx):
         tool_events,
     )
     from eurus.adapters.livekit.acp_relay import AcpRelay
+    from eurus.adapters.livekit.action_approval import ActionApprovals
     from eurus.adapters.livekit.flow_rpc import FlowEngine
     from eurus.adapters.livekit.screen import ScreenWatch
     from eurus.adapters.livekit.session import gate_preemptive_generation
     from eurus.adapters.livekit.terminal_relay import TerminalRelay
-    from eurus.adapters.livekit.voice_judge import APPROVAL, TURN, VoiceJudge
+    from eurus.adapters.livekit.voice_judge import TURN, VoiceJudge
     from eurus.adapters.observability.logging import logger, setup_logger
     from eurus.bootstrap.local import open_runtime
     from eurus.code_agents import client as code_agents_client
@@ -103,8 +103,8 @@ async def entrypoint(ctx):
         judge = VoiceJudge(pipeline)
         voice.live.judge = VoiceJudge(pipeline, TURN, "eurus-judge-panel")
         external_voice.register(ctx.room.local_participant, runtime, voice, judge)
-        action_approval.register(
-            ctx.room, runtime, voice, VoiceJudge(pipeline, APPROVAL, "eurus-judge-approval")
+        runtime.mcp.approvals = ActionApprovals(
+            voice, VoiceJudge(pipeline, session="eurus-judge-approval")
         )
         # Flows: general tools; their ACP stages ride on `voice` (add-agent-flows D4, D8).
         flows = FlowEngine(
@@ -485,28 +485,6 @@ def _register_tasks(room, runtime, voice, flows, settings):
             return False
         return users_turn(runtime.session.history.items)
 
-    async def ask_user(question: str, options: list[dict]) -> str | None:
-        """A card in the client's confirmation window; None if nobody chose."""
-        title, _, detail = question.partition("\n")
-        kinds = {"accept": "allow_once", "reject": "reject_once"}
-        payload = {
-            "requestId": f"task-{uuid.uuid4().hex[:8]}",
-            "question": title,
-            # With a card the client asks inside its chat while that is in view.
-            "card": {"title": title, "detail": detail},
-            "options": [
-                {"optionId": o["id"], "name": o["label"], "kind": kinds.get(o["id"], "")}
-                for o in options
-            ],
-        }
-        raw = await room.local_participant.perform_rpc(
-            destination_identity=voice._client_identity(),
-            method="requestPermissionFromBrain",
-            payload=json.dumps(payload, ensure_ascii=False),
-            response_timeout=3600.0,
-        )
-        return json.loads(raw).get("optionId")
-
     engine = TaskEngine(
         settings.projects_dir,
         code_agents_client.get(),
@@ -517,7 +495,9 @@ def _register_tasks(room, runtime, voice, flows, settings):
         flows=flows,
         voice_llm=lambda: runtime.session.llm,
         connected=lambda: bool(room.remote_participants),
-        ask_user=ask_user,
+        ask_user=lambda question, options: voice.ask_card(
+            f"task-{uuid.uuid4().hex[:8]}", question, options
+        ),
         active_card=lambda: runtime.agent.active_project,
     )
     voice.queue.sources["tasks"] = TaskNotices(runtime, engine)
@@ -614,7 +594,6 @@ async def _attach_client_tools(room, runtime, identity: str, voice=None, agent_m
     """
     import asyncio
     import contextlib
-    import json
 
     from livekit.agents.llm import ToolContext
     from loguru import logger
@@ -983,7 +962,6 @@ def _some_path(name: str) -> dict:
 def _attachments(event) -> list[dict]:
     """The files attached to a typed message (text-stream attribute, not its text):
     `{name, path?}`; older clients send bare names."""
-    import json
 
     raw = (event.info.attributes or {}).get("eurus.attachments") if event.info else None
     try:
@@ -1044,7 +1022,6 @@ async def _on_text(
 def _register_oauth(participant, runtime, servers) -> None:
     """`oauthChanged` from the app: an OAuth server signed in (connect it now and publish its
     tools) or signed out / expired (its tools leave). docs/oauth.md."""
-    import json
 
     async def oauth_changed(data) -> str:
         payload = json.loads(data.payload or "{}")
@@ -1068,7 +1045,6 @@ def _register_oauth(participant, runtime, servers) -> None:
 
 def _register_rpc(participant, runtime, on_reset=None, voice=None, config=None) -> None:
     """RPC any client calls on the agent; each returns {"ok": bool, "code": str}."""
-    import json
 
     from eurus.config.remote import AgentConfig
     from eurus.config.settings import ConfigurationError

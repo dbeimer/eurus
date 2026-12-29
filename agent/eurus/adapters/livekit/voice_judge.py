@@ -34,7 +34,8 @@ COMMAND = (
     "there are none; no code, paths, symbols, markdown or quotes, and nothing else.\n"
     "REPLY: what the user said after your last ASK. Answer YES only if they clearly approve that "
     "action as it is. Answer NO if they refuse it, correct it, set a condition, want something "
-    "else or ask something before deciding. Answer OTHER if it has nothing to do with it.\n"
+    "else or ask something before deciding, or if the lines of the assistant, when there are any, "
+    "told them another action. Answer OTHER if it has nothing to do with it.\n"
     "Judge each message on its own; for STOP, GO, YES, NO and OTHER answer only that word." + DATA
 )
 # A session of the panel: its whole turn.
@@ -45,16 +46,6 @@ TURN = (
     "wrong or doing damage, or correct or replace what it is working on. Answer GO for anything "
     "that can wait until it finishes: an addition, something for later, a question, a comment or "
     "approval. Judge each message on its own. Answer only STOP or GO." + DATA
-)
-# An MCP call that acts for the user.
-APPROVAL = (
-    "A voice assistant is about to do something in its user's name (send a mail, create an "
-    "event) and asked them first. " + PHRASES + "Each message has the exact action and what was "
-    "said since. Answer YES only if the user clearly approves that action as it is. Answer NO if "
-    "they refuse it, correct it, set a condition or ask something before deciding, or if what the "
-    "assistant told them is not that action (another recipient, date or content). Answer OTHER "
-    "if what they said has nothing to do with it. Judge each message on its own and answer only "
-    "that word." + DATA
 )
 
 

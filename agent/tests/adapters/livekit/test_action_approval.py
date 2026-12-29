@@ -17,8 +17,8 @@ from livekit.agents.llm import ToolError
 from livekit.agents.utils import http_context
 from livekit.plugins import openai
 
-from eurus.adapters.livekit import action_approval
-from eurus.adapters.livekit.proactive import queue_for
+from eurus.adapters.livekit.acp_rpc import AcpVoice
+from eurus.adapters.livekit.action_approval import ActionApprovals
 from eurus.adapters.livekit.session import SessionRuntime
 from eurus.adapters.mcp.manager import ASKS_ITSELF, MCPManager
 from eurus.agent.agent import EurusVoiceAgent
@@ -26,7 +26,23 @@ from eurus.application.state import ConversationState
 from eurus.config.mcp import ServerConfig, parse_servers, servers_from_client
 
 pytestmark = pytest.mark.asyncio
-SERVER = Path(__file__).resolve().parents[2] / "fixtures/mcp_calendar.py"
+SERVER = Path(__file__).resolve().parents[2] / "fixtures/mcp_server.py"
+TOOLS = {
+    "calendar_events": {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": ["read", "create", "update", "delete"]},
+            "title": {"type": "string"},
+            "startDate": {"type": "string"},
+        },
+        "required": ["action"],
+    },
+    "send_message": {
+        "type": "object",
+        "properties": {"to": {"type": "string"}, "body": {"type": "string"}},
+        "required": ["to", "body"],
+    },
+}
 EVENT = {"action": "create", "title": "Dentista", "startDate": "2027-01-04 10:00:00"}
 
 
@@ -50,7 +66,7 @@ class Script(EurusVoiceAgent):
 class World:
     def __init__(self, calls: Path) -> None:
         self.calls_path, self.verdict, self.asked = calls, "YES", []
-        self.answer = asyncio.get_running_loop().create_future()  # what is pressed on the card
+        self.answer = asyncio.get_running_loop().create_future()
         self.rpcs: list[tuple[str, dict]] = []
 
     async def rpc(self, *, method, payload, **_):
@@ -64,16 +80,15 @@ class World:
         return self.verdict
 
     @property
-    def calls(self) -> list:
-        if not self.calls_path.exists():
-            return []
-        return [json.loads(line) for line in self.calls_path.read_text().splitlines()]
+    def calls(self) -> list[str]:
+        return self.calls_path.read_text().splitlines() if self.calls_path.exists() else []
 
     def tool(self, original: str):
         return self.mcp.catalog[("calendar", original)].published_name
 
     async def say(self, text: str, *script) -> None:
         self.agent.script = deque(script)
+        self.voice._user_turn()
         await asyncio.wait_for(
             self.session.generate_reply(user_input=text).wait_for_playout(), timeout=5
         )
@@ -82,13 +97,16 @@ class World:
         items = self.session.history.items
         return [i.output for i in items if i.type == "function_call_output"]
 
+    def done(self) -> str:
+        return json.loads(self.outputs()[-1])["content"][0]["text"]
+
     def approve(self, approved=True):
-        """The model answers with the id it was given."""
 
         def step(chat_ctx):
             asked = next(o for o in reversed(self.outputs()) if o.startswith("needs_approval"))
-            id = re.search(r"approval_id (\w+)", asked)[1]
-            return "action_approve", {"approval_id": id, "approved": approved}
+            id = re.search(r"request_id (\w+)", asked)[1]
+            option = "accept" if approved else "reject"
+            return "permission_choose", {"request_id": id, "option_id": option}
 
         return step
 
@@ -100,8 +118,9 @@ async def until(predicate):
 
 
 def server(calls: Path, **kw) -> ServerConfig:
-    args = (str(SERVER), str(calls))
-    return ServerConfig("calendar", "stdio", command=sys.executable, args=args, **kw)
+    args = [str(SERVER), "--call-file", str(calls), "--pid-file", str(calls.with_name("pid"))]
+    args += ["--tools", json.dumps(TOOLS)]
+    return ServerConfig("calendar", "stdio", command=sys.executable, args=tuple(args), **kw)
 
 
 @asynccontextmanager
@@ -113,13 +132,16 @@ async def world(tmp_path, **kw):
         w.session, ConversationState(interaction_mode="text"), mcp=w.mcp
     )
     w.agent = runtime.agent = Script(tools=w.mcp.tools)
-    room = SimpleNamespace(local_participant=SimpleNamespace(perform_rpc=w.rpc))
-    w.voice = SimpleNamespace(_client_identity=lambda: "mac", note_closed=AsyncMock())
+    room = SimpleNamespace(
+        local_participant=SimpleNamespace(perform_rpc=w.rpc, set_attributes=AsyncMock()),
+        remote_participants={"mac": SimpleNamespace(identity="mac")},
+    )
     judge = SimpleNamespace(ask=w.ask, warm=AsyncMock(), close=AsyncMock())
     try:
         async with http_context.open():
             await runtime.start(w.agent)
-            w.approvals = action_approval.register(room, runtime, w.voice, judge)
+            w.voice = w.agent.acp = AcpVoice(room, runtime)
+            w.mcp.approvals = ActionApprovals(w.voice, judge)
             await w.agent.rebuild()
             yield w
     finally:
@@ -136,18 +158,13 @@ async def test_nothing_happens_until_a_spoken_yes_and_then_exactly_what_was_aske
         assert method == "requestPermissionFromBrain"
         assert "Dentista" in card["card"]["detail"] and "calendar_events" in card["question"]
         await w.say("sí, dale", w.approve(), "Creado.")
-        assert w.calls == [["calendar_events", EVENT]]
-        assert "done" in w.outputs()[-1]
+        assert w.calls == ["calendar_events"] and json.dumps(EVENT) in w.done()
         assert "User: sí, dale" in w.asked[0] and "agenda dentista" not in w.asked[0]
         assert "Dentista" in w.asked[0]
-        await until(
-            lambda: w.rpcs[-1] == ("withdrawPermissionFromBrain", {"requestId": card["requestId"]})
-        )
-        w.answer.set_result(None)  # the withdrawn card answers nothing
-        await asyncio.sleep(0.05)
-        w.voice.note_closed.assert_not_awaited()
-        # The same id does not do it twice.
-        assert "already answered" in await w.approvals._approve(None, card["requestId"], True)
+        withdrawn = ("withdrawPermissionFromBrain", {"requestId": card["requestId"]})
+        await until(lambda: w.rpcs[-1] == withdrawn)
+        w.answer.set_result(None)
+        assert await w.voice._choose("accept", card["requestId"]) == "No permission is pending."
         assert len(w.calls) == 1
 
 
@@ -155,29 +172,28 @@ async def test_the_model_cannot_approve_alone(tmp_path):
     async with world(tmp_path) as w:
         mail = {"to": "ana@x.pe", "body": "Llego tarde"}
         await w.say("escríbele a Ana", (w.tool("send_message"), mail), "¿Lo envío?")
-        # In the same turn as the question: nobody said anything yet.
-        out = await w.approvals._approve(None, next(iter(w.approvals.open)), True)
-        assert out.startswith("needs_user") and w.asked == []
+        alone = await w.voice._choose("accept")
+        assert alone.startswith("needs_user") and w.asked == []
         for verdict in ("NO", "OTHER", ""):
             w.verdict = verdict
             await w.say("mejor dile que no voy", w.approve(), "¿Entonces?")
             assert w.outputs()[-1].startswith("needs_user") and w.calls == []
         await w.say("déjalo", w.approve(False))
-        assert w.outputs()[-1].startswith("Rejected") and not w.approvals.open
+        assert w.outputs()[-1].startswith("Rejected")
+        await until(lambda: not w.voice.pending)
         assert w.calls == []
 
 
 async def test_pressing_the_card_does_it_and_eurus_tells(tmp_path):
     async with world(tmp_path) as w:
         posted = []
-        queue_for(w.runtime).post = AsyncMock(side_effect=posted.append)
-        told = lambda: [e for e in posted if e.source == "approval"]  # noqa: E731
+        w.voice.queue.post = AsyncMock(side_effect=posted.append)
         await w.say("agenda dentista", (w.tool("calendar_events"), EVENT), "¿Lo creo?")
         w.answer.set_result("accept")
-        await until(told)
-        assert w.calls == [["calendar_events", EVENT]]
-        assert told()[0].kind == "action_done" and "done" in told()[0].text
-        assert w.voice.note_closed.await_args.args[2] == {"option": "accept"}
+        await until(lambda: posted and posted[-1].source == "approval")
+        assert w.calls == ["calendar_events"]
+        assert posted[-1].kind == "action_done" and "done" in posted[-1].text
+        assert "ya respondió en pantalla" in w.agent.chat_ctx.items[-1].text_content
 
 
 @pytest.mark.parametrize("answer", ["reject", None])
@@ -185,7 +201,7 @@ async def test_rejecting_or_closing_the_card_does_nothing(tmp_path, answer):
     async with world(tmp_path) as w:
         await w.say("agenda dentista", (w.tool("calendar_events"), EVENT), "¿Lo creo?")
         w.answer.set_result(answer)
-        await until(lambda: not w.approvals.open)
+        await until(lambda: not w.voice.pending)
         await w.say("sí", w.approve())
         assert w.calls == []
 
@@ -194,21 +210,31 @@ async def test_reading_does_not_wait_and_repeating_the_call_does_not_ask_twice(t
     async with world(tmp_path) as w:
         events = w.tool("calendar_events")
         await w.say("¿qué tengo hoy?", (events, {"action": "read"}))
-        assert w.calls == [["calendar_events", {"action": "read"}]] and w.rpcs == []
-        assert "action_approve" not in w.agent.names
+        assert w.calls == ["calendar_events"] and w.rpcs == []
+        assert "permission_choose" not in w.agent.names
         await w.say("agenda dentista", (events, EVENT), (events, EVENT), "¿Lo creo?")
         await asyncio.sleep(0.05)
-        assert len(w.rpcs) == 1 and len(w.approvals.open) == 1
+        assert len(w.rpcs) == 1 and len(w.voice.pending) == 1
         await w.say("a ver")
-        assert "action_approve" in w.agent.names
+        assert "permission_choose" in w.agent.names
 
 
 async def test_a_new_conversation_drops_what_waited(tmp_path):
     async with world(tmp_path) as w:
         await w.say("agenda dentista", (w.tool("calendar_events"), EVENT), "¿Lo creo?")
-        for hook in w.runtime.interaction.before_reset:
-            await hook()
-        assert not w.approvals.open and w.rpcs[-1][0] == "withdrawPermissionFromBrain"
+        await w.voice.clear()
+        await until(lambda: w.rpcs[-1][0] == "withdrawPermissionFromBrain")
+        assert not w.voice.pending
+
+
+async def test_the_answer_reaches_eurus_under_the_bridge_and_a_core_restart_keeps_it(tmp_path):
+    async with world(tmp_path) as w:
+        await w.say("agenda dentista", (w.tool("calendar_events"), EVENT), "¿Lo creo?")
+        w.runtime.state.bridge = "acp-1"
+        assert await w.voice.route_turn("sí") == "sí"
+        w.voice.core.call = AsyncMock(return_value={"requests": []})
+        await w.voice._on_core_connect()
+        assert len(w.voice.pending) == 1
 
 
 async def test_wrong_arguments_never_reach_the_user(tmp_path):

@@ -68,7 +68,7 @@ async def test_unknown_context_lists_the_valid_names():
     agent, _ = await _agent()
     assert (
         await agent.tool_context(None, "enable", "fotos")
-        == "error unknown-context: valid: code, pdf, reading, admin, approval, permission, project"
+        == "error unknown-context: valid: code, pdf, reading, admin, permission, project"
     )
 
 

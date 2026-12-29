@@ -78,12 +78,13 @@ Una llamada que actúa en nombre del usuario (enviar un correo, crear un evento)
 hasta que él la aprueba. La retiene Eurus, no el modelo (`MCPManager`,
 `adapters/livekit/action_approval.py`):
 
-1. La llamada queda guardada con sus argumentos exactos y el modelo recibe `needs_approval`.
+1. La llamada queda guardada con sus argumentos exactos, como un permiso más de los que ya piden
+   los agentes de código (`AcpVoice.pending`), y el modelo recibe `needs_approval`.
 2. El usuario ve una tarjeta con el contenido y Eurus le pregunta. Responde en la tarjeta, de voz
    o escribiendo.
-3. De palabra, el modelo llama a `action_approve` y un juez lee lo que dijo el usuario desde que
-   se le preguntó. Sin un sí claro a esa acción no pasa nada, y si el juez no responde queda la
-   tarjeta. Usa el modelo del cerebro ([external-voice.md](external-voice.md)).
+3. De palabra, el modelo llama a `permission_choose` y el juez de la voz externa
+   ([external-voice.md](external-voice.md)) lee lo que dijo el usuario desde que se le preguntó.
+   Sin un sí claro a esa acción no pasa nada, y si el juez no responde queda la tarjeta.
 4. Se ejecuta lo que quedó guardado. Un cambio es otra llamada, con otra aprobación.
 
 Nadie espera por ella: una rutina, un flujo o un script reciben `needs_approval` como error y

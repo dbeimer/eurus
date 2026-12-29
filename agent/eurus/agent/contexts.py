@@ -311,7 +311,6 @@ def default_contexts(exclude: Mapping[str, Iterable[str]] | None = None) -> list
             state_key="acp_sessions",
         ),
         Context("permission", frozenset({"permission_choose", "permission_describe"})),
-        Context("approval", frozenset({"action_approve"})),
         Context("reading", frozenset({"reading"}), ex("reading")),
         Context(
             "pdf",

@@ -472,7 +472,7 @@ export function useLiveKit() {
       "withdrawPermissionFromBrain",
       async (data: RpcInvocationData) => {
         const { requestId } = JSON.parse(data.payload || "{}");
-        window.eurus?.confirmationWithdraw(requestId);
+        window.eurus?.confirmationRespond({ requestId, optionId: null });
         return JSON.stringify({ ok: true });
       },
     );

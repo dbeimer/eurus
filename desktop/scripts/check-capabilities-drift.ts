@@ -34,7 +34,7 @@ const NON_TOOL_HANDLERS = new Set<string>([
   'contextEvent', // Eurus → window: pushed context changes (eurus-agent/docs/context-view.md)
   'proactiveNotice', // Eurus → app: desktop notification (docs/notifications.md)
   'requestPermissionFromBrain',
-  'withdrawPermissionFromBrain', // answered by voice: its card leaves
+  'withdrawPermissionFromBrain',
   'acpBrainEvent',
   // Handlers of tools retired by add-window-layer (content.close, acp.close_panel); kept so
   // an older Eurus still works. The model uses window.close.

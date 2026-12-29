@@ -275,7 +275,6 @@ export function createApi(asLabel?: string) {
     confirmationRespond: (payload) => send('confirmation:respond', payload),
     confirmationCard: (payload) => invoke('confirmation:card', payload),
     confirmationCancelCurrent: () => send('confirmation:cancel-current'),
-    confirmationWithdraw: (requestId) => send('confirmation:withdraw', requestId),
     confirmationQuestions: () => invoke('confirmation:questions'),
     onQuestionsState: (cb) => on('questions:state', cb),
     confirmationSurface: (chat) => send('confirmation:surface', { chat }),

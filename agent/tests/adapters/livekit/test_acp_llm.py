@@ -372,7 +372,6 @@ async def test_the_other_servers_go_straight_to_the_agent(tmp_path):
         config("cursos", oauth="cursos"),
         config("sin_sesion", oauth="otro"),
     ]
-    # Eurus connects them first: only those that cannot act for the user go straight to the agent.
     silent = Mock(initialize=AsyncMock(), list_tools=AsyncMock(return_value=[]), aclose=AsyncMock())
     manager = await MCPManager(
         configs, token_source=token, direct=True, client_factory=lambda *_, **__: silent
