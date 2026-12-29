@@ -1,7 +1,7 @@
 // Eurus manages its own MCP servers in the app's settings (add-agent-mcp-management D1):
 // the registry is `settings.mcpServers`; every server there is Eurus's unless `disabled`.
 // Secrets never travel here: `add` has no env/headers, and replies show only their names.
-import type { McpServerEntry, McpServerHttp } from '../types/api'
+import type { McpServerEntry, McpServerHttp, McpServerStdio } from '../types/api'
 
 const ID = /^[a-z][a-z0-9_-]{0,63}$/
 type Reply = Record<string, unknown>
@@ -13,9 +13,20 @@ const api = () => {
   return window.eurus
 }
 
+export const isHttpServer = (e: McpServerEntry): e is McpServerHttp =>
+  ('type' in e && e.type === 'http') || ('url' in e && !('command' in e))
+
+const quoted = (arg: string) => (/^[\w@%+=:,./{}-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`)
+
+export const targetOf = ({ url, command, args }: Partial<McpServerHttp & McpServerStdio>): string =>
+  url ?? [command, ...(Array.isArray(args) ? args : [])].filter(Boolean).map((part) => quoted(String(part))).join(' ')
+
+const asEurusReadsIt = (id: string) => id.toLowerCase().replace(/[^a-z0-9_]/g, '_')
+export const sameServerId = (a: string, b: string) => asEurusReadsIt(a) === asEurusReadsIt(b)
+
 /** `{id, ...entry}` without secret values: env and header names only. */
 function describe(id: string, e: McpServerEntry): Reply {
-  const http = 'type' in e && e.type === 'http'
+  const http = isHttpServer(e)
   return {
     id,
     type: http ? 'http' : 'stdio',
@@ -48,13 +59,23 @@ export async function mcpList(): Promise<Reply> {
   return { ok: true, servers: Object.entries(servers).map(([id, e]) => describe(id, e)) }
 }
 
+async function addServer(id: string, entry: McpServerEntry): Promise<Reply> {
+  const { eurus, settings, servers } = await load()
+  if (servers[id]) return fail('duplicate', 'id: ya existe en los MCPs de la aplicación')
+  await eurus.saveSettings({ ...settings, mcpServers: { ...servers, [id]: { ...entry, disabled: true } } })
+  return { ok: true, id, activeForEurus: false }
+}
+
+export async function installServer(id: string, entry: McpServerEntry): Promise<Reply> {
+  const sendsToken = isHttpServer(entry) && Object.keys(entry.headers ?? {}).some((name) => name.toLowerCase() === 'authorization')
+  const asksToSignIn = isHttpServer(entry) && !sendsToken && (await api().mcpProbe({ ...entry, id })).needsAuth
+  return addServer(id, asksToSignIn ? { ...entry, auth: 'oauth' } : entry)
+}
+
 export async function mcpAdd(a: { id?: string; type?: string; command?: string; args?: unknown; url?: string; agentIds?: string[] }): Promise<Reply> {
   const id = String(a.id ?? '')
   if (!ID.test(id)) return fail('invalid', 'id: usa minúsculas, números, guiones o guiones bajos, empezando por letra')
-  const { eurus, settings, servers } = await load()
-  if (servers[id]) return fail('duplicate', 'id: ya existe en los MCPs de la aplicación')
-  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9_]/g, '_')
-  if ((a.agentIds ?? []).some((x) => norm(x) === norm(id))) return fail('duplicate', 'id: ya existe en la configuración del agente')
+  if ((a.agentIds ?? []).some((x) => sameServerId(x, id))) return fail('duplicate', 'id: ya existe en la configuración del agente')
   let entry: McpServerEntry
   if (a.type === 'http') {
     const url = String(a.url ?? '')
@@ -69,8 +90,7 @@ export async function mcpAdd(a: { id?: string; type?: string; command?: string; 
   } else {
     return fail('invalid', 'type: usa stdio o http')
   }
-  await eurus.saveSettings({ ...settings, mcpServers: { ...servers, [id]: { ...entry, disabled: true } } })
-  return { ok: true, id, activeForEurus: false }
+  return addServer(id, entry)
 }
 
 async function setActive(id: string, on: boolean) {

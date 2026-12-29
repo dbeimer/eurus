@@ -96,9 +96,10 @@ archivo de `last`. Como el cliente la envía en todo arranque (escenario «Arran
 `restore-desktop-state`), la oferta solo suena cuando la transcripción está vacía, es decir,
 tras una conversación nueva; una marca sin transcripción se trata como arranque normal.
 
-## Reinicio de la app en la misma sala
+## Volver a la misma sala
 
-Una app que se reinicia por dentro puede volver a la llamada sin que Eurus cargue de nuevo:
+Una app que se reinicia por dentro, o que pierde la red, puede volver a la llamada sin que Eurus
+cargue de nuevo:
 
 - publica el atributo `eurus.rejoin` = `1` al entrar; si sale sin borrarlo, la sesión sigue
   abierta y los avisos esperan a que vuelva;
@@ -106,7 +107,27 @@ Una app que se reinicia por dentro puede volver a la llamada sin que Eurus cargu
 - al colgar lo borra antes de salir, y la sesión se cierra como siempre;
 - si la sesión se cierra (por colgar o por un fallo del modelo), Eurus sale de la sala, y la app
   que vuelva sin encontrarlo pide una sala nueva;
-- si nadie vuelve, LiveKit cierra la sala vacía a los 20 s y la sesión termina.
+- si nadie vuelve, LiveKit cierra la sala vacía a los 2 minutos (`departure_timeout` del token) y
+  la sesión termina.
+
+## Recuperación automática
+
+El escritorio distingue colgar de perder la sala, y solo en el segundo caso vuelve solo
+(`desktop/src/hooks/useRejoin.ts`), con el micrófono como estaba:
+
+- **Se cae la red**: pide volver a la misma sala; si su agente ya no está, abre una nueva con
+  `resume: true`. Con un servidor remoto fuera de alcance espera a que responda, sin gastar intentos.
+- **Se va el agente** (muere, falla el modelo o nunca entra): 3 s de margen si ya había atendido, 30 s
+  si no; después, sala nueva con `resume: true`.
+- **Muere el servidor local o el agente que lanzó la app**: lo nota por `launcher:log` y
+  `launcher::ensure` los levanta antes de volver.
+- **Intentos**: 0, 3 y 15 s; se recuperan tras 1 minuto conectado. Agotados, la app avisa y queda
+  «Sin conexión». Si el servidor vuelve después, se conecta sola.
+- **Colgar o «Detener» en Ajustes** no se recupera.
+
+LiveKit no reparte una sala a un worker que declara más de 0,7 de carga, y no lo reintenta. Eurus
+atiende a una sola persona, así que declara siempre carga 0 (`eurus/cli.py`) y la CPU ocupada en otra
+cosa no lo deja fuera de la llamada.
 
 ## Configuración
 

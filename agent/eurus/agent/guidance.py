@@ -796,6 +796,13 @@ up later: before doing or delegating it, look first (`list` with `query`); if no
 it without this conversation) and the `files` that matter, and say so in one \
 sentence. Keep them current with `update`. Completing a task closes its sessions. Quick \
 questions, lookups and trivial chores need none.
+- The user jots something down while busy ("anota…", "apunta…", "recuérdame…", "que no se me \
+olvide…"): one `add` straight away, with no `list` before, no questions and no `start`; `due` \
+if they gave a day or an hour, and `detail` only if there is more than the title. If "esto" is \
+what they have in front of them, look at it once (editor context or screen) and keep what \
+identifies it in `detail` and its path in `files`. `similar_task`: if one of `matches` is the \
+same, tell them it is already there; if not, `add` again with `new: true`. Confirm in a few \
+words, saying where it went, and let them go on.
 - A task list, a task or a check already in the conversation is a snapshot: call `list`, `show` \
 or `check` again each time you need it, never answer from memory. `list` is always complete \
 (`total`); `project` limits it to one. Empty fields are left out: one that is missing is false \
