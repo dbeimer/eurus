@@ -15,6 +15,7 @@ async def entrypoint(ctx):
 
     from eurus.adapters.livekit import (
         acp_rpc,
+        action_approval,
         card_orders,
         external_voice,
         notice_rpc,
@@ -28,7 +29,7 @@ async def entrypoint(ctx):
     from eurus.adapters.livekit.screen import ScreenWatch
     from eurus.adapters.livekit.session import gate_preemptive_generation
     from eurus.adapters.livekit.terminal_relay import TerminalRelay
-    from eurus.adapters.livekit.voice_judge import TURN, VoiceJudge
+    from eurus.adapters.livekit.voice_judge import APPROVAL, TURN, VoiceJudge
     from eurus.adapters.observability.logging import logger, setup_logger
     from eurus.bootstrap.local import open_runtime
     from eurus.code_agents import client as code_agents_client
@@ -102,6 +103,9 @@ async def entrypoint(ctx):
         judge = VoiceJudge(pipeline)
         voice.live.judge = VoiceJudge(pipeline, TURN, "eurus-judge-panel")
         external_voice.register(ctx.room.local_participant, runtime, voice, judge)
+        action_approval.register(
+            ctx.room, runtime, voice, VoiceJudge(pipeline, APPROVAL, "eurus-judge-approval")
+        )
         # Flows: general tools; their ACP stages ride on `voice` (add-agent-flows D4, D8).
         flows = FlowEngine(
             voice=voice,

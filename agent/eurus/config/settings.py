@@ -479,8 +479,8 @@ def skills_options(value: Any) -> dict:
 
 TOOL_SCRIPTS_EXCLUDE = [
     "script_run", "skill_run", "skill_manage", "new_conversation", "sleep", "stay_silent",
-    "compact_conversation", "tool_context", "permission_choose", "permission_describe", "recall",
-    "settings",
+    "compact_conversation", "tool_context", "permission_choose", "permission_describe",
+    "action_approve", "recall", "settings",
 ]  # fmt: skip
 TOOL_SCRIPTS_RESERVED = ["*send*", "*mail*", "*pay*", "*publish*"]
 

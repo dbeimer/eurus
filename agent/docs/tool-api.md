@@ -54,7 +54,7 @@ entero y el historial del modelo no.
 Las publicadas al modelo en ese momento (propias, del cliente y MCP; los contextos activos
 cuentan) menos `tool_scripts.exclude`. Por defecto se excluyen `script_run`, `skill_run`,
 `skill_manage`, `new_conversation`, `compact_conversation`, `sleep`, `stay_silent`, `tool_context`, `permission_choose`,
-`permission_describe`, `recall` y `settings`. Un script no puede hacer lo que el modelo tampoco
+`permission_describe`, `action_approve`, `recall` y `settings`. Un script no puede hacer lo que el modelo tampoco
 podría hacer en ese momento.
 
 Las herramientas compartidas de otro cliente (docs/client-contexts.md) aparecen con su nombre

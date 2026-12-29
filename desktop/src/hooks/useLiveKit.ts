@@ -468,6 +468,15 @@ export function useLiveKit() {
       },
     );
 
+    room.localParticipant.registerRpcMethod(
+      "withdrawPermissionFromBrain",
+      async (data: RpcInvocationData) => {
+        const { requestId } = JSON.parse(data.payload || "{}");
+        window.eurus?.confirmationWithdraw(requestId);
+        return JSON.stringify({ ok: true });
+      },
+    );
+
     // Informational notification about the brain's fs operations. Forwarded
     // to main as a diagnostic event for now; future iterations may surface
     // it in the conversation transcript.

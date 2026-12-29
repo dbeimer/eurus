@@ -4,6 +4,11 @@
 <dict>
   <key>NSMicrophoneUsageDescription</key>
   <string>Eurus usa el micrófono para el modo de voz.</string>
+  <!-- Los MCP que Eurus lanza piden los permisos a nombre de la app. -->
+  <key>NSCalendarsUsageDescription</key>
+  <string>Eurus consulta tu calendario y crea los eventos que apruebes.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>Eurus consulta tu calendario y crea los eventos que apruebes.</string>
   <!-- eurus://share/<id>: the Share extension (share/) hands what it got over (app/finder.rs). -->
   <key>CFBundleURLTypes</key>
   <array>

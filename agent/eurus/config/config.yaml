@@ -133,7 +133,7 @@ tool_scripts:
   # Juez de seguridad de un script nuevo. Sin `judge` usa el modelo de voz; mejor uno distinto.
   # judge: {provider: anthropic, model: claude-haiku-5-5}
   # Tools que un script no puede llamar por la API (403 `forbidden`).
-  exclude: [script_run, skill_run, skill_manage, new_conversation, compact_conversation, sleep, stay_silent, tool_context, permission_choose, permission_describe, recall, settings]
+  exclude: [script_run, skill_run, skill_manage, new_conversation, compact_conversation, sleep, stay_silent, tool_context, permission_choose, permission_describe, action_approve, recall, settings]
   # Tools que, si el script las llama, pasan al usuario aunque el juez diga `allow` (patrones glob).
   reserved_tools: ["*send*", "*mail*", "*pay*", "*publish*"]
 
@@ -253,6 +253,14 @@ mcp:
       transport: stdio
       command: npx
       args: ["-y", "@modelcontextprotocol/server-filesystem", "/ruta/a/tu/carpeta"]
+      connect_timeout_seconds: 60
+    # Calendario de macOS (docs/mcp.md): lee la agenda y, si lo apruebas, crea o cambia eventos.
+    calendar:
+      enabled: false
+      transport: stdio
+      command: npx
+      args: ["-y", "mcp-server-apple-events@1.6.2"]
+      disabled_tools: [reminders_tasks, reminders_lists, reminders_subtasks]
       connect_timeout_seconds: 60
     local_example:
       enabled: false

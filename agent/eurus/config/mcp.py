@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass, field, replace
 from urllib.parse import urlsplit
 
+from eurus.application.approvals import POLICIES
 from eurus.config.paths import project_path
 
 
@@ -33,6 +34,8 @@ class ServerConfig:
     # App OAuth connection (its id in the app's settings): the access token comes from the app
     # by RPC on each use (docs/oauth.md). Only app servers have one.
     oauth: str | None = None
+    # Whether its calls wait for the user's yes: `auto` = those that act for them.
+    approval: str = "auto"
 
 
 def parse_servers(block, *, resolve_env: bool = True) -> tuple[ServerConfig, ...]:
@@ -76,6 +79,7 @@ def parse_servers(block, *, resolve_env: bool = True) -> tuple[ServerConfig, ...
             "disabled_tools",
             "init_calls",
             "default_arguments",
+            "approval",
         }
         fields = (
             {"command", "args", "cwd", "env", "env_from"}
@@ -159,6 +163,10 @@ def parse_servers(block, *, resolve_env: bool = True) -> tuple[ServerConfig, ...
             kwargs["default_arguments"] = dict(
                 mapping(entry["default_arguments"], f"{key}.default_arguments")
             )
+        if "approval" in entry:
+            if entry["approval"] not in POLICIES:
+                fail(f"{key}.approval", "usa auto, always o never")
+            kwargs["approval"] = entry["approval"]
         if transport == "stdio":
             kwargs["command"] = string(entry.get("command"), f"{key}.command")
             args = entry.get("args", [])
@@ -221,7 +229,7 @@ def servers_from_client(metadata: str | None) -> tuple[ServerConfig, ...]:
                 "env": entry.get("env", {}),
             }
         spec["connect_timeout_seconds"] = 60
-        for name in ("init_calls", "default_arguments"):
+        for name in ("init_calls", "default_arguments", "approval"):
             if name in entry:
                 spec[name] = entry[name]
         try:

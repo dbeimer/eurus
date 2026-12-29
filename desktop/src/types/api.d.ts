@@ -658,6 +658,8 @@ export interface EurusAPI {
   tasksOpen: (ref: string, focus?: string) => void
   onTasksOpen: (cb: (payload: { ref: string; focus?: string }) => void) => () => void
   confirmationCancelCurrent: () => void
+  /** Eurus got the answer by voice: its card leaves without one. */
+  confirmationWithdraw: (requestId: string) => void
   confirmationRequestFromBrain: (payload: {
     requestId: string
     question?: string
