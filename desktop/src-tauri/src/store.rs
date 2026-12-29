@@ -40,6 +40,7 @@ fn defaults() -> Value {
         "brainConfig": default_brain(),
         "appearance": default_appearance(),
         "presentation": "orb",
+        "barShortcut": "Alt+Space",
         "worktrees": [],
     })
 }
@@ -168,6 +169,10 @@ pub fn save_input_pinned(pinned: bool) -> Notify {
 
 pub fn presentation() -> String {
     read()["presentation"].as_str().unwrap_or("orb").to_string()
+}
+
+pub fn bar_shortcut() -> String {
+    read()["barShortcut"].as_str().unwrap_or("").to_string()
 }
 
 pub fn set_presentation(mode: &str) -> Notify {

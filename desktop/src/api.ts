@@ -72,6 +72,10 @@ export function createApi(asLabel?: string) {
     inputFocus: () => send('input:focus'),
     inputCollapse: () => send('input:collapse'),
     inputFit: (height) => send('input:fit', height),
+    barDone: (how) => send('bar:done', how),
+    onBarCalled: (cb) => on('bar:called', cb),
+    appsList: () => invoke('apps:list'),
+    openPath: (path) => send('path:open', path),
     onInputSendToVoice: (cb) => on('input:send-to-voice', cb),
 
     // Routing override (input chip → which target receives the typed message)

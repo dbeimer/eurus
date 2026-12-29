@@ -4,6 +4,7 @@
 //! and slow work (agents, git, files) runs on tokio and comes back with `on_main`/`main`.
 
 pub mod airpods;
+pub mod apps;
 pub mod canvas;
 pub mod confirm;
 pub mod content;
@@ -115,6 +116,7 @@ pub struct State {
     pub last_input_position: Option<(f64, f64)>,
     /// The compact view's bounds when it opened as the normal window; it comes back to them.
     pub compact_bounds: Option<crate::host::Rect>,
+    pub called_bar: Option<windows::CalledBar>,
     pub halos: Vec<String>,
 
     pub panels: HashMap<String, Panel>,
@@ -479,18 +481,39 @@ fn watch_store(app: AppHandle) {
     });
 }
 
-fn register_shortcuts(app: &AppHandle) {
+fn bind_shortcut(app: &AppHandle, accel: &str, f: fn(&AppHandle, &mut State)) {
     use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
-    let bind = |accel: &'static str, f: fn(&AppHandle, &mut State)| {
-        let res = app.global_shortcut().on_shortcut(accel, move |app, _sc, event| {
-            if event.state() == ShortcutState::Pressed {
-                on_main(app, f);
-            }
-        });
-        if let Err(e) = res {
-            eprintln!("[eurus] atajo {accel}: {e}");
+    let res = app.global_shortcut().on_shortcut(accel, move |app, _sc, event| {
+        if event.state() == ShortcutState::Pressed {
+            on_main(app, f);
         }
-    };
+    });
+    if let Err(e) = res {
+        eprintln!("[eurus] atajo {accel}: {e}");
+    }
+}
+
+fn bind_bar_shortcut(app: &AppHandle) {
+    let accel = store::bar_shortcut();
+    if !accel.is_empty() {
+        bind_shortcut(app, &accel, windows::call_bar);
+    }
+}
+
+pub fn change_bar_shortcut(app: &AppHandle, before: &str) {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+    if !before.is_empty() {
+        let _ = app.global_shortcut().unregister(before);
+    }
+    bind_bar_shortcut(app);
+    if let Ok(menu) = menu::build(app) {
+        let _ = app.set_menu(menu);
+    }
+}
+
+fn register_shortcuts(app: &AppHandle) {
+    let bind = |accel: &str, f: fn(&AppHandle, &mut State)| bind_shortcut(app, accel, f);
+    bind_bar_shortcut(app);
     bind("CommandOrControl+Shift+Space", |app, st| {
         if !visible(app, "input") {
             windows::show_input(app, st);

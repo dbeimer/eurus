@@ -7,6 +7,7 @@ import { fileToAttachment } from '../utils/files'
 import type { Attachment } from '../types/acp'
 import { useFileDrop } from '../hooks/useFileDrop'
 import { useSlashMenu, useMentions, withMentions, type SlashCommand } from '../components/SlashMenu'
+import { useOpenMenu } from '../components/OpenMenu'
 import AttachmentTray from '../components/AttachmentTray'
 import { useNativeDrag } from '../hooks/useNativeDrag'
 import { useSharedState } from '../hooks/useSharedState'
@@ -481,19 +482,31 @@ const EurusComposer: React.FC<{
   commands: Record<string, () => void>; slashItems: SlashCommand[]; pickSlash: (name: string) => void; onSlash: () => void
   /** In the compact view: a button to open the normal window, and typing keeps it compact. */
   compact?: boolean
+  called?: boolean; connect?: () => Promise<boolean>; onSent?: () => void
 }> = ({ inputRef, clipboardHistory, beforeSend, dictating, interim, micOn, isConnected, voiceAvailable, launch, voiceStatus,
   attachments, setAttachments, attachPaths, pasteFiles, dictationControls, startDictation, startCall, cancelDictation,
-  commands, slashItems, pickSlash, onSlash, compact }) => {
+  commands, slashItems, pickSlash, onSlash, compact, called, connect, onSent }) => {
   const textBoxRef = useRef<HTMLDivElement>(null)
   // The compact view writes from the right. While dictating the mirror draws the text: the textarea
   // has no grey guess, so right-aligned its words would sit on top of it.
   const mirrored = compact && dictating
-  const { value, setValue, attachedContext, handleSend, handleKeyDown, toggleContext, availableItems, hasContext } =
-    useMessageComposer(clipboardHistory, { inputRef, canSend: voiceAvailable, onEscape: () => window.eurus?.inputCollapse(), beforeSend })
+  const { value, setValue, attachedContext, handleSend, handleKeyDown, toggleContext, availableItems, hasContext, waiting } =
+    useMessageComposer(clipboardHistory, {
+      inputRef, canSend: voiceAvailable, beforeSend, connect, onSent,
+      onEscape: () => called ? window.eurus?.barDone('back') : window.eurus?.inputCollapse(),
+    })
+  const canSend = voiceAvailable || !!connect
+  const connection = waiting ? 'Conectando…' : called && voiceStatus === 'error' ? 'Sin conexión' : null
   const slash = useSlashMenu(value, slashItems, (c) => pickSlash(c.name))
   const mention = useMentions(value, setValue, {
     attached: attachments, attach: attachPaths, detach: (path) => setAttachments((p) => p.filter((a) => a.path !== path)),
   })
+  const open = useOpenMenu(value, !!compact && !dictating && !attachments.length && !hasContext, handleSend, () => setValue(''))
+  useEffect(() => {
+    if (!called) return
+    inputRef.current?.focus()
+    inputRef.current?.select()
+  }, [called, inputRef])
   useEffect(() => { if (value === '/') onSlash() }, [value === '/']) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -518,7 +531,18 @@ const EurusComposer: React.FC<{
       fixed()
       return
     }
-    if (slash.onKeyDown(e) || mention.onKeyDown(e)) return
+    if (e.key === 'Enter' && e.metaKey) {
+      e.preventDefault()
+      handleSend()
+      return
+    }
+    if (called && e.key === 'Enter' && !value.trim()) {
+      e.preventDefault()
+      startCall()
+      return
+    }
+    if (called && e.key === 'Escape' && open.menu) window.eurus?.barDone('back')
+    if (slash.onKeyDown(e) || mention.onKeyDown(e) || open.onKeyDown(e)) return
     // Fire orb impulse on printable keys & backspace
     if (e.key.length === 1 || e.key === 'Backspace') {
       const code = e.key === 'Backspace' ? 8 : e.key.charCodeAt(0)
@@ -537,6 +561,7 @@ const EurusComposer: React.FC<{
 
       {slash.menu}
       {mention.menu}
+      {open.menu}
       <div className="eu-pill-row" data-dictating={dictating}>
         {compact && !dictating && (
           <button className="eu-ghost" onClick={() => window.eurus?.inputExpand()} title="Abrir la conversación">
@@ -572,7 +597,7 @@ const EurusComposer: React.FC<{
             onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); pasteFiles(e.clipboardData.files) } }}
             // Clicking the orb doesn't activate Eurus: without the keyboard, ask for it.
             onPointerDown={() => { if (!document.hasFocus()) { if (compact) window.eurus?.inputFocus(); else window.eurus?.inputExpand() } }}
-            placeholder={interim ? '' : 'Pregúntame lo que quieras…'}
+            placeholder={interim ? '' : called ? 'Abre algo o pregúntame…' : 'Pregúntame lo que quieras…'}
             className="eu-input"
             style={{
               gridArea: '1 / 1', height: '100%', overflow: 'hidden', overflowWrap: 'anywhere',
@@ -590,9 +615,10 @@ const EurusComposer: React.FC<{
             <button className="eu-ghost" disabled={!isConnected} onClick={startDictation} title="Dictar">
               <Mic size={16} strokeWidth={1.5} />
             </button>
+            {connection && <span className="eu-hint" role="status">{connection}</span>}
             {/* One round button: send what is written, or talk. */}
             {value.trim() ? (
-              <button className="eu-send" onClick={handleSend} disabled={!voiceAvailable} title={voiceAvailable ? 'Enviar' : 'Eurus no está conectado'}>
+              <button className="eu-send" onClick={handleSend} disabled={!canSend || waiting} title={canSend ? 'Enviar' : 'Eurus no está conectado'}>
                 <ArrowUp size={16} strokeWidth={2} />
               </button>
             ) : (
@@ -1036,6 +1062,16 @@ const InputWindow: React.FC = () => {
     setMicOn(true)
   }
 
+  const [called, setCalled] = useState(false)
+  useEffect(() => window.eurus?.onBarCalled(setCalled), [])
+  const talk = async () => {
+    window.eurus?.barDone('back')
+    if (!inCall) return startCall()
+    await setMicEnabled(true)
+    setAwake(true)
+  }
+  const sentFromBar = () => window.eurus?.barDone(inCall ? 'back' : 'answer')
+
   // Hang up: mic off and out of the room (Eurus ends its session).
   const endCall = async () => {
     await stopMic()
@@ -1166,14 +1202,15 @@ const InputWindow: React.FC = () => {
         </div>
       )}
       {!expanded && (
-        <CompactView micOn={micOn} inCall={inCall} voiceStatus={voiceStatus} dragHandlers={dragHandlers}
+        <CompactView micOn={micOn} inCall={inCall && !called} voiceStatus={voiceStatus} dragHandlers={dragHandlers}
           onExpand={() => window.eurus?.inputExpand()} onText={openText} onEnd={endCall}
           composer={
-            <EurusComposer compact inputRef={inputRef} clipboardHistory={clipboardHistory} beforeSend={beforeSend}
-              dictating={dictating} interim={interim} micOn={micOn} isConnected={isConnected} voiceAvailable={voiceAvailable}
+            <EurusComposer compact called={called} connect={called ? voiceConnect : undefined} onSent={sentFromBar}
+              inputRef={inputRef} clipboardHistory={clipboardHistory} beforeSend={beforeSend}
+              dictating={dictating} interim={interim} micOn={micOn} isConnected={isConnected && !inCall} voiceAvailable={voiceAvailable}
               launch={launch} voiceStatus={voiceStatus} attachments={attachments} setAttachments={setAttachments}
               attachPaths={attachPaths} pasteFiles={pasteFiles} dictationControls={dictationControls}
-              startDictation={startDictation} startCall={() => startCall()} cancelDictation={cancelDictation}
+              startDictation={startDictation} startCall={talk} cancelDictation={cancelDictation}
               commands={commands} slashItems={slashItems} pickSlash={pickSlash} onSlash={() => { loadFlows(); loadSkills() }} />
           } />
       )}

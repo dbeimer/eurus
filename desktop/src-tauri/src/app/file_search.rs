@@ -6,9 +6,10 @@
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 use serde_json::{json, Value};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::io::{BufRead, BufReader};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -18,6 +19,8 @@ const WALK_MAX: usize = 30_000;
 const WALK_DEPTH: usize = 6;
 const SKIP: &[&str] = &["Library", "node_modules", "target", "dist", "build", ".git"];
 const LIMIT: usize = 30;
+const SPOTLIGHT_MAX: usize = 2_000;
+const SPOTLIGHT_MIN_CHARS: usize = 3;
 
 type Index = Arc<Vec<String>>; // relative paths; folders end with `/`
 static CACHE: Mutex<Option<HashMap<String, (Instant, Index)>>> = Mutex::new(None);
@@ -96,7 +99,44 @@ fn rank(paths: &[String], query: &str) -> Vec<Value> {
 }
 
 pub fn search(root: &str, query: &str) -> Value {
-    Value::Array(rank(&index(root), query))
+    let index = index(root);
+    if !super::IS_MAC || root != super::home() {
+        return Value::Array(rank(&index, query));
+    }
+    let mut paths = spotlight(root, query);
+    let found: HashSet<String> = paths.iter().cloned().collect();
+    paths.extend(index.iter().filter(|p| !found.contains(*p)).cloned());
+    Value::Array(rank(&paths, query))
+}
+
+fn spotlight(root: &str, query: &str) -> Vec<String> {
+    let Some(filter) = spotlight_filter(query) else { return Vec::new() };
+    let Ok(mut child) = Command::new("mdfind").args(["-onlyin", root, &filter])
+        .stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else { return Vec::new() };
+    let paths = child.stdout.take().map_or_else(Vec::new, |out| {
+        BufReader::new(out).lines().map_while(Result::ok).filter_map(|p| listed(root, &p)).take(SPOTLIGHT_MAX).collect()
+    });
+    let _ = child.kill();
+    let _ = child.wait();
+    paths
+}
+
+fn spotlight_filter(query: &str) -> Option<String> {
+    let words: Vec<String> = query.split_whitespace()
+        .map(|w| w.replace(['"', '\\', '*'], "")).filter(|w| !w.is_empty()).collect();
+    let chars: usize = words.iter().map(|w| w.chars().count()).sum();
+    (chars >= SPOTLIGHT_MIN_CHARS).then(|| {
+        words.iter().map(|w| format!("kMDItemFSName == \"*{w}*\"cd")).collect::<Vec<_>>().join(" && ")
+    })
+}
+
+fn listed(root: &str, path: &str) -> Option<String> {
+    let relative = Path::new(path).strip_prefix(root).ok()?;
+    let skipped = relative.iter().map(|part| part.to_string_lossy())
+        .any(|part| part.starts_with('.') || part.ends_with(".app") || SKIP.contains(&part.as_ref()));
+    let relative = relative.to_string_lossy();
+    (!skipped && !relative.is_empty())
+        .then(|| if Path::new(path).is_dir() { format!("{relative}/") } else { relative.into_owned() })
 }
 
 #[cfg(test)]
@@ -113,5 +153,20 @@ mod tests {
         assert_eq!(hits[0]["path"], "src/compose.ts");
         assert_eq!(hits[0]["marks"].as_array().unwrap().len(), 7);
         assert!(rank(&paths, "zzz").is_empty());
+    }
+
+    #[test]
+    fn spotlight_filter_asks_for_every_word_and_drops_its_own_syntax() {
+        assert_eq!(spotlight_filter("fac dic\"*").unwrap(), "kMDItemFSName == \"*fac*\"cd && kMDItemFSName == \"*dic*\"cd");
+        assert!(spotlight_filter("ab").is_none());
+        assert!(spotlight_filter(" \"\" ").is_none());
+    }
+
+    #[test]
+    fn spotlight_results_follow_the_same_skips_as_the_walk() {
+        assert_eq!(listed("/u/me", "/u/me/Documents/a b.pdf").unwrap(), "Documents/a b.pdf");
+        for skipped in ["/u/me", "/u/me/Library/x", "/u/me/p/node_modules/a.js", "/u/me/.zsh/a", "/u/me/Applications/X.app", "/other/a"] {
+            assert!(listed("/u/me", skipped).is_none(), "{skipped}");
+        }
     }
 }

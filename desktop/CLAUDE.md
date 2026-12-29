@@ -84,6 +84,8 @@ Files from Finder (`app/finder.rs`): «Abrir con › Eurus» and double click on
 
 `@` in every text box (`useMentions` in `components/SlashMenu.tsx`): recents, attachments, content windows with a file, live sessions, and files/folders of the session's cwd (home for Eurus). Search is `files:search` (`app/file_search.rs`: `git ls-files` or an `ignore` walk, cached 20 s, ranked by `nucleo-matcher`). A session is attached as a Markdown card from host `last_turns` (`sessions:reference`, `~/.eurus/refs/`). Deleting the `@path` takes its attachment off; `@file:10-40` keeps the range in the text.
 
+The bar from anywhere (`windows::call_bar`, ⌥Space or the `barShortcut` setting, also in Visualización): the compact view with the keyboard, over full-screen apps and on the display with the cursor, also from the normal window (which comes back after) and in a call (the text box takes the voice bar's place, the call goes on). In the compact view, what is written also opens apps (`app/apps.rs`) and files (`files:search` over home, plus Spotlight's index through `mdfind`), listed by `OpenMenu.tsx` in the same menu as `/` and `@`; ranking in `lib/openMatches.ts`. ↩ takes the first one (Eurus when no app is called that way), ⌘↩ always asks Eurus, ↩ with nothing written talks. Esc, the shortcut again or a message during a call give the keyboard back to the app that had it (`bar:done`); a message out of a call opens the normal window, where the answer is.
+
 Settings live in `~/Library/Application Support/eurus/acp-settings.json`.
 
 ## Known gaps

@@ -374,6 +374,7 @@ export interface AppSettings {
   eurusTools?: boolean
   brainConfig?: BrainConfig
   appearance?: AppearanceConfig
+  barShortcut?: string
 }
 
 export interface SetupCheck {
@@ -399,6 +400,8 @@ export interface SetupConfig {
   choices: Record<string, string[]>
 }
 
+export interface InstalledApp { name: string; file: string; path: string }
+
 export interface EurusAPI {
   getState: () => Promise<SharedState>
   onStateUpdated: (callback: (state: SharedState) => void) => () => void
@@ -421,6 +424,10 @@ export interface EurusAPI {
   inputCollapse: () => void
   /** The height the compact view's content needs; ignored in the normal window. */
   inputFit: (height: number) => void
+  barDone: (how: 'back' | 'answer') => void
+  onBarCalled: (callback: (called: boolean) => void) => () => void
+  appsList: () => Promise<InstalledApp[]>
+  openPath: (path: string) => void
   onInputSendToVoice: (callback: (text: string) => void) => () => void
   // Whether Eurus can take the orb's typed text (the orb sends it nowhere else).
   routingGet: () => Promise<{ voiceAvailable: boolean }>

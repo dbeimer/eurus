@@ -1,4 +1,4 @@
-import { useState, useCallback, RefObject } from 'react'
+import { useEffect, useState, useCallback, RefObject } from 'react'
 import { EURUS_DRAFT, useDraft } from '../lib/drafts'
 import { ClipboardData } from '../types/api'
 
@@ -7,11 +7,14 @@ interface Options {
   canSend?: boolean // false keeps the text: nobody would receive it
   onEscape?: () => void
   beforeSend?: (text: string) => string // last say on the text, e.g. to add the attachments
+  connect?: () => Promise<boolean>
+  onSent?: () => void
 }
 
 export function useMessageComposer(clipboardHistory: ClipboardData[], options?: Options) {
   const [value, setValue] = useDraft(EURUS_DRAFT) // only Eurus' box uses this hook
   const [attachedContext, setAttachedContext] = useState<ClipboardData[]>([])
+  const [waiting, setWaiting] = useState(false)
 
   const toggleContext = useCallback((item: ClipboardData) => {
     setAttachedContext((prev) => {
@@ -23,7 +26,13 @@ export function useMessageComposer(clipboardHistory: ClipboardData[], options?: 
   }, [options?.inputRef])
 
   const handleSend = useCallback(() => {
-    if (!value.trim() || options?.canSend === false) return
+    if (!value.trim()) return
+    if (options?.canSend === false) {
+      if (!options.connect || waiting) return
+      setWaiting(true)
+      options.connect().then((connected) => { if (!connected) setWaiting(false) }, () => setWaiting(false))
+      return
+    }
     const opts: { context?: ClipboardData[] } = {}
     if (attachedContext.length) opts.context = attachedContext
     const text = value.trim()
@@ -31,7 +40,14 @@ export function useMessageComposer(clipboardHistory: ClipboardData[], options?: 
     setValue('')
     setAttachedContext([])
     options?.inputRef?.current?.focus()
-  }, [value, attachedContext, options?.inputRef, options?.canSend, options?.beforeSend])
+    options?.onSent?.()
+  }, [value, attachedContext, waiting, options?.inputRef, options?.canSend, options?.beforeSend, options?.connect, options?.onSent])
+
+  useEffect(() => {
+    if (!waiting || options?.canSend === false) return
+    setWaiting(false)
+    handleSend()
+  }, [waiting, options?.canSend, handleSend])
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // Enter sends; Shift+Enter (or IME composition) inserts a newline.
@@ -60,5 +76,6 @@ export function useMessageComposer(clipboardHistory: ClipboardData[], options?: 
     isAttached,
     availableItems,
     hasContext,
+    waiting,
   }
 }

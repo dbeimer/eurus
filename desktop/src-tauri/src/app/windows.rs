@@ -87,8 +87,7 @@ pub fn create_input(app: &AppHandle, st: &mut State) {
     host::set_lights(&w, false);
     let _ = w.set_minimizable(false); // the compact view is how it minimizes
     if IS_MAC && store::read()["pinnedWindows"]["input"] == true {
-        host::set_pinned(&w, true, true);
-        host::set_always_on_top(&w, true, "floating");
+        float_input(&w, true);
         st.pinned.insert("input".into());
     }
     // It opens in the view it was left in (the normal one the first time): grown before its
@@ -96,6 +95,11 @@ pub fn create_input(app: &AppHandle, st: &mut State) {
     if store::window_position("input").map_or(true, |p| p["compact"] != true) {
         expand_input(app, st);
     }
+}
+
+fn float_input(w: &tauri::WebviewWindow, on: bool) {
+    host::set_pinned(w, on, true);
+    host::set_always_on_top(w, on, "floating");
 }
 
 /// The view the window is in, for the next start.
@@ -136,8 +140,9 @@ fn anchored(b: &Rect, area: &Rect, width: f64, height: f64) -> (f64, f64) {
 /// Native lights, resizable; it comes back with the size the user left it at.
 pub fn expand_input(app: &AppHandle, st: &mut State) {
     let Some(w) = win(app, "input") else { return };
+    let moved_from = release_bar(app, st).and_then(|called| called.moved_from);
     if !input_is_normal(st) {
-        st.compact_bounds = host::bounds(&w);
+        st.compact_bounds = moved_from.or_else(|| host::bounds(&w));
         let (width, height) = input_size();
         resize_input_anchored(app, width, height);
         let _ = w.set_min_size(Some(tauri::LogicalSize::new(INPUT_MIN.0, INPUT_MIN.1)));
@@ -193,6 +198,90 @@ pub fn show_input(app: &AppHandle, st: &mut State) {
     } else {
         show_here(app, st, "input", true);
     }
+}
+
+#[derive(Clone)]
+pub struct CalledBar {
+    keyboard_from: Option<i32>,
+    was_hidden: bool,
+    normal_bounds: Option<Rect>,
+    moved_from: Option<Rect>,
+}
+
+pub fn call_bar(app: &AppHandle, st: &mut State) {
+    if st.called_bar.is_some() && focused(app, "input") {
+        return end_bar(app, st, "back");
+    }
+    let Some(w) = win(app, "input") else { return show_input(app, st) };
+    if st.called_bar.is_none() {
+        let was_hidden = !visible(app, "input");
+        let normal_bounds = host::bounds(&w).filter(|_| input_is_normal(st));
+        let bar = st.compact_bounds.clone().filter(|_| normal_bounds.is_some()).or_else(|| host::bounds(&w));
+        if normal_bounds.is_some() {
+            collapse_input(app, st);
+        }
+        let elsewhere = bar.as_ref().zip(host::display_with_cursor(app)).and_then(|(bar, display)| bar_on(&display, bar));
+        if let Some(place) = &elsewhere {
+            host::set_bounds(&w, place);
+        }
+        st.called_bar = Some(CalledBar {
+            keyboard_from: host::frontmost_app(),
+            was_hidden,
+            normal_bounds,
+            moved_from: bar.filter(|_| elsewhere.is_some()),
+        });
+    }
+    if !st.pinned.contains("input") {
+        float_input(&w, true);
+    }
+    host::show(&w, true);
+    emit(app, "input", "bar:called", vec![json!(true)]);
+}
+
+fn bar_on(display: &host::Display, bar: &Rect) -> Option<Rect> {
+    if display.bounds.contains(bar.x + bar.width / 2.0, bar.y + bar.height / 2.0) {
+        return None;
+    }
+    let area = &display.work_area;
+    Some(Rect {
+        x: (area.x + (area.width - INPUT_COMPACT.0) / 2.0).round(),
+        y: (area.y + area.height * 0.6).round(),
+        width: INPUT_COMPACT.0,
+        height: INPUT_COMPACT.1,
+    })
+}
+
+pub fn end_bar(app: &AppHandle, st: &mut State, how: &str) {
+    let (Some(called), Some(w)) = (st.called_bar.clone(), win(app, "input")) else { return };
+    if how == "answer" {
+        expand_input(app, st);
+        let _ = w.set_focus();
+        return;
+    }
+    if let Some(bounds) = &called.normal_bounds {
+        expand_input(app, st);
+        host::set_bounds(&w, bounds);
+    } else {
+        release_bar(app, st);
+        if let Some(bounds) = &called.moved_from {
+            host::set_bounds(&w, bounds);
+        }
+    }
+    if called.was_hidden {
+        let _ = w.hide();
+    }
+    if let Some(pid) = called.keyboard_from.filter(|_| how == "back") {
+        host::activate_app(pid);
+    }
+}
+
+fn release_bar(app: &AppHandle, st: &mut State) -> Option<CalledBar> {
+    let called = st.called_bar.take()?;
+    if let Some(w) = win(app, "input").filter(|_| !st.pinned.contains("input")) {
+        float_input(&w, false);
+    }
+    emit(app, "input", "bar:called", vec![json!(false)]);
+    Some(called)
 }
 
 /// Mic control while the orb may be hidden: "on" | "toggle". Kept until the orb has loaded.
@@ -443,6 +532,9 @@ pub fn on_focus(app: &AppHandle, st: &mut State, label: &str, focused: bool) {
         notice::clear(st);
     }
     if label == "input" {
+        if !focused && !super::focused(app, "input") {
+            end_bar(app, st, "left");
+        }
         emit(app, "input", "input:focus", vec![json!(focused)]);
         return;
     }
@@ -774,7 +866,7 @@ pub fn window_action(app: &AppHandle, st: &mut State, id: &str, action: &str, ar
 
 #[cfg(test)]
 mod tests {
-    use super::{anchored, keep_agents, Rect};
+    use super::{anchored, bar_on, host, keep_agents, Rect};
 
     #[test]
     fn input_grows_upward_and_stays_on_screen() {
@@ -782,6 +874,16 @@ mod tests {
         let compact = |x, y| Rect { x, y, width: 640.0, height: 170.0 };
         assert_eq!(anchored(&compact(100.0, 700.0), &area, 760.0, 600.0), (100.0, 270.0)); // same bottom
         assert_eq!(anchored(&compact(780.0, 100.0), &area, 760.0, 600.0), (680.0, 25.0)); // slides in
+    }
+
+    #[test]
+    fn called_bar_moves_only_to_another_display() {
+        let area = Rect { x: 1440.0, y: 25.0, width: 1920.0, height: 1000.0 };
+        let display = host::Display { bounds: Rect { y: 0.0, height: 1080.0, ..area.clone() }, work_area: area, primary: false };
+        let bar = |x| Rect { x, y: 600.0, width: 560.0, height: 72.0 };
+        assert!(bar_on(&display, &bar(1500.0)).is_none());
+        let moved = bar_on(&display, &bar(60.0)).unwrap();
+        assert_eq!((moved.x, moved.y, moved.width, moved.height), (2120.0, 625.0, 560.0, 72.0));
     }
 
     #[test]

@@ -68,6 +68,10 @@ pub struct Rect {
 }
 
 impl Rect {
+    pub fn contains(&self, x: f64, y: f64) -> bool {
+        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
+    }
+
     pub fn json(&self) -> Value {
         json!({ "x": self.x.round(), "y": self.y.round(), "width": self.width.round(), "height": self.height.round() })
     }
@@ -722,6 +726,33 @@ fn make_panel(win: &WebviewWindow) {
     let _ = win;
 }
 
+pub fn frontmost_app() -> Option<i32> {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use objc::{class, msg_send, runtime::Object, sel, sel_impl};
+        let workspace: *mut Object = msg_send![class!(NSWorkspace), sharedWorkspace];
+        let front: *mut Object = msg_send![workspace, frontmostApplication];
+        if !front.is_null() {
+            let pid: i32 = msg_send![front, processIdentifier];
+            return (pid != std::process::id() as i32).then_some(pid);
+        }
+    }
+    None
+}
+
+pub fn activate_app(pid: i32) {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use objc::{class, msg_send, runtime::{Object, BOOL}, sel, sel_impl};
+        let target: *mut Object = msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
+        if !target.is_null() {
+            let _: BOOL = msg_send![target, activateWithOptions: 0usize];
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = pid;
+}
+
 /// Window drag from the page: the window follows the mouse from the press on. Not AppKit's
 /// `performWindowDragWithEvent` (Tauri's `startDragging`): on macOS 27 it takes about a second
 /// to take hold, even with the right event, so a normal, shorter drag never moved the window.
@@ -827,10 +858,7 @@ mod press {
     /// Where the window goes: as far as the mouse went, its top never under the menu bar.
     pub fn follow(origin: &Rect, from: Point, at: Point, displays: &[Display]) -> (f64, f64) {
         let (x, y) = (origin.x + at.x - from.x, origin.y + at.y - from.y);
-        let top = displays.iter().find(|d| {
-            let b = &d.bounds;
-            at.x >= b.x && at.x < b.x + b.width && at.y >= b.y && at.y < b.y + b.height
-        }).map_or(f64::MIN, |d| d.work_area.y);
+        let top = displays.iter().find(|d| d.bounds.contains(at.x, at.y)).map_or(f64::MIN, |d| d.work_area.y);
         (x, y.max(top))
     }
 }
@@ -922,6 +950,12 @@ pub fn display_matching(app: &AppHandle, r: &Rect) -> Display {
     best
 }
 
+pub fn display_with_cursor(app: &AppHandle) -> Option<Display> {
+    let scale = app.primary_monitor().ok()??.scale_factor();
+    let cursor = app.cursor_position().ok()?.to_logical::<f64>(scale);
+    displays(app).into_iter().find(|d| d.bounds.contains(cursor.x, cursor.y))
+}
+
 /// Saved positions can point at a monitor that is gone: pull new windows into the display they
 /// overlap most so they never open off-screen.
 pub fn on_screen(app: &AppHandle, r: Rect) -> Rect {
@@ -998,6 +1032,22 @@ mod pasteboard {
         msg_send![class!(NSString), stringWithUTF8String: c.as_ptr()]
     }
 
+    pub fn display_name(path: &str) -> Option<String> {
+        objc::rc::autoreleasepool(|| unsafe {
+            let manager: *mut Object = msg_send![class!(NSFileManager), defaultManager];
+            let name: *mut Object = msg_send![manager, displayNameAtPath: ns_string(path)];
+            text(name)
+        })
+    }
+
+    unsafe fn text(s: *mut Object) -> Option<String> {
+        if s.is_null() {
+            return None;
+        }
+        let c: *const std::os::raw::c_char = msg_send![s, UTF8String];
+        (!c.is_null()).then(|| CStr::from_ptr(c).to_string_lossy().into_owned())
+    }
+
     unsafe fn bytes(data: *mut Object) -> Vec<u8> {
         let len: usize = msg_send![data, length];
         let ptr: *const u8 = msg_send![data, bytes];
@@ -1016,14 +1066,8 @@ mod pasteboard {
         objc::rc::autoreleasepool(|| unsafe {
             let pb: *mut Object = msg_send![class!(NSPasteboard), generalPasteboard];
             let s: *mut Object = msg_send![pb, stringForType: ns_string("public.utf8-plain-text")];
-            if !s.is_null() {
-                let c: *const std::os::raw::c_char = msg_send![s, UTF8String];
-                if !c.is_null() {
-                    let text = CStr::from_ptr(c).to_string_lossy().into_owned();
-                    if !text.is_empty() {
-                        return (text, None);
-                    }
-                }
+            if let Some(text) = text(s).filter(|t| !t.is_empty()) {
+                return (text, None);
             }
             let png: *mut Object = msg_send![pb, dataForType: ns_string("public.png")];
             if !png.is_null() {
@@ -1043,6 +1087,13 @@ mod pasteboard {
             (String::new(), if png.is_null() { None } else { Some(bytes(png)) })
         })
     }
+}
+
+pub fn display_name(path: &str) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    return pasteboard::display_name(path);
+    #[cfg(not(target_os = "macos"))]
+    return std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned());
 }
 
 /// Calls `on_change(text, png)` whenever the pasteboard changes (polled every 500 ms).

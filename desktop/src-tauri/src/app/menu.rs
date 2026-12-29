@@ -68,10 +68,12 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&item("history", "Historial", Some("CmdOrCtrl+Y"))?)
         .item(&item("map", "Mapa de la conversación", None)?)
         .build()?;
+    let bar_shortcut = crate::store::bar_shortcut();
     let view = SubmenuBuilder::new(app, "Visualización")
         .item(&item("sidebar", "Mostrar u ocultar barra lateral", Some("Ctrl+CmdOrCtrl+S"))?)
         .item(&item("details", "Mostrar u ocultar detalles", Some("Alt+CmdOrCtrl+I"))?)
         .separator()
+        .item(&item("bar", "Llamar a la barra", Some(bar_shortcut.as_str()).filter(|k| !k.is_empty()))?)
         .item(&item("view", "Vista normal o compacta", Some("CmdOrCtrl+Shift+Space"))?)
         .item(&item("presentation", "Presentación: orbe o inmersiva", Some("CmdOrCtrl+Shift+I"))?)
         .build()?;
@@ -116,6 +118,7 @@ fn run(app: &AppHandle, st: &mut State, id: &str) {
         "agents" => windows::show_agents(app, st, true),
         "flows" => windows::create_flows(app, st, None, None),
         "context" => windows::create_context(app, st),
+        "bar" => windows::call_bar(app, st),
         "view" => {
             windows::show_input(app, st);
             if windows::input_is_normal(st) {
