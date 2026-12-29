@@ -106,6 +106,7 @@ pub struct State {
     /// `{ tools, enabled }` as the orb last reported the shared tools (add-shared-client-tools).
     pub shared_tools: Value,
     pub pending_mic: Option<String>,
+    pub capture_from: Option<i32>,
     pub current_cwd: String,
     pub bridge_port: Option<u16>,
     /// Windows whose renderer connected at least once.
@@ -271,14 +272,11 @@ pub fn in_call(app: &AppHandle) -> bool {
     app.state::<Core>().0.lock().unwrap().livekit_status["status"] == "connected"
 }
 
-/// The orb leaves its room for a fresh one: a new Eurus session, with the conversation resumed.
-pub fn reconnect(app: &AppHandle) {
-    on_main(app, |app, st| {
-        if win(app, "input").is_some() {
-            st.resume_next = true;
-            emit(app, "input", "livekit:command", vec![json!("reconnect")]);
-        }
-    });
+pub fn livekit_command(app: &AppHandle, st: &mut State, action: &str) {
+    if win(app, "input").is_some() {
+        st.resume_next = action == "reconnect";
+        emit(app, "input", "livekit:command", vec![json!(action)]);
+    }
 }
 
 pub fn panel_label(id: &str) -> String {
@@ -512,6 +510,10 @@ fn register_shortcuts(app: &AppHandle) {
             windows::show_input(app, st);
         }
         windows::send_mic(app, st, "text");
+    });
+    bind("CommandOrControl+Alt+T", |app, st| {
+        st.capture_from = host::frontmost_app().or(st.capture_from.take());
+        menu::run(app, st, "task");
     });
     bind("CommandOrControl+Shift+R", |app, st| relaunch(app, st));
 }

@@ -24,6 +24,7 @@ async def entrypoint(ctx):
         tool_events,
     )
     from eurus.adapters.livekit.acp_relay import AcpRelay
+    from eurus.adapters.livekit.action_approval import ActionApprovals
     from eurus.adapters.livekit.flow_rpc import FlowEngine
     from eurus.adapters.livekit.screen import ScreenWatch
     from eurus.adapters.livekit.session import gate_preemptive_generation
@@ -60,9 +61,11 @@ async def entrypoint(ctx):
     screen = ScreenWatch(ctx.room, screen_options(settings.data.get("screen", {}))["width"])
     # The desktop client ships its selected MCP servers in the room metadata.
     extra = servers_from_client(ctx.room.metadata)
-    servers = settings.mcp_servers + tuple(
-        s for s in extra if s.id not in {c.id for c in settings.mcp_servers}
-    )
+    # A disabled config.yaml entry yields to the client's entry with the same id.
+    enabled_ids = {c.id for c in settings.mcp_servers if c.enabled}
+    servers = tuple(
+        c for c in settings.mcp_servers if c.enabled or c.id not in {s.id for s in extra}
+    ) + tuple(s for s in extra if s.id not in enabled_ids)
     from eurus.adapters.livekit.oauth import room_token_source
 
     async with open_runtime(
@@ -102,6 +105,9 @@ async def entrypoint(ctx):
         judge = VoiceJudge(pipeline)
         voice.live.judge = VoiceJudge(pipeline, TURN, "eurus-judge-panel")
         external_voice.register(ctx.room.local_participant, runtime, voice, judge)
+        runtime.mcp.approvals = ActionApprovals(
+            voice, VoiceJudge(pipeline, session="eurus-judge-approval")
+        )
         # Flows: general tools; their ACP stages ride on `voice` (add-agent-flows D4, D8).
         flows = FlowEngine(
             voice=voice,
@@ -280,7 +286,7 @@ REJOIN_ATTRIBUTE = "eurus.rejoin"  # set by a client that restarts into the same
 def _keep_for_rejoin(room, runtime):
     """A client with `eurus.rejoin` that leaves without clearing it (its app restarts) finds the
     session as it was: only then the SDK does not close it. Hanging up clears it first. If nobody
-    comes back, LiveKit closes the empty room (20 s) and the job ends with it.
+    comes back, LiveKit closes the empty room (`departure_timeout`) and the job ends with it.
 
     While it is away `runtime.client_away` holds the notices (`LiveKitVoice.is_safe`).
     """
@@ -471,7 +477,7 @@ def _wire_listening(participant, runtime, wake) -> None:
 
 def _register_tasks(room, runtime, voice, flows, settings):
     """Task tracking: the `task` and `code_start` tools, its RPCs and its due notices."""
-    from eurus.adapters.livekit.task_rpc import TaskEngine, TaskNotices, users_turn
+    from eurus.adapters.livekit.task_rpc import TaskEngine, TaskNotices, users_turn, users_words
     from eurus.code_agents import client as code_agents_client
     from eurus.tools import acp_tool
 
@@ -481,28 +487,6 @@ def _register_tasks(room, runtime, voice, flows, settings):
             return False
         return users_turn(runtime.session.history.items)
 
-    async def ask_user(question: str, options: list[dict]) -> str | None:
-        """A card in the client's confirmation window; None if nobody chose."""
-        title, _, detail = question.partition("\n")
-        kinds = {"accept": "allow_once", "reject": "reject_once"}
-        payload = {
-            "requestId": f"task-{uuid.uuid4().hex[:8]}",
-            "question": title,
-            # With a card the client asks inside its chat while that is in view.
-            "card": {"title": title, "detail": detail},
-            "options": [
-                {"optionId": o["id"], "name": o["label"], "kind": kinds.get(o["id"], "")}
-                for o in options
-            ],
-        }
-        raw = await room.local_participant.perform_rpc(
-            destination_identity=voice._client_identity(),
-            method="requestPermissionFromBrain",
-            payload=json.dumps(payload, ensure_ascii=False),
-            response_timeout=3600.0,
-        )
-        return json.loads(raw).get("optionId")
-
     engine = TaskEngine(
         settings.projects_dir,
         code_agents_client.get(),
@@ -510,10 +494,13 @@ def _register_tasks(room, runtime, voice, flows, settings):
         queue=voice.queue,
         publish=lambda attrs: room.local_participant.set_attributes(attrs),
         user_ordering=user_ordering,
+        users_words=lambda: users_words(runtime.session.history.items),
         flows=flows,
         voice_llm=lambda: runtime.session.llm,
         connected=lambda: bool(room.remote_participants),
-        ask_user=ask_user,
+        ask_user=lambda question, options: voice.ask_card(
+            f"task-{uuid.uuid4().hex[:8]}", question, options
+        ),
         active_card=lambda: runtime.agent.active_project,
     )
     voice.queue.sources["tasks"] = TaskNotices(runtime, engine)
@@ -610,7 +597,6 @@ async def _attach_client_tools(room, runtime, identity: str, voice=None, agent_m
     """
     import asyncio
     import contextlib
-    import json
 
     from livekit.agents.llm import ToolContext
     from loguru import logger
@@ -979,7 +965,6 @@ def _some_path(name: str) -> dict:
 def _attachments(event) -> list[dict]:
     """The files attached to a typed message (text-stream attribute, not its text):
     `{name, path?}`; older clients send bare names."""
-    import json
 
     raw = (event.info.attributes or {}).get("eurus.attachments") if event.info else None
     try:
@@ -1040,7 +1025,6 @@ async def _on_text(
 def _register_oauth(participant, runtime, servers) -> None:
     """`oauthChanged` from the app: an OAuth server signed in (connect it now and publish its
     tools) or signed out / expired (its tools leave). docs/oauth.md."""
-    import json
 
     async def oauth_changed(data) -> str:
         payload = json.loads(data.payload or "{}")
@@ -1064,7 +1048,6 @@ def _register_oauth(participant, runtime, servers) -> None:
 
 def _register_rpc(participant, runtime, on_reset=None, voice=None, config=None) -> None:
     """RPC any client calls on the agent; each returns {"ok": bool, "code": str}."""
-    import json
 
     from eurus.config.remote import AgentConfig
     from eurus.config.settings import ConfigurationError

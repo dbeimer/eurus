@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import type { Message, Part } from '../types/acp'
 import type { BrainEvent } from './useLiveKit'
+import { HELD_LABEL } from '../components/toolGroups'
 import type { UserSentMessage } from '../components/ConversationTranscript'
 
 export interface SegmentLike {
@@ -124,6 +125,8 @@ export function useEurusMessages(
 
     const messages: Message[] = []
     let currentAgentId: string | null = null
+    // Calls that waited for approval: the outcome lands in their card, messages later.
+    const held = new Map<string, { msg: Message; index: number }>()
 
     // The id is the bubble's React key, and this runs again on every live word: it must come out the
     // same (from the message it answers), or each word remounts every reply and the chat flickers.
@@ -204,7 +207,17 @@ export function useEurusMessages(
         const e = item.payload as BrainEvent
         const part = brainEventToPart(e)
         if (!part) continue
+        const waited = part.type === 'tool_call' ? held.get(part.toolCallId) : undefined
+        if (waited) {
+          const at = (waited.msg.parts[waited.index]._raw as BrainEvent).ts // saved where it was asked
+          waited.msg.parts[waited.index] = { ...part, _raw: { ...e, ts: at } }
+          continue
+        }
         const msg = ensureAgentMessage(item.ts)
+        if (part.type === 'tool_call' && part.status in HELD_LABEL) {
+          const index = msg.parts.findIndex((p) => p.type === 'tool_call' && p.toolCallId === part.toolCallId)
+          held.set(part.toolCallId, { msg, index: index < 0 ? msg.parts.length : index })
+        }
 
         // Merge tool_call updates: same toolCallId → replace existing,
         // but accumulate the raw events as _chunks so raw debug shows the

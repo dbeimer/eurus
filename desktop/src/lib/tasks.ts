@@ -5,6 +5,8 @@ export const plain = (s: string) => s.normalize('NFKD').replace(/\p{Diacritic}/g
 export const wordsOf = (query: string) => plain(query).split(/\s+/).filter(Boolean)
 export const hasWords = (text: string, words: string[]) => words.every((w) => plain(text).includes(w))
 
+export const projectName = (project: string) => (project === 'general' ? 'General' : project)
+
 export const inProgress = (t: Task) => !!(t.waiting || t.busy || t.queued || t.needsModel || t.codeSessions.length)
 
 /** «En curso» (those waiting for the user first) and the rest by project, overdue first. */

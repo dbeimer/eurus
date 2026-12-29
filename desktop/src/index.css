@@ -1850,6 +1850,8 @@ mark strong, mark em, mark code { color: inherit !important; }
 .eu-dock .eu-voice-bar { min-height: 36px; }
 .eu-dock .eu-voice-bar .eu-voice-wave { margin: calc((36px - 85px) / 2) 0; }
 .eu-compact .eu-dock .eu-voice-bar .eu-voice-wave { height: calc(36px + 2 * var(--eu-gap)); margin: calc(-1 * var(--eu-gap)) 0; } /* its glow fades inside the box */
+.eu-pill-row > :is(input, .eu-select, .eu-hint) { align-self: center; }
+.eu-pill-row > input { flex: 1; min-width: 0; padding: 0; border: 0; outline: none; background: transparent; font-size: 14px; }
 /* A dashed grey line between the conversation and its text box (every .eu-dock but the compact view):
    inset to the column like the row under it, --eu-gap above the row. */
 :not(.eu-compact) > .eu-dock::before {

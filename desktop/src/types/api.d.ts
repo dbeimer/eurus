@@ -420,6 +420,7 @@ export interface EurusAPI {
   /** The keyboard for the main window without leaving the compact view (typing in it). */
   inputFocus: () => void
   inputCollapse: () => void
+  captureDone: () => void
   /** The height the compact view's content needs; ignored in the normal window. */
   inputFit: (height: number) => void
   onInputSendToVoice: (callback: (text: string) => void) => () => void
@@ -585,9 +586,7 @@ export interface EurusAPI {
   onOAuthStatus: (callback: (status: OAuthStatus) => void) => () => void
 
   // LiveKit
-  // `rejoined`: the token goes back to the call open before a self-relaunch. `resume`: ask Eurus
-  // to resume the conversation in the (fresh) room.
-  livekitGetConnectionDetails: (resume?: boolean) => Promise<{ serverUrl: string; participantToken: string; rejoined?: boolean }>
+  livekitGetConnectionDetails: (how?: 'rejoin' | 'resume') => Promise<{ serverUrl: string; participantToken: string; rejoined: boolean }>
 
   // Content windows
   contentShow: (data: Omit<import('./content').ContentWindowData, 'id' | 'state' | 'createdAt'>) => Promise<string | null>

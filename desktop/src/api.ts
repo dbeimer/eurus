@@ -71,6 +71,7 @@ export function createApi(asLabel?: string) {
     inputExpand: (focus = true) => send('input:expand', { focus }),
     inputFocus: () => send('input:focus'),
     inputCollapse: () => send('input:collapse'),
+    captureDone: () => send('capture:done'),
     inputFit: (height) => send('input:fit', height),
     onInputSendToVoice: (cb) => on('input:send-to-voice', cb),
 
@@ -249,7 +250,7 @@ export function createApi(asLabel?: string) {
     onAgentViewOpen: (cb) => on('agent-view:open', cb),
 
     // LiveKit
-    livekitGetConnectionDetails: (resume) => invoke('livekit:get-connection-details', resume),
+    livekitGetConnectionDetails: (how) => invoke('livekit:get-connection-details', how),
 
     // Active window tracking
     onActiveWindowUpdated: (cb) => on('active-window:updated', cb),
