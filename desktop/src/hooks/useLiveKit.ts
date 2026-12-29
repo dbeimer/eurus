@@ -13,11 +13,14 @@ const APP_VERSION: string = (pkg as { version: string }).version;
 const CONTENT_TYPES: ReadonlySet<ContentWindowType> = new Set(ADVERTISED_CONTENT_TYPES);
 
 const REJOIN = "eurus.rejoin";
+const AGENT_JOIN_MS = 30_000;
+const AGENT_BACK_MS = 3_000;
 
 export type LiveKitStatus =
   | "disconnected"
   | "connecting"
   | "connected"
+  | "lost"
   | "error";
 
 export interface BrainEvent {
@@ -69,6 +72,10 @@ export function useLiveKit() {
   const [status, setStatus] = useState<LiveKitStatus>("disconnected");
   const [error, setError] = useState<string | null>(null);
   const [voiceActive, setVoiceActive] = useState<boolean>(false);
+  const connecting = useRef<Promise<boolean> | null>(null);
+  const hungUp = useRef(true);
+  const attending = useRef<string | null>(null);
+  const micOpen = useRef(false);
   // Brain permission requests are forwarded directly to main, which enqueues
   // them in the global ConfirmationWindow. The RPC handler awaits main's
   // response and replies to the voice agent.
@@ -79,6 +86,9 @@ export function useLiveKit() {
     const remotes = Array.from(room.remoteParticipants.values());
     return remotes[0] ?? null;
   }, [room]);
+
+  const findAttending = useCallback(() => Array.from(room.remoteParticipants.values())
+    .find((p) => p.isAgent && (!attending.current || p.identity === attending.current)), [room]);
 
   useEffect(() => {
     // Capability handshake: the agent invokes `getCapabilities` shortly
@@ -557,28 +567,55 @@ export function useLiveKit() {
 
   useEffect(() => {
     const onDisconnected = () => {
-      setStatus("disconnected");
+      if (connecting.current) return;
+      setStatus(hungUp.current ? "disconnected" : "lost");
       setError(null);
     };
     const onReconnecting = () => setStatus("connecting");
     const onReconnected = () => setStatus("connected");
-    const onMediaError = (err: Error) => {
-      setError(err.message);
-      setStatus("error");
+    const onMicChange = () => {
+      if (room.state !== ConnectionState.Disconnected) micOpen.current = room.localParticipant.isMicrophoneEnabled;
     };
 
     room.on(RoomEvent.Disconnected, onDisconnected);
     room.on(RoomEvent.Reconnecting, onReconnecting);
     room.on(RoomEvent.Reconnected, onReconnected);
-    room.on(RoomEvent.MediaDevicesError, onMediaError);
+    room.on(RoomEvent.LocalTrackPublished, onMicChange);
+    room.on(RoomEvent.TrackMuted, onMicChange);
+    room.on(RoomEvent.TrackUnmuted, onMicChange);
 
     return () => {
       room.off(RoomEvent.Disconnected, onDisconnected);
       room.off(RoomEvent.Reconnecting, onReconnecting);
       room.off(RoomEvent.Reconnected, onReconnected);
-      room.off(RoomEvent.MediaDevicesError, onMediaError);
+      room.off(RoomEvent.LocalTrackPublished, onMicChange);
+      room.off(RoomEvent.TrackMuted, onMicChange);
+      room.off(RoomEvent.TrackUnmuted, onMicChange);
     };
   }, [room]);
+
+  const leaveWithoutAgent = useCallback(() => {
+    if (room.state === ConnectionState.Disconnected) return;
+    attending.current = null;
+    void room.disconnect();
+  }, [room]);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const watch = () => {
+      clearTimeout(timer);
+      if (room.state !== ConnectionState.Connected) return;
+      const agent = findAttending();
+      if (agent) attending.current = agent.identity;
+      else timer = setTimeout(leaveWithoutAgent, attending.current ? AGENT_BACK_MS : AGENT_JOIN_MS);
+    };
+    const events = [RoomEvent.Connected, RoomEvent.Reconnected, RoomEvent.ParticipantConnected, RoomEvent.ParticipantDisconnected, RoomEvent.Disconnected] as const;
+    events.forEach((event) => room.on(event, watch));
+    return () => {
+      clearTimeout(timer);
+      events.forEach((event) => room.off(event, watch));
+    };
+  }, [room, findAttending, leaveWithoutAgent]);
 
   // Voice mode = LiveKit room is connected. Previously this gated on
   // remote-participant presence, but that meant `voiceAgentActive` flipped
@@ -791,32 +828,41 @@ export function useLiveKit() {
     };
   }, [room, notifyAgent]);
 
-  // Whether the room ended up connected. `quiet` (the startup attempt) leaves a failure as
-  // "disconnected" with its reason: the app works without LiveKit, voice just waits.
-  // Two callers at once (StrictMode's double mount, the launcher's `connect` during the startup
-  // call) share one attempt: the second used to see "connecting", answer false and drop the call
-  // while the first turned the mic on, which left the app dictating.
-  const connecting = useRef<Promise<boolean> | null>(null);
-  const connect = useCallback(({ quiet = false } = {}) => {
-    connecting.current ??= connectOnce(quiet).finally(() => { connecting.current = null; });
+  // Whether the room ended up connected. Two callers at once (StrictMode's double mount, the
+  // launcher's `connect` during the startup call) share one attempt: the second used to see
+  // "connecting", answer false and drop the call while the first turned the mic on, which left
+  // the app dictating.
+  const connect = useCallback(({ rejoin = false } = {}) => {
+    hungUp.current = false;
+    connecting.current ??= connectOnce(rejoin).finally(() => { connecting.current = null; });
     return connecting.current;
   }, [room]); // eslint-disable-line react-hooks/exhaustive-deps
-  const connectOnce = async (quiet: boolean) => {
+  const enter = async (how?: "rejoin" | "resume") => {
+    const details = await window.eurus?.livekitGetConnectionDetails(how);
+    if (!details) throw new Error("No se pudo obtener detalles de conexión");
+    if (!details.rejoined) attending.current = null;
+    await room.connect(details.serverUrl, details.participantToken);
+    return details;
+  };
+  const inRoom = () => room.state === ConnectionState.Connected;
+  const connectOnce = async (rejoin: boolean) => {
     // The room, not `status`: a reconnect calls this right after disconnect, before re-render.
-    if (room.state !== ConnectionState.Disconnected) return room.state === ConnectionState.Connected;
+    if (room.state !== ConnectionState.Disconnected) {
+      if (inRoom()) setStatus("connected");
+      return inRoom();
+    }
     setError(null);
     setStatus("connecting");
     try {
-      let details = await window.eurus?.livekitGetConnectionDetails();
-      if (!details) throw new Error("No se pudo obtener detalles de conexión");
-      await room.connect(details.serverUrl, details.participantToken);
-      // Back in the call open before a self-relaunch, unless its agent is gone: then a fresh room.
-      if (details.rejoined && !Array.from(room.remoteParticipants.values()).some((p) => p.isAgent)) {
+      // Only with the agent connected to LiveKit: a room created before never gets it.
+      if (!(await window.eurus?.launcherEnsure())) throw new Error("El agente de voz no está listo");
+      if (hungUp.current) return false;
+      const details = await enter(!rejoin ? undefined : attending.current ? "rejoin" : "resume");
+      // Back in the call that was open, unless its agent is gone: then a fresh room.
+      if (details.rejoined && !findAttending()) {
         await room.disconnect();
-        setStatus("connecting");
-        details = await window.eurus?.livekitGetConnectionDetails(true);
-        if (!details) throw new Error("No se pudo obtener detalles de conexión");
-        await room.connect(details.serverUrl, details.participantToken);
+        if (hungUp.current) return false;
+        await enter("resume");
       }
       // Leaving without clearing it (a relaunch) keeps Eurus's session open for a moment
       // (../agent/docs/conversation-resume.md).
@@ -824,18 +870,21 @@ export function useLiveKit() {
         .catch((err) => console.warn("[LiveKit] rejoin attribute failed:", err));
       // Connection is independent of mic — caller enables mic separately
       // via setMicEnabled(true) when entering hearing mode.
+      if (!inRoom()) throw new Error("La sala se cerró al entrar");
       setStatus("connected");
       return true;
     } catch (err) {
+      if (hungUp.current) return false;
       const msg = err instanceof Error ? err.message : "Error de conexión";
       console.warn("[LiveKit] connect error:", msg);
       setError(msg);
-      setStatus(quiet ? "disconnected" : "error");
+      setStatus("error");
       return false;
     }
   };
 
   const disconnect = useCallback(async () => {
+    hungUp.current = true;
     // Hanging up is not a relaunch: Eurus ends its session.
     if (room.state === ConnectionState.Connected) {
       await room.localParticipant.setAttributes({ [REJOIN]: "" }).catch(() => {});
@@ -847,12 +896,14 @@ export function useLiveKit() {
 
   const setMicEnabled = useCallback(async (enabled: boolean) => {
     // The room, not `status`: callers enable the mic right after connect, before re-render.
-    if (room.state !== ConnectionState.Connected) return;
+    if (room.state !== ConnectionState.Connected) return false;
     try {
       if (enabled) await room.localParticipant.setMicrophoneEnabled(true);
       else await closeMic(room);
+      return true;
     } catch (err) {
       console.error("[LiveKit] setMicEnabled error:", err);
+      return false;
     }
   }, [room]);
 
@@ -934,8 +985,10 @@ export function useLiveKit() {
     room,
     status,
     error,
+    micOpen,
     connect,
     disconnect,
+    leaveWithoutAgent,
     setMicEnabled,
     setOutputMode,
     setDictation,
@@ -954,7 +1007,7 @@ export function useLiveKit() {
 // That pause would cut a reply being said: then the mic is only silenced (nothing is sent) and it
 // closes when the reply ends, if still muted. Unmuting before that needs no new capture either.
 const UNIT_CLOSE_MS = 150;
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+export const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const replying = (room: Room) =>
   Array.from(room.remoteParticipants.values())
     .some((p) => isSpeaking(p.attributes["lk.agent.state"], p.attributes));

@@ -1,6 +1,7 @@
 // Canvas ↔ `FLOW.md` frontmatter (add-agent-flows D10). Pure: no React, no xyflow import, so
 // `node scripts/check-flow-graph.ts` runs it as is. The shapes are the subset of xyflow's
 // Node/Edge the window uses.
+import { freeId } from '../../lib/freeId.ts'
 
 export type Runner = 'acp' | 'llm' | 'shell' | 'judge' | 'eurus'
 export type StageData = Record<string, unknown> & { id: string; run: Runner }
@@ -130,11 +131,7 @@ export function rename(nodes: GraphNode[], edges: GraphEdge[], from: string, to:
 
 /** A stage id not used yet: `llm`, `llm-2`, … */
 export function freshId(nodes: GraphNode[], base: string): string {
-  const used = new Set(nodes.map((n) => n.id))
-  if (!used.has(base)) return base
-  let i = 2
-  while (used.has(`${base}-${i}`)) i++
-  return `${base}-${i}`
+  return freeId(base, (id) => nodes.some((n) => n.id === id))
 }
 
 /** Edges a run walked: consecutive stages of its trail joined by an edge (start edge included). */

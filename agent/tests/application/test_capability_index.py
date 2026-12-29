@@ -1,5 +1,7 @@
 """Capability index: lexical and dense rankers, fusion, graph and state gate."""
 
+import pytest
+
 from eurus.application.capability_index import (
     Capability,
     CapabilityIndex,
@@ -7,6 +9,7 @@ from eurus.application.capability_index import (
     Lexical,
     StateGate,
     ToolGraph,
+    alike,
     fold,
     fuse,
     tokens,
@@ -126,3 +129,14 @@ def test_graph_ignores_follow_ups_outside_the_index():
     index = CapabilityIndex(CAPS, graph=graph)
     graph.link("get_time", "ghost", 1.0)  # even a stray edge never yields a missing hit
     assert all(h.capability.name != "ghost" for h in index.search("qué hora es", k=10))
+
+
+@pytest.mark.parametrize("title, same", [
+    ("Arreglar login", True),
+    ("arréglar el LOGIN con Google", True),
+    ("Arreglar el menú", False),
+    ("Login Apple", False),
+    ("", False),
+])  # fmt: skip
+def test_alike(title, same):
+    assert alike(title, "Arreglar el login") is same
