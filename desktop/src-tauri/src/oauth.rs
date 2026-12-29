@@ -5,7 +5,7 @@
 //! The protocol (discovery, dynamic registration, PKCE, refresh) is rmcp's `auth`: this module
 //! adds the store, the loopback callback and the status the UI shows.
 
-use rmcp::transport::auth::{AuthError, AuthorizationManager, AuthorizationRequest, CredentialStore, OAuthState, StoredCredentials};
+use rmcp::transport::auth::{AuthError, AuthorizationManager, AuthorizationRequest, CredentialStore, OAuthClientConfig, OAuthState, StoredCredentials};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -15,6 +15,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
 const SERVICE: &str = "ai.eurus.oauth";
+const CLIENT_SERVICE: &str = "ai.eurus.oauth.client";
 const WAIT: Duration = Duration::from_secs(300);
 const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Eurus</title><body style=\"font:15px -apple-system,sans-serif;padding:3em;text-align:center\">Listo. Ya puedes cerrar esta pestaña y volver a Eurus.";
 
@@ -44,19 +45,20 @@ fn with<R>(id: &str, f: impl FnOnce(&mut Conn) -> R) -> R {
 
 // ── Keychain store ──────────────────────────────────────────────────────────
 
-/// rmcp's credentials (client id + token response) as one Keychain item per connection.
-struct Keychain(String);
+/// One Keychain item: rmcp's credentials (client id + token response) of a connection, or the
+/// secret of a client registered by hand.
+struct Keychain(&'static str, String);
 
 #[cfg(target_os = "macos")]
 impl Keychain {
     fn read(&self) -> Option<Vec<u8>> {
-        security_framework::passwords::get_generic_password(SERVICE, &self.0).ok()
+        security_framework::passwords::get_generic_password(self.0, &self.1).ok()
     }
     fn write(&self, bytes: &[u8]) -> Result<(), String> {
-        security_framework::passwords::set_generic_password(SERVICE, &self.0, bytes).map_err(|e| e.to_string())
+        security_framework::passwords::set_generic_password(self.0, &self.1, bytes).map_err(|e| e.to_string())
     }
     fn delete(&self) {
-        let _ = security_framework::passwords::delete_generic_password(SERVICE, &self.0);
+        let _ = security_framework::passwords::delete_generic_password(self.0, &self.1);
     }
 }
 
@@ -73,6 +75,16 @@ impl Keychain {
 }
 
 impl Keychain {
+    fn tokens(id: &str) -> Self {
+        Self(SERVICE, id.to_string())
+    }
+    /// By `client_id`, not by connection: servers that share a client share its secret.
+    fn client_secret(client_id: &str) -> Self {
+        Self(CLIENT_SERVICE, client_id.to_string())
+    }
+    fn text(&self) -> Option<String> {
+        self.read().and_then(|b| String::from_utf8(b).ok())
+    }
     fn stored(&self) -> Option<Value> {
         self.read().and_then(|b| serde_json::from_slice(&b).ok())
     }
@@ -119,10 +131,11 @@ fn def(id: &str) -> Result<Def, String> {
 }
 
 fn has_tokens(id: &str) -> bool {
-    Keychain(id.to_string()).stored().is_some_and(|v| v["token_response"].is_object())
+    Keychain::tokens(id).stored().is_some_and(|v| v["token_response"].is_object())
 }
 
-/// `connected | pending | needs_auth | disconnected`, plus the pending URL or the last error.
+/// `connected | pending | needs_auth | disconnected`, plus the pending URL or the last error and
+/// whether its client has a secret saved (never the secret).
 pub fn status(id: &str) -> Value {
     let (state, url, error) = with(id, |c| {
         let state = if c.pending.is_some() {
@@ -141,7 +154,8 @@ pub fn status(id: &str) -> Value {
         "" => "disconnected",
         s => s,
     };
-    json!({ "id": id, "status": state, "url": url, "error": error })
+    let has_secret = def(id).ok().and_then(|d| d.client_id).is_some_and(|c| Keychain::client_secret(&c).read().is_some());
+    json!({ "id": id, "status": state, "url": url, "error": error, "hasSecret": has_secret })
 }
 
 /// Every OAuth server of the settings with its status.
@@ -161,11 +175,19 @@ fn changed(id: &str) {
 
 /// Starts signing in: opens the authorization page and returns `{status: "pending", url}` at
 /// once; the callback (or a pasted redirect URL) finishes it in the background.
-pub async fn connect(id: String) -> Result<Value, String> {
+/// `secret`: the client's secret, saved for its `client_id` (empty: forgotten, `None`: unchanged).
+pub async fn connect(id: String, secret: Option<String>) -> Result<Value, String> {
     if with(&id, |c| c.pending.is_some()) {
         return Ok(status(&id));
     }
     let d = def(&id)?;
+    if let (Some(client_id), Some(secret)) = (&d.client_id, secret) {
+        let item = Keychain::client_secret(client_id);
+        match secret.trim() {
+            "" => item.delete(),
+            secret => item.write(secret.as_bytes())?,
+        }
+    }
     start(id, d).await
 }
 
@@ -175,18 +197,21 @@ async fn start(id: String, d: Def) -> Result<Value, String> {
     let redirect = format!("http://127.0.0.1:{port}/callback");
 
     let mut manager = AuthorizationManager::new(d.url.as_str()).await.map_err(|e| e.to_string())?;
-    manager.set_credential_store(Keychain(id.clone()));
+    manager.set_credential_store(Keychain::tokens(&id));
     let mut state = OAuthState::Unauthorized(manager);
     let mut request = AuthorizationRequest::new(redirect).with_client_name("Eurus");
     if let Some(client_id) = &d.client_id {
         request = request.with_preregistered_client(client_id);
+        if let Some(secret) = Keychain::client_secret(client_id).text() {
+            request = request.with_client_secret(secret);
+        }
     }
     if !d.scopes.is_empty() {
         request = request.with_scopes(d.scopes.clone());
     }
     state.start_authorization(request).await.map_err(|e| match e {
         AuthError::RegistrationFailed(_) | AuthError::NoAuthorizationSupport if d.client_id.is_none() => {
-            "El servidor no permite el registro automático: indica un client_id en Ajustes → MCP.".to_string()
+            "El servidor no permite el registro automático: indica un client_id (y su secreto, si lo tiene) en Ajustes → MCP.".to_string()
         }
         e => e.to_string(),
     })?;
@@ -271,14 +296,23 @@ async fn manager(id: &str) -> Result<Option<Arc<AuthorizationManager>>, String> 
     if !has_tokens(id) {
         return Ok(None);
     }
-    let d = def(id)?;
-    let mut m = AuthorizationManager::new(d.url.as_str()).await.map_err(|e| e.to_string())?;
-    m.set_credential_store(Keychain(id.to_string()));
+    let m = restore(id, &def(id)?.url).await?.map(Arc::new);
+    with(id, |c| c.manager = m.clone());
+    Ok(m)
+}
+
+/// The connection as its last sign-in left it in the Keychain.
+async fn restore(id: &str, url: &str) -> Result<Option<AuthorizationManager>, String> {
+    let mut m = AuthorizationManager::new(url).await.map_err(|e| e.to_string())?;
+    m.set_credential_store(Keychain::tokens(id));
     if !m.initialize_from_store().await.map_err(|e| e.to_string())? {
         return Ok(None);
     }
-    let m = Arc::new(m);
-    with(id, |c| c.manager = Some(m.clone()));
+    // The store brings back the client id alone: without its secret the renewal is refused.
+    let client_id = Keychain::tokens(id).stored().and_then(|v| v["client_id"].as_str().map(String::from)).unwrap_or_default();
+    if let Some(secret) = Keychain::client_secret(&client_id).text() {
+        m.configure_client(OAuthClientConfig::new(client_id, url).with_client_secret(secret)).map_err(|e| e.to_string())?;
+    }
     Ok(Some(m))
 }
 
@@ -310,7 +344,7 @@ pub async fn token(id: &str, refresh: bool) -> Value {
     }
     match m.get_access_token().await {
         Ok(token) => {
-            let stored = Keychain(id.to_string()).stored().unwrap_or_default();
+            let stored = Keychain::tokens(id).stored().unwrap_or_default();
             let expires_at = match (stored["token_response"]["expires_in"].as_u64(), stored["token_received_at"].as_u64()) {
                 (Some(ttl), Some(at)) => json!(at + ttl),
                 _ => Value::Null,
@@ -327,7 +361,7 @@ pub async fn token(id: &str, refresh: bool) -> Value {
 
 /// Signs out: forgets the tokens (Keychain and memory) and cancels a pending sign-in.
 pub fn disconnect(id: &str) -> Value {
-    Keychain(id.to_string()).delete();
+    Keychain::tokens(id).delete();
     conns().lock().unwrap().remove(id);
     changed(id);
     status(id)
@@ -357,7 +391,8 @@ mod tests {
 
     /// A minimal MCP authorization server: discovery, dynamic registration, an authorize page
     /// that approves at once, and a token endpoint that issues `at1` and, on refresh, `at2`.
-    fn fake_authorization_server() -> String {
+    /// With a `secret` it is Google-like: no registration, and no token without the secret.
+    fn fake_authorization_server(secret: Option<&'static str>) -> String {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let base = format!("http://127.0.0.1:{}", server.server_addr().to_ip().unwrap().port());
         let b = base.clone();
@@ -374,12 +409,17 @@ mod tests {
                 let reply = if path.contains("oauth-protected-resource") {
                     json_reply(json!({ "resource": format!("{b}/mcp"), "authorization_servers": [b] }))
                 } else if path.contains("oauth-authorization-server") || path.contains("openid-configuration") {
-                    json_reply(json!({
+                    let mut metadata = json!({
                         "issuer": b, "authorization_endpoint": format!("{b}/authorize"), "token_endpoint": format!("{b}/token"),
                         "registration_endpoint": format!("{b}/register"), "response_types_supported": ["code"],
                         "grant_types_supported": ["authorization_code", "refresh_token"], "code_challenge_methods_supported": ["S256"],
                         "token_endpoint_auth_methods_supported": ["none"],
-                    }))
+                    });
+                    if secret.is_some() {
+                        metadata.as_object_mut().unwrap().remove("registration_endpoint");
+                        metadata["token_endpoint_auth_methods_supported"] = json!(["client_secret_post", "client_secret_basic"]);
+                    }
+                    json_reply(metadata)
                 } else if path == "/register" {
                     let asked: Value = serde_json::from_str(&body).unwrap_or_default();
                     json_reply(json!({ "client_id": "client-1", "redirect_uris": asked["redirect_uris"], "token_endpoint_auth_method": "none" }))
@@ -388,6 +428,8 @@ mod tests {
                     let to = format!("{}?code=abc&state={}", q["redirect_uri"], q["state"]);
                     let _ = req.respond(tiny_http::Response::empty(302).with_header(tiny_http::Header::from_bytes("Location", to).unwrap()));
                     continue;
+                } else if path == "/token" && secret.is_some_and(|s| !sends_secret(&req, s)) {
+                    json_reply(json!({ "error": "invalid_request", "error_description": "client_secret is missing." })).with_status_code(400)
                 } else if path == "/token" {
                     let access = if body.contains("grant_type=refresh_token") { "at2" } else { "at1" };
                     json_reply(json!({ "access_token": access, "token_type": "Bearer", "expires_in": 3600, "refresh_token": "rt1" }))
@@ -400,16 +442,18 @@ mod tests {
         base
     }
 
-    /// The whole path a user takes: Conectar → browser → callback → token → refresh → Desconectar.
-    /// Uses the real Keychain under a test account and removes it at the end.
-    #[tokio::test]
-    async fn sign_in_token_refresh_and_sign_out_end_to_end() {
-        let _ = rustls::crypto::ring::default_provider().install_default(); // as lib.rs does at startup
-        let base = fake_authorization_server();
-        let id = format!("eurus-test-{}", fastrand::u32(..));
-        let def = Def { url: format!("{base}/mcp"), client_id: None, scopes: vec![] };
+    fn sends_secret(req: &tiny_http::Request, secret: &str) -> bool {
+        use base64::Engine;
+        let basic = req.headers().iter().find(|h| h.field.equiv("Authorization")).and_then(|h| h.value.as_str().strip_prefix("Basic "));
+        basic
+            .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok())
+            .is_some_and(|b| b.ends_with(format!(":{secret}").as_bytes()))
+    }
 
-        let started = start(id.clone(), def).await.unwrap();
+    /// Conectar → browser → callback, until the sign-in ends.
+    async fn sign_in(id: &str, def: Def) {
+        let _ = rustls::crypto::ring::default_provider().install_default(); // as lib.rs does at startup
+        let started = start(id.to_string(), def).await.unwrap();
         assert_eq!(started["status"], "pending");
         let auth_url = started["url"].as_str().unwrap().to_string();
 
@@ -422,11 +466,20 @@ mod tests {
         assert!(page.text().await.unwrap().contains("Listo"));
 
         for _ in 0..100 {
-            if status(&id)["status"] == "connected" {
+            if status(id)["status"] != "pending" {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+    }
+
+    /// The whole path a user takes: Conectar → browser → callback → token → refresh → Desconectar.
+    /// Uses the real Keychain under a test account and removes it at the end.
+    #[tokio::test]
+    async fn sign_in_token_refresh_and_sign_out_end_to_end() {
+        let base = fake_authorization_server(None);
+        let id = format!("eurus-test-{}", fastrand::u32(..));
+        sign_in(&id, Def { url: format!("{base}/mcp"), client_id: None, scopes: vec![] }).await;
         assert_eq!(status(&id)["status"], "connected", "{}", status(&id));
         assert!(has_tokens(&id));
 
@@ -442,6 +495,32 @@ mod tests {
         assert!(!has_tokens(&id));
         assert_eq!(token(&id, false).await["code"], "needs_auth");
         conns().lock().unwrap().remove(&id);
+    }
+
+    /// A client registered by hand with a secret (Google): the sign-in needs it, and so does the
+    /// renewal after a restart, when the credentials come back from the Keychain.
+    #[tokio::test]
+    async fn a_client_secret_signs_in_and_renews_after_a_restart() {
+        let base = fake_authorization_server(Some("s3cret"));
+        let id = format!("eurus-test-{}", fastrand::u32(..));
+        let client_id = format!("client-{id}");
+        let def = || Def { url: format!("{base}/mcp"), client_id: Some(client_id.clone()), scopes: vec![] };
+
+        sign_in(&id, def()).await;
+        assert!(status(&id)["error"].as_str().unwrap().contains("client_secret is missing"), "{}", status(&id));
+        assert!(!has_tokens(&id));
+
+        Keychain::client_secret(&client_id).write(b"s3cret").unwrap();
+        sign_in(&id, def()).await;
+        assert_eq!(status(&id)["status"], "connected", "{}", status(&id));
+
+        conns().lock().unwrap().remove(&id); // the app restarts
+        let manager = restore(&id, &format!("{base}/mcp")).await.unwrap().unwrap();
+        manager.refresh_token().await.unwrap();
+        assert_eq!(Keychain::tokens(&id).stored().unwrap()["token_response"]["access_token"], "at2");
+
+        disconnect(&id);
+        Keychain::client_secret(&client_id).delete();
     }
 
     #[test]

@@ -323,7 +323,8 @@ export interface McpServerHttp {
   codeAgents?: boolean
   /** Sign in with OAuth in the app (`oauth.rs`); tokens live in the Keychain, never here. */
   auth?: 'oauth'
-  /** Only for servers without dynamic registration: a client registered by hand. */
+  /** Only for servers without dynamic registration: a client registered by hand. Its secret, if
+   *  any, goes to the Keychain (`oauthConnect`), never here: this entry travels to the room. */
   oauth?: { clientId?: string; scopes?: string[] }
 }
 
@@ -335,6 +336,8 @@ export interface OAuthStatus {
   url?: string | null
   /** The last sign-in failure. */
   error?: string | null
+  /** The client registered by hand has a secret in the Keychain. */
+  hasSecret?: boolean
 }
 
 export type McpServerEntry = McpServerStdio | McpServerHttp
@@ -576,7 +579,8 @@ export interface EurusAPI {
   oauthStatus: (id: string) => Promise<OAuthStatus>
   /** Every OAuth server of the settings. */
   oauthStatusAll: () => Promise<OAuthStatus[]>
-  oauthConnect: (id: string) => Promise<OAuthStatus>
+  /** `clientSecret`: saves the client's secret first (empty: forgets it; missing: unchanged). */
+  oauthConnect: (id: string, clientSecret?: string) => Promise<OAuthStatus>
   oauthPaste: (id: string, url: string) => Promise<{ ok: boolean }>
   oauthDisconnect: (id: string) => Promise<OAuthStatus>
   /** A current access token; never the refresh token. */

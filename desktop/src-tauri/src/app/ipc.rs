@@ -619,7 +619,7 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
             let id = s(&a(0)["id"]).unwrap_or_default();
             match c {
                 "oauth:status" => ok(if id.is_empty() { crate::oauth::status_all() } else { crate::oauth::status(&id) }),
-                "oauth:connect" => later(crate::oauth::connect(id)),
+                "oauth:connect" => later(crate::oauth::connect(id, a(0)["clientSecret"].as_str().map(String::from))),
                 "oauth:paste" => ok(crate::oauth::paste(&id, a(0)["url"].as_str().unwrap_or(""))),
                 "oauth:disconnect" => ok(crate::oauth::disconnect(&id)),
                 "oauth:token" => {

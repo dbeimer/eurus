@@ -322,6 +322,8 @@ function OAuthPanel({ id, status, clientId, onClientId, persist }: {
   const [error, setError] = useState<string | null>(null)
   const [pasted, setPasted] = useState('')
   const [copied, setCopied] = useState(false)
+  // Undefined until typed: the saved one stays. It goes to the Keychain, never to the settings.
+  const [secret, setSecret] = useState<string>()
   const state = status?.status ?? 'disconnected'
   const shownError = error ?? status?.error ?? null
 
@@ -330,7 +332,8 @@ function OAuthPanel({ id, status, clientId, onClientId, persist }: {
     setError(null)
     try {
       await persist()
-      await window.eurus?.oauthConnect(id)
+      await window.eurus?.oauthConnect(id, secret)
+      setSecret(undefined)
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -385,6 +388,11 @@ function OAuthPanel({ id, status, clientId, onClientId, persist }: {
         <label className="eu-field-label" style={{ marginTop: 6 }}>
           client_id
           <input className="eu-field" value={clientId} onChange={(e) => onClientId(e.target.value)} placeholder="Solo si el servidor no permite el registro automático" spellCheck={false} />
+        </label>
+        <label className="eu-field-label" style={{ marginTop: 6 }}>
+          client_secret
+          <input className="eu-field" type="password" autoComplete="off" value={secret ?? ''} onChange={(e) => setSecret(e.target.value)} disabled={!clientId.trim()}
+            placeholder={status?.hasSecret && secret === undefined ? 'Guardado en el Llavero' : 'Solo si el servidor lo pide (Google)'} spellCheck={false} />
         </label>
       </details>
     </div>

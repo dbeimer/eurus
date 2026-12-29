@@ -41,7 +41,8 @@ Los servidores que piden iniciar sesión (Linear, Notion, GitHub…) se añaden 
 Ajustes → MCP, servidor HTTP, «Autenticación: OAuth» y «Conectar». La app abre el navegador,
 recibe el código en `127.0.0.1`, guarda los tokens en el Llavero y los renueva. Si el navegador
 no vuelve a la app, se pega la dirección de vuelta en el mismo panel. Sin registro automático
-en el servidor, se indica un `client_id` en «Cliente registrado a mano».
+en el servidor, se indica un `client_id`, y su secreto si lo tiene, en «Cliente registrado a
+mano» (ver [Gmail, Calendar y Drive](#gmail-calendar-y-drive)).
 
 - **Eurus no guarda tokens:** pide uno vigente a la app por RPC cada vez que lo necesita y lo
   mantiene solo en memoria. Contrato en [oauth.md](oauth.md).
@@ -54,6 +55,52 @@ en el servidor, se indica un `client_id` en «Cliente registrado a mano».
 - **`config.yaml`:** no admite OAuth (`auth` se rechaza con un mensaje), porque sin la app no
   hay tokens. Eurus en consola sin la app ve esos servidores en `needs_auth`.
 - **Agentes de código:** reciben la URL del servidor, nunca los tokens de la app.
+
+### Gmail, Calendar y Drive
+
+Google no permite el registro automático: cada persona crea su propio cliente OAuth, una sola vez
+para los tres.
+
+1. Abre la [guía de Google](https://developers.google.com/workspace/guides/configure-mcp-servers) y
+   usa la configuración rápida en **modo personal**, con el tipo **Desktop app** (no Web: Eurus
+   recibe el código en un puerto que cambia). Deja marcado «Use this client for an AI-powered
+   agent» y copia el Client ID y el Client Secret.
+2. En Ajustes → MCP agrega un servidor HTTP con OAuth y pega esto en su configuración:
+
+   ```json
+   {
+     "type": "http",
+     "url": "https://gmailmcp.googleapis.com/mcp/v1self",
+     "auth": "oauth",
+     "oauth": {
+       "clientId": "….apps.googleusercontent.com",
+       "scopes": [
+         "https://www.googleapis.com/auth/gmail.readonly",
+         "https://www.googleapis.com/auth/gmail.compose",
+         "https://www.googleapis.com/auth/gmail.modify"
+       ]
+     }
+   }
+   ```
+
+3. Escribe el secreto en «Cliente registrado a mano» y pulsa «Conectar».
+
+Para los otros dos cambian la URL y los permisos; con el mismo `clientId` no hace falta repetir el
+secreto.
+
+| Servidor | URL | `scopes` (prefijo `https://www.googleapis.com/auth/`) |
+| --- | --- | --- |
+| Calendar | `https://calendarmcp.googleapis.com/mcp/v1self` | `calendar.calendarlist.readonly`, `calendar.events.freebusy`, `calendar.events.readonly`, `calendar.events` |
+| Drive | `https://drivemcp.googleapis.com/mcp/v1self` | `drive.readonly`, `drive.file` |
+
+- **`scopes`:** sin ellos se piden todos los que anuncia el servidor, incluido borrar correos para
+  siempre.
+- **`/v1self`:** es la dirección de Google para clientes sin elicitation, como Eurus. Deja fuera lo
+  que Google pide confirmar: enviar, responder y reenviar correos, compartir archivos o borrar
+  eventos. Los borradores sí se pueden crear.
+- **Modo personal:** solo entra la cuenta que creó el cliente, sin verificación ni aviso de app no
+  verificada. Un proyecto «External» en estado «Testing» obliga a conectar de nuevo cada siete días.
+- **Al cambiar la contraseña de Google,** hay que volver a conectar Gmail.
 
 ## Ejemplo local listo para ejecutar
 
