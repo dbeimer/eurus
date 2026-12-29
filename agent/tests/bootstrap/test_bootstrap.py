@@ -34,7 +34,9 @@ async def test_worker_uses_shared_lifecycle_and_retains_host_greeting(monkeypatc
         finally:
             closed.set()
 
-    settings = Mock(data={}, log_path="unused", mcp_servers=(), tasks={}, projects_dir=Path())
+    settings = Mock(
+        data={}, log_path="unused", mcp_servers=(), tasks={}, routines={}, projects_dir=Path()
+    )
     runtime.agent.base_tools = []
     monkeypatch.setattr(local, "open_runtime", open_runtime)
     monkeypatch.setattr("eurus.config.settings.load_settings", Mock(return_value=settings))
@@ -137,6 +139,10 @@ async def test_worker_uses_shared_lifecycle_and_retains_host_greeting(monkeypatc
         "taskList",
         "taskGet",
         "taskAction",
+        "routineList",
+        "routineSave",
+        "routineDelete",
+        "routineRun",
     }
     runtime.session.generate_reply.assert_called_once()
     assert "Greet" in runtime.session.generate_reply.call_args.kwargs["instructions"]
@@ -185,7 +191,9 @@ async def test_worker_resumes_only_on_request_with_a_saved_transcript(
     async def open_runtime(settings, mcp_servers=None, token_source=None):
         yield runtime
 
-    settings = Mock(data={}, log_path="unused", mcp_servers=(), tasks={}, projects_dir=Path())
+    settings = Mock(
+        data={}, log_path="unused", mcp_servers=(), tasks={}, routines={}, projects_dir=Path()
+    )
     runtime.agent.base_tools = []
     monkeypatch.setattr(local, "open_runtime", open_runtime)
     monkeypatch.setattr("eurus.config.settings.load_settings", Mock(return_value=settings))

@@ -121,6 +121,7 @@ class RemoteTool:
     published_name: str
     schema: dict
     invoke: object = field(repr=False, compare=False)
+    read_only: bool = False  # the server says it changes nothing (`readOnlyHint`)
 
 
 def published_name(server_id: str, tool_name: str) -> str:
@@ -234,6 +235,15 @@ def _needs_login(exc: BaseException) -> bool:
     return False
 
 
+def _read_only_names(client) -> set[str]:
+    """LiveKit drops the tools' annotations from its public list; its raw one keeps them."""
+    return {
+        tool.name
+        for tool in getattr(client, "_raw_tools", None) or ()
+        if tool.annotations is not None and tool.annotations.read_only_hint is True
+    }
+
+
 def passes(config: ServerConfig) -> bool:
     return config.transport != "sse" and not (config.cwd or config.disabled_tools or config.context)
 
@@ -321,6 +331,7 @@ class MCPManager:
             discovered = []
             names = self.reserved_names | {t.published_name for t in self.catalog.values()}
             originals = set()
+            read_only = _read_only_names(client)
             for tool in tools:
                 schema = deepcopy(tool.info.raw_schema)
                 original = schema["name"]
@@ -335,7 +346,9 @@ class MCPManager:
                 if name in names:
                     raise ValueError("catalog collision")
                 names.add(name)
-                discovered.append(RemoteTool(server_id, original, name, schema, tool))
+                discovered.append(
+                    RemoteTool(server_id, original, name, schema, tool, original in read_only)
+                )
             for remote in discovered:
                 self.catalog[(server_id, remote.original_name)] = remote
                 self.tools.append(self._wrapper(remote))

@@ -115,6 +115,7 @@ async def entrypoint(ctx):
         )
         flows.register(ctx.room.local_participant)  # the «Flujos» window (D9)
         task_engine = _register_tasks(ctx.room, runtime, voice, flows, settings)
+        routines = _register_routines(ctx.room, runtime, voice, settings)
         # Clients watch Eurus's terminals (the shells live in the terminal host).
         TerminalRelay(ctx.room, terminals_client.get()).register()
         terminal_notice.register(runtime, terminals_client.get())  # `done` → notice
@@ -132,6 +133,7 @@ async def entrypoint(ctx):
         gate_preemptive_generation()  # bridged turns never start a preemptive reply
         config = _agent_config(runtime, voice, screen, settings.data)
         config.appliers["tasks"] = task_engine.options.update
+        config.appliers["routines"] = routines.options.update
         _register_rpc(
             ctx.room.local_participant, runtime, on_reset=on_reset, voice=voice, config=config
         )
@@ -173,12 +175,14 @@ async def entrypoint(ctx):
         greeting = await _opening(runtime, ctx.room.metadata)
         if runtime.wake is None or runtime.wake.awake:  # asleep: wait for "Eurus" in silence
             runtime.session.generate_reply(instructions=greeting)
+        routines.start()
         logger.info("Session running | session={}", runtime.state.session_id)
         await runtime.stopped.wait()
         publisher.cancel()
         screen.close()
         flows.close()  # its runs are free for the next call to restore
         task_engine.close()
+        routines.close()
     # The session is over (hung up, or the model failed): Eurus leaves the room, so an app that
     # restarts does not come back to a call nobody attends.
     ctx.shutdown(reason="session closed")
@@ -520,6 +524,24 @@ def _register_tasks(room, runtime, voice, flows, settings):
     engine.register(room.local_participant)
     acp_tool.TRACKER = flows.tasks = voice.questions.tasks = engine
     runtime.agent.base_tools += engine.tools  # published by the `rebuild` that follows
+    return engine
+
+
+def _register_routines(room, runtime, voice, settings):
+    """What Eurus checks on its own (docs/routines.md): its notices and the «Rutinas» tab."""
+    from eurus.adapters.livekit.routines import RoutineEngine
+    from eurus.application.routines import RoutineStore
+    from eurus.config import paths
+
+    engine = RoutineEngine(
+        runtime,
+        RoutineStore(paths.ROUTINES_PATH),
+        queue=voice.queue,
+        options=dict(settings.routines),
+        pipeline=settings.data.get("pipeline") or {},
+        connected=lambda: bool(room.remote_participants),
+    )
+    engine.register(room.local_participant)
     return engine
 
 

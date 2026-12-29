@@ -528,6 +528,15 @@ FIELDS: tuple[Field, ...] = (
         "Modelo «proveedor/modelo» del juez de las tareas.",
         apply="live",
     ),
+    # Rutinas
+    _f(
+        "routines.model",
+        "text",
+        "Rutinas",
+        "Modelo «proveedor/modelo» que hace las rutinas; vacío, el de la voz. Con un agente ACP "
+        "como modelo hay que elegir otro.",
+        apply="live",
+    ),
     # Conversación
     _f(
         "conversation.resume_limit",

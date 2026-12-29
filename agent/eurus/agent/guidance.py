@@ -204,7 +204,7 @@ correction. `{"kind": "info", …}` with parts `table`, `list`, `note` or `flash
 
 NOTICES_GUIDANCE = """\
 ## Notices
-A `[notification]` message is an update from a code agent, a flow, a terminal or a task, never
+A `[notification]` message is an update from a code agent, flow, terminal, task or routine, never
 the user's words. When one arrives you are told to say it: one or two spoken sentences per
 topic, in the user's language, as one natural report. Talk about the result and say only what is
 new in this conversation; offer details if they want them. It comes in three shapes. Without

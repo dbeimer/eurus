@@ -230,3 +230,13 @@ async def test_reset_cancels_mcp_before_drain_and_reuses_the_same_client(local_s
         assert not runtime.mcp.clients and not runtime.mcp._pending
     await model.aclose()
     await tts.aclose()
+
+
+@pytest.mark.asyncio
+async def test_the_catalog_keeps_which_tools_the_server_says_only_read(local_server):
+    config, _, _ = local_server
+    manager = await MCPManager([config]).start()
+    try:
+        assert [t.original_name for t in manager.catalog.values() if t.read_only] == ["echo"]
+    finally:
+        await manager.aclose()

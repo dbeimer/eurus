@@ -213,6 +213,10 @@ tasks:
   max_active: 3
   judge: ""
 
+# Rutinas (docs/routines.md): «proveedor/modelo» que las hace; vacío usa el modelo de la voz.
+routines:
+  model: ""
+
 # Búsqueda web: la búsqueda de Claude con este modelo; sin
 # EURUS_ANTHROPIC_API_KEY o si falla, DuckDuckGo. `country`: ISO de dos letras (p. ej. PE), opcional.
 web_search:

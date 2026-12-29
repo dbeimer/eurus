@@ -357,6 +357,17 @@ def tasks_options(value: Any) -> dict:
     return options
 
 
+def routines_options(value: Any) -> dict:
+    """`routines.model`: `provider/model` that runs the routines; empty: the voice's."""
+    options = {"model": "", **_mapping(value, "routines")}
+    if options.keys() != {"model"}:
+        raise ConfigurationError("routines: clave desconocida")
+    model = options["model"] = options["model"] or ""
+    if not isinstance(model, str) or (model and not all(model.partition("/"))):
+        raise ConfigurationError("routines.model: usa un texto «proveedor/modelo»")
+    return options
+
+
 def tool_context_options(value: Any) -> dict:
     """`tool_contexts.exclude`: per context, the tools the user handles in the window. A list
     present replaces the default; an empty one re-enables everything (docs/tool-contexts.md)."""
@@ -679,6 +690,10 @@ class Settings:
         return tasks_options(self.data.get("tasks", {}))
 
     @property
+    def routines(self) -> dict:
+        return routines_options(self.data.get("routines", {}))
+
+    @property
     def projects_dir(self) -> Path:
         from eurus.config.paths import project_path
 
@@ -802,6 +817,8 @@ def settings_from_dict(
         projects_options(data["projects"])
     if "tasks" in data:
         tasks_options(data["tasks"])
+    if "routines" in data:
+        routines_options(data["routines"])
     if "reading" in data:
         reading_options(data["reading"])
     if "conversation" in data:
