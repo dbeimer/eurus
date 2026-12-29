@@ -1471,6 +1471,7 @@ html.eu-framed #root > .eu-card { background: none; }
 textarea.eu-field { resize: vertical; field-sizing: content; max-height: 320px; }
 .eu-field:focus { border-color: rgb(var(--ink) / 0.4); }
 .eu-field[aria-invalid="true"] { border-color: var(--color-danger); }
+.eu-field:disabled { opacity: 0.45; cursor: default; }
 .eu-field-label { display: flex; flex-direction: column; gap: 5px; font-size: 11px; line-height: 1.4; color: var(--color-fg-secondary); }
 
 /* A card with fields (FormCard.tsx): native inputs, drawn as pills and a filled track. */

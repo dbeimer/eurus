@@ -385,7 +385,7 @@ function OAuthPanel({ id, status, clientId, onClientId, persist }: {
 
       <details>
         <summary style={{ ...hintStyle, cursor: 'pointer', width: 'fit-content' }}>Cliente registrado a mano</summary>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
           <Field label="client_id">
             <input className="eu-field" value={clientId} onChange={(e) => onClientId(e.target.value)} placeholder="Solo si el servidor no permite el registro automático" spellCheck={false} />
           </Field>
