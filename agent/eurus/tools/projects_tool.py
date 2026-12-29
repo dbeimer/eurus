@@ -20,7 +20,6 @@ and `patch`; activation lives in the agent (it owns the prompt and the context r
 """
 
 import json
-import os
 import unicodedata
 from pathlib import Path
 from typing import NamedTuple
@@ -29,8 +28,9 @@ from eurus.adapters.observability.logging import logger
 from eurus.application import event_types as ET
 from eurus.application import tasks as task_lines
 from eurus.application.events import emit
+from eurus.application.vault import card_file, card_names
 from eurus.config import paths
-from eurus.tools.markdown_docs import parse_frontmatter, validate_name
+from eurus.tools.markdown_docs import parse_frontmatter, validate_name, write_document
 from eurus.tools.recall_tool import offload
 
 SECTIONS = ("Ritmo", "Metas", "Contexto", "Tareas", "Materiales")
@@ -40,7 +40,6 @@ GENERAL = "general"
 REQUIRED = ("name", "tipo", "estado", "description")
 OPTIONAL = ("aliases", "padre", "ruta")
 MAX_CONTENT_CHARS = 20_000
-CARD_FILE = "PROJECT.md"
 
 
 class Card(NamedTuple):
@@ -58,8 +57,8 @@ def _dir(projects_dir: Path | None) -> Path:
 
 
 def card_path(folder: Path, name: str) -> Path:
-    """`general.md` at the top; any other card is `<name>/PROJECT.md`."""
-    return folder / f"{GENERAL}.md" if name == GENERAL else folder / name / CARD_FILE
+    """`general.md` at the top; any other card is in its own folder."""
+    return folder / f"{GENERAL}.md" if name == GENERAL else card_file(folder, name)
 
 
 def split_sections(body: str) -> dict[str, str]:
@@ -97,8 +96,6 @@ def validate_meta(meta: dict, name: str) -> str | None:
     missing = [k for k in REQUIRED if k not in meta]
     if missing:
         return f"missing {', '.join(missing)}"
-    if meta.keys() - set(REQUIRED) - set(OPTIONAL):
-        return f"unknown fields {sorted(meta.keys() - set(REQUIRED) - set(OPTIONAL))}"
     if meta["name"] != name:
         return f"name {meta['name']!r} does not match the folder {name!r}"
     if meta["tipo"] not in TYPES:
@@ -107,7 +104,7 @@ def validate_meta(meta: dict, name: str) -> str | None:
         return f"estado must be one of {', '.join(STATES)}"
     if "ruta" in meta and meta["tipo"] != "proyecto":
         return "ruta is only allowed in tipo: proyecto"
-    aliases = meta.get("aliases", [])
+    aliases = meta.get("aliases") or []
     if not isinstance(aliases, list) or any(not isinstance(a, str) for a in aliases):
         return "aliases must be a list of strings"
     return None
@@ -128,14 +125,8 @@ def load_card(path: Path) -> Card | None:
 
 def iter_cards(projects_dir: Path | None = None) -> list[Card]:
     folder = _dir(projects_dir)
-    if not folder.exists():
-        return []
-    cards = []
-    for path in sorted(folder.glob(f"*/{CARD_FILE}")):
-        card = load_card(path)
-        if card is not None:
-            cards.append(card)
-    return cards
+    cards = (load_card(card_file(folder, name)) for name in card_names(folder))
+    return [card for card in cards if card is not None]
 
 
 def load_general(projects_dir: Path | None = None) -> dict[str, str]:
@@ -160,7 +151,7 @@ def find_card(name: str, projects_dir: Path | None = None) -> tuple[str, Card | 
     exact = [c for c in cards if _fold(c.name) == wanted]
     if len(exact) == 1:
         return "ok", exact[0]
-    by_alias = [c for c in cards if any(_fold(a) == wanted for a in c.meta.get("aliases", []))]
+    by_alias = [c for c in cards if any(_fold(a) == wanted for a in c.meta.get("aliases") or [])]
     if len(by_alias) == 1:
         return "ok", by_alias[0]
     if by_alias:
@@ -211,13 +202,6 @@ def render_active(card: Card, cap: int) -> str:
 # ─── Writing ──────────────────────────────────────────────────────────────────
 
 
-def _write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".md.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
-
-
 def _error(code: str, **extra) -> str:
     return json.dumps({"ok": False, "code": code, **extra}, ensure_ascii=False)
 
@@ -262,7 +246,7 @@ async def _create(folder: Path, name: str, tipo: str, estado: str, description: 
     if error or not description.strip():
         return _error("invalid_value", reason=error or "description is required")
     try:
-        _write(card_path(folder, name), render(meta, {}))
+        write_document(card_path(folder, name), render(meta, {}))
     except OSError as exc:
         return _error("io_error", path=str(folder), reason=str(exc))
     await emit(ET.PROJECT_UPDATED, {"name": name, "action": "create"})
@@ -325,7 +309,7 @@ async def _patch(
             "invalid_value", reason="give a section (with content) or a field (with value)"
         )
     try:
-        _write(path, render(meta, sections))
+        write_document(path, render(meta, sections))
     except OSError as exc:
         return _error("io_error", path=str(path), reason=str(exc))
     await emit(ET.PROJECT_UPDATED, {"name": name, "action": "patch", **what})

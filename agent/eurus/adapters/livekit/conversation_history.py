@@ -109,6 +109,7 @@ def register(participant, runtime, on_reset=None) -> None:
             return json.dumps({"ok": False, "code": "current"})
         context_files.forget(picked)
         reading.pop(picked, None)
+        await runtime.agent.memory_index.refresh()
         logger.info("Conversation deleted from the client's list | id={}", picked)
         return json.dumps({"ok": True, "code": "deleted"})
 

@@ -651,18 +651,40 @@
    "captura"
   ]
  },
+ "memory_search": {
+  "examples": [
+   "¿qué decidimos la semana pasada?",
+   "¿te acuerdas de lo que te conté del viaje?",
+   "busca cuándo hablamos del contrato",
+   "¿de qué hablamos ayer?",
+   "¿cómo era el procedimiento que tengo en mis notas?",
+   "busca en mi bóveda de Obsidian lo de Docker"
+  ],
+  "keywords": [
+   "recordar",
+   "acordarse",
+   "conversaciones",
+   "pasado",
+   "hablamos",
+   "decidimos",
+   "notas",
+   "obsidian"
+  ]
+ },
  "memory": {
   "examples": [
    "recuerda que me llamo como te dije",
    "guárdate esto para la próxima",
    "anota que prefiero las respuestas cortas",
-   "olvídate de eso, ya no es cierto"
+   "olvídate de eso, ya no es cierto",
+   "esto me sirve para después, déjalo escrito"
   ],
   "keywords": [
    "recordar",
    "guardar",
    "memoria",
-   "anotar"
+   "anotar",
+   "nota"
   ]
  },
  "compact_conversation": {

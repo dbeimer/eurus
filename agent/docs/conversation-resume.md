@@ -49,7 +49,8 @@ quedó confirmada la corrección, falta enviarlo. El panel de `informes · claud
 ```
 
 - **Nace con su primer evento, mensaje del usuario o resumen**: una conversación sin nada no deja archivo. Al
-  crear uno se actualiza `last` y se borran los más antiguos por encima de `context_keep`.
+  crear uno se actualiza `last` y los más antiguos por encima de `context_keep` pasan a `archive/`,
+  fuera del historial; `memory_search` los sigue encontrando ([memory.md](memory.md)).
 - **Título**: la primera frase del usuario, recortada; es lo único literal que se guarda. No crea
   el archivo por sí sola, y la respuesta a una oferta de retomar no cuenta.
 - **Eventos sin modelo**: un suscriptor del bus escribe una línea `HH:MM tipo: detalle` por
@@ -115,7 +116,7 @@ conversation:
   resume_limit: 400 # mensajes que entran al volver a una conversación
   context_dir: storage/conversations
   context_max_bytes: 8192 # mínimo 512
-  context_keep: 30 # 0 desactiva los archivos y la oferta
+  context_keep: 30 # en el historial; 0 desactiva los archivos y la oferta
   context_window: 20
 ```
 
