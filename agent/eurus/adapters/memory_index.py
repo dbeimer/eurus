@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
+import os
 import sqlite3
 import threading
-from collections.abc import Callable, Iterable, Mapping
+import time
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,6 +20,7 @@ from eurus.tools.reading_tool import sentences
 PIECE_CHARS = 450
 EMBED_BATCH = 32
 VECTORS_WAIT_SECONDS = 2.0
+WORTH_WAITING_PIECES = 8 * EMBED_BATCH
 RANKING_DEPTH = 50
 SCHEMA_VERSION = 1
 
@@ -25,11 +29,29 @@ Stamp = str
 Sources = Mapping[str, tuple[Stamp, Callable[[], Iterable[DatedText]]]]
 
 
+def stamp_of(stat: os.stat_result) -> Stamp:
+    return f"{stat.st_mtime_ns} {stat.st_size}"
+
+
 @dataclass(frozen=True)
 class Hit:
     source: str
     at: float
     text: str
+
+
+class _Scope:
+    def __init__(
+        self, since: float | None, until: float | None, only: Collection[str] | None = None
+    ) -> None:
+        self.where = "at >= ? AND at < ?"
+        self.values: tuple[float | str, ...] = (
+            float("-inf") if since is None else since,
+            float("inf") if until is None else until,
+        )
+        if only is not None:
+            self.where += " AND source IN (SELECT value FROM json_each(?))"
+            self.values += (json.dumps(list(only)),)
 
 
 def pieces(text: str, size: int = PIECE_CHARS) -> list[str]:
@@ -48,8 +70,10 @@ class MemoryIndex:
         sources: Callable[[], Sources],
         embedder_factory: Callable[[], object] | None = None,
         model: str = "",
+        rest_per_batch: float = 0.0,
     ) -> None:
         self.path, self._sources, self._model = path, sources, model
+        self._rest_per_batch = rest_per_batch
         self._embedder_factory = embedder_factory
         self._embedder = None
         self._embedding: asyncio.Task | None = None
@@ -58,22 +82,46 @@ class MemoryIndex:
     async def search(
         self, query: str, since: float | None = None, until: float | None = None, k: int = 6
     ) -> tuple[list[Hit], bool]:
+        embedding = await self.prepare()
+        if await self.pending() <= WORTH_WAITING_PIECES:
+            await asyncio.wait({embedding}, timeout=VECTORS_WAIT_SECONDS)
+        return await self.search_indexed(query, since, until, k)
+
+    async def search_indexed(
+        self,
+        query: str,
+        since: float | None = None,
+        until: float | None = None,
+        k: int = 6,
+        only: Collection[str] | None = None,
+    ) -> tuple[list[Hit], bool]:
+        return await asyncio.to_thread(self._rank, query, _Scope(since, until, only), k)
+
+    async def prepare(self) -> asyncio.Task:
         await asyncio.to_thread(self._sync)
         if self._embedding is None or self._embedding.done():
             self._embedding = asyncio.create_task(self._embed_missing())
-        await asyncio.wait({self._embedding}, timeout=VECTORS_WAIT_SECONDS)
-        return await asyncio.to_thread(self._rank, query, _span(since, until), k)
+        return self._embedding
+
+    async def pending(self) -> int:
+        def without_vector() -> int:
+            with self._db() as db:
+                return db.execute("SELECT COUNT(*) FROM pieces WHERE vector IS NULL").fetchone()[0]
+
+        return await asyncio.to_thread(without_vector)
 
     async def sources_between(
         self, since: float | None, until: float | None
     ) -> list[tuple[str, float]]:
+        scope = _Scope(since, until)
+
         def newest_first() -> list[tuple[str, float]]:
             self._sync()
             with self._db() as db:
                 return db.execute(
-                    "SELECT source, MAX(at) FROM pieces WHERE at >= ? AND at < ?"
+                    f"SELECT source, MAX(at) FROM pieces WHERE {scope.where}"
                     " GROUP BY source ORDER BY MAX(at) DESC",
-                    _span(since, until),
+                    scope.values,
                 ).fetchall()
 
         return await asyncio.to_thread(newest_first)
@@ -134,6 +182,7 @@ class MemoryIndex:
             );
             CREATE INDEX pieces_source ON pieces (source);
             CREATE INDEX pieces_at ON pieces (at);
+            CREATE INDEX pieces_pending ON pieces (at) WHERE vector IS NULL;
             CREATE VIRTUAL TABLE words USING fts5 (stems);
             CREATE TABLE model (name TEXT);
             PRAGMA user_version = {SCHEMA_VERSION};
@@ -170,8 +219,10 @@ class MemoryIndex:
         if self._embedder is None:
             return
         try:
+            started = time.monotonic()
             while await asyncio.to_thread(self._embed_batch):
-                pass
+                await asyncio.sleep(self._rest_per_batch * (time.monotonic() - started))
+                started = time.monotonic()
         except Exception as exc:
             logger.warning("memory index | vectors not saved: {}", exc)
 
@@ -194,10 +245,10 @@ class MemoryIndex:
             )
         return len(rows)
 
-    def _rank(self, query: str, span: tuple[float, float], k: int) -> tuple[list[Hit], bool]:
+    def _rank(self, query: str, scope: _Scope, k: int) -> tuple[list[Hit], bool]:
         with self._db() as db:
-            by_words = self._by_words(db, query, span)
-            by_meaning = self._by_meaning(db, query, span)
+            by_words = self._by_words(db, query, scope)
+            by_meaning = self._by_meaning(db, query, scope)
             found = [
                 db.execute("SELECT source, at, text FROM pieces WHERE id = ?", (row,)).fetchone()
                 for row, _ in fuse([by_words, by_meaning])[:k]
@@ -205,21 +256,22 @@ class MemoryIndex:
         return [Hit(*hit) for hit in found if hit], bool(by_meaning)
 
     @staticmethod
-    def _by_words(db, query: str, span: tuple[float, float]) -> list[tuple[int, float]]:
+    def _by_words(db, query: str, scope: _Scope) -> list[tuple[int, float]]:
         terms = " OR ".join(f'"{term}"' for term in dict.fromkeys(tokens(query)))
         if not terms:
             return []
         return db.execute(
             "SELECT p.id, -bm25(words) FROM words JOIN pieces p ON p.id = words.rowid"
-            " WHERE words MATCH ? AND p.at >= ? AND p.at < ? ORDER BY bm25(words) LIMIT ?",
-            (terms, *span, RANKING_DEPTH),
+            f" WHERE words MATCH ? AND {scope.where} ORDER BY bm25(words) LIMIT ?",
+            (terms, *scope.values, RANKING_DEPTH),
         ).fetchall()
 
-    def _by_meaning(self, db, query: str, span: tuple[float, float]) -> list[tuple[int, float]]:
+    def _by_meaning(self, db, query: str, scope: _Scope) -> list[tuple[int, float]]:
         if self._embedder is None:
             return []
         rows = db.execute(
-            "SELECT id, vector FROM pieces WHERE vector IS NOT NULL AND at >= ? AND at < ?", span
+            f"SELECT id, vector FROM pieces WHERE vector IS NOT NULL AND {scope.where}",
+            scope.values,
         ).fetchall()
         if not rows:
             return []
@@ -228,7 +280,3 @@ class MemoryIndex:
         (vector,) = self._embedder.embed([query])
         scores = np.asarray(self._embedder.dot(vector, stacked.reshape(len(ids), -1)))
         return [(ids[i], float(scores[i])) for i in np.argsort(-scores)[:RANKING_DEPTH]]
-
-
-def _span(since: float | None, until: float | None) -> tuple[float, float]:
-    return (float("-inf") if since is None else since, float("inf") if until is None else until)

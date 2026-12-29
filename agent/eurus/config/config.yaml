@@ -203,7 +203,8 @@ files:
 
 # Fichas de proyectos y metas (docs/projects.md): una carpeta por ficha (`<nombre>/PROJECT.md`
 # y sus recursos) más `general.md`, siempre cargada. Relativa a la raíz del repositorio; se
-# cambia también desde Ajustes («Eurus»).
+# cambia también desde Ajustes («Eurus»). Dentro de una bóveda de Obsidian, Eurus usa también sus
+# notas (docs/notes.md).
 projects:
   dir: eurus/memory/projects
 

@@ -59,3 +59,30 @@ def test_tool_search_and_memory_load_one_model(monkeypatch):
     options = tool_search_options({})
     assert embeddings.factory(options, None)() is embeddings.factory(options, None)()
     assert len(loads) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_note_goes_to_the_active_card_and_is_found_again(monkeypatch, projects):
+    monkeypatch.setattr(memory_tool, "MEMORY_DIR", prompts.MEMORY_DIR)
+    agent = EurusVoiceAgent(projects_dir=projects)
+    agent.active_project = "ingles"
+    await agent.memory(None, "add", "note", "Con «since» va el presente perfecto.", title="Since")
+    assert (projects / "ingles/Since.md").exists()
+    assert "- [[Since]]" in prompt(agent)
+    assert "note «Since»" in await agent.memory_search(None, "presente perfecto")
+    assert "Only 'add'" in await agent.memory(None, "remove", "note", old_text="Since")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("vault", "off", "indexed"), [(1, 0, 1), (0, 0, 0), (1, 1, 0)])
+async def test_a_vault_is_indexed_from_the_start_unless_switched_off(projects, vault, off, indexed):
+    if vault:
+        (projects / ".obsidian").mkdir()
+    agent = EurusVoiceAgent(projects_dir=projects)
+    if off:
+        agent.tools_off = {"memory_search"}
+    await agent.on_enter()
+    if agent._indexing_notes:
+        await agent._indexing_notes
+    await agent.on_exit()
+    assert agent.notes.index.path.exists() == bool(indexed)

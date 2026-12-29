@@ -10,6 +10,7 @@ espacio.
 | Siempre cargada | `eurus/memory/MEMORY.md` | Las pocas notas útiles en cualquier conversación: entorno, convenciones | 2200 caracteres: la nota nueva que no cabe va al archivo |
 | Se busca | `eurus/memory/ARCHIVE.md` | Todo lo demás que siga siendo cierto: personas, fechas, decisiones, detalles | Sin límite |
 | Se busca | `storage/conversations/` | Las conversaciones pasadas, enteras ([conversation-resume.md](conversation-resume.md)) | Sin límite |
+| Se busca | Tu bóveda de Obsidian o `projects.dir` | Tus notas: lo que quieres saber o consultar después ([notes.md](notes.md)) | Sin límite |
 
 La memoria a corto plazo es la conversación en curso. Los archivos son Markdown, una entrada por
 línea (`- …`), y se pueden editar a mano. Las entradas del archivo llevan delante su día
@@ -42,6 +43,8 @@ sesión y entra en las instrucciones de la próxima.
 | `query` | Lo que se busca. Vacío: las conversaciones del periodo, con su título y resumen |
 | `since`, `until` | Primer y último día: fecha (`2026-12-18`) o días atrás (`14`) |
 | `conversation` | Id de una conversación, para leerla entera; lo largo va por `recall` |
+| `where` | `memory` o `notes`; vacío, las dos: 3 fragmentos de memoria y hasta 4 de notas |
+| `note` | Nombre de una nota, para leerla entera, o `Nombre#Encabezado` |
 
 Devuelve 6 fragmentos con su fecha y su origen, y el día de hoy, para que «la semana pasada» se
 pueda situar. La usa el modelo cuando la necesita (`MEMORY_SEARCH_GUIDANCE`): no se añade nada a
@@ -68,7 +71,7 @@ rehace. Cada búsqueda lo pone al día con los que cambiaron.
 4. Las dos listas se funden por *reciprocal rank fusion*.
 
 El modelo (~130 MB) se descarga la primera vez que se busca, no al arrancar. Una búsqueda espera
-los vectores 2 s como mucho: mientras faltan, responde solo por palabras, lo dice, y el resto se
+los vectores 2 s como mucho, y nada si faltan muchos: mientras faltan, responde solo por palabras, lo dice, y el resto se
 calcula en segundo plano para la siguiente. Sin conexión ni modelo sigue buscando por palabras.
 Nada sale del equipo, salvo lo que el modelo de voz lee en la respuesta.
 
