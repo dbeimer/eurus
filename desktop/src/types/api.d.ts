@@ -585,9 +585,7 @@ export interface EurusAPI {
   onOAuthStatus: (callback: (status: OAuthStatus) => void) => () => void
 
   // LiveKit
-  // `rejoined`: the token goes back to the call open before a self-relaunch. `resume`: ask Eurus
-  // to resume the conversation in the (fresh) room.
-  livekitGetConnectionDetails: (resume?: boolean) => Promise<{ serverUrl: string; participantToken: string; rejoined?: boolean }>
+  livekitGetConnectionDetails: (how?: 'rejoin' | 'resume') => Promise<{ serverUrl: string; participantToken: string; rejoined: boolean }>
 
   // Content windows
   contentShow: (data: Omit<import('./content').ContentWindowData, 'id' | 'state' | 'createdAt'>) => Promise<string | null>

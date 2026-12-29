@@ -271,14 +271,11 @@ pub fn in_call(app: &AppHandle) -> bool {
     app.state::<Core>().0.lock().unwrap().livekit_status["status"] == "connected"
 }
 
-/// The orb leaves its room for a fresh one: a new Eurus session, with the conversation resumed.
-pub fn reconnect(app: &AppHandle) {
-    on_main(app, |app, st| {
-        if win(app, "input").is_some() {
-            st.resume_next = true;
-            emit(app, "input", "livekit:command", vec![json!("reconnect")]);
-        }
-    });
+pub fn livekit_command(app: &AppHandle, st: &mut State, action: &str) {
+    if win(app, "input").is_some() {
+        st.resume_next = action == "reconnect";
+        emit(app, "input", "livekit:command", vec![json!(action)]);
+    }
 }
 
 pub fn panel_label(id: &str) -> String {
