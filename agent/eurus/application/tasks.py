@@ -284,13 +284,16 @@ def without_marks(text: str) -> str:
 
 
 START = "Inicio"
+REQUIREMENTS = (("### Requirement",), ("## ",))
+EVERY_HEADING = (tuple("#" * level + " " for level in range(1, 7)),)
 
 
-def parts(text: str, spec: bool = False) -> dict[str, str]:
-    """`{title: text}` of a document, whole: its `## ` sections, or each requirement of a spec,
-    and in `START` what is outside them. Repeated titles are told apart with `#2`, `#3`."""
-    head = "### Requirement" if spec else "## "
-    stop = ("## ", "### Requirement") if spec else ("## ",)
+def parts(
+    text: str, heads: tuple[str, ...] = ("## ",), closers: tuple[str, ...] = ()
+) -> dict[str, str]:
+    """`{title: text}` of a document, whole: what is under each of its `heads`, up to the next
+    one or a line of `closers`, and in `START` what is outside them. Repeated titles are told
+    apart with `#2`, `#3`."""
     out: dict[str, str] = {}
     title, body, loose = None, [], []
 
@@ -308,9 +311,9 @@ def parts(text: str, spec: bool = False) -> dict[str, str]:
     for line in text.splitlines():
         if line.startswith("```"):
             fenced = not fenced
-        if not fenced and line.startswith(stop):
+        if not fenced and line.startswith(heads + closers):
             close()
-            named = line.startswith(head)
+            named = line.startswith(heads)
             title, body = (line.lstrip("# ").strip(), []) if named else (None, [line])
             continue
         body.append(line)

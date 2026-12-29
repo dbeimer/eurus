@@ -35,6 +35,7 @@ __pycache__/
 # Personal, mutable agent memory (keep SOUL.md versioned)
 /eurus/memory/USER.md
 /eurus/memory/MEMORY.md
+/eurus/memory/ARCHIVE.md
 /eurus/memory/VOCABULARY.md
 /eurus/memory/projects/
 /storage/active_project
