@@ -195,6 +195,15 @@ pub fn show_input(app: &AppHandle, st: &mut State) {
     }
 }
 
+/// The box for a new task (CaptureBar.tsx), in the view in use and without touching the call.
+/// The app that had the keyboard gets it back when the box closes (`capture:done`).
+pub fn capture_task(app: &AppHandle, st: &mut State) {
+    let from = host::frontmost_app();
+    show_input(app, st);
+    st.capture_from = from.or(st.capture_from);
+    emit(app, "input", "menu:command", vec![json!("task")]);
+}
+
 /// Mic control while the orb may be hidden: "on" | "toggle". Kept until the orb has loaded.
 pub fn send_mic(app: &AppHandle, st: &mut State, action: &str) {
     if win(app, "input").is_none() {
@@ -443,6 +452,9 @@ pub fn on_focus(app: &AppHandle, st: &mut State, label: &str, focused: bool) {
         notice::clear(st);
     }
     if label == "input" {
+        if !focused {
+            st.capture_from = None; // the user went elsewhere: that keyboard is not ours to move
+        }
         emit(app, "input", "input:focus", vec![json!(focused)]);
         return;
     }

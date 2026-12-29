@@ -87,9 +87,10 @@ TASK_TOOL = {
         "The user's tasks (lines of the project cards). list (query, project, done; every task, or "
         "those of that project), show (ref), add "
         "(title, project, type, due; start=true when it needs analysis, which opens its own "
-        "session without asking), update (ref, title, type, due), complete (only on the user's "
-        "yes; stop=true when a session works on it), discard (same rules: close it without doing "
-        "it, for old or dropped tasks), reopen, start (open or return its "
+        "session without asking; new=true only after similar_task, for another one), "
+        "update (ref, title, type, due), complete (only on the user's yes; "
+        "stop=true when a session works on it), discard (same rules: close it without doing it, "
+        "for old or dropped tasks), reopen, start (open or return its "
         "only session; needs_model=true with `models`: it is open and waits, so propose one with "
         "its reason and call start again with the `model` the user wants; if they already named "
         "one, give it from the first call), check (run its checklist), link (ref, session), "
@@ -98,7 +99,8 @@ TASK_TOOL = {
         "user says the rest is fine; start=true only if they also said to go on with the code), "
         "program (start the code left for later). ref is "
         "'<project>/<id>', an id or words of the title. Errors: unknown_task, ambiguous (ask "
-        "which), asked=true (a card asks the user: not done yet), "
+        "which), similar_task (add: `matches` are open ones that look the same), "
+        "asked=true (a card asks the user: not done yet), "
         "needs_confirmation (ask them), already_done, "
         "model_unavailable (say so and offer `models`), documents_missing (its session has not "
         "written them yet), waiting_answer (its question is answered first), "
@@ -121,7 +123,8 @@ TASK_TOOL = {
             "detail": {
                 "type": "string",
                 "description": "Context to pick the task up later without the conversation: what "
-                "is wanted, why, what is known and decided. Required on add.",
+                "is wanted, why, what is known and decided. Required on add, unless the user "
+                "is just jotting something down: their own words are kept.",
             },
             "files": {
                 "type": "array",
@@ -142,6 +145,7 @@ TASK_TOOL = {
             },
             **MODEL_ARGS,
             "start": {"type": "boolean"},
+            "new": {"type": "boolean"},
             "stop": {"type": "boolean"},
             "index": {"type": "integer"},
             "file": {"type": "string"},
@@ -205,6 +209,12 @@ def users_turn(items) -> bool:
     return bool(said) and said[-1].role == "user"
 
 
+def users_words(items) -> str:
+    """What the user last said, as they said it."""
+    said = [i for i in items if i.type == "message" and i.role == "user"]
+    return (said[-1].text_content or "").strip() if said else ""
+
+
 class TaskNotices(TextSource):
     """The tasks' notices in the voice queue: said only while they still hold."""
 
@@ -231,6 +241,7 @@ class TaskEngine:
         queue=None,
         publish: Callable | None = None,
         user_ordering: Callable[[], bool] = lambda: False,
+        users_words: Callable[[], str] = lambda: "",
         flows=None,
         llm_for=build_llm,
         complete=llm_complete,
@@ -242,6 +253,7 @@ class TaskEngine:
         self.files, self.core, self.options = TaskFiles(projects_dir), core, options
         self.queue, self._publish, self.flows = queue, publish, flows
         self.user_ordering, self.connected = user_ordering, connected
+        self.users_words = users_words
         self._llm_for, self._complete, self._voice_llm = llm_for, complete, voice_llm
         self.ask_user, self.active_card = ask_user, active_card
         self.rev = 0
@@ -500,7 +512,7 @@ class TaskEngine:
             self.brief(p, t, sessions, done) for p, t in self._all(done)
             if all(w in f"{p} {t.text}".casefold() for w in query)
         ]  # fmt: skip
-        return {"tasks": tasks, "projects": self.files.projects()}
+        return {"tasks": tasks, "projects": self.files.projects(), "active": self.active_card()}
 
     async def rpc_get(self, payload: dict) -> dict:
         ref = str(payload.get("ref") or "")
@@ -2312,18 +2324,33 @@ class TaskEngine:
         else:
             # Who speaks is the turns' word: validations and approvals only in the user's.
             # Eurus' tasks go to the card in use, whoever's turn it is; the app says its own.
-            if action == "add" and not str(p.get("detail") or "").strip():
-                return json.dumps({"ok": False, "code": "detail_required"})
-            if p.get("action") == "add" and not p.get("project"):
-                p = {**p, "project": self.active_card()}
+            if action == "add":
+                p["project"] = p.get("project") or self.active_card()
+                if refused := self._refused_add(p):
+                    return json.dumps(refused, ensure_ascii=False)
             out = await self.act(p, by_user=self.user_ordering())
         if live_list("task", raw_arguments) and out.get("ok") is not False:
             out = without_empty(out)
         return json.dumps(out, ensure_ascii=False)
 
+    def _refused_add(self, p: dict) -> dict | None:
+        """Why Eurus cannot add it yet. Something the user jots down goes in with their words."""
+        if not str(p.get("detail") or "").strip():
+            said = self.users_words() if self.user_ordering() else ""
+            if not said:
+                return {"ok": False, "code": "detail_required"}
+            p["detail"] = f"El usuario dijo: «{said}»"
+        project = str(p.get("project") or GENERAL)
+        if p.get("new") is True or project not in self.files.projects():
+            return None
+        found = T.similar(str(p.get("title") or ""), self.files.read(project)[0])
+        matches = [f"{project}/{t.id}: {t.title}" for t in found]
+        return {"ok": False, "code": "similar_task", "matches": matches} if matches else None
+
     async def _voice_list(self, p: dict) -> dict:
         """The clients' list, whole, with its total and only the project asked for."""
         out = {"ok": True, **await self.rpc_list(p)}
+        del out["active"]  # its prompt has it
         if wanted := str(p.get("project") or "").strip():
             known = {name.casefold(): name for name in out["projects"]}
             project = known.get(wanted.casefold())

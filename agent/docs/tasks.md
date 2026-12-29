@@ -186,11 +186,22 @@ proyecto con tareas abiertas, el aviso de la sesión las lleva y Eurus propone c
 (un solo aviso; ninguno si se pidió en el panel o en pantalla); nunca las completa solo. `taskAction` `link` (`ref`, `session`) liga una sesión abierta a mano.
 
 Cada tarea lleva su contexto en `contexto.md` (`detail`) y las rutas de los archivos que le dan
-contexto (`files`). `task add` de Eurus exige `detail` (`detail_required`); el «+» de la app no, y se
-completa en la vista de la tarea. La sesión que se liga a la tarea recibe esas rutas.
+contexto (`files`). `task add` de Eurus exige `detail` (`detail_required`), salvo en el turno del
+usuario: ahí, sin `detail`, se guarda lo que dijo. La app no lo pide, y se completa en la vista de
+la tarea. La sesión que se liga a la tarea recibe esas rutas.
 
 Completar o descartar termina sus sesiones: desaparecen de la lista. Un worktree con cambios se
 conserva y la conversación queda en `estado.json` para retomarla.
+
+## Anotar sin parar
+
+- **Por voz** («anota…», «que no se me olvide…»): un solo `task add`, sin `list` antes ni preguntas.
+  La propia tool busca en esa ficha: si una abierta tiene un título parecido, no la agrega y responde
+  `similar_task` con ellas (`matches`); `new: true` la agrega igual. Parecido (`similar` en
+  `application/tasks.py`): todas las palabras del título más corto están en el otro.
+- **Por escrito**, en el escritorio: ⌥⌘T desde cualquier app, «Archivo › Nueva tarea» o `/tarea`.
+  Va directo por `taskAction` `add`, sin pasar por el modelo ni cortar la llamada, a la ficha activa
+  (`active` de `taskList`) o a la que se elija. Por aquí no se busca ninguna parecida.
 
 ## Tools de Eurus
 
@@ -215,7 +226,7 @@ chat si está a la vista, y si no (vista compacta, ventana oculta o mapa) en la 
 
 | RPC | Entrada | Respuesta |
 |---|---|---|
-| `taskList` | `done`, `query` | `{tasks, projects}` (cada tarea con `criteria: {validated, total}` si los tiene; `projects`: dónde se puede agregar, `general` primero) |
+| `taskList` | `done`, `query` | `{tasks, projects, active}` (`active`: la ficha en uso o `null`; cada tarea con `criteria: {validated, total}` si los tiene; `projects`: dónde se puede agregar, `general` primero) |
 | `taskGet` | `ref` | La tarea con etapa, checklist, documentos, partes y `stages`; con código aplazado, `codeModels`, `codeModel` y `codeModelReason`; mientras espera el modelo, `needsModel`, `models`, `current`, `proposed` y `reason` (también en `taskList`) |
 | `taskAction` | `action`, `ref` y lo de cada acción (`start` y `program` admiten `model`) | `{ok, task, …}` o `{ok: false, code}` |
 
@@ -228,6 +239,7 @@ hechas a mano: el cliente vuelve a pedir la lista.
 |---|---|
 | `unknown_task` | Nada coincide |
 | `ambiguous` | Varias coinciden; vienen en `matches` |
+| `similar_task` | `add` de Eurus: ya hay abiertas que se parecen; vienen en `matches` |
 | `already_done` | Está en `hechas.md` |
 | `busy` | Su sesión trabaja; `stop: true` la detiene |
 | `unknown_part` / `stale_review` | La parte no existe, o el documento cambió |

@@ -1848,6 +1848,17 @@ mark strong, mark em, mark code { color: inherit !important; }
 .eu-dock .eu-voice-bar { min-height: 36px; }
 .eu-dock .eu-voice-bar .eu-voice-wave { margin: calc((36px - 85px) / 2) 0; }
 .eu-compact .eu-dock .eu-voice-bar .eu-voice-wave { height: calc(36px + 2 * var(--eu-gap)); margin: calc(-1 * var(--eu-gap)) 0; } /* its glow fades inside the box */
+/* A new task being written (CaptureBar): the pill's own row in the compact view; in the normal
+   window, over its foot whatever is in view, frosted like the `/` menu. */
+.eu-pill.eu-capture { flex-direction: row; align-items: center; min-height: 36px; gap: var(--eu-gap); }
+.eu-capture > input { flex: 1; min-width: 0; padding: 0; border: 0; outline: none; background: transparent; font-size: 14px; color: rgb(var(--ink) / 0.92); }
+.eu-capture > input::placeholder { color: rgb(var(--ink) / 0.5); }
+.eu-capture > p { flex: 1; text-align: center; font-size: 13px; color: rgb(var(--ink) / 0.7); }
+.eu-capture-over { position: absolute; z-index: 40; bottom: 88px; left: 50%; transform: translateX(-50%); width: min(560px, calc(100% - 4 * var(--eu-gap))); }
+.eu-capture-over > .eu-capture {
+  margin: 0; padding: var(--eu-gap) 14px; border-radius: 14px;
+  background: rgb(var(--paper-pop) / 0.55); -webkit-backdrop-filter: blur(16px) saturate(1.4); backdrop-filter: blur(16px) saturate(1.4);
+}
 /* A dashed grey line between the conversation and its text box (every .eu-dock but the compact view):
    inset to the column like the row under it, --eu-gap above the row. */
 :not(.eu-compact) > .eu-dock::before {

@@ -44,6 +44,8 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let file = SubmenuBuilder::new(app, "Archivo")
         .item(&item("new", "Nueva conversación", Some("CmdOrCtrl+N"))?)
         .item(&item("new-agent", "Nueva sesión de agente", Some("CmdOrCtrl+Shift+N"))?)
+        // A global shortcut too (mod.rs).
+        .item(&item("task", "Nueva tarea", Some("CmdOrCtrl+Alt+T"))?)
         .separator()
         .item(&item("compact", "Compactar conversación", None)?)
         .separator()
@@ -108,6 +110,7 @@ fn run(app: &AppHandle, st: &mut State, id: &str) {
     match id {
         "settings" => windows::create_settings(app, st),
         "setup" => windows::create_setup(app, st),
+        "task" => windows::capture_task(app, st),
         "restart" => relaunch(app, st),
         "main" => {
             windows::show_input(app, st);

@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from eurus.adapters.livekit.judging import run_commands
-from eurus.adapters.livekit.task_rpc import TaskEngine, TaskNotices, users_turn
+from eurus.adapters.livekit.task_rpc import TaskEngine, TaskNotices, users_turn, users_words
 from eurus.application.mailbox import Drop, Keep
 from eurus.code_agents.host import confine
 from eurus.config.settings import tasks_options
@@ -154,6 +154,15 @@ def test_what_eurus_says_before_a_tool_keeps_the_users_turn():
     assert users_turn(said("assistant", "user", "assistant"))
     assert not users_turn(said("system", "assistant"))
     assert not users_turn([])
+
+
+def test_the_users_words_are_the_last_ones_they_said():
+    def said(role, text):
+        return SimpleNamespace(type="message", role=role, text_content=text)
+
+    history = [said("user", "hola"), said("user", " anota esto "), said("assistant", "Anoto")]
+    assert users_words(history) == "anota esto"
+    assert users_words([SimpleNamespace(type="function_call")]) == ""
 
 
 @pytest.mark.parametrize("option", ["accept", "reject"])
@@ -842,6 +851,34 @@ async def test_a_task_by_voice_goes_to_the_active_card(engine, users_turn):
     assert by_hand["task"]["project"] == "general"
 
 
+async def test_jotting_something_down_takes_one_call_and_keeps_the_users_words(engine):
+    engine.active_card = lambda: "demo"
+    engine.users_words = lambda: "anota renovar el dominio, que vence en enero"
+    out = json.loads(await engine._task_tool({"action": "add", "title": "Renovar el dominio"}))
+    assert out["ok"] and out["task"]["project"] == "demo"
+    detail = (await engine.rpc_get({"ref": out["task"]["ref"]}))["detail"]
+    assert detail == "El usuario dijo: «anota renovar el dominio, que vence en enero»"
+    engine.user_ordering = lambda: False  # Eurus' own idea: it says the context itself
+    own = json.loads(await engine._task_tool({"action": "add", "title": "Otra cosa"}))
+    assert own["code"] == "detail_required"
+
+
+async def test_a_task_like_an_open_one_is_not_added_twice(engine):
+    ref = await add(engine)
+    again = {"action": "add", "title": "Arreglar el login", "project": "demo", "detail": "x"}
+    refused = json.loads(await engine._task_tool(again))
+    assert refused["code"] == "similar_task" and refused["matches"] == [f"{ref}: Arreglar login"]
+    assert len((await engine.rpc_list({}))["tasks"]) == 1
+    assert json.loads(await engine._task_tool({**again, "new": True}))["ok"]
+    assert (await engine.rpc_action(again))["ok"]  # by hand in the app nothing is refused
+
+
+async def test_the_list_says_which_card_is_in_use(engine):
+    assert (await engine.rpc_list({}))["active"] is None
+    engine.active_card = lambda: "demo"
+    assert (await engine.rpc_list({}))["active"] == "demo"
+
+
 async def test_project_work_needs_a_task_and_leaves_its_progress(engine, host, root):
     repo = str(root.parent.parent)
     host.sessions.append({"session": "s1", "cwd": repo, "isActive": True})
@@ -1196,7 +1233,7 @@ async def test_voice_list_complete_by_project_and_without_empty_fields(engine):
         return json.loads(await engine._task_tool({"action": "list", **p}))
 
     everything = await ask()
-    assert everything["total"] == 31 == len(everything["tasks"])
+    assert everything["total"] == 31 == len(everything["tasks"]) and "active" not in everything
     mine = await ask(project="Demo")
     assert (mine["project"], mine["total"]) == ("demo", 30)
     assert [t["title"] for t in mine["tasks"]] == [t.strip() for t in titles]
@@ -1205,9 +1242,9 @@ async def test_voice_list_complete_by_project_and_without_empty_fields(engine):
     assert (await ask(query="nada de esto"))["total"] == 0
     wrong = await ask(project="otro")
     assert wrong == {"ok": False, "code": "unknown_project", "projects": ["general", "demo"]}
-    # The windows get what they always got.
+    # The windows get every field.
     raw = await engine.rpc_list({"project": "demo"})
-    assert len(raw["tasks"]) == 31 and set(raw) == {"tasks", "projects"}
+    assert len(raw["tasks"]) == 31 and set(raw) == {"tasks", "projects", "active"}
     assert raw["tasks"][0]["due"] is None and raw["tasks"][0]["overdue"] is False
 
 
