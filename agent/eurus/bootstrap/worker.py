@@ -61,9 +61,11 @@ async def entrypoint(ctx):
     screen = ScreenWatch(ctx.room, screen_options(settings.data.get("screen", {}))["width"])
     # The desktop client ships its selected MCP servers in the room metadata.
     extra = servers_from_client(ctx.room.metadata)
-    servers = settings.mcp_servers + tuple(
-        s for s in extra if s.id not in {c.id for c in settings.mcp_servers}
-    )
+    # A disabled config.yaml entry yields to the client's entry with the same id.
+    enabled_ids = {c.id for c in settings.mcp_servers if c.enabled}
+    servers = tuple(
+        c for c in settings.mcp_servers if c.enabled or c.id not in {s.id for s in extra}
+    ) + tuple(s for s in extra if s.id not in enabled_ids)
     from eurus.adapters.livekit.oauth import room_token_source
 
     async with open_runtime(

@@ -38,6 +38,8 @@ export interface BrainEvent {
   text?: string;
   rawInput?: unknown;
   content?: unknown;
+  /** When it began to wait for approval: its card stays there once answered. */
+  heldAt?: number;
 }
 
 // ACP replies keep `success`/`error`, which AcpVoice and the panel read, and add the
@@ -520,9 +522,12 @@ export function useLiveKit() {
               );
               if (idx >= 0) {
                 const next = prev.slice();
-                next[idx] = { ...prev[idx], ...evt, id: prev[idx].id };
+                const heldAt = prev[idx].heldAt ?? (evt.status === "needs_approval" ? evt.ts : undefined);
+                next[idx] = { ...prev[idx], ...evt, id: prev[idx].id, heldAt, ts: heldAt ?? evt.ts };
                 return next;
               }
+              // Withdrawn by a reset: its card is already gone.
+              if (evt.status === "cancelled") return prev;
             }
             // Merge thought chunks: same messageId → append text. If no
             // messageId, fold into the trailing thought (consecutive chunks

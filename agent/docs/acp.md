@@ -96,6 +96,8 @@ sequenceDiagram
 
 **Petición** (permiso o escritura pendiente): `{id, session, kind: "permission", task, toolCall, options}` o `{id, session, kind: "write", path, oldText, newText, isNew}`.
 
+Mientras un permiso espera, el host marca su llamada en los eventos de la sesión con un `tool_call_update` de `status: "needs_approval"`; al responderse, `in_progress`, `rejected` o `cancelled` (turno cancelado). El `failed` que el agente envía tras un no sigue siendo `rejected`.
+
 ### Sesión de tarea (`kind: "task"`)
 
 Lee el proyecto y no puede escribir en él: su agente se lanza con `sandbox-exec` de macOS (`code_agents/host/confine.py`), así que lo que lance hereda la protección, sea cual sea su modo de permisos.

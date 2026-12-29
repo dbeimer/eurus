@@ -31,9 +31,11 @@ import type { BrainEvent } from '../hooks/useLiveKit'
 
 // A saved tool call (transcript or conversation file) as the live tool event it was, so the chat
 // draws the same card; negative ids never meet the live ones. `at` in ms.
+// What was under way or waiting for approval is no longer.
+const RESTORED: Record<string, string> = { running: 'failed', needs_approval: 'cancelled' }
 const toolEvent = (tool: SavedTool, at: number, i: number): BrainEvent => ({
   id: -(i + 1), ts: at, kind: 'tool_call', toolCallId: tool.id, title: tool.name,
-  status: tool.status === 'running' ? 'failed' : tool.status, rawInput: tool.args, content: tool.output,
+  status: RESTORED[tool.status] ?? tool.status, rawInput: tool.args, content: tool.output,
 })
 const TOOL_OUTPUT_KEPT = 20_000 // like Eurus' conversation file
 import EurusConversationMap from '../components/EurusConversationMap'
