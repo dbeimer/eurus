@@ -45,20 +45,21 @@ fn with<R>(id: &str, f: impl FnOnce(&mut Conn) -> R) -> R {
 
 // ── Keychain store ──────────────────────────────────────────────────────────
 
-/// One Keychain item: rmcp's credentials (client id + token response) of a connection, or the
-/// secret of a client registered by hand.
-struct Keychain(&'static str, String);
+struct Keychain {
+    service: &'static str,
+    account: String,
+}
 
 #[cfg(target_os = "macos")]
 impl Keychain {
     fn read(&self) -> Option<Vec<u8>> {
-        security_framework::passwords::get_generic_password(self.0, &self.1).ok()
+        security_framework::passwords::get_generic_password(self.service, &self.account).ok()
     }
     fn write(&self, bytes: &[u8]) -> Result<(), String> {
-        security_framework::passwords::set_generic_password(self.0, &self.1, bytes).map_err(|e| e.to_string())
+        security_framework::passwords::set_generic_password(self.service, &self.account, bytes).map_err(|e| e.to_string())
     }
     fn delete(&self) {
-        let _ = security_framework::passwords::delete_generic_password(self.0, &self.1);
+        let _ = security_framework::passwords::delete_generic_password(self.service, &self.account);
     }
 }
 
@@ -76,11 +77,10 @@ impl Keychain {
 
 impl Keychain {
     fn tokens(id: &str) -> Self {
-        Self(SERVICE, id.to_string())
+        Self { service: SERVICE, account: id.to_string() }
     }
-    /// By `client_id`, not by connection: servers that share a client share its secret.
     fn client_secret(client_id: &str) -> Self {
-        Self(CLIENT_SERVICE, client_id.to_string())
+        Self { service: CLIENT_SERVICE, account: client_id.to_string() }
     }
     fn text(&self) -> Option<String> {
         self.read().and_then(|b| String::from_utf8(b).ok())
@@ -134,8 +134,7 @@ fn has_tokens(id: &str) -> bool {
     Keychain::tokens(id).stored().is_some_and(|v| v["token_response"].is_object())
 }
 
-/// `connected | pending | needs_auth | disconnected`, plus the pending URL or the last error and
-/// whether its client has a secret saved (never the secret).
+/// `connected | pending | needs_auth | disconnected`, plus the pending URL or the last error.
 pub fn status(id: &str) -> Value {
     let (state, url, error) = with(id, |c| {
         let state = if c.pending.is_some() {
@@ -175,20 +174,24 @@ fn changed(id: &str) {
 
 /// Starts signing in: opens the authorization page and returns `{status: "pending", url}` at
 /// once; the callback (or a pasted redirect URL) finishes it in the background.
-/// `secret`: the client's secret, saved for its `client_id` (empty: forgotten, `None`: unchanged).
 pub async fn connect(id: String, secret: Option<String>) -> Result<Value, String> {
     if with(&id, |c| c.pending.is_some()) {
         return Ok(status(&id));
     }
     let d = def(&id)?;
     if let (Some(client_id), Some(secret)) = (&d.client_id, secret) {
-        let item = Keychain::client_secret(client_id);
-        match secret.trim() {
-            "" => item.delete(),
-            secret => item.write(secret.as_bytes())?,
-        }
+        save_client_secret(client_id, secret.trim())?;
     }
     start(id, d).await
+}
+
+fn save_client_secret(client_id: &str, secret: &str) -> Result<(), String> {
+    let item = Keychain::client_secret(client_id);
+    if secret.is_empty() {
+        item.delete();
+        return Ok(());
+    }
+    item.write(secret.as_bytes())
 }
 
 async fn start(id: String, d: Def) -> Result<Value, String> {
@@ -301,19 +304,23 @@ async fn manager(id: &str) -> Result<Option<Arc<AuthorizationManager>>, String> 
     Ok(m)
 }
 
-/// The connection as its last sign-in left it in the Keychain.
 async fn restore(id: &str, url: &str) -> Result<Option<AuthorizationManager>, String> {
     let mut m = AuthorizationManager::new(url).await.map_err(|e| e.to_string())?;
     m.set_credential_store(Keychain::tokens(id));
     if !m.initialize_from_store().await.map_err(|e| e.to_string())? {
         return Ok(None);
     }
-    // The store brings back the client id alone: without its secret the renewal is refused.
-    let client_id = Keychain::tokens(id).stored().and_then(|v| v["client_id"].as_str().map(String::from)).unwrap_or_default();
-    if let Some(secret) = Keychain::client_secret(&client_id).text() {
-        m.configure_client(OAuthClientConfig::new(client_id, url).with_client_secret(secret)).map_err(|e| e.to_string())?;
-    }
+    restore_client_secret(&mut m, id, url)?;
     Ok(Some(m))
+}
+
+fn restore_client_secret(m: &mut AuthorizationManager, id: &str, url: &str) -> Result<(), String> {
+    let stored = Keychain::tokens(id).stored().unwrap_or_default();
+    let client_id = stored["client_id"].as_str().unwrap_or_default();
+    match Keychain::client_secret(client_id).text() {
+        Some(secret) => m.configure_client(OAuthClientConfig::new(client_id, url).with_client_secret(secret)).map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
 }
 
 fn needs_auth(id: &str) -> Value {
@@ -391,8 +398,7 @@ mod tests {
 
     /// A minimal MCP authorization server: discovery, dynamic registration, an authorize page
     /// that approves at once, and a token endpoint that issues `at1` and, on refresh, `at2`.
-    /// With a `secret` it is Google-like: no registration, and no token without the secret.
-    fn fake_authorization_server(secret: Option<&'static str>) -> String {
+    fn fake_authorization_server(required_secret: Option<&'static str>) -> String {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let base = format!("http://127.0.0.1:{}", server.server_addr().to_ip().unwrap().port());
         let b = base.clone();
@@ -415,7 +421,7 @@ mod tests {
                         "grant_types_supported": ["authorization_code", "refresh_token"], "code_challenge_methods_supported": ["S256"],
                         "token_endpoint_auth_methods_supported": ["none"],
                     });
-                    if secret.is_some() {
+                    if required_secret.is_some() {
                         metadata.as_object_mut().unwrap().remove("registration_endpoint");
                         metadata["token_endpoint_auth_methods_supported"] = json!(["client_secret_post", "client_secret_basic"]);
                     }
@@ -428,7 +434,7 @@ mod tests {
                     let to = format!("{}?code=abc&state={}", q["redirect_uri"], q["state"]);
                     let _ = req.respond(tiny_http::Response::empty(302).with_header(tiny_http::Header::from_bytes("Location", to).unwrap()));
                     continue;
-                } else if path == "/token" && secret.is_some_and(|s| !sends_secret(&req, s)) {
+                } else if path == "/token" && required_secret.is_some_and(|s| !sends_secret(&req, s)) {
                     json_reply(json!({ "error": "invalid_request", "error_description": "client_secret is missing." })).with_status_code(400)
                 } else if path == "/token" {
                     let access = if body.contains("grant_type=refresh_token") { "at2" } else { "at1" };
@@ -448,29 +454,6 @@ mod tests {
         basic
             .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok())
             .is_some_and(|b| b.ends_with(format!(":{secret}").as_bytes()))
-    }
-
-    /// Conectar → browser → callback, until the sign-in ends.
-    async fn sign_in(id: &str, def: Def) {
-        let _ = rustls::crypto::ring::default_provider().install_default(); // as lib.rs does at startup
-        let started = start(id.to_string(), def).await.unwrap();
-        assert_eq!(started["status"], "pending");
-        let auth_url = started["url"].as_str().unwrap().to_string();
-
-        // The browser: the authorize page approves and redirects to the loopback callback.
-        let browser = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
-        let to = browser.get(&auth_url).send().await.unwrap();
-        let callback = to.headers()["location"].to_str().unwrap().to_string();
-        assert!(callback.starts_with("http://127.0.0.1:"));
-        let page = browser.get(&callback).send().await.unwrap();
-        assert!(page.text().await.unwrap().contains("Listo"));
-
-        for _ in 0..100 {
-            if status(id)["status"] != "pending" {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
     }
 
     /// The whole path a user takes: Conectar → browser → callback → token → refresh → Desconectar.
@@ -497,8 +480,32 @@ mod tests {
         conns().lock().unwrap().remove(&id);
     }
 
-    /// A client registered by hand with a secret (Google): the sign-in needs it, and so does the
-    /// renewal after a restart, when the credentials come back from the Keychain.
+    fn restart_app(id: &str) {
+        conns().lock().unwrap().remove(id);
+    }
+
+    async fn sign_in(id: &str, def: Def) {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let started = start(id.to_string(), def).await.unwrap();
+        assert_eq!(started["status"], "pending");
+        let auth_url = started["url"].as_str().unwrap().to_string();
+
+        // The browser: the authorize page approves and redirects to the loopback callback.
+        let browser = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+        let to = browser.get(&auth_url).send().await.unwrap();
+        let callback = to.headers()["location"].to_str().unwrap().to_string();
+        assert!(callback.starts_with("http://127.0.0.1:"));
+        let page = browser.get(&callback).send().await.unwrap();
+        assert!(page.text().await.unwrap().contains("Listo"));
+
+        for _ in 0..100 {
+            if status(id)["status"] != "pending" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     #[tokio::test]
     async fn a_client_secret_signs_in_and_renews_after_a_restart() {
         let base = fake_authorization_server(Some("s3cret"));
@@ -510,17 +517,18 @@ mod tests {
         assert!(status(&id)["error"].as_str().unwrap().contains("client_secret is missing"), "{}", status(&id));
         assert!(!has_tokens(&id));
 
-        Keychain::client_secret(&client_id).write(b"s3cret").unwrap();
+        save_client_secret(&client_id, "s3cret").unwrap();
         sign_in(&id, def()).await;
         assert_eq!(status(&id)["status"], "connected", "{}", status(&id));
 
-        conns().lock().unwrap().remove(&id); // the app restarts
+        restart_app(&id);
         let manager = restore(&id, &format!("{base}/mcp")).await.unwrap().unwrap();
         manager.refresh_token().await.unwrap();
         assert_eq!(Keychain::tokens(&id).stored().unwrap()["token_response"]["access_token"], "at2");
 
         disconnect(&id);
-        Keychain::client_secret(&client_id).delete();
+        save_client_secret(&client_id, "").unwrap();
+        assert!(Keychain::client_secret(&client_id).read().is_none());
     }
 
     #[test]

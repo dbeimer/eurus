@@ -7,6 +7,7 @@ import SharedToolsSection from './SharedToolsSection'
 import UpdatesTab from './UpdatesTab'
 import VoiceAgentsSection from './VoiceAgentsSection'
 import { EuHeader, EuSplit } from './EuWindow'
+import Field from './Field'
 import { Action, hintStyle, Section, Tab, Toggle } from './SettingsSection'
 import SoundsTab from './SoundsTab'
 import type { AgentProfile, AppearanceConfig, AppSettings, LauncherStatus, LiveKitConfig, LiveKitState, McpServerEntry, McpServerHttp, OAuthStatus, VoiceAgent } from '../types/api'
@@ -322,8 +323,7 @@ function OAuthPanel({ id, status, clientId, onClientId, persist }: {
   const [error, setError] = useState<string | null>(null)
   const [pasted, setPasted] = useState('')
   const [copied, setCopied] = useState(false)
-  // Undefined until typed: the saved one stays. It goes to the Keychain, never to the settings.
-  const [secret, setSecret] = useState<string>()
+  const [typedSecret, setTypedSecret] = useState<string>()
   const state = status?.status ?? 'disconnected'
   const shownError = error ?? status?.error ?? null
 
@@ -332,8 +332,8 @@ function OAuthPanel({ id, status, clientId, onClientId, persist }: {
     setError(null)
     try {
       await persist()
-      await window.eurus?.oauthConnect(id, secret)
-      setSecret(undefined)
+      await window.eurus?.oauthConnect(id, typedSecret)
+      setTypedSecret(undefined)
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -385,15 +385,15 @@ function OAuthPanel({ id, status, clientId, onClientId, persist }: {
 
       <details>
         <summary style={{ ...hintStyle, cursor: 'pointer', width: 'fit-content' }}>Cliente registrado a mano</summary>
-        <label className="eu-field-label" style={{ marginTop: 6 }}>
-          client_id
-          <input className="eu-field" value={clientId} onChange={(e) => onClientId(e.target.value)} placeholder="Solo si el servidor no permite el registro automático" spellCheck={false} />
-        </label>
-        <label className="eu-field-label" style={{ marginTop: 6 }}>
-          client_secret
-          <input className="eu-field" type="password" autoComplete="off" value={secret ?? ''} onChange={(e) => setSecret(e.target.value)} disabled={!clientId.trim()}
-            placeholder={status?.hasSecret && secret === undefined ? 'Guardado en el Llavero' : 'Solo si el servidor lo pide (Google)'} spellCheck={false} />
-        </label>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
+          <Field label="client_id">
+            <input className="eu-field" value={clientId} onChange={(e) => onClientId(e.target.value)} placeholder="Solo si el servidor no permite el registro automático" spellCheck={false} />
+          </Field>
+          <Field label="client_secret">
+            <input className="eu-field" type="password" autoComplete="off" value={typedSecret ?? ''} onChange={(e) => setTypedSecret(e.target.value)} disabled={!clientId.trim()}
+              placeholder={status?.hasSecret && typedSecret === undefined ? 'Guardado en el Llavero' : 'Solo si el servidor lo pide (Google)'} spellCheck={false} />
+          </Field>
+        </div>
       </details>
     </div>
   )
