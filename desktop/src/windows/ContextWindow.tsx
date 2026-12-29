@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
-import { EuCard, EuHeader, EuSplit, HeaderSearch } from '../components/EuWindow'
+import { EuCard, EuHeader, EuSplit } from '../components/EuWindow'
+import HeaderSearch from '../components/HeaderSearch'
 import { Toggle } from '../components/SettingsSection'
 import ToolGroups from '../components/EurusToolGroups'
 import { useEurusTools, type Tool } from '../hooks/useEurusTools'

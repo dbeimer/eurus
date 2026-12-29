@@ -1,5 +1,4 @@
 import React, { useEffect } from 'react'
-import { Search } from 'lucide-react'
 import { useNativeDrag } from '../hooks/useNativeDrag'
 import PinButton from './PinButton'
 
@@ -67,13 +66,6 @@ export const EuHeader: React.FC<{
     </div>
   )
 }
-
-export const HeaderSearch: React.FC<{ label: string; value: string; onChange: (value: string) => void }> = ({ label, value, onChange }) => (
-  <label className="eu-ctx-search" data-filled={value ? '' : undefined} title={label}>
-    <Search size={15} strokeWidth={1.5} />
-    <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={label} aria-label={label} spellCheck={false} />
-  </label>
-)
 
 // Window with a sidebar: the sidebar runs the full height and the native traffic lights sit over
 // it; the pane on the right has the window's header (`<EuHeader lights={false} />`) and its

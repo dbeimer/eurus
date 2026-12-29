@@ -7,7 +7,8 @@ import { installServer, isHttpServer, targetOf } from '../lib/mcpManage'
 import { wordsOf } from '../lib/tasks'
 import type { McpServerEntry } from '../types/api'
 import Field from './Field'
-import { Action, hintStyle, rowLine, RowText, Section, Tab } from './SettingsSection'
+import { rowLine, RowText } from './SettingsRow'
+import { Action, hintStyle, Section, Tab } from './SettingsSection'
 
 const TYPING_PAUSE_MS = 400
 
