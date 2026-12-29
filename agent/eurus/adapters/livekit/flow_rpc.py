@@ -28,15 +28,15 @@ from collections.abc import Awaitable, Callable, Coroutine
 from pathlib import Path
 from typing import Any, Literal
 
-from livekit.agents import RunContext, function_tool, llm
+from livekit.agents import function_tool
 from livekit.agents.llm import ChatContext
-from livekit.agents.llm.utils import prepare_function_arguments
 from loguru import logger
 
 from eurus.adapters import flow_file
 from eurus.adapters.livekit.factory import build_llm, provider_available
 from eurus.adapters.livekit.judging import run_commands
 from eurus.adapters.livekit.judging import verdict as judge_verdict
+from eurus.adapters.livekit.llm_text import chat_with_tools, complete_with_tools
 from eurus.adapters.livekit.llm_text import complete as llm_complete
 from eurus.adapters.livekit.proactive import TextSource
 from eurus.application import event_types as ET
@@ -105,13 +105,6 @@ def _read_clipped(path: Path) -> str:
     return f"{head}\n[… archivo de {size} bytes, recortado …]\n{tail}"
 
 
-async def chat_with_tools(model: Any, ctx: ChatContext, tools: list) -> tuple[str, list]:
-    """One model step: its text and the tool calls it asked for."""
-    async with model.chat(chat_ctx=ctx, tools=tools) as stream:
-        collected = await stream.collect()
-    return collected.text.strip(), list(collected.tool_calls)
-
-
 class FlowError(Exception):
     def __init__(self, code: str, detail: str = ""):
         super().__init__(f"{code}: {detail}" if detail else code)
@@ -119,16 +112,6 @@ class FlowError(Exception):
 
 
 Notice = Callable[[F.Run, str], Awaitable[None] | None]
-
-
-class _NoSpeech:
-    """Stand-in speech handle: a flow stage calls tools outside any voice turn."""
-
-    num_steps = 1
-
-
-class _NoSession:
-    _global_run_state = None
 
 
 ENDS = ("flow_finished", "flow_cancelled")
@@ -773,33 +756,21 @@ class FlowEngine:
             return text
         published = self._tool_source() if self._tool_source else {}
         allowed = {n: published[n] for n in stage.tools if n in published}
-        text = ""
-        for _ in range(stage.max_steps):
-            text, calls = await self._chat(model, ctx, list(allowed.values()))
-            if not calls:
-                ctx.add_message(role="assistant", content=text)
-                return text
-            for call in calls:
-                fc = llm.FunctionCall(
-                    call_id=call.call_id, name=call.name, arguments=call.arguments
-                )
-                ctx.items.append(fc)
-                output, failed = await self._call_tool(allowed, fc)
-                logger.info(
-                    "flow llm tool | run={} stage={} tool={} error={}",
-                    run.id,
-                    stage.id,
-                    fc.name,
-                    failed,
-                )
-                ctx.items.append(
-                    llm.FunctionCallOutput(
-                        call_id=fc.call_id, name=fc.name, output=output, is_error=failed
-                    )
-                )
-        note = f"[la etapa agotó sus {stage.max_steps} pasos de tools]"
-        ctx.add_message(role="assistant", content=f"{text}\n{note}".strip())
-        return f"{text}\n{note}".strip()
+        text, finished = await complete_with_tools(
+            model,
+            ctx,
+            allowed,
+            max_steps=stage.max_steps,
+            session=self._tool_session() if self._tool_session else None,
+            chat=self._chat,
+            on_call=lambda name, failed: logger.info(
+                "flow llm tool | run={} stage={} tool={} error={}", run.id, stage.id, name, failed
+            ),
+        )
+        if not finished:
+            text = f"{text}\n[la etapa agotó sus {stage.max_steps} pasos de tools]".strip()
+        ctx.add_message(role="assistant", content=text)
+        return text
 
     def _eurus_context(self, run: F.Run, stage: F.Stage) -> ChatContext:
         """The `eurus` block's start: its instructions and Eurus's recent talk with the user
@@ -825,29 +796,6 @@ class FlowEngine:
             )
             ctx.add_message(role="assistant", content="Entendido.")
         return ctx
-
-    async def _call_tool(self, allowed: dict[str, Any], call: llm.FunctionCall) -> tuple[str, bool]:
-        """Run one tool the stage allows, with a RunContext on the voice session (task 3.1:
-        tools work outside a voice turn; no speech handle is needed)."""
-        tool = allowed.get(call.name)
-        if tool is None:
-            return (
-                f"Tool '{call.name}' is not enabled in this stage. Use: {', '.join(allowed)}.",
-                True,
-            )
-        session = self._tool_session() if self._tool_session else None
-        ctx = RunContext(
-            session=session if session is not None else _NoSession(),
-            speech_handle=_NoSpeech(),
-            function_call=call,
-        )
-        try:
-            args, kwargs = prepare_function_arguments(
-                fnc=tool, json_arguments=call.arguments, call_ctx=ctx
-            )
-            return str(await tool(*args, **kwargs)), False
-        except Exception as exc:
-            return f"error: {exc}", True
 
     def _stage_session(self, run: F.Run, stage: F.Stage) -> str | None:
         """The session a stage already has: `new` one per stage (its retries go back to it),

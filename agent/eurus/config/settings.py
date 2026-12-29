@@ -358,7 +358,6 @@ def tasks_options(value: Any) -> dict:
 
 
 def routines_options(value: Any) -> dict:
-    """`routines.model`: `provider/model` that runs the routines; empty: the voice's."""
     options = {"model": "", **_mapping(value, "routines")}
     if options.keys() != {"model"}:
         raise ConfigurationError("routines: clave desconocida")

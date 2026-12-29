@@ -1,34 +1,39 @@
-"""Routines the user sets up: what Eurus checks on its own when it starts and at set times
-(docs/routines.md).
-
-One file keeps the routines and what came of each one's last run. Every Eurus session is its own
-process, so runs are claimed under the file's lock: two open sessions never do the same one.
-"""
-
 from __future__ import annotations
 
-import fcntl
 import json
-import os
 import re
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
-START_GAP = timedelta(hours=1)  # a session opened again this soon is not a new start
-CLAIM_GAP = timedelta(minutes=5)  # longer than a run: another session is doing it now
-MAX_ROUTINES = 8
-MAX_TIMES = 6
+from eurus.application.files import locked, write_atomic
+
+RECONNECTION = timedelta(hours=1)
+LONGEST_RUN = timedelta(minutes=5)
+MAX_ROUTINES, MAX_TIMES = 8, 6
 MAX_NAME, MAX_INSTRUCTION = 60, 400
-_TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+WEEK = 7
+CLOCK_TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
 
 class InvalidRoutine(ValueError):
-    """`str()` is the field that does not hold."""
+    def __init__(self, field: str) -> None:
+        super().__init__(field)
+        self.field = field
+
+
+@dataclass(frozen=True)
+class Run:
+    at: str = ""
+    checked: str = ""
+    status: str = ""
+    text: str = ""
+    told: str = ""
+    told_at: str = ""
 
 
 @dataclass(frozen=True)
@@ -36,58 +41,39 @@ class Routine:
     id: str
     name: str
     instruction: str
-    servers: tuple[str, ...]  # the MCP servers it may read
+    servers: tuple[str, ...]
     on_start: bool = False
-    at: tuple[str, ...] = ()  # HH:MM, local time
-    days: tuple[int, ...] = ()  # 0 = Monday; empty = every day
+    at: tuple[str, ...] = ()
+    days: tuple[int, ...] = ()
     enabled: bool = True
-    saved: str = ""  # a time that had already passed when it was saved is not a missed one
+    saved: str = ""
 
     def last_slot(self, now: datetime) -> datetime | None:
-        """The latest of its times at or before `now`."""
-        slots = [
-            slot
-            for back in range(8)
-            if not self.days or (now - timedelta(days=back)).weekday() in self.days
-            for at in self.at
-            if (slot := _on(now - timedelta(days=back), at)) <= now
-        ]
-        return max(slots, default=None)
+        return max((slot for slot in self._slots(now, -WEEK, 0) if slot <= now), default=None)
 
     def next_slot(self, now: datetime) -> datetime | None:
-        slots = [
-            slot
-            for ahead in range(8)
-            if not self.days or (now + timedelta(days=ahead)).weekday() in self.days
-            for at in self.at
-            if (slot := _on(now + timedelta(days=ahead), at)) > now
-        ]
-        return min(slots, default=None)
+        return min((slot for slot in self._slots(now, 0, WEEK) if slot > now), default=None)
 
     def due(self, run: Run, now: datetime, starting: bool) -> bool:
-        """A time missed while Eurus was closed stays due, so it joins the start summary."""
-        if not self.enabled:
+        started = _parsed(run.at)
+        if not self.enabled or (started and timedelta(0) <= now - started < LONGEST_RUN):
             return False
-        tried = _when(run.at)
-        if tried and timedelta(0) <= now - tried < CLAIM_GAP:
-            return False
-        if starting and self.on_start:
-            checked = _when(run.checked)
-            if checked is None or now - checked >= START_GAP:
-                return True
+        return (starting and self._due_on_start(run, now)) or self._slot_pending(started, now)
+
+    def _due_on_start(self, run: Run, now: datetime) -> bool:
+        checked = _parsed(run.checked)
+        return self.on_start and (checked is None or now - checked >= RECONNECTION)
+
+    def _slot_pending(self, started: datetime | None, now: datetime) -> bool:
         slot = self.last_slot(now)
-        since = max(filter(None, (tried, _when(self.saved))), default=None)
-        return slot is not None and (since is None or slot > since)
+        since = max(filter(None, (started, _parsed(self.saved))), default=datetime.min)
+        return slot is not None and slot > since
 
-
-@dataclass(frozen=True)
-class Run:
-    at: str = ""  # when it last started
-    checked: str = ""  # up to when the user knows: it found nothing, or they heard what it found
-    status: str = ""  # quiet | told | error
-    text: str = ""  # what it found, or why it failed
-    told: str = ""  # the last thing the user heard from it
-    told_at: str = ""
+    def _slots(self, now: datetime, first: int, last: int) -> Iterator[datetime]:
+        for offset in range(first, last + 1):
+            day = now.date() + timedelta(days=offset)
+            if not self.days or day.weekday() in self.days:
+                yield from (datetime.combine(day, time.fromisoformat(at)) for at in self.at)
 
 
 EXAMPLE = Routine(
@@ -104,31 +90,24 @@ EXAMPLE = Routine(
 
 
 def parse(raw: Any) -> Routine:
-    """A routine from the client or the file; `InvalidRoutine` names the field that is wrong."""
     if not isinstance(raw, dict):
         raise InvalidRoutine("routine")
-    name, instruction = _text(raw, "name", MAX_NAME), _text(raw, "instruction", MAX_INSTRUCTION)
-    servers = _items(raw, "servers", lambda v: isinstance(v, str) and bool(v))
-    at = _items(raw, "at", lambda v: isinstance(v, str) and bool(_TIME.fullmatch(v)))
-    days = _items(raw, "days", lambda v: type(v) is int and 0 <= v <= 6)
-    on_start, enabled = raw.get("on_start", False), raw.get("enabled", True)
-    if not servers:
-        raise InvalidRoutine("servers")
-    if type(on_start) is not bool or type(enabled) is not bool:
-        raise InvalidRoutine("routine")
-    if not (on_start or at) or len(at) > MAX_TIMES:
-        raise InvalidRoutine("at")
-    return Routine(
+    routine = Routine(
         id=str(raw.get("id") or uuid.uuid4().hex[:8]),
-        name=name,
-        instruction=instruction,
-        servers=servers,
-        on_start=on_start,
-        at=at,
-        days=days,
-        enabled=enabled,
+        name=_text(raw, "name", MAX_NAME),
+        instruction=_text(raw, "instruction", MAX_INSTRUCTION),
+        servers=_unique(raw, "servers", lambda v: isinstance(v, str) and bool(v)),
+        on_start=_flag(raw, "on_start", False),
+        at=_unique(raw, "at", lambda v: isinstance(v, str) and bool(CLOCK_TIME.fullmatch(v))),
+        days=_unique(raw, "days", lambda v: type(v) is int and 0 <= v < WEEK),
+        enabled=_flag(raw, "enabled", True),
         saved=str(raw.get("saved") or ""),
     )
+    if not routine.servers:
+        raise InvalidRoutine("servers")
+    if not (routine.on_start or routine.at) or len(routine.at) > MAX_TIMES:
+        raise InvalidRoutine("at")
+    return routine
 
 
 class RoutineStore:
@@ -142,7 +121,7 @@ class RoutineStore:
         return self._read()[1].get(routine_id, Run())
 
     def save(self, raw: Any, now: datetime) -> Routine:
-        routine = replace(parse(raw), saved=_stamp(now))
+        routine = replace(parse(raw), saved=stamp(now))
         with self._editing() as (routines, _):
             index = next((i for i, r in enumerate(routines) if r.id == routine.id), None)
             if index is not None:
@@ -158,19 +137,12 @@ class RoutineStore:
             routines[:] = [r for r in routines if r.id != routine_id]
             runs.pop(routine_id, None)
 
-    def claim(self, now: datetime, starting: bool) -> list[tuple[Routine, Run]]:
-        """The routines to run now, each with its previous run; nobody else gets them."""
-        routines, runs = self._read()
-        if not any(r.due(runs.get(r.id, Run()), now, starting) for r in routines):
+    def claim_due(self, now: datetime, starting: bool) -> list[tuple[Routine, Run]]:
+        if not _due(*self._read(), now, starting):
             return []
         with self._editing() as (routines, runs):
-            due = [
-                (r, runs.get(r.id, Run()))
-                for r in routines
-                if r.due(runs.get(r.id, Run()), now, starting)
-            ]
-            for routine, run in due:
-                runs[routine.id] = replace(run, at=_stamp(now))
+            due = _due(routines, runs, now, starting)
+            runs.update({routine.id: replace(run, at=stamp(now)) for routine, run in due})
         return due
 
     def update(self, routine_id: str, **changes: str) -> None:
@@ -183,46 +155,51 @@ class RoutineStore:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return [EXAMPLE], {}
-        return [parse(r) for r in data["routines"]], {
-            key: Run(**run) for key, run in data["runs"].items()
-        }
+        runs = {routine_id: Run(**run) for routine_id, run in data["runs"].items()}
+        return [parse(raw) for raw in data["routines"]], runs
 
     @contextmanager
     def _editing(self) -> Iterator[tuple[list[Routine], dict[str, Run]]]:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.with_suffix(".lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with locked(self.path.with_suffix(".lock")):
             routines, runs = self._read()
             yield routines, runs
             data = {
-                "routines": [asdict(r) for r in routines],
-                "runs": {key: asdict(run) for key, run in runs.items()},
+                "routines": [asdict(routine) for routine in routines],
+                "runs": {routine_id: asdict(run) for routine_id, run in runs.items()},
             }
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-            os.replace(tmp, self.path)
+            write_atomic(self.path, json.dumps(data, ensure_ascii=False, indent=2))
 
 
-def _on(day: datetime, at: str) -> datetime:
-    return datetime.combine(day.date(), time.fromisoformat(at))
+def stamp(moment: datetime) -> str:
+    return moment.isoformat(timespec="seconds")
 
 
-def _when(stamp: str) -> datetime | None:
-    return datetime.fromisoformat(stamp) if stamp else None
+def _due(
+    routines: list[Routine], runs: dict[str, Run], now: datetime, starting: bool
+) -> list[tuple[Routine, Run]]:
+    pairs = [(routine, runs.get(routine.id, Run())) for routine in routines]
+    return [(routine, run) for routine, run in pairs if routine.due(run, now, starting)]
 
 
-def _stamp(now: datetime) -> str:
-    return now.isoformat(timespec="seconds")
+def _parsed(moment: str) -> datetime | None:
+    return datetime.fromisoformat(moment) if moment else None
 
 
 def _text(raw: dict, field: str, limit: int) -> str:
     value = raw.get(field)
-    if not isinstance(value, str) or not value.strip() or len(value.strip()) > limit:
+    if not isinstance(value, str) or not 0 < len(value.strip()) <= limit:
         raise InvalidRoutine(field)
     return value.strip()
 
 
-def _items(raw: dict, field: str, valid) -> tuple:
+def _flag(raw: dict, field: str, default: bool) -> bool:
+    value = raw.get(field, default)
+    if type(value) is not bool:
+        raise InvalidRoutine(field)
+    return value
+
+
+def _unique(raw: dict, field: str, valid: Callable[[Any], bool]) -> tuple:
     value = raw.get(field) or []
     if not isinstance(value, (list, tuple)) or not all(valid(v) for v in value):
         raise InvalidRoutine(field)

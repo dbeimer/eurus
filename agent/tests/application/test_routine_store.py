@@ -29,7 +29,7 @@ def names(claimed):
 
 def test_without_a_file_there_is_an_example_switched_off(store):
     assert store.routines() == [EXAMPLE] and not EXAMPLE.enabled
-    assert store.claim(MONDAY, starting=True) == []
+    assert store.claim_due(MONDAY, starting=True) == []
     assert not store.path.exists()
 
 
@@ -43,7 +43,7 @@ def test_without_a_file_there_is_an_example_switched_off(store):
         ({"at": ["9:00"]}, "at"),
         ({"at": ["24:00"]}, "at"),
         ({"at": ["09:00"], "days": [7]}, "days"),
-        ({"enabled": "yes", "on_start": True}, "routine"),
+        ({"enabled": "yes", "on_start": True}, "enabled"),
     ],
 )
 def test_a_routine_that_does_not_hold_names_its_field(changes, field):
@@ -53,37 +53,37 @@ def test_a_routine_that_does_not_hold_names_its_field(changes, field):
 
 def test_the_start_routine_runs_once_per_start_not_on_every_reconnection(store):
     routine = store.save(raw(on_start=True), MONDAY)
-    assert names(store.claim(MONDAY, starting=False)) == []
-    assert names(store.claim(MONDAY, starting=True)) == ["PRs"]
+    assert names(store.claim_due(MONDAY, starting=False)) == []
+    assert names(store.claim_due(MONDAY, starting=True)) == ["PRs"]
     store.update(routine.id, checked=MONDAY.isoformat())
-    assert names(store.claim(MONDAY + timedelta(minutes=30), starting=True)) == []
-    assert names(store.claim(MONDAY + timedelta(hours=8), starting=True)) == ["PRs"]
+    assert names(store.claim_due(MONDAY + timedelta(minutes=30), starting=True)) == []
+    assert names(store.claim_due(MONDAY + timedelta(hours=8), starting=True)) == ["PRs"]
 
 
 def test_what_the_user_never_heard_is_checked_again_at_the_next_start(store):
     store.save(raw(on_start=True), MONDAY)
-    assert names(store.claim(MONDAY, starting=True)) == ["PRs"]
-    assert names(store.claim(MONDAY + timedelta(minutes=2), starting=True)) == []
-    assert names(store.claim(MONDAY + timedelta(minutes=10), starting=True)) == ["PRs"]
+    assert names(store.claim_due(MONDAY, starting=True)) == ["PRs"]
+    assert names(store.claim_due(MONDAY + timedelta(minutes=2), starting=True)) == []
+    assert names(store.claim_due(MONDAY + timedelta(minutes=10), starting=True)) == ["PRs"]
 
 
 def test_a_time_runs_once_and_only_on_its_days(store):
     store.save(raw(at=["11:00", "17:00"], days=[0]), MONDAY)
-    assert names(store.claim(MONDAY.replace(hour=10, minute=59), starting=False)) == []
-    assert names(store.claim(MONDAY.replace(hour=11), starting=False)) == ["PRs"]
-    assert names(store.claim(MONDAY.replace(hour=12), starting=False)) == []
-    assert names(store.claim(MONDAY.replace(hour=17, minute=3), starting=False)) == ["PRs"]
-    assert names(store.claim(MONDAY + timedelta(days=1, hours=8), starting=True)) == []
+    assert names(store.claim_due(MONDAY.replace(hour=10, minute=59), starting=False)) == []
+    assert names(store.claim_due(MONDAY.replace(hour=11), starting=False)) == ["PRs"]
+    assert names(store.claim_due(MONDAY.replace(hour=12), starting=False)) == []
+    assert names(store.claim_due(MONDAY.replace(hour=17, minute=3), starting=False)) == ["PRs"]
+    assert names(store.claim_due(MONDAY + timedelta(days=1, hours=8), starting=True)) == []
 
 
 def test_a_time_missed_while_closed_joins_the_next_start(store):
     store.save(raw(at=["11:00"]), MONDAY)
-    assert names(store.claim(MONDAY.replace(hour=20), starting=True)) == ["PRs"]
+    assert names(store.claim_due(MONDAY.replace(hour=20), starting=True)) == ["PRs"]
 
 
 def test_a_time_already_past_when_saved_waits_for_the_next_one(store):
     routine = store.save(raw(at=["09:00"]), MONDAY)
-    assert names(store.claim(MONDAY, starting=True)) == []
+    assert names(store.claim_due(MONDAY, starting=True)) == []
     assert routine.next_slot(MONDAY) == datetime(2026, 12, 29, 9, 0)
     assert routine.last_slot(MONDAY) == datetime(2026, 12, 28, 9, 0)
 
@@ -91,19 +91,19 @@ def test_a_time_already_past_when_saved_waits_for_the_next_one(store):
 def test_two_sessions_never_get_the_same_run(store):
     store.save(raw(on_start=True), MONDAY)
     other = RoutineStore(store.path)
-    assert names(store.claim(MONDAY, starting=True)) == ["PRs"]
-    assert names(other.claim(MONDAY, starting=True)) == []
+    assert names(store.claim_due(MONDAY, starting=True)) == ["PRs"]
+    assert names(other.claim_due(MONDAY, starting=True)) == []
 
 
-def test_saving_edits_in_place_deleting_forgets_and_there_is_a_limit(store):
+def test_saving_edits_in_place_a_late_run_does_not_revive_a_deleted_one_and_there_is_a_limit(store):
     routine = store.save(raw(on_start=True), MONDAY)
     store.update(routine.id, status="quiet")
     store.save(raw(id=routine.id, name="Otra", on_start=True, enabled=False), MONDAY)
     assert [r.name for r in store.routines()] == ["GitHub", "Otra"]
     assert store.run(routine.id).status == "quiet"
-    assert store.claim(MONDAY, starting=True) == []
+    assert store.claim_due(MONDAY, starting=True) == []
     store.delete(routine.id)
-    store.update(routine.id, status="told")  # its run ended after the user deleted it
+    store.update(routine.id, status="told")
     assert store.run(routine.id).status == ""
     for n in range(MAX_ROUTINES - 1):
         store.save(raw(name=str(n), on_start=True), MONDAY)

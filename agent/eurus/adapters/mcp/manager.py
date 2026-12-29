@@ -121,7 +121,6 @@ class RemoteTool:
     published_name: str
     schema: dict
     invoke: object = field(repr=False, compare=False)
-    read_only: bool = False  # the server says it changes nothing (`readOnlyHint`)
 
 
 def published_name(server_id: str, tool_name: str) -> str:
@@ -235,15 +234,6 @@ def _needs_login(exc: BaseException) -> bool:
     return False
 
 
-def _read_only_names(client) -> set[str]:
-    """LiveKit drops the tools' annotations from its public list; its raw one keeps them."""
-    return {
-        tool.name
-        for tool in getattr(client, "_raw_tools", None) or ()
-        if tool.annotations is not None and tool.annotations.read_only_hint is True
-    }
-
-
 def passes(config: ServerConfig) -> bool:
     return config.transport != "sse" and not (config.cwd or config.disabled_tools or config.context)
 
@@ -273,6 +263,7 @@ class MCPManager:
         # that took it).
         self.defaults: dict[str, dict] = {}
         self.tools = []
+        self.read_only: set[str] = set()
         self._pending: dict[asyncio.Task, str] = {}  # task -> server id
         self._closed = False
         self._changing = asyncio.Lock()  # add_server/remove_server, one at a time
@@ -328,10 +319,14 @@ class MCPManager:
             async with asyncio.timeout(config.connect_timeout_seconds):
                 await client.initialize()
                 tools = await client.list_tools()
+            self.read_only |= {
+                published_name(server_id, tool.name)
+                for tool in getattr(client, "_raw_tools", None) or ()
+                if tool.annotations and tool.annotations.read_only_hint
+            }
             discovered = []
             names = self.reserved_names | {t.published_name for t in self.catalog.values()}
             originals = set()
-            read_only = _read_only_names(client)
             for tool in tools:
                 schema = deepcopy(tool.info.raw_schema)
                 original = schema["name"]
@@ -346,9 +341,7 @@ class MCPManager:
                 if name in names:
                     raise ValueError("catalog collision")
                 names.add(name)
-                discovered.append(
-                    RemoteTool(server_id, original, name, schema, tool, original in read_only)
-                )
+                discovered.append(RemoteTool(server_id, original, name, schema, tool))
             for remote in discovered:
                 self.catalog[(server_id, remote.original_name)] = remote
                 self.tools.append(self._wrapper(remote))
@@ -407,6 +400,9 @@ class MCPManager:
                     if block["type"] != "image":
                         continue
                     data = block.pop("data")
+                    if agent is None:
+                        block["attached"] = False
+                        continue
                     try:
                         # Same path as `look_at_screen` files: validated and downscaled, so a
                         # retina capture or a wrong mime never breaks the model request.

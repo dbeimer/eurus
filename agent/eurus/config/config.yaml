@@ -213,7 +213,6 @@ tasks:
   max_active: 3
   judge: ""
 
-# Rutinas (docs/routines.md): «proveedor/modelo» que las hace; vacío usa el modelo de la voz.
 routines:
   model: ""
 

@@ -6,11 +6,11 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from livekit.agents import function_tool, llm
+from livekit.agents.llm import ToolError
 
 from eurus.adapters.livekit import routines as module
 from eurus.adapters.livekit.proactive import queue_for
-from eurus.adapters.livekit.routines import QUIET, RoutineEngine
-from eurus.adapters.mcp.manager import MCPError, RemoteTool
+from eurus.adapters.livekit.routines import NO_NEWS, RoutineEngine
 from eurus.application import proactive
 from eurus.application.routines import (
     MAX_INSTRUCTION,
@@ -26,29 +26,31 @@ NOW = datetime(2026, 12, 28, 10, 0)
 @pytest.fixture(autouse=True)
 def fast(monkeypatch):
     monkeypatch.setattr(proactive, "GRACE", 0)
-    monkeypatch.setattr(module, "RETRY", 0)
+    monkeypatch.setattr(module, "RETRY_SECONDS", 0)
 
 
 class FakeMCP:
     direct = None
 
     def __init__(self, status="ready", reads=("search",), writes=("merge",), server="github"):
-        self.status, self.configs = {server: status}, {server: object()}
-        self.catalog, self.tools = {}, []
-        self.call = AsyncMock(return_value={"content": [{"type": "text", "text": "PR 5 failing"}]})
+        self.status, self.configs = {server: status}, {server: SimpleNamespace(id=server)}
+        self.read_only = {f"mcp_{server}_{name}" for name in reads}
+        self.call = AsyncMock(return_value="PR 5 failing")
         self.add_server = AsyncMock(side_effect=lambda config: self.status[server])
-        for name in (*reads, *writes) if status == "ready" else ():
-            published = f"mcp_{server}_{name}"
-            schema = {"name": published, "description": "", "parameters": {"type": "object"}}
-            self.tools.append(function_tool(AsyncMock(), raw_schema=schema))
-            self.catalog[server, name] = RemoteTool(
-                server, name, published, schema, None, name in reads
-            )
+        names = (*reads, *writes) if status == "ready" else ()
+        self.tools = [self._tool(server, name) for name in names]
+
+    def _tool(self, server, name):
+        async def invoke(raw_arguments: dict):
+            return await self.call(name)
+
+        schema = {"name": f"mcp_{server}_{name}", "description": "", "parameters": {}}
+        tool = function_tool(invoke, raw_schema=schema)
+        tool.mcp_server = server
+        return tool
 
 
 class Model:
-    """Answers with each step in turn: a text, or the tool calls of a round."""
-
     def __init__(self, *steps):
         self.steps, self.contexts, self.tools = list(steps), [], None
 
@@ -109,7 +111,7 @@ async def test_what_matters_is_said_and_only_then_counts_as_checked(tmp_path):
 
 @pytest.mark.asyncio
 async def test_nothing_that_matters_is_silence(tmp_path):
-    engine, routine, _ = wired(tmp_path, Model([call()], f"{QUIET}.\n\nTodo en orden"))
+    engine, routine, _ = wired(tmp_path, Model([call()], f"{NO_NEWS}.\n\nTodo en orden"))
     await engine.run_due(NOW, starting=True)
     assert await spoken(engine) == []
     run = engine.store.run(routine.id)
@@ -126,11 +128,11 @@ async def test_a_finding_that_starts_like_the_silent_word_is_still_said(tmp_path
 
 @pytest.mark.asyncio
 async def test_the_model_only_gets_and_only_reaches_tools_that_read(tmp_path):
-    chat = Model([call("mcp_github_merge")], [call()], QUIET)
+    chat = Model([call("mcp_github_merge")], [call()], NO_NEWS)
     engine, _, _ = wired(tmp_path, chat)
     await engine.run_due(NOW, starting=True)
     assert chat.tools == ["mcp_github_search", "recall"]
-    assert [c.args[1] for c in engine.runtime.mcp.call.call_args_list] == ["search"]
+    assert [c.args[0] for c in engine.runtime.mcp.call.call_args_list] == ["search"]
     assert chat.contexts[1].items[-1].is_error
 
 
@@ -145,12 +147,13 @@ async def test_a_server_that_marks_no_tool_as_read_only_is_not_used(tmp_path):
 
 @pytest.mark.asyncio
 async def test_a_check_that_could_not_be_done_is_told_once_never_passed_as_silence(tmp_path):
-    chat = Model(*([call()], QUIET) * 4)
+    chat = Model(*([call()], NO_NEWS) * 4)
     engine, routine, clock = wired(tmp_path, chat)
-    engine.runtime.mcp.call.side_effect = MCPError("github", "call", "remote_error", "bad token")
+    engine.runtime.mcp.call.side_effect = ToolError("bad token")
     await engine.run_due(NOW, starting=True)
     assert "No se pudo revisar: no pude leer github" in (await spoken(engine))[0]
-    assert len(chat.contexts) == 4  # tried twice
+    tried_twice = len(chat.contexts) == 2 * 2
+    assert tried_twice
     clock.now += timedelta(hours=8)
     await engine.run_due(clock.now, starting=True)
     assert len(await spoken(engine)) == 1
@@ -160,7 +163,7 @@ async def test_a_check_that_could_not_be_done_is_told_once_never_passed_as_silen
 
 @pytest.mark.asyncio
 async def test_a_model_that_did_not_look_did_not_check(tmp_path):
-    engine, routine, _ = wired(tmp_path, Model(QUIET, QUIET))
+    engine, routine, _ = wired(tmp_path, Model(NO_NEWS, NO_NEWS))
     await engine.run_due(NOW, starting=True)
     assert engine.store.run(routine.id).status == "error"
 
@@ -171,11 +174,11 @@ async def test_a_server_down_at_startup_is_connected_again(tmp_path):
     up = FakeMCP()
 
     async def connect(config):
-        mcp.catalog, mcp.tools, mcp.status = up.catalog, up.tools, up.status
+        mcp.tools, mcp.status = up.tools, up.status
         return "ready"
 
     mcp.add_server = AsyncMock(side_effect=connect)
-    engine, routine, _ = wired(tmp_path, Model([call()], QUIET), mcp=mcp)
+    engine, routine, _ = wired(tmp_path, Model([call()], NO_NEWS), mcp=mcp)
     await engine.run_due(NOW, starting=True)
     assert engine.store.run(routine.id).status == "quiet"
     engine.runtime.agent.rebuild.assert_awaited_once()
@@ -183,8 +186,8 @@ async def test_a_server_down_at_startup_is_connected_again(tmp_path):
 
 @pytest.mark.asyncio
 async def test_a_new_conversation_in_the_middle_does_not_stop_the_routines(tmp_path):
-    engine, routine, _ = wired(tmp_path, Model([call()], [call()], QUIET))
-    engine.runtime.mcp.call.side_effect = [asyncio.CancelledError(), {"content": []}]
+    engine, routine, _ = wired(tmp_path, Model([call()], [call()], NO_NEWS))
+    engine.runtime.mcp.call.side_effect = [asyncio.CancelledError(), "ok"]
     await engine.run_due(NOW, starting=True)
     assert engine.store.run(routine.id).status == "quiet"
 
@@ -193,7 +196,7 @@ async def test_a_new_conversation_in_the_middle_does_not_stop_the_routines(tmp_p
 async def test_several_at_startup_are_one_intervention_and_wait_for_the_resume_offer(
     tmp_path, monkeypatch
 ):
-    monkeypatch.setattr(module, "OFFER_HOLD", 0.1)
+    monkeypatch.setattr(module, "RESUME_OFFER_SECONDS", 0.1)
     chat = Model([call()], [call()], "Uno.", "Dos.")
     engine, _, _ = wired(tmp_path, chat)
     raw = {"name": "Otra", "instruction": "x", "servers": ["github"], "on_start": True}
@@ -207,7 +210,7 @@ async def test_several_at_startup_are_one_intervention_and_wait_for_the_resume_o
 
 @pytest.mark.asyncio
 async def test_an_acp_brain_needs_a_model_of_its_own(tmp_path):
-    engine, routine, _ = wired(tmp_path, Model([call()], QUIET))
+    engine, routine, _ = wired(tmp_path, Model([call()], NO_NEWS))
     engine.pipeline = {"llm_provider": "acp"}
     await engine.run_due(NOW, starting=True)
     assert "elegir su modelo" in engine.store.run(routine.id).text
@@ -220,7 +223,7 @@ async def test_an_acp_brain_needs_a_model_of_its_own(tmp_path):
 
 @pytest.mark.asyncio
 async def test_waking_the_computer_counts_as_a_start(tmp_path, monkeypatch):
-    monkeypatch.setattr(module, "TICK", 0.01)
+    monkeypatch.setattr(module, "TICK_SECONDS", 0.01)
     engine, _, clock = wired(tmp_path, Model())
     engine.run_due = AsyncMock()
     engine.start()
@@ -228,13 +231,13 @@ async def test_waking_the_computer_counts_as_a_start(tmp_path, monkeypatch):
     clock.now += timedelta(hours=8)
     await asyncio.sleep(0.05)
     engine.close()
-    starts = [c.args[1] for c in engine.run_due.call_args_list]
+    starts = [c.kwargs["starting"] for c in engine.run_due.call_args_list]
     assert starts[0] and starts.count(True) == 2
 
 
 @pytest.mark.asyncio
 async def test_the_tab_lists_saves_runs_and_deletes(tmp_path):
-    engine, routine, _ = wired(tmp_path, Model([call()], QUIET), at=["18:00"])
+    engine, routine, _ = wired(tmp_path, Model([call()], NO_NEWS), at=["18:00"])
     listed = await engine.rpc_list({})
     mine = next(r for r in listed["routines"] if r["id"] == routine.id)
     assert mine["next"] == "2026-12-28T18:00:00" and mine["last"]["status"] == ""

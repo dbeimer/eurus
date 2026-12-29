@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { agentRpc as rpc } from '../lib/agentRpc'
 
 // Eurus's saved conversations, for the main window's sidebar. Data over agentRpc; contract:
 // eurus-agent/docs/conversations.md.
@@ -28,14 +29,12 @@ export function nameOf(c: Item): string {
   return plain(line ?? '').split(/(?<=[.!?])\s/)[0] || `Sin título · ${hour(c.at)}`
 }
 
-const rpc = (method: string, payload: object = {}) => window.eurus?.agentRpc(method, payload).catch(() => null) as Promise<any>
-
 /** A whole conversation: `conversationRead` sends it in parts (an RPC reply stops at 15 KiB). */
 export async function readConversation(id: string): Promise<Saved[] | null> {
   let doc = ''
   let offset: number | null = 0
   while (offset !== null) {
-    const r = await rpc('conversationRead', { id, offset })
+    const r: { ok?: boolean; part: string; next?: number } | null = await rpc('conversationRead', { id, offset })
     if (!r?.ok) return null
     doc += r.part
     offset = r.next ?? null

@@ -528,7 +528,6 @@ def _register_tasks(room, runtime, voice, flows, settings):
 
 
 def _register_routines(room, runtime, voice, settings):
-    """What Eurus checks on its own (docs/routines.md): its notices and the «Rutinas» tab."""
     from eurus.adapters.livekit.routines import RoutineEngine
     from eurus.application.routines import RoutineStore
     from eurus.config import paths

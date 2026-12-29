@@ -528,7 +528,6 @@ FIELDS: tuple[Field, ...] = (
         "Modelo «proveedor/modelo» del juez de las tareas.",
         apply="live",
     ),
-    # Rutinas
     _f(
         "routines.model",
         "text",

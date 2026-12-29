@@ -1,25 +1,27 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Pencil, Play, Plus, Trash2, X } from 'lucide-react'
-import { DAYS, FIELD_ERRORS, flip, lastText, NEW, serverChoices, whenText, type ListedRoutine, type Routine, type RoutineServer } from '../lib/routines'
+import { Pencil, Play, Plus, X } from 'lucide-react'
+import { dayOf, hour } from '../hooks/useConversations'
+import { agentRpc } from '../lib/agentRpc'
+import { DAYS, FIELD_ERRORS, flip, outcomeText, NEW, serverChoices, whenText, type ListedRoutine, type Routine, type RoutineServer } from '../lib/routines'
+import DeleteButton from './DeleteButton'
 import { Action, hintStyle, Section, Tab, Toggle } from './SettingsSection'
 
 type Listed = { routines: ListedRoutine[]; servers: RoutineServer[] }
-type Reply = { ok?: boolean; code?: string; field?: string }
 
-const rpc = async <T,>(method: string, payload: object = {}) => {
-  const reply = (await window.eurus?.agentRpc(method, payload).catch(() => null)) as (T & Reply) | null
-  return reply?.ok === undefined ? null : reply
-}
 const POLL_MS = 3000
 const alertStyle: React.CSSProperties = { ...hintStyle, color: 'var(--color-danger)' }
 
-/** Ajustes → Rutinas: Eurus keeps them; its switch applies at once, the rest with Guardar. */
+const lastRun = (r: ListedRoutine) => {
+  const at = Date.parse(r.last.at) / 1000
+  return r.running || !at ? outcomeText(r) : `${dayOf(at)}, ${hour(at)}: ${outcomeText(r)}`
+}
+
 export default function RoutinesTab() {
   const [listed, setListed] = useState<Listed | null | 'loading'>('loading')
   const [editing, setEditing] = useState<Routine | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const load = useCallback(async () => setListed(await rpc<Listed>('routineList')), [])
+  const load = useCallback(async () => setListed(await agentRpc<Listed>('routineList')), [])
   useEffect(() => {
     void load()
     const id = window.setInterval(load, POLL_MS)
@@ -27,7 +29,7 @@ export default function RoutinesTab() {
   }, [load])
 
   const act = async (method: string, payload: object) => {
-    const reply = await rpc(method, payload)
+    const reply = await agentRpc<{ field?: string }>(method, payload)
     setError(!reply ? 'Eurus no respondió.' : reply.ok ? null : FIELD_ERRORS[reply.field ?? ''] ?? 'No se pudo guardar.')
     await load()
     return !!reply?.ok
@@ -52,33 +54,20 @@ export default function RoutinesTab() {
         <Section key={r.id} title={r.name} actions={<>
           <button className="eu-ghost" title="Ejecutar ahora" aria-label={`Ejecutar ahora ${r.name}`} disabled={r.running} onClick={() => act('routineRun', { id: r.id })}><Play size={13} strokeWidth={1.5} /></button>
           <button className="eu-ghost" title="Editar" aria-label={`Editar ${r.name}`} onClick={() => { setError(null); setEditing(r) }}><Pencil size={13} strokeWidth={1.5} /></button>
-          <DeleteButton name={r.name} onDelete={() => act('routineDelete', { id: r.id })} />
+          <DeleteButton size={13} what={`la rutina ${r.name}`} onDelete={() => act('routineDelete', { id: r.id })} />
           <Toggle on={r.enabled} label={`Rutina: ${r.name}`} onChange={(enabled) => act('routineSave', { routine: { ...r, enabled } })} />
         </>}>
           <span style={{ fontSize: 11 }}>{r.instruction}</span>
           <span style={hintStyle}>{whenText(r)} · {r.servers.join(', ')}</span>
-          <span style={r.last.status === 'error' && !r.running ? alertStyle : hintStyle}>{lastText(r)}</span>
+          <span style={r.last.status === 'error' && !r.running ? alertStyle : hintStyle}>{lastRun(r)}</span>
         </Section>
       )))}
     </Tab>
   )
 }
 
-function DeleteButton({ name, onDelete }: { name: string; onDelete: () => void }) {
-  const [sure, setSure] = useState(false)
-  return (
-    <button className="eu-ghost" style={sure ? { color: 'var(--color-danger)' } : undefined} title={sure ? 'Pulsa otra vez para borrar' : 'Borrar'} aria-label={sure ? `Confirmar borrar ${name}` : `Borrar ${name}`}
-      onBlur={() => setSure(false)} onClick={() => (sure ? onDelete() : setSure(true))}><Trash2 size={13} strokeWidth={1.5} /></button>
-  )
-}
-
-function Chip({ on, onClick, children, title }: { on: boolean; onClick: () => void; children: React.ReactNode; title?: string }) {
-  return (
-    <button type="button" className="eu-text-btn" aria-pressed={on} title={title} onClick={onClick}
-      style={{ fontSize: 11, padding: '3px 8px', borderRadius: 6, border: `0.5px solid rgb(var(--ink) / ${on ? 0.6 : 0.14})`, color: on ? 'rgb(var(--ink))' : 'var(--color-fg-muted)' }}>
-      {children}
-    </button>
-  )
+function Chip({ on, title, onClick, children }: { on: boolean; title?: string; onClick: () => void; children: React.ReactNode }) {
+  return <button type="button" className="eu-chip" aria-pressed={on} title={title} onClick={onClick}>{children}</button>
 }
 
 const rowStyle: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }
@@ -90,7 +79,6 @@ function RoutineForm({ initial, servers, error, onSave, onCancel }: {
   const [time, setTime] = useState('')
   const set = (patch: Partial<Routine>) => setDraft((d) => ({ ...d, ...patch }))
   const choices = serverChoices(servers, initial.servers)
-  // A time still in its field counts: nobody expects it to need its own button first.
   const at = time && !draft.at.includes(time) ? [...draft.at, time] : draft.at
 
   return (

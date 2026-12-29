@@ -1137,7 +1137,7 @@ html.eu-framed #root > .eu-card { background: none; }
 .eu-header .eu-winctl[aria-pressed="false"]:not(:hover) { color: rgb(var(--ink) / 0.4); }
 .eu-header .eu-winctl[aria-pressed="true"] { color: rgb(var(--ink)); }
 /* A box's bin (agents): always in view; armed by the first click it turns red. */
-.eu-header .eu-del[data-armed] { color: var(--color-danger); background: rgb(var(--ink) / 0.06); }
+.eu-del[data-armed] { color: var(--color-danger); background: rgb(var(--ink) / 0.06); }
 /* Agents window: the line between two boxes, visible on hover or while dragged. */
 .eu-grid-line { border-radius: 4px; transition: background 0.12s; touch-action: none; }
 .eu-grid-line:hover, .eu-grid-line:active { background: rgb(var(--ink) / 0.14); }
@@ -1324,9 +1324,10 @@ html.eu-framed #root > .eu-card { background: none; }
 .eu-ctx-group .eu-pane-label > .eu-ctx-mode { margin-left: 8px; }
 .eu-ctx-tool > .eu-pane-name { flex: 0 1 auto; }
 .eu-ctx-tool > .eu-pane-note { flex: 1 1 0; }
-.eu-ctx-chip { flex-shrink: 0; margin-left: auto; height: 18px; padding: 0 8px; border: 0; border-radius: 9px; background: transparent; color: var(--color-fg-secondary); font-size: 10.5px; cursor: pointer; }
-.eu-ctx-chip:hover { background: rgb(var(--ink) / 0.07); color: rgb(var(--ink) / 0.9); }
-.eu-ctx-chip[data-direct="true"] { background: rgb(var(--ink) / 0.14); color: rgb(var(--ink)); }
+.eu-ctx-tool > .eu-chip { margin-left: auto; }
+.eu-chip { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; height: 18px; padding: 0 8px; border: 0; border-radius: 9px; background: transparent; color: var(--color-fg-secondary); font-size: 10.5px; cursor: pointer; }
+.eu-chip:hover { background: rgb(var(--ink) / 0.07); color: rgb(var(--ink) / 0.9); }
+.eu-chip[aria-pressed="true"] { background: rgb(var(--ink) / 0.14); color: rgb(var(--ink)); }
 /* Each group a faint panel (fill, no border: not a field), its title over a hairline. */
 .eu-ctx-group { margin-bottom: 12px; padding: 4px 12px 8px; border-radius: 10px; background: rgb(var(--ink) / 0.03); outline: 1px dashed transparent; outline-offset: 2px; transition: outline-color 0.15s; }
 .eu-ctx-group > .eu-pane-label { margin: 6px 0 4px; padding-bottom: 6px; border-bottom: 1px solid transparent; border-image: var(--eu-line); }

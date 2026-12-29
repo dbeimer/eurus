@@ -25,6 +25,7 @@ class _NoSpeech:
 
 class _NoSession:
     _global_run_state = None
+    current_agent = None
 
 
 def schema_of(tool) -> dict:
@@ -138,14 +139,15 @@ async def invoke_tool(tool, name: str, arguments: dict, session=None, bind=None)
     call = llm.FunctionCall(
         call_id=f"api-{secrets.token_hex(4)}", name=name, arguments=json.dumps(arguments)
     )
-    current = session() if session else None
+    with bind() if bind else contextlib.nullcontext():
+        return restore(await run_tool(tool, call, session() if session else None))
+
+
+async def run_tool(tool, call: llm.FunctionCall, session=None) -> str:
     ctx = RunContext(
-        session=current if current is not None else _NoSession(),
+        session=session if session is not None else _NoSession(),
         speech_handle=_NoSpeech(),
         function_call=call,
     )
-    with bind() if bind else contextlib.nullcontext():
-        args, kwargs = prepare_function_arguments(
-            fnc=tool, json_arguments=call.arguments, call_ctx=ctx
-        )
-        return restore(str(await tool(*args, **kwargs)))
+    args, kwargs = prepare_function_arguments(fnc=tool, json_arguments=call.arguments, call_ctx=ctx)
+    return str(await tool(*args, **kwargs))

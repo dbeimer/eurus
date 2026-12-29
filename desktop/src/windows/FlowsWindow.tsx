@@ -13,7 +13,9 @@ import {
   type NodeChange,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { ChevronRight, Copy, Pause, Play, Plus, Square, Trash2, Workflow } from 'lucide-react'
+import { ChevronRight, Copy, Pause, Play, Plus, Square, Workflow } from 'lucide-react'
+import DeleteButton from '../components/DeleteButton'
+import { agentRpc } from '../lib/agentRpc'
 import { EuCard, EuHeader, EuSplit } from '../components/EuWindow'
 import { RUNNER_META, nodeTypes, type NodeData } from '../components/flows/FlowNodes'
 import { StageInspector, StartInspector, type FlowOptions, type ProfileModels } from '../components/flows/FlowInspector'
@@ -123,10 +125,9 @@ async function profileModels(): Promise<ProfileModels> {
 
 const useRpc = (setConnected: (v: boolean) => void): Rpc =>
   useCallback(async <T,>(method: string, payload: object = {}) => {
-    const r = (await window.eurus?.agentRpc(method, payload).catch(() => null)) as Record<string, unknown> | null
-    const ok = !!r && !('rpcError' in r)
-    setConnected(ok)
-    return ok ? (r as T) : null
+    const reply = await agentRpc<T>(method, payload)
+    setConnected(!!reply)
+    return reply
   }, [setConnected])
 
 // ─── Editor ──────────────────────────────────────────────────────────────────
@@ -154,7 +155,6 @@ function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted
   const [dirty, setDirty] = useState(isNew)
   const [stale, setStale] = useState<FlowFile | null>(null)
   const [view, setView] = useState<'canvas' | 'file'>('canvas')
-  const [confirmDelete, setConfirmDelete] = useState(false)
   const [message, setMessage] = useState('')
 
   const load = useCallback((f: FlowFile | null, data: FlowData) => {
@@ -187,7 +187,7 @@ function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted
     })
   }, [rev]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const change = () => { setDirty(true); setConfirmDelete(false); setMessage('') }
+  const change = () => { setDirty(true); setMessage('') }
   const onNodesChange = (c: NodeChange[]) => {
     setNodes((ns) => applyNodeChanges(c, ns))
     if (c.some((x) => x.type === 'remove' || (x.type === 'position' && x.dragging === false))) change()
@@ -239,7 +239,6 @@ function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted
     onSaved(name)
   }
   const remove = async () => {
-    if (!confirmDelete) return setConfirmDelete(true)
     const r = await rpc<{ success?: boolean; detail?: string; error?: string }>('flowDelete', { name })
     if (r?.success) onDeleted()
     else setMessage(r?.detail ?? r?.error ?? 'No se pudo borrar')
@@ -273,10 +272,7 @@ function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted
         }
       >
         <button className="eu-ghost" onClick={onCopy} title="Duplicar flujo" disabled={!file?.data}><Copy size={15} strokeWidth={1.5} /></button>
-        <button className="eu-ghost" onClick={remove} title={confirmDelete ? 'Pulsa otra vez para borrar' : 'Borrar flujo'} disabled={isNew}
-          style={confirmDelete ? { color: 'var(--color-danger)' } : undefined}>
-          <Trash2 size={15} strokeWidth={1.5} />
-        </button>
+        <DeleteButton what="el flujo" onDelete={remove} disabled={isNew} />
       </EuHeader>
       {stale && (
         <div className="eu-flow-note">

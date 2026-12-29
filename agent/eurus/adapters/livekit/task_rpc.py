@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import fcntl
 import json
 import os
 import re
@@ -28,6 +27,7 @@ from eurus.agent.tool_search import live_list, without_empty
 from eurus.application import flows as F
 from eurus.application import questions as Q
 from eurus.application import tasks as T
+from eurus.application.files import locked, write_atomic
 from eurus.application.mailbox import Drop, Entry, Keep
 from eurus.code_agents import ops
 from eurus.code_agents.host import confine
@@ -383,10 +383,7 @@ class TaskEngine:
             yield state
             if json.dumps(state, sort_keys=True) != before:
                 path = self.files.folder(project, task_id) / STATE
-                path.parent.mkdir(parents=True, exist_ok=True)
-                tmp = path.with_suffix(".tmp")
-                tmp.write_text(json.dumps(state, indent=2, ensure_ascii=False))
-                os.replace(tmp, path)
+                write_atomic(path, json.dumps(state, indent=2, ensure_ascii=False))
 
     def documents(self, project: str, task_id: str) -> list[Path]:
         folder = self.files.folder(project, task_id)
@@ -1097,9 +1094,7 @@ class TaskEngine:
         sessions = await self._sessions()
         busy = sum(1 for s in sessions if s.get("kind") == "task" and s.get("busy"))
         limit = self.options["max_active"]
-        self.files.root.mkdir(parents=True, exist_ok=True)
-        with open(self.files.root / ".turnos.lock", "w") as lock:  # across calls
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with locked(self.files.root / ".turnos.lock"):  # across calls
             queued, starting = [], 0
             for project, task in self._all():
                 state = self.state(project, task.id)
