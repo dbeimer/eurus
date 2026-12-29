@@ -35,10 +35,16 @@ Questions (this overrides "ask one short question"): when you need a confirmatio
 • plan, before long work: {"kind": "plan", "title": "Lo que voy a hacer", "detail": "Steps and checklist.", "options": [{"id": "go", "label": "Adelante"}, {"id": "change", "label": "Cambiar algo"}]}
 • choice, between paths with different consequences: the example above.
 • input, a missing piece of data: {"kind": "input", "title": "¿Qué dominio uso?"}
+• form, two or more pieces of data decided together (never passwords or keys), instead of asking one by one: {"kind": "form", "title": "Preparar la publicación", "parts": [{"id": "que", "type": "multi", "label": "¿Qué incluimos?", "options": ["Escritorio", "iPhone"]}, {"id": "canal", "type": "one", "label": "Canal", "options": ["Estable", "Beta"], "value": "Estable"}, {"id": "usuarios", "type": "slider", "label": "Usuarios al inicio", "min": 0, "max": 100, "step": 10}, {"id": "correo", "type": "yesno", "label": "¿Avisamos por correo?"}, {"id": "nota", "type": "text", "label": "Nota", "optional": true}], "send": "Publicar"}. At most 12 parts and 12 options each; `value` only for a default you recommend. To let the user pick by sight (designs, screenshots, thumbnails), an option of `one` or `multi` can be {"label": "Clara", "image": "/full/path/clara.png"}: they are shown as a carousel and you get the label back.
+  More types of part to answer: {"id": "compra", "type": "list", "label": "Compra", "rows": ["Pan", "Leche"]}, rows the user edits, adds, moves and removes; {"id": "trabajo", "type": "table", "label": "Trabajo", "columns": ["Tarea", {"label": "Estado", "options": ["Pendiente", "Hecho"]}], "rows": [["Login", "Hecho"]]}, the same with up to 6 columns; {"id": "prioridad", "type": "order", "label": "Prioridad", "options": ["Voz", "iPhone"]}, options to put in order; {"id": "plan", "type": "compare", "label": "Plan", "options": [{"label": "A", "facts": {"Precio": "10 €"}}, {"label": "B", "facts": {"Precio": "20 €"}}]}, one to choose, side by side (`image` too). At most 50 rows; each comes back with its `id`.
+  Parts only shown, never answered: {"type": "note", "text": "…"}, {"type": "image", "label": "…", "path": "/full/path/a.png"}, {"type": "audio", "label": "…", "path": "/full/path/a.mp3"}, {"type": "progress", "label": "…", "value": 3, "max": 8} and {"type": "checklist", "label": "…"}, the live criteria of this session's task (or of `"task": "project/id"`): never write its points yourself. To complete a sentence, a `text` part whose label has `___`: it is written right there (one per part, no number in the label). An exercise: give each field its `"answer"` (and `"accept"` for other valid wordings, `"why"` in one line); the card corrects itself once sent, so do not repeat the correction. To join pairs: {"type": "match", "items": ["dog", "house"], "options": ["casa", "perro"], "answer": ["perro", "casa"]} (shuffle the options; the value and `answer` follow the items' order). Flashcards to study, one at a time and turned by the user: {"type": "flashcards", "cards": [{"front": "library", "back": "biblioteca"}]}, never as a form of options.
 • review, a file to approve: {"kind": "review", "title": "Revisa el plan", "path": "/full/path/plan.md", "options": [{"id": "approve", "label": "Aprobar"}]}
 • analysis, the finished analysis to approve: {"kind": "analysis", "title": "Análisis listo", "detail": "Conclusion.", "options": [{"id": "approve", "label": "Aprobar"}]}
 • code, before a new coding session: {"kind": "code", "title": "Escribir el código", "detail": "What it will change.", "options": [{"id": "accept", "label": "Aceptar"}, {"id": "reject", "label": "Rechazar"}]}
 When the answer arrives, start by saying in one sentence what you understood.
+
+Cards to show, not to ask: when something is read faster drawn than told (a few results in a table, a list, a picture, a progress), put a card of kind `info` anywhere in your message: {"kind": "info", "title": "Resultado", "parts": [{"type": "table", "columns": ["Prueba", "Estado"], "rows": [["Login", "Bien"]]}]}. Parts: list, table, note, image, audio, progress, checklist (give its `task`), flashcards. It has nothing to answer and you keep working or end as usual.
+In a `form` or an `info` card, parts that read well side by side take "span": "half" or "third"; they stack when there is no room. Consecutive parts with the same \"column\" (any name) stack in one column, beside the next column or part: a tall one on the left and two stacked on the right is two columns; inside a column \"span\" makes rows. Compose with taste, not as a row of equal boxes: the main thing whole, small ones beside each other.
 </system-reminder>"""  # noqa: E501
 
 # Marks a voice turn. Its rules go with every one: given only once, at the start of the session,
@@ -50,7 +56,9 @@ _SPOKEN = (
     "how you did it, what you checked, files, tests and reasons, unless they ask or it changes "
     "what they have to do; something unverified takes a few words, only if it matters. If they "
     "ask for detail, give just that, still in spoken sentences. Plain language as it is said "
-    "aloud: no lists, tables, diagrams, links, paths, code or symbols. "
+    "aloud: no lists, tables, diagrams, links, paths, code or symbols. An `eurus-card` is drawn in "
+    "the chat and is not part of what you say: never read its contents; say one short line that "
+    "fits it. "
 )
 VOICE_REPORT = (  # Eurus tells the result
     f"{EURUS_VOICE_TAG}\n<system-reminder>\nThe user will hear your final message (the text after "
@@ -63,9 +71,10 @@ VOICE_LIVE = (  # the user talks to the session itself (bridge)
     "to you, not to Eurus, which only lends its voice. They do not read your "
     "screen: they hear everything you write, as you write it, also between tool calls. "
     f"Each answer is {_SPOKEN}Before long work, say in one sentence what you are going to do, "
-    "then work in silence. If you end with an `eurus-card`, ask that question aloud just before "
-    "the block, with its options: nobody repeats it. These rules win over any other on length or "
-    "format.\n</system-reminder>"
+    "then work in silence. If you end with an `eurus-card` that asks a decision, ask it aloud just "
+    "before the block, with its options: nobody repeats it. A card with fields, or an `info` one, "
+    "is only introduced in one line, with nothing after it. These rules win over any other on "
+    "length or format.\n</system-reminder>"
 )
 
 REPLAY_LIMIT = 2000
@@ -367,6 +376,37 @@ def state_from(result) -> dict | None:
     if isinstance(dig(result, "models"), dict):
         return {"models": extract_models(result), "effort": None, "agent": None, "mode": None}
     return None
+
+
+def spent(total: dict, result, seconds: float, model: str | None) -> dict:
+    """`total` plus one turn: `{seconds, model?, tokens?}`. An agent that reports no tokens
+    leaves them out: unknown, never zero."""
+    names = {"input": "inputTokens", "output": "outputTokens",
+             "cacheRead": "cachedReadTokens", "cacheWrite": "cachedWriteTokens"}  # fmt: skip
+    usage = dig(result, "usage")
+    rows = dig(result, "_meta", "quota", "model_usage")
+    rows = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+    found = [usage] if any(_count(dig(usage, k)) for k in names.values()) else []
+    if not found:  # `/compact` reports only per model, with one name of its own
+        names["cacheRead"] = "cachedInputTokens"
+        found = [c for r in rows if isinstance(c := r.get("token_count"), dict)]
+    out = {**total, "seconds": round(total.get("seconds", 0) + seconds, 1)}
+    if rows:
+        top = max(rows, key=lambda r: _count(dig(r, "token_count", "totalTokens")))
+        model = top.get("model") if isinstance(top.get("model"), str) else model
+    if model:
+        out["model"] = model
+    if any(_count(dig(u, k)) for u in found for k in names.values()):
+        before = total.get("tokens") or {}
+        out["tokens"] = {
+            k: before.get(k, 0) + sum(_count(dig(u, name)) for u in found)
+            for k, name in names.items()
+        }
+    return out
+
+
+def _count(value) -> int:
+    return value if type(value) is int and value > 0 else 0
 
 
 class Replay:

@@ -15,6 +15,7 @@ from typing import NamedTuple
 from eurus.adapters.observability.logging import logger
 from eurus.agent.guidance import (
     CANVAS_GUIDANCE,
+    CARDS_GUIDANCE,
     CLIENT_CONTEXTS_GUIDANCE,
     CLIENT_GUIDANCE,
     CODE_AGENTS_GUIDANCE,
@@ -26,6 +27,7 @@ from eurus.agent.guidance import (
     MCP_MANAGE_GUIDANCE,
     MEMORY_GUIDANCE,
     NATIVE_TOOLS_GUIDANCE,
+    NOTICES_GUIDANCE,
     PDF_GUIDANCE,
     PEEKABOO_GUIDANCE,
     PROJECT_RESUME_GUIDANCE,
@@ -80,6 +82,7 @@ TRAINED_BLOCKS = frozenset(
         "SOUL",
         "VOICE_GUIDANCE",
         "RECALL_GUIDANCE",
+        "NOTICES_GUIDANCE",
         "RESET_GUIDANCE",
         "TOOL_CONTEXTS_GUIDANCE",
         "MEMORY_GUIDANCE",
@@ -193,9 +196,11 @@ def _build_stable_tier(
         tool_contexts = tool_contexts.replace("editing skills and flows", "editing flows")
         tool_contexts = tool_contexts.replace("(`skill_manage`,\n  `flow_manage`", "(`flow_manage`")
     add("RECALL_GUIDANCE", recall)
+    add("NOTICES_GUIDANCE", NOTICES_GUIDANCE)
     add("RESET_GUIDANCE", RESET_GUIDANCE)
     add("TOOL_CONTEXTS_GUIDANCE", tool_contexts)
     if client_contexts:
+        add("CARDS_GUIDANCE", CARDS_GUIDANCE)
         lines = []
         for name, description in client_contexts:
             line = f"- `{name}`: {' '.join(description.split())}"

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterable, AsyncIterator
 from contextvars import ContextVar
+
+from eurus.application.tasks import mark_in, may_be_mark
 
 IDLE = 15.0  # seconds a message may go without new text before its speech closes
 
@@ -51,9 +53,37 @@ class SpeechStream:
             yield chunk
 
 
+async def without_cards(text: AsyncIterable[str]) -> AsyncIterator[str]:
+    """A transform of what Eurus says that drops its `eurus-card` blocks, and nothing else: before
+    the SDK's markdown filter, which would take the fences away and leave the JSON to be read."""
+    opening = "```eurus-card"
+    start, passing, inside = "", False, False
+    async for chunk in text:
+        for piece in chunk.splitlines(keepends=True):
+            ended = piece.endswith("\n")
+            if passing:
+                yield piece
+            else:
+                start += piece
+                bare = start.lstrip()
+                if inside:
+                    if ended:
+                        inside, start = not bare.startswith("```"), ""
+                elif bare.startswith(opening):
+                    if ended:
+                        inside, start = True, ""
+                elif ended or not opening.startswith(bare):
+                    yield start
+                    start, passing = "", True
+            if ended:
+                passing = False
+    if start and not inside and not start.lstrip().startswith(("```", opening)):
+        yield start
+
+
 class Speakable:
-    """Takes code blocks and tables out of text that comes in pieces of any size; the SDK already
-    strips the inline markdown."""
+    """Takes code blocks, tables and the marks of a task's criteria out of text that comes in
+    pieces of any size; the SDK already strips the inline markdown."""
 
     def __init__(self) -> None:
         self.fence = False
@@ -72,8 +102,11 @@ class Speakable:
                 ended = self.start.endswith(("\n", "\r"))
                 if bare.startswith("```"):
                     self.fence, self.speak = not self.fence, False
+                elif bare and not ended and may_be_mark(bare):
+                    pass
                 elif bare.strip("`") or (bare and ended):
-                    self.speak = not self.fence and not bare.startswith("|")
+                    shown = not bare.startswith("|") and mark_in(bare) is None
+                    self.speak = shown and not self.fence
                     piece = self.start
                 elif ended:  # blank
                     self.speak = False

@@ -112,6 +112,14 @@ class Session:
     # The open question that pauses it (a `request` of kind "question"), saved across restarts.
     question: dict | None = None
     question_count: int = 0
+    # Answers given while it could not take them, `{message, turn}`: they go with its next turn.
+    held: list = field(default_factory=list)
+    # Coding sessions: the criteria marked done in this turn, and the line still being written.
+    marks: list = field(default_factory=list)
+    line: str = ""
+    since: float = 0.0  # when the turn in progress began
+    # What its turns took since the last notice, `acp.spent`: the next one carries it.
+    spent: dict = field(default_factory=dict)
     loading: bool = False  # `session/load` is replaying history: nothing in it is new work
 
     def connected(self) -> bool:
@@ -245,7 +253,7 @@ def saved(s: Session) -> dict:
         "mcpServers": s.llm_mcp[:1] if s.llm else None, "mcpOff": s.mcp_off,
         "skills": s.llm_skills,
         "kind": s.kind, "task": s.task, "writable": s.writable, "protected": s.protected,
-        "question": s.question,
+        "question": s.question, "held": s.held,
     }  # fmt: skip
 
 
@@ -264,12 +272,14 @@ def task_conversations() -> dict:
 
 
 def remember_conversation(s: Session) -> None:
-    if s.kind != "task" or not s.session_id:
-        return
+    """A task's conversation while it is protected; once it writes the code it is a plain one."""
     data = task_conversations()
-    data[s.session_id] = {
-        "task": s.task, "cwd": s.cwd, "writable": s.writable, "protected": s.protected,
-    }  # fmt: skip
+    if s.kind == "task" and s.session_id:
+        data[s.session_id] = {
+            "task": s.task, "cwd": s.cwd, "writable": s.writable, "protected": s.protected,
+        }  # fmt: skip
+    elif data.pop(s.session_id, None) is None:
+        return
     path = conversations_file()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.tmp")

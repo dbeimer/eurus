@@ -4,7 +4,7 @@ import { getVersion } from '@tauri-apps/api/app'
 import { openUpdates, useUpdate } from '../hooks/useUpdate'
 import type { PanelInfo } from '../types/api'
 import { dayOf, deleteConversation, hour, nameOf, type Item } from '../hooks/useConversations'
-import { STATE_LABEL } from '../hooks/useAgents'
+import { STATE_LABEL, sessionName } from '../hooks/useAgents'
 import { projectGroups } from '../lib/agentsLayout'
 import { CompleteButton } from './TasksBar'
 
@@ -36,10 +36,9 @@ const EurusSidebar: React.FC<{
   )
   const [version, setVersion] = useState('')
   useEffect(() => { getVersion().then(setVersion, () => {}) }, [])
-  const sessions = agents.filter((a) => a.kind !== 'task')
   const [home, setHome] = useState<string | null>(null)
   useEffect(() => { window.eurus?.homeDir().then(setHome, () => setHome('')) }, [])
-  const groups = home === null ? [] : projectGroups(sessions, home)
+  const groups = home === null ? [] : projectGroups(agents, home)
   const [folded, setFolded] = useState(loadFolded)
   const fold = (key: string, on: boolean) => {
     const next = on ? [...folded, key] : folded.filter((k) => k !== key)
@@ -59,7 +58,7 @@ const EurusSidebar: React.FC<{
           <button className="eu-ghost" style={{ marginLeft: 'auto' }} onClick={() => void window.eurus?.showAppWindow('agents')} title="Ver varias a la vez (mosaico)"><LayoutGrid size={13} strokeWidth={1.5} /></button>
           <button className="eu-ghost" onClick={onNewAgent} title="Nueva sesión de agente"><Plus size={14} strokeWidth={1.5} /></button>
         </h4>
-        {sessions.length === 0 && <p>Ninguna sesión abierta.</p>}
+        {agents.length === 0 && <p>Ninguna sesión abierta.</p>}
         {groups.map((g) => {
           const closed = folded.includes(g.key)
           const first = g.sessions[0].state
@@ -76,7 +75,7 @@ const EurusSidebar: React.FC<{
           <div key={a.session} className="eu-side-item">
             <button className="eu-side-row" aria-current={a.session === opened} onClick={() => onOpen(a.session)}
               title={[a.title || a.profileName, a.cwd, STATE_LABEL[a.state], a.mosaic && 'en el mosaico', a.plan && `plan ${a.plan.done}/${a.plan.total}`].filter(Boolean).join('\n')}>
-              <span>{a.task?.split('/').pop()?.replace(/-/g, ' ') || a.title || a.profileName || 'Sesión'}</span>
+              <span>{sessionName(a)}</span>
               {a.mosaic && <LayoutGrid size={11} strokeWidth={1.5} aria-label="En el mosaico" />}
               <i className="eu-side-state" data-state={a.state} role="img" aria-label={STATE_LABEL[a.state]} />
             </button>

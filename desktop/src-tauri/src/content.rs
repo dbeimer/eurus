@@ -41,6 +41,21 @@ pub fn expand_home(path: &str) -> String {
     }
 }
 
+/// An audio file as a data URL, for a card to play where it is. Null for anything else.
+pub async fn audio_url(path: &str) -> Value {
+    let path = expand_home(path);
+    let ext = Path::new(&path).extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+    let audio = ["mp3", "wav", "m4a", "aac", "ogg", "oga", "opus", "flac", "aif", "aiff"].contains(&ext.as_str());
+    let fits = tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_file() && m.len() <= MEDIA_MAX_BYTES);
+    if !audio || !fits {
+        return Value::Null;
+    }
+    match (tokio::fs::read(&path).await, mime_from_path("audio", &path)) {
+        (Ok(buf), Some(mime)) => json!(format!("data:{mime};base64,{}", b64(&buf))),
+        _ => Value::Null,
+    }
+}
+
 /// Dropped or picked files as attachments: `{name, path}`, plus `{data, mimeType}` (base64)
 /// for images. Missing paths are left out, and folders too unless written with a final `/`
 /// (only the `@` menu does, to attach a whole folder; drops and the picker never do).

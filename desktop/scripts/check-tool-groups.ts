@@ -9,7 +9,7 @@ const tc = (kind: string, status = 'completed', extra: object = {}): Part =>
   ({ type: 'tool_call', toolCallId: `t${n++}`, title: kind, status, kind, ...extra }) as Part
 const text: Part = { type: 'text', text: 'hola' }
 const shape = (parts: Part[]) =>
-  groupToolRuns(parts).map((s) => (s.type === 'group' ? `G${s.items.length}` : s.part.type === 'tool_call' ? s.part.kind! : s.part.type))
+  groupToolRuns(parts).map((s) => (s.type === 'group' ? `G${s.items.length}` : s.type === 'edits' ? `E${s.items.length}` : s.part.type === 'tool_call' ? s.part.kind! : s.part.type))
 
 // Run of reads and commands → one group with per-kind counts.
 const run = groupToolRuns([tc('read'), tc('read'), tc('execute')])
@@ -63,5 +63,10 @@ assert.deepEqual(media('Render en /Users/me/out/short.mp4. Portada: ~/out/cover.
 ])
 assert.deepEqual(media(null, [{ type: 'content', content: { type: 'audio', data: 'BBB', mimeType: 'audio/wav' } }]).map((m) => m.src), ['data:audio/wav;base64,BBB'])
 assert.deepEqual(media('nada aquí https://x.com/a.txt /tmp/notas.md'), [])
+
+// Edits of one file in a row join; another file or anything between cuts them.
+const ed = (path: string) => tc('edit', 'completed', { content: [{ type: 'diff', path, newText: 'x' }] })
+assert.deepEqual(shape([ed('a'), ed('a'), ed('b'), ed('a'), text, ed('a'), ed('a')]), ['E2', 'edit', 'edit', 'text', 'E2'])
+assert.deepEqual(shape([tc('read'), tc('read'), ed('a'), ed('a'), tc('read')]), ['G2', 'E2', 'read'])
 
 console.log('OK: groupToolRuns, toolMedia')

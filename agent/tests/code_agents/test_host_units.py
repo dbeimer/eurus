@@ -36,6 +36,21 @@ def test_subagent_start_and_report_once():
     assert S.subagent_event(s, done) is None
 
 
+def test_a_replayed_subagent_is_not_announced(core, monkeypatch):
+    add(core, ("a", {"loading": True}))
+    events: list[dict] = []
+    monkeypatch.setattr(core, "broadcast", events.append)
+    start = {"sessionUpdate": "tool_call", "toolCallId": "t", "rawInput": {"subagent_type": "x"}}
+    S.on_update("a", 0, start)
+    core.sessions["a"].loading = False
+    S.on_update("a", 0, start)
+    assert [e for e in events if e["ev"] == "tool_call"] == []
+    response = {"handbackReport": {"text": "listo"}}
+    meta = {"claudeCode": {"toolResponse": response}}
+    S.on_update("a", 0, {"sessionUpdate": "tool_call_update", "toolCallId": "t", "_meta": meta})
+    assert [e["kind"] for e in events if e["ev"] == "tool_call"] == ["subagent_completed"]
+
+
 def test_target_prefers_active_then_default_then_newest(core):
     add(core, ("a", {}), ("b", {"default": True}), ("c", {}))
     assert S.target(None) == "b"

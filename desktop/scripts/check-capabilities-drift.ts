@@ -29,6 +29,7 @@ const CAPABILITIES = resolve(REPO_ROOT, 'src/client-capabilities.ts')
 // RPC handlers that exist but are NOT meant to be LLM-visible tools.
 // They handle UI relay, brain↔client signaling, telemetry, etc.
 const NON_TOOL_HANDLERS = new Set<string>([
+  'cardSent', // Eurus's card was answered: the one in its chat stays as left
   'confirmAction',
   'contextEvent', // Eurus → window: pushed context changes (eurus-agent/docs/context-view.md)
   'proactiveNotice', // Eurus → app: desktop notification (docs/notifications.md)

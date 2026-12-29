@@ -16,6 +16,8 @@ import asyncio
 import json
 import re
 from collections.abc import Callable, Mapping
+from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +30,9 @@ from eurus.application.capability_index import (
     CapabilityIndex,
     ToolGraph,
 )
+from eurus.application.proactive import TAG
 from eurus.config import paths
+from eurus.tools.recall_tool import refer
 
 EXAMPLES_PATH = paths.PACKAGE_DIR / "config/tool_examples.json"  # shipped, own tools
 LEARNED_PATH = paths.PROJECT_DIR / "storage/tool_examples.json"  # generated at runtime
@@ -163,20 +167,24 @@ def unwrap(name: str, arguments: Mapping) -> tuple[str, Mapping]:
 
 ATTACHED = "eurus_attached"  # `extra` key of a user-role message Eurus adds (an image a tool
 # returned, attachment names): it is not the user speaking, so it starts no turn.
+NOTICE = "eurus_notice"  # `extra` key of the user-role message that keeps a notice:
+# {"keys": [...], "about": who and what, "told": whether the user heard it whole}.
+
+
+def user_spoke(item) -> bool:
+    """A user turn: not what Eurus adds with that role."""
+    extra = getattr(item, "extra", None) or {}
+    return (
+        item.type == "message"
+        and item.role == "user"
+        and not extra.get(ATTACHED)
+        and not extra.get(NOTICE)
+    )
 
 
 def strip_old_tool_calls(chat_ctx):
     items = chat_ctx.items
-    last_user = next(
-        (
-            i
-            for i in range(len(items) - 1, -1, -1)
-            if items[i].type == "message"
-            and items[i].role == "user"
-            and not (items[i].extra or {}).get(ATTACHED)
-        ),
-        None,
-    )
+    last_user = next((i for i in range(len(items) - 1, -1, -1) if user_spoke(items[i])), None)
     if last_user is None:
         return chat_ctx
     told = next(
@@ -199,6 +207,207 @@ def strip_old_tool_calls(chat_ctx):
     drop = set(old)
     chat_ctx.items[:] = [item for i, item in enumerate(chat_ctx.items) if i not in drop]
     return chat_ctx
+
+
+# Live lists: asked again whenever needed and delivered whole; only the last answer is current.
+LISTS = {
+    ("task", "list"): "Lista de tareas consultada",
+    ("task", "show"): "Tarea consultada",
+    ("task", "check"): "Comprobación de la tarea consultada",
+    ("acp_session", "list"): "Lista de sesiones consultada",
+}
+STALE_LIMIT = 20_000  # characters already told before a batch goes: each one costs the cache
+STALE_NOTE = "ya no vale: vuelve a consultarla"
+TOLD = "ya dicho"
+TOLD_TURNS = 2  # user turns a told result stays whole: they may still be asking about it
+INDEX_MIN = 300  # shorter than this it stays as it is: the line would not save anything
+ARG_HEAD = 160  # of a long argument Eurus wrote (an order to an agent)
+# Item id → what stays of it (an output's or notice's line, a call's arguments). Written once:
+# a batch already gone stays the same in every later request, whatever else changes.
+# ponytail: process-wide and never emptied, like `recall`'s store; short lines, one call.
+_index: dict[str, str] = {}
+
+
+def live_list(name: str, arguments: Any) -> tuple[str, str, str] | None:
+    """What a call asked for, if it is a live list: (tool, action, ref)."""
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments or "{}")
+        except ValueError:
+            return None
+    if not isinstance(arguments, dict):
+        return None
+    name, args = unwrap(name, arguments)
+    action = args.get("action")
+    if not isinstance(action, str) or (name, action) not in LISTS:
+        return None
+    # ponytail: the ref as written; the same task named in two ways keeps both answers.
+    return name, action, "" if action == "list" else str(args.get("ref") or "")
+
+
+def without_empty(value):
+    """`value` without its empty fields (null, false, "", [], {}); every list element stays."""
+    if isinstance(value, dict):
+        return {
+            k: without_empty(v)
+            for k, v in value.items()
+            if not (v is None or v is False or v in ("", [], {}))
+        }
+    return [without_empty(v) for v in value] if isinstance(value, list) else value
+
+
+def _answered(item) -> bool:
+    """A real answer: a failed or cancelled query does not replace the one before."""
+    try:
+        data = json.loads(item.output)
+    except ValueError:
+        return False
+    return (
+        not item.is_error
+        and isinstance(data, dict)
+        and data.get("ok") is not False
+        and data.get("success") is not False
+    )
+
+
+def calls_open(items: list) -> bool:
+    """In the middle of a turn (a tool just answered) or with a call still running."""
+    outputs = {i.call_id: i.output for i in items if i.type == "function_call_output"}
+    calls = {i.call_id for i in items if i.type == "function_call"}
+    return bool(
+        (items and items[-1].type == "function_call_output")
+        or calls - set(outputs)
+        or STILL_RUNNING in outputs.values()
+    )
+
+
+def told_line(at: float, about: str, text: str) -> str:
+    """What stays of something the user already heard; `recall` gives the rest by its ref."""
+    when = datetime.fromtimestamp(at).strftime("%H:%M")
+    if len(text) < INDEX_MIN:
+        return f"{when} · {about} · {TOLD}: {text}"
+    return f"{when} · {about} · {TOLD} · ref {refer(text)}"
+
+
+def notice_index(item):
+    """A told notice's message as its line of the index."""
+    line = f"{TAG} {told_line(item.created_at, item.extra[NOTICE]['about'], item.text_content)}"
+    return item.model_copy(update={"content": [line], "extra": {NOTICE: {"indexed": True}}})
+
+
+def _arguments(call) -> dict:
+    try:
+        args = json.loads(call.arguments or "{}")
+    except ValueError:
+        return {}
+    return args if isinstance(args, dict) else {}
+
+
+def _about(call) -> str:
+    """`task show demo/x`: the tool and its first short arguments."""
+    name, args = unwrap(call.name, _arguments(call))
+    words = [v for v in args.values() if isinstance(v, str) and 0 < len(v) <= 60]
+    return " ".join([name, *words[:3]])
+
+
+def _long_texts(value) -> list[str]:
+    if isinstance(value, str):
+        return [value] if len(value) >= INDEX_MIN else []
+    if isinstance(value, dict | list):
+        inner = value.values() if isinstance(value, dict) else value
+        return [t for v in inner for t in _long_texts(v)]
+    return []
+
+
+def _shortened(value):
+    if isinstance(value, dict):
+        return {k: _shortened(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_shortened(v) for v in value]
+    if isinstance(value, str) and len(value) >= INDEX_MIN:
+        return f"{value[:ARG_HEAD]}… [ref {refer(value)}]"
+    return value
+
+
+def _spent(items: list) -> list[tuple[Any, int, Callable[[], str]]]:
+    """(item, characters it takes, what stays of it) for what is no longer needed whole:
+    - a live list a later answer made out of date;
+    - a result Eurus told without being interrupted, `TOLD_TURNS` user turns ago;
+    - the long arguments of a call that old;
+    - a notice the user heard whole."""
+    calls = {i.call_id: i for i in items if i.type == "function_call"}
+    answered = {i.call_id for i in items if i.type == "function_call_output"}
+    out: list[tuple[Any, int, Callable[[], str]]] = []
+    current: set[tuple] = set()  # live lists with a later answer
+    turns, told = 0, None  # going back: user turns after the item; was its reply heard whole?
+    for item in reversed(items):
+        if user_spoke(item):
+            turns, told = turns + 1, None
+        elif item.type == "message":
+            notice = (item.extra or {}).get(NOTICE)
+            if notice:
+                told = None  # the replies after it tell the notice, not the results before
+                if notice.get("told") and len(item.text_content or "") >= INDEX_MIN:
+                    line = partial(lambda i: notice_index(i).text_content, item)
+                    out.append((item, len(item.text_content), line))
+            elif item.role == "assistant" and (item.interrupted or item.text_content):
+                told = told is not False and not item.interrupted
+        elif item.type == "function_call" and turns >= TOLD_TURNS and item.call_id in answered:
+            args = _arguments(item)
+            if long := sum(map(len, _long_texts(args))):
+                line = partial(lambda a: json.dumps(_shortened(a), ensure_ascii=False), args)
+                out.append((item, long, line))
+        elif item.type == "function_call_output" and (call := calls.get(item.call_id)):
+            key = live_list(call.name, call.arguments)
+            answer = key is not None and _answered(item)
+            if len(item.output) >= INDEX_MIN:
+                if answer and key in current:
+                    out.append((item, len(item.output), partial(_stale, key, item)))
+                elif (
+                    told
+                    and turns >= TOLD_TURNS
+                    # A skill's body is the procedure Eurus is following, not something to tell.
+                    and unwrap(call.name, _arguments(call))[0] != "skill_view"
+                ):
+                    line = partial(told_line, item.created_at, _about(call), item.output)
+                    out.append((item, len(item.output), line))
+            if answer:
+                current.add(key)
+    return out
+
+
+def _stale(key: tuple[str, str, str], item) -> str:
+    name, action, ref = key
+    at = datetime.fromtimestamp(item.created_at).strftime("%H:%M")
+    return LISTS[name, action] + (f" ({ref})" if ref else "") + f" a las {at}, {STALE_NOTE}"
+
+
+def index_told(chat_ctx, *, more: bool = True):
+    """The history with what was already told as an index: one line each, with the ref `recall`
+    takes. In batches of `STALE_LIMIT`; `more=False` only applies the ones already gone."""
+    items = chat_ctx.items
+    if more:
+        spent = [s for s in _spent(items) if s[0].id not in _index]
+        if sum(size for _, size, _ in spent) >= STALE_LIMIT:
+            _index.update({item.id: line() for item, _, line in reversed(spent)})
+            logger.info("history index | items={} chars={}", len(spent), sum(s[1] for s in spent))
+    if not indexed(items):
+        return chat_ctx
+    chat_ctx = chat_ctx.copy()
+    chat_ctx.items[:] = [_as_indexed(i) if i.id in _index else i for i in chat_ctx.items]
+    return chat_ctx
+
+
+def _as_indexed(item):
+    line = _index[item.id]
+    if item.type == "message":
+        return item.model_copy(update={"content": [line]})
+    return item.model_copy(update={"arguments" if item.type == "function_call" else "output": line})
+
+
+def indexed(items: list) -> set[str]:
+    """Ids of the items `index_told` keeps as a line."""
+    return {i.id for i in items if i.id in _index}
 
 
 STILL_RUNNING = (
@@ -487,7 +696,8 @@ class ToolSearch:
 
         output = await invoke_tool(tool, name, arguments, session, bind)
         # A skill's body is its instructions: skill_view sizes it itself, never a 300-char preview.
-        if name == "skill_view":
+        # Nor a live list: it goes whole, and its old answers go to the index (index_told).
+        if name == "skill_view" or live_list(name, arguments):
             return output
         return offload(output, limit=TOOL_LIMIT, preview=TOOL_PREVIEW)
 

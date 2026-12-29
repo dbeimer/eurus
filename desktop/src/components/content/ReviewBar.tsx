@@ -1,27 +1,29 @@
 import { useEffect, useState } from 'react'
-import { taskRpc, type TaskDetail } from '../../hooks/useTasks'
+import { taskRpc, whyNot, type TaskDetail } from '../../hooks/useTasks'
+import { StartCode } from '../ModelPicker'
 
 /** The parts of a plan or spec still to be reviewed: accept, ask for a change or for an
  *  explanation, one by one, or approve what is left (eurus-agent docs/tasks.md). */
 export default function ReviewBar({ taskRef, file, content }: { taskRef: string; file: string; content: string }) {
-  const [parts, setParts] = useState<TaskDetail['review']>([])
+  const [task, setTask] = useState<TaskDetail | null>(null)
   const [asking, setAsking] = useState<{ part: string; verdict: 'change' | 'explain' } | null>(null)
   const [text, setText] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [rev, setRev] = useState(0)
   // Read again after each action and each change of the file; the timer catches voice approvals.
   useEffect(() => {
-    const load = () => void taskRpc<TaskDetail>('taskGet', { ref: taskRef }).then((r) => { if (r?.review) setParts(r.review.filter((p) => p.file === file)) })
+    const load = () => void taskRpc<TaskDetail>('taskGet', { ref: taskRef }).then((r) => { if (r?.review) setTask(r) })
     load()
     const id = window.setInterval(load, 4000)
     return () => window.clearInterval(id)
   }, [taskRef, file, content, rev])
   const act = async (payload: object) => {
     const r = await taskRpc('taskAction', { ref: taskRef, ...payload })
-    setError(!r ? 'Sin conexión con Eurus' : r.ok ? null : r.code === 'stale_review' ? 'El documento cambió: revisa la parte otra vez' : r.code ?? 'error')
+    setError(whyNot(r))
     setRev((n) => n + 1)
   }
-  if (!parts.length) return null
+  const parts = task?.review.filter((p) => p.file === file) ?? []
+  if (!task || !parts.length) return null
   const left = parts.filter((p) => !p.accepted)
   return (
     <section aria-label="Revisión por partes" style={{ maxHeight: '45%', overflowY: 'auto', padding: '6px 12px', display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
@@ -46,6 +48,12 @@ export default function ReviewBar({ taskRef, file, content }: { taskRef: string;
         </div>
       ))}
       {left.length > 0 && <button className="eu-outline-btn" style={{ alignSelf: 'flex-start' }} onClick={() => void act({ action: 'approve_rest' })}>Aprobar lo que queda</button>}
+      {left.length === 0 && !!task.deferred && !task.done && !task.discarded && (
+        <>
+          <span>Todo aprobado. El código empieza cuando quieras.</span>
+          <StartCode task={task} onStart={(model) => act({ action: 'program', model })} />
+        </>
+      )}
       {error && <p role="alert" style={{ color: 'var(--color-danger)', margin: 0 }}>{error}</p>}
     </section>
   )

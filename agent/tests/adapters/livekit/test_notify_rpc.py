@@ -156,3 +156,28 @@ async def test_supersedes_replaces_the_waiting_notice_of_its_origin_and_without_
     await notify(rpc({**base, "text": "otra vez"}))  # no `supersedes`: both contents, in order
     [entry] = runtime.proactive.entries
     assert entry.text == "falló\notra vez" and entry.merges == 2
+
+
+@pytest.mark.asyncio
+async def test_a_told_notice_leaves_its_line_whoever_sent_it():
+    from livekit.agents.llm import ChatContext
+
+    from eurus.agent.tool_search import NOTICE
+    from eurus.application.proactive import Entry
+
+    runtime, _ = make_runtime()
+    runtime.agent.chat_ctx = ChatContext()
+
+    async def update(ctx):
+        runtime.agent.chat_ctx = ctx
+
+    runtime.agent.update_chat_ctx.side_effect = update
+    notify = notify_handler(runtime)
+    await notify(rpc({"source": "specs", "kind": "task_done", "text": "x" * 400, "key": "k"}))
+    await runtime.proactive.task
+    [kept] = runtime.agent.chat_ctx.items  # already in the history: only marked, never twice
+    assert kept.extra[NOTICE]["told"] is True
+    await runtime.proactive.post(Entry("ci", "build", "b1", "falló " * 80))  # nobody kept this one
+    await runtime.proactive.task
+    line = runtime.agent.chat_ctx.items[-1].text_content
+    assert line.startswith("[notification] ") and "ci · build · ya dicho · ref h" in line

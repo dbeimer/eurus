@@ -110,12 +110,46 @@ pub fn put_away(app: &AppHandle, st: &mut State, id: &str) {
     settle(app, st);
 }
 
+/// What the ACP host holds of a card with fields; null in the others.
+fn form(from: &Value) -> Value {
+    if !from["rev"].is_number() {
+        return Value::Null;
+    }
+    json!({ "rev": from["rev"], "values": from["values"], "selected": from["selected"], "history": from["history"] })
+}
+
+/// Puts a newer version of a card with fields in the queue. True if it changed.
+fn update_form(queue: &mut [Value], msg: &Value) -> bool {
+    let Some(r) = queue.iter_mut().find(|r| r["source"] == "question" && r["id"] == msg["request"]) else { return false };
+    if msg["rev"].as_i64() <= r["form"]["rev"].as_i64() {
+        return false;
+    }
+    r["form"] = form(msg);
+    true
+}
+
+/// Somebody changed an open card: it is redrawn where it is, never brought to the front.
+pub fn card_changed(app: &AppHandle, st: &mut State, msg: &Value) {
+    if update_form(&mut st.confirmation_queue, msg) {
+        notify_questions(app, st);
+        send_current(app, st);
+    }
+}
+
+/// `confirmation:card`: the user's changes on a card with fields; its `card` event redraws it.
+pub async fn change_card(p: Value) -> Value {
+    match core_link::call("card", json!({ "request": p["requestId"], "rev": p["rev"], "ops": p["ops"], "by": "user", "via": "screen" })).await {
+        Ok(r) => r,
+        Err(e) => json!({ "ok": false, "error": e }),
+    }
+}
+
 /// The answer to a question card goes to the ACP host; its `resolved` event closes it
 /// everywhere. One the host refuses stays open.
-pub fn answer_question(app: &AppHandle, request_id: String, option: Option<String>, text: Option<String>) {
+pub fn answer_question(app: &AppHandle, request_id: String, option: Option<String>, text: Option<String>, model: Option<String>, last: Value) {
     let app = app.clone();
     spawn(async move {
-        let sent = core_link::call("respond", json!({ "request": request_id, "option": option, "text": text, "by": "user" })).await;
+        let sent = core_link::call("respond", json!({ "request": request_id, "option": option, "text": text, "model": model, "by": "user", "via": "screen", "ops": last["ops"], "rev": last["rev"] })).await;
         if !matches!(&sent, Ok(r) if r["ok"] != false) {
             eprintln!("[acp-host] respond: {sent:?}");
             on_main(&app, |app, st| settle(app, st));
@@ -181,7 +215,7 @@ pub fn build_question_request(request: &Value) -> Value {
         "options": request["card"]["options"].as_array().into_iter().flatten().map(|o| json!({
             "id": o["id"], "label": o["label"], "effect": o["effect"], "recommended": o["recommended"], "intent": "neutral",
         })).collect::<Vec<_>>(),
-        "voice": null,
+        "form": form(request), "voice": null,
     })
 }
 
@@ -302,6 +336,20 @@ mod tests {
             "title": "¿Cómo?", "kind": "choice", "options": [{ "id": "a", "label": "A", "recommended": true }] } }));
         assert_eq!(built["panelId"], "acp-2");
         assert_eq!(built["options"][0]["recommended"], true);
+    }
+
+    #[test]
+    fn a_card_with_fields_takes_only_newer_versions() {
+        let card = json!({ "title": "Publicar", "kind": "form", "options": [], "parts": [{ "id": "canal" }] });
+        let built = build_question_request(&json!({ "id": "q-1", "card": card, "rev": 0, "values": {} }));
+        assert_eq!(built["form"]["rev"], 0);
+        let mut queue = vec![built];
+        let msg = |rev: i64| json!({ "request": "q-1", "rev": rev, "values": { "canal": "Beta" } });
+        assert!(update_form(&mut queue, &msg(2)));
+        assert!(!update_form(&mut queue, &msg(1)));
+        assert_eq!(queue[0]["form"]["values"]["canal"], "Beta");
+        assert!(!update_form(&mut queue, &json!({ "request": "q-2", "rev": 9 })));
+        assert!(build_question_request(&json!({ "id": "q-3", "card": {} }))["form"].is_null());
     }
 
     #[test]

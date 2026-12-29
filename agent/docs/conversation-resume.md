@@ -84,7 +84,8 @@ Sin la marca `resume`, el worker (`_opening`) mira `last`:
   herramienta `resume_last_conversation`, y las líneas de eventos esperan en memoria.
 - **El usuario acepta**: el modelo llama a la herramienta, que carga la conversación completa
   (sus mensajes desde la última compactación) y sigue escribiendo en ese mismo archivo con el
-  mismo id. Las antiguas sin `.jsonl` entran como su resumen. No reabre ventanas ni sesiones.
+  mismo id. Si son más de 20 mensajes, se compactan al terminar la respuesta. Las antiguas sin
+  `.jsonl` entran como su resumen. No reabre ventanas ni sesiones.
 - **Rechaza o cambia de tema**: si su respuesta no lleva a la herramienta, la oferta se cierra
   en el turno siguiente; la conversación nueva escribe en otro archivo y no se vuelve a
   ofrecer. Un reinicio también cierra la oferta.

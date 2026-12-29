@@ -8,6 +8,8 @@ export const STATE_LABEL: Record<PanelState, string> = {
   needs_permission: 'espera permiso', waiting_answer: 'espera respuesta', error: 'error', working: 'trabajando', starting: 'arrancando', idle: 'en espera',
 }
 
+export const sessionName = (a: PanelInfo): string => a.task?.split('/').pop()?.replace(/-/g, ' ') || a.title || a.profileName || 'Sesión'
+
 /** The code agents' sessions, always as the ACP host has them, those that need the user first. */
 export function useAgents(): PanelInfo[] {
   const [agents, setAgents] = useState<PanelInfo[]>([])

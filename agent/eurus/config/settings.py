@@ -340,26 +340,20 @@ def projects_options(value: Any) -> dict:
     return options
 
 
-LEVELS = ("light", "medium", "high")
-
-
 def tasks_options(value: Any) -> dict:
     """Validate `tasks` (seguimiento-de-tareas): how many task sessions work at once (0: no
-    limit) and `profile/model` per difficulty level and for the judge; empty: the default."""
-    options = {"max_active": 3, "models": {}, "judge": ""}
-    supplied = _mapping(value, "tasks")
+    limit) and `provider/model` of the judge; empty: the default."""
+    options = {"max_active": 3, "judge": ""}
+    supplied = dict(_mapping(value, "tasks"))
+    supplied.pop("models", None)  # retired: the model is chosen with the user in each task
     if supplied.keys() - options.keys():
         raise ConfigurationError("tasks: clave desconocida")
     options.update(supplied)
     if type(options["max_active"]) is not int or options["max_active"] < 0:
         raise ConfigurationError("tasks.max_active: usa 0 o un entero positivo")
-    models = _mapping(options["models"] or {}, "tasks.models")
-    if models.keys() - set(LEVELS):
-        raise ConfigurationError("tasks.models: usa light, medium y high")
-    options["models"] = {level: models.get(level) or "" for level in LEVELS}
     options["judge"] = options["judge"] or ""
-    if not all(isinstance(v, str) for v in (*options["models"].values(), options["judge"])):
-        raise ConfigurationError("tasks: cada modelo es un texto «perfil/modelo»")
+    if not isinstance(options["judge"], str):
+        raise ConfigurationError("tasks.judge: usa un texto «proveedor/modelo»")
     return options
 
 
@@ -436,7 +430,12 @@ TRUSTED_COMMANDS = [
 
 def code_agents_options(value: Any) -> dict:
     """Validate the code agent settings (autonomous replies); every key has a default."""
-    options = {"auto_reply": True, "auto_reply_limit": 4, "trusted_commands": TRUSTED_COMMANDS}
+    options = {
+        "auto_reply": True,
+        "auto_reply_limit": 4,
+        "card_model": "",
+        "trusted_commands": TRUSTED_COMMANDS,
+    }
     supplied = _mapping(value, "code_agents")
     if supplied.keys() - options.keys():
         raise ConfigurationError("code_agents: clave desconocida")
@@ -445,6 +444,9 @@ def code_agents_options(value: Any) -> dict:
         raise ConfigurationError("code_agents.auto_reply: usa true o false")
     if type(options["auto_reply_limit"]) is not int or options["auto_reply_limit"] < 1:
         raise ConfigurationError("code_agents.auto_reply_limit: usa un entero positivo")
+    options["card_model"] = options["card_model"] or ""
+    if not isinstance(options["card_model"], str):
+        raise ConfigurationError("code_agents.card_model: usa un texto «proveedor/modelo»")
     patterns = options["trusted_commands"]
     if not isinstance(patterns, list) or not all(isinstance(p, str) for p in patterns):
         raise ConfigurationError("code_agents.trusted_commands: usa una lista de expresiones")
@@ -477,7 +479,8 @@ def skills_options(value: Any) -> dict:
 
 TOOL_SCRIPTS_EXCLUDE = [
     "script_run", "skill_run", "skill_manage", "new_conversation", "sleep", "stay_silent",
-    "tool_context", "permission_choose", "permission_describe", "recall", "settings",
+    "compact_conversation", "tool_context", "permission_choose", "permission_describe", "recall",
+    "settings",
 ]  # fmt: skip
 TOOL_SCRIPTS_RESERVED = ["*send*", "*mail*", "*pay*", "*publish*"]
 

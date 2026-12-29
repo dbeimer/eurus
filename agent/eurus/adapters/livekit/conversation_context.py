@@ -14,6 +14,7 @@ from livekit.agents import RunContext, function_tool
 from livekit.agents.llm import ChatContext, RealtimeModel
 from loguru import logger
 
+from eurus.adapters.livekit.context import forget
 from eurus.adapters.livekit.llm_text import complete
 from eurus.application import context_files, transcript
 from eurus.application import event_types as ET
@@ -111,6 +112,15 @@ async def load_history(runtime, conversation_id: str, upto: int | None = None) -
     return len(saved)
 
 
+LONG = 20  # messages: a saved conversation longer than this comes back as its summary
+
+
+def is_long(conversation_id: str, upto: int | None = None) -> bool:
+    """A saved conversation to compact when it is resumed: long and never compacted."""
+    roles = [m["role"] for m in context_files.messages(conversation_id)[:upto]]
+    return "summary" not in roles and sum(r in ("user", "assistant") for r in roles) > LONG
+
+
 async def compact(runtime) -> str:
     """`/compact`: the model's history becomes its summary; the saved conversation stays whole.
     Returns `compacted`, `empty`, `busy`, `unsupported` or `failed`."""
@@ -146,6 +156,7 @@ async def compact(runtime) -> str:
     ctx.add_message(role="system", content=[COMPACTED + text])
     ctx.items.extend(i for i in newer if i.type != "function_call_output" or i.call_id in calls)
     await agent.update_chat_ctx(ctx)
+    forget(runtime.session)
     state.context_tokens = 0  # unknown until the next reply measures it
     context_files.set_summary(text)
     context_files.message("summary", text)
@@ -238,6 +249,9 @@ class ResumeOffer:
         await self.close(self.id)
         if before and await load_history(self.runtime, self.id, upto=before):
             logger.info("Conversation resumed | id={}", self.id)
+            forget(self.runtime.session)  # an ACP brain gets it whole, both sides of it
+            if is_long(self.id, before):
+                self.runtime.request_compact("resume")  # once this reply ends
             return (
                 "resumed: the whole conversation is in your history again. Say in one sentence "
                 "where you left it, then continue. Sessions and windows it names may be closed."

@@ -110,8 +110,9 @@ def test_result_block_or_unvalidated():
 def test_review_by_parts_resumes_and_reopens_only_what_changed():
     doc = "# Plan\n## Uno\na\n## Dos\nb\n## Uno\nc\n"
     documents = {"plan.md": T.parts(doc)}
-    assert list(documents["plan.md"]) == ["Uno", "Dos", "Uno #2"]
+    assert list(documents["plan.md"]) == [T.START, "Uno", "Dos", "Uno #2"]
     accepted: dict = {}
+    assert T.accept(accepted, documents, "plan.md", T.START)
     assert T.accept(accepted, documents, "plan.md", "Uno")
     assert not T.accept(accepted, documents, "plan.md", "Nada")
     accepted = json.loads(json.dumps(accepted))  # kept across restarts
@@ -121,12 +122,14 @@ def test_review_by_parts_resumes_and_reopens_only_what_changed():
     assert T.pending_parts(documents, accepted) == []
     changed = {"plan.md": T.parts(doc.replace("\nb\n", "\nB\n") + "## Tres\nd\n")}
     assert T.pending_parts(changed, accepted) == [("plan.md", "Dos"), ("plan.md", "Tres")]
+    for other in (doc.replace("# Plan\n", "# Plan\n\nOtra cosa\n"), "sin secciones"):
+        assert T.pending_parts({"plan.md": T.parts(other)}, accepted) == [("plan.md", T.START)]
 
 
 def test_a_spec_is_reviewed_by_requirement():
     spec = "## ADDED Requirements\n\n"
     spec += "### Requirement: A\nx\n#### Scenario: s\ny\n### Requirement: B\nz\n"
-    assert list(T.parts(spec, spec=True)) == ["Requirement: A", "Requirement: B"]
+    assert list(T.parts(spec, spec=True)) == [T.START, "Requirement: A", "Requirement: B"]
 
 
 def test_the_examples_of_the_docs_are_read():

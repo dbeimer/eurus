@@ -261,7 +261,7 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
             if confirm::questions(st).iter().any(|q| q["source"] == "question" && q["id"] == id.as_str()) {
                 match (s(&a(0)["optionId"]), s(&a(0)["text"])) {
                     (None, None) => confirm::put_away(app, st, &id),
-                    (option, text) => confirm::answer_question(app, id, option, text),
+                    (option, text) => confirm::answer_question(app, id, option, text, s(&a(0)["model"]), a(0)),
                 }
             } else {
                 confirm::respond(app, st, &id, s(&a(0)["optionId"]));
@@ -378,6 +378,10 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
         "acp:selectDirectory" => later(async move {
             Ok(tauri::async_runtime::spawn_blocking(move || host::pick_folder(&app2)).await.ok().flatten().map(Value::String).unwrap_or(Value::Null))
         }),
+        "files:audio" => {
+            let path = a(0).as_str().unwrap_or("").to_string();
+            later(async move { Ok(files::audio_url(&path).await) })
+        }
         // Paths dropped on a window, or none to open the file picker.
         "files:attach" => {
             let paths: Option<Vec<String>> = serde_json::from_value(a(0)).ok();
@@ -641,6 +645,10 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
                 let option = rx.await.ok().flatten();
                 Ok(json!({ "decision": if option.is_some() { "answered" } else { "cancelled" }, "optionId": option }))
             })
+        }
+        "confirmation:card" => {
+            let p = a(0);
+            later(async move { Ok(confirm::change_card(p).await) })
         }
         "confirmation:questions" => ok(json!(confirm::questions(st))),
         "confirm:show" => {

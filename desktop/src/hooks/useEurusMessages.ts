@@ -45,6 +45,9 @@ function brainEventToPart(e: BrainEvent): Part | null {
   if (e.kind === 'thought') {
     return { type: 'thought', text: e.text ?? '', _raw: e }
   }
+  if (e.kind === 'card') {
+    return { type: 'text', text: e.text ?? '', _raw: e }
+  }
   if (e.kind === 'fs_read') {
     return { type: 'fs_read', path: e.path ?? '', _raw: e }
   }

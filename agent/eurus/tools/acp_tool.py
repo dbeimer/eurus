@@ -40,16 +40,17 @@ SPECS: tuple[tuple[str, str, str, dict, list[str]], ...] = (
             "task": _TASK,
             "reuse": {
                 "type": "boolean",
-                "description": "With task: true only when this existing session already holds "
-                "most of the context to solve it faster. Otherwise a task gets a new session "
-                "(acp_create_session).",
+                "description": "With a task that has no session yet: true only when this "
+                "existing one already holds most of the context to solve it faster. A task with "
+                "its session refuses any other (use_task_session names it).",
             },
             "purpose": {
                 "type": "string",
                 "enum": ["answer", "same_work", "code", "other"],
                 "description": "answer: replies to what it asked; same_work: goes on with what "
                 "it is doing; code: an order to write code; other. A code order to a session "
-                "with conversation returns needs_new_session: use code_start.",
+                "with conversation, unless it already writes the code of its task, returns "
+                "needs_new_session: use code_start.",
             },
             "user_named": {
                 "type": "boolean",
@@ -79,6 +80,15 @@ SPECS: tuple[tuple[str, str, str, dict, list[str]], ...] = (
                 "a previous queued result: the user corrects it. Put the complete text, already "
                 "with the correction; nothing else is queued. Error already_sent (with turnId) "
                 "if it went out, not_found if no such id.",
+            },
+            "interrupt": {
+                "type": "boolean",
+                "description": "true when the user corrects the agent and it must not wait: if "
+                "the session is mid-turn, that turn is cancelled and everything queued, this "
+                "message included, goes out in order when it ends. Combines with replaces. "
+                "Returns interrupting: true (on its way, not sent yet); error cancel_failed: "
+                "the message still waits. A free session gets it directly. Not with "
+                "waitForResponse nor in replies of your own.",
             },
         },
         ["message"],
@@ -177,7 +187,10 @@ SPECS: tuple[tuple[str, str, str, dict, list[str]], ...] = (
         "createAcpSession",
         "Open a new code agent (ACP) session in a directory, optionally with a profile and a "
         "first instruction. In a git repo it works in its own worktree and branch. Returns "
-        "session, cwd, isolated and branch.",
+        "session, cwd, isolated and branch. With `task` it opens or returns the only session of "
+        "that task, as `task` start does: existed=true (send with acp_send) or needs_model=true "
+        "(propose one of `models` with its reason, then `task` start with the chosen `model`). "
+        "warning model_unavailable: tell the user which model is in use instead.",
         {
             "task": _TASK,
             "cwd": {
@@ -250,7 +263,9 @@ SESSION_TOOL = {
         "failed; starting; idle), plan ({done, total} or null), stopReason, repo/branch when it "
         "works in its own worktree, and queued (messages waiting for its turn to end). cancel: "
         'stop the turn in progress; the session stays open with its context (send "continúa" '
-        "with acp_send to resume) and any permission confirmation of that turn closes. end: "
+        "with acp_send to resume) and any permission confirmation of that turn closes. Messages "
+        "waiting for it are kept, not sent: queued in the answer says how many. To stop it and "
+        "hand it a correction, use acp_send with interrupt instead. end: "
         "end it for good, its agent stops (also mid-turn); only when the user asks to close or "
         "end that session, closing its panel only hides it. options: its model, reasoning "
         "effort, Claude Code agent and permission mode with the available values, plus the "

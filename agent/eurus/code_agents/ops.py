@@ -90,6 +90,46 @@ def _references(p: dict) -> list[dict]:
     return blocks
 
 
+async def open_session(core, **args) -> dict:
+    """The one way Eurus opens a session: loose, of a task, for code or for a flow. The host
+    resolves profile, folder and model; here its errors get a code and what it answers one
+    shape. `modelError`: the model asked for is not there and the agent's own is in use."""
+    try:
+        r = await core.call("open", timeout=120, **_some(**args))
+    except RuntimeError as exc:
+        code, _, detail = str(exc).partition(": ")
+        if detail and re.fullmatch(r"[a-z_]+", code):
+            return {"success": False, "session": None, "error": code, "detail": detail}
+        return {"success": False, "session": None, "error": str(exc)}
+    models, current = models_in(r.get("init"))
+    out = {
+        "success": bool(r.get("session")),
+        "session": r.get("session"),
+        "turnId": r.get("turnId"),
+        "cwd": r.get("cwd"),
+        "isolated": bool(r.get("isolated")),
+        "branch": r.get("branch"),
+        "models": models,
+        "model": current,
+    }
+    if r.get("modelError"):
+        out["modelError"] = r["modelError"]
+        out["warning"] = "model_unavailable: tell the user which model is in use instead."
+        out["modelInUse"] = current
+    return out
+
+
+def models_in(options: dict | None) -> tuple[list[dict], str | None]:
+    """`([{id, name}], the one in use)` of a session's `init` or `options`."""
+    listed = (options or {}).get("models") or {}
+    models = [
+        {"id": m["modelId"], "name": m.get("name") or m["modelId"]}
+        for m in listed.get("availableModels") or []
+        if m.get("modelId")
+    ]
+    return models, listed.get("currentModelId")
+
+
 async def _call(core, method: str, p: dict) -> dict:
     session = _s(p.get("session") or (p.get("sessionId") if method == "cancelAcp" else None))
     if method == "sendToAcp":
@@ -154,27 +194,12 @@ async def _call(core, method: str, p: dict) -> dict:
             model=_s(p.get("model")),
             mode=_s(p.get("mode")),
         )
-        args["isolate"] = p.get("isolate") is not False
-        try:
-            r = await core.call("open", timeout=120, **args)
-        except RuntimeError as exc:
-            code, _, detail = str(exc).partition(": ")
-            out = {"success": False, "session": None, "error": code if detail else str(exc)}
-            if detail and re.fullmatch(r"[a-z_]+", code):
-                out["detail"] = detail
-            else:
-                out["error"] = str(exc)
-            return out
-        out = {
-            "success": bool(r.get("session")),
-            "session": r.get("session"),
-            "turnId": r.get("turnId"),
-            "cwd": r.get("cwd"),
-            "isolated": bool(r.get("isolated")),
+        out = await open_session(core, isolate=p.get("isolate") is not False, **args)
+        return {
+            k: v
+            for k, v in out.items()
+            if k not in ("models", "model") and (v is not None or k in ("session", "turnId", "cwd"))
         }
-        if r.get("branch"):
-            out["branch"] = r["branch"]
-        return out
     if method == "endAcp":
         if not session:
             return {"success": False, "error": "Missing session"}

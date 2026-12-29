@@ -15,6 +15,7 @@ async def entrypoint(ctx):
 
     from eurus.adapters.livekit import (
         acp_rpc,
+        card_orders,
         external_voice,
         notice_rpc,
         notify_rpc,
@@ -88,6 +89,7 @@ async def entrypoint(ctx):
             code_agents=settings.code_agents,
             builder=settings.skill_builder,
         )
+        card_orders.register(runtime, voice, settings.data.get("pipeline") or {})
         from eurus.application import settings_registry
 
         async def set_auto_reply(value: bool) -> None:
@@ -341,6 +343,22 @@ def _reset_hook(participant, runtime, clear):
     return on_reset
 
 
+def _end_dictation(runtime):
+    """The only way out of a dictation (RPC, or its client left): what was said until now is
+    dictated, what comes next is for Eurus. Returns the STT that made the cut, if it can."""
+    agent = runtime.agent
+    if not agent.dictation:  # the client also sends `false` on connect
+        return None
+    agent.dictation, agent.dictation_by, agent.dictation_end = False, None, time.time()
+    if getattr(runtime, "proactive", None) is not None:
+        runtime.proactive.poke()  # the notices that waited
+    stt = getattr(getattr(runtime, "session", None), "stt", None)
+    if not hasattr(stt, "end_dictation"):
+        return None
+    stt.end_dictation()
+    return stt
+
+
 def _gate_backlog(ctx, runtime, participant) -> None:
     """Asleep or muted the STT keeps only the newest phrase; muting closes the phrase in
     progress, which reaches Eurus as the only audio. With several clients
@@ -366,7 +384,10 @@ def _gate_backlog(ctx, runtime, participant) -> None:
 
     def listen_to(who) -> None:
         stt.policy = backlog_policy(
-            who, runtime.wake, room.name, lambda: external is not None and bool(external.holder)
+            who,
+            runtime.wake,
+            room.name,
+            lambda: runtime.agent.dictation or (external is not None and bool(external.holder)),
         )
         if external is not None:
             external.blocked = lambda: (
@@ -450,7 +471,7 @@ def _wire_listening(participant, runtime, wake) -> None:
 
 def _register_tasks(room, runtime, voice, flows, settings):
     """Task tracking: the `task` and `code_start` tools, its RPCs and its due notices."""
-    from eurus.adapters.livekit.task_rpc import TaskEngine, users_turn
+    from eurus.adapters.livekit.task_rpc import TaskEngine, TaskNotices, users_turn
     from eurus.code_agents import client as code_agents_client
     from eurus.tools import acp_tool
 
@@ -495,8 +516,9 @@ def _register_tasks(room, runtime, voice, flows, settings):
         ask_user=ask_user,
         active_card=lambda: runtime.agent.active_project,
     )
+    voice.queue.sources["tasks"] = TaskNotices(runtime, engine)
     engine.register(room.local_participant)
-    acp_tool.TRACKER = flows.tasks = engine
+    acp_tool.TRACKER = flows.tasks = voice.questions.tasks = engine
     runtime.agent.base_tools += engine.tools  # published by the `rebuild` that follows
     return engine
 
@@ -846,7 +868,7 @@ async def _attach_client_tools(room, runtime, identity: str, voice=None, agent_m
         # A dictation does not outlive its client: a restarted app comes back in a call, and its
         # `setDictation(false)` can arrive before Eurus is in the room, so it would never land.
         if getattr(agent, "dictation_by", None) == who:
-            agent.dictation, agent.dictation_by = False, None
+            _end_dictation(runtime)
         attached.pop(who, None)
         catalog.withdraw(who)
         namespaces.pop(who, None)
@@ -1096,11 +1118,14 @@ def _register_rpc(participant, runtime, on_reset=None, voice=None, config=None) 
         return json.dumps({"ok": code != "no_session", "code": code})
 
     async def set_dictation(data) -> str:
-        runtime.agent.dictation = bool(json.loads(data.payload or "{}").get("active"))
-        runtime.agent.dictation_by = data.caller_identity if runtime.agent.dictation else None
-        return json.dumps(
-            {"ok": True, "code": "dictation_on" if runtime.agent.dictation else "dictation_off"}
-        )
+        if json.loads(data.payload or "{}").get("active"):
+            runtime.agent.dictation, runtime.agent.dictation_by = True, data.caller_identity
+            return json.dumps({"ok": True, "code": "dictation_on"})
+        reply = {"ok": True, "code": "dictation_off"}
+        stt = _end_dictation(runtime)
+        if stt is not None:  # Eurus already listens; only this reply waits for the last phrase
+            reply["phrases"] = await stt.dictated_tail()
+        return json.dumps(reply, ensure_ascii=False)
 
     async def set_awake(data) -> str:
         wake = runtime.wake

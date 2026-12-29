@@ -1,8 +1,9 @@
-import React, { createContext, useContext, useEffect, useState } from 'react'
+import React, { createContext, useContext } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMarkUnderline from '../lib/remarkMarkUnderline'
 import type { Components } from 'react-markdown'
+import { useImageUrl } from '../hooks/useImageUrl'
 import CodeBlock from './CodeBlock'
 import Collapsible from './Collapsible'
 import MermaidDiagram from './MermaidDiagram'
@@ -111,22 +112,8 @@ function MdImage({ src, alt }: { src?: string; alt?: string }) {
   let path = raw
   try { path = decodeURIComponent(raw) } catch { /* keep raw */ }
   path = resolvePath(path, base)
-  const remote = /^(https?:|data:)/.test(path)
-  const [url, setUrl] = useState<string | null>(remote ? path : null)
-  const [failed, setFailed] = useState(false)
-  useEffect(() => {
-    if (remote) { setUrl(path); return }
-    let live = true
-    // Local files: the webview can't load file paths, the backend returns them as base64.
-    window.eurus?.filesAttach([path]).then((r) => {
-      const f = r?.[0] as { data?: string; mimeType?: string } | undefined
-      if (!live) return
-      if (f?.data) setUrl(`data:${f.mimeType || 'image/png'};base64,${f.data}`)
-      else setFailed(true)
-    }).catch(() => live && setFailed(true))
-    return () => { live = false }
-  }, [path, remote])
-  if (failed || !path) {
+  const { url, remote, failed, fail } = useImageUrl(path)
+  if (failed) {
     return <span style={{ color: 'var(--color-fg-muted)', fontStyle: 'italic' }}>[imagen no disponible{alt ? `: ${alt}` : ''}]</span>
   }
   if (!url) return null
@@ -135,7 +122,7 @@ function MdImage({ src, alt }: { src?: string; alt?: string }) {
       src={url}
       alt={alt ?? ''}
       title={alt || undefined}
-      onError={() => setFailed(true)}
+      onError={fail}
       onClick={remote ? undefined : () => openFilePath(path)}
       style={{ maxWidth: '100%', height: 'auto', borderRadius: '8px', margin: '4px 0', cursor: remote ? undefined : 'zoom-in', verticalAlign: 'middle' }}
     />

@@ -1,8 +1,13 @@
 import { useState } from 'react'
-import { taskRpc, useTask, useTasksState, type TaskDetail } from '../hooks/useTasks'
+import { taskRpc, useTask, useTasksState, whyNot, type TaskDetail } from '../hooks/useTasks'
+import { stageLines } from '../lib/tasks'
 import { STATE_LABEL } from '../hooks/useAgents'
 import type { PanelInfo } from '../types/api'
+import Criteria, { CriteriaMeter } from './Criteria'
+import { StartCode, StartWithModel } from './ModelPicker'
 import { CompleteButton, RunRow, useFlowRuns } from './TasksBar'
+
+const STAGES = [['analysis', 'Análisis'], ['code', 'Código']] as const
 
 const name = (path: string) => path.split('/').pop() ?? path
 
@@ -22,7 +27,7 @@ async function openFile(task: TaskDetail, path: string) {
   window.eurus?.contentShow({ type: 'text', title: name(path), path, content, source: { sourceType: 'panel', sourceId: task.ref } })
 }
 
-/** Stage, checklist, documents and code sessions of a task; beside its chat, or in its place
+/** Stage, acceptance criteria, documents and code sessions of a task; beside its chat, or in its place
  *  while it has no session. */
 export default function TaskView({ taskRef, agents, onSession, onDone }: {
   taskRef: string; agents: PanelInfo[]; onSession: (session: string) => void; onDone: () => void
@@ -35,20 +40,20 @@ export default function TaskView({ taskRef, agents, onSession, onDone }: {
     return <aside className="eu-info" aria-label="Tarea"><p>{missing ? 'Esta tarea ya no está.' : connected ? 'Leyendo la tarea…' : 'Aparecerá al conectar con Eurus.'}</p></aside>
   }
   const act = async (payload: object) => {
-    const r = await taskRpc<{ session?: string }>('taskAction', { ref: task.ref, ...payload })
-    setError(r && !r.ok ? r.code ?? 'error' : null)
+    const r = await taskRpc<{ session?: string; needs_model?: boolean }>('taskAction', { ref: task.ref, ...payload })
+    setError(whyNot(r))
     reload()
     return r
   }
+  const validated = task.checklist.filter((c) => c.state === 'validated').length
   const closed = !!(task.done || task.discarded)
-  const code = agents.filter((a) => task.codeSessions.includes(a.session))
+  const linked = agents.filter((a) => a.session === task.session || task.codeSessions.includes(a.session))
   const documents = [...new Set([...task.documents, ...task.review.map((r) => r.file)])].filter((p) => name(p) !== 'contexto.md')
   const attach = async () => {
     const files = (await window.eurus?.filesAttach())?.flatMap((a) => a.path ?? [])
     if (files?.length) await act({ action: 'update', files })
   }
-  const session = agents.find((a) => a.session === task.session)
-  const linkable = agents.filter((a) => a.kind !== 'task' && a.session !== task.session && !task.codeSessions.includes(a.session))
+  const linkable = linked.length ? [] : agents.filter((a) => a.kind !== 'task')
   return (
     <aside className="eu-info" aria-label={`Tarea ${task.title}`}>
       <section>
@@ -58,13 +63,22 @@ export default function TaskView({ taskRef, agents, onSession, onDone }: {
           {!closed && <CompleteButton task={task} onDone={onDone} discard />}
         </div>
         <p>{[task.project, task.type, task.stage, task.due, task.done && `hecha ${task.done}`, task.discarded && `descartada ${task.discarded}`].filter(Boolean).join(' · ')}</p>
-        {!closed && !session && (
-          <button className="eu-outline-btn" onClick={() => void act({ action: 'start' }).then((r) => { if (r?.session) onSession(r.session) })}>
+        {!closed && !linked.length && !task.needsModel && (
+          <button className="eu-outline-btn" onClick={() => void act({ action: 'start' }).then((r) => { if (r?.session && !r.needs_model) onSession(r.session) })}>
             {task.queued ? 'En cola' : 'Crear sesión'}
           </button>
         )}
-        {!!task.deferred && <button className="eu-outline-btn" onClick={() => void act({ action: 'program' })}>Programar</button>}
+        {!closed && task.needsModel && (
+          <StartWithModel label="Empezar el análisis" offer={{ models: task.models ?? [], current: task.current, proposed: task.proposed, reason: task.reason }}
+            onStart={(model) => act({ action: 'start', model, proposed_model: task.proposed, model_reason: task.reason }).then((r) => { if (r?.session && !r.needs_model) onSession(r.session) })} />
+        )}
+        {!closed && !!task.deferred && <StartCode task={task} onStart={(model) => act({ action: 'program', model })} />}
         {error && <p className="eu-info-error" role="alert">{error}</p>}
+        {linked.map((a) => (
+          <button key={a.session} className="eu-info-task" onClick={() => onSession(a.session)}>
+            <i data-state={a.state} /><span>{a.title || a.profileName || 'Sesión'}</span><em>{STATE_LABEL[a.state]}</em>
+          </button>
+        ))}
       </section>
       <section>
         <h4>Contexto</h4>
@@ -77,13 +91,9 @@ export default function TaskView({ taskRef, agents, onSession, onDone }: {
       </section>
       {task.checklist.length > 0 && (
         <section>
-          <h4>Checklist<span>{task.checklist.filter((p) => p.validated).length}/{task.checklist.length}</span></h4>
-          {task.checklist.map((p, index) => (
-            <label key={index} style={{ display: 'flex', gap: 6 }} title={p.validated ? `Validado: ${p.validated}` : p.command ?? 'Márcalo si lo compruebas tú'}>
-              <input type="checkbox" checked={!!p.validated} disabled={!!p.validated || closed} onChange={() => void act({ action: 'check_point', index })} />
-              <span>{p.text}</span>
-            </label>
-          ))}
+          <h4>Criterios de aceptación<span>{validated}/{task.checklist.length}</span></h4>
+          <CriteriaMeter items={task.checklist} />
+          <Criteria items={task.checklist} onToggle={closed ? undefined : (index, on) => void act({ action: 'check_point', index, open: !on })} />
           {!closed && <button className="eu-info-link" onClick={() => void act({ action: 'check' })}>Comprobar</button>}
         </section>
       )}
@@ -101,21 +111,20 @@ export default function TaskView({ taskRef, agents, onSession, onDone }: {
         </section>
       )}
       {runs.filter((r) => task.runs?.includes(r.run) || r.sessions?.some((s) => task.codeSessions.includes(s))).map((r) => <RunRow key={r.run} run={r} />)}
+      {STAGES.map(([key, label]) => {
+        const stage = task.stages?.[key]
+        return stage && (stage.model || stage.seconds) ? (
+          <section key={key}>
+            <h4>{label}</h4>
+            {stageLines(stage).map((line) => <p key={line}>{line}</p>)}
+          </section>
+        ) : null
+      })}
       {task.files && task.files.length > 0 && (
         <section>
           <h4>Archivos<span>{task.files.length}</span></h4>
           {task.files.map((path) => (
             <button key={path} className="eu-info-link" title={path} onClick={() => void openFile(task, path)}>{name(path)}</button>
-          ))}
-        </section>
-      )}
-      {code.length > 0 && (
-        <section>
-          <h4>Sesiones</h4>
-          {code.map((a) => (
-            <button key={a.session} className="eu-info-task" onClick={() => onSession(a.session)}>
-              <i data-state={a.state} /><span>{a.title || a.profileName || 'Sesión'}</span><em>{STATE_LABEL[a.state]}</em>
-            </button>
           ))}
         </section>
       )}

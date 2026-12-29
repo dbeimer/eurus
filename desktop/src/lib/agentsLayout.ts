@@ -14,15 +14,25 @@ export function tabsOf(boxes: Boxed[]): string[] {
   return [...new Set(boxes.map(projectOf))]
 }
 
-export function projectGroups<T extends { cwd: string | null; repo?: string | null }>(sessions: T[], home: string): { key: string; name: string; sessions: T[] }[] {
+/**
+ * The sidebar's groups. A session with a task goes to the task's project (its analysis works in the
+ * task's folder, not the project's); the others, by folder.
+ */
+export function projectGroups<T extends { cwd: string | null; repo?: string | null; task?: string | null }>(sessions: T[], home: string): { key: string; name: string; sessions: T[] }[] {
   const trim = (p: string) => p.replace(/\/+$/, '')
+  const last = (key: string, n: number) => key.split('/').slice(-n).join('/')
+  const folder = (s: T) => {
+    const path = trim(s.repo || s.cwd || '')
+    return path === trim(home) ? '' : path
+  }
+  const folders = sessions.filter((s) => !s.task).map(folder)
   const by = new Map<string, T[]>()
   for (const s of sessions) {
-    const path = trim(s.repo || s.cwd || '')
-    const key = path === trim(home) ? '' : path
+    const project = s.task?.split('/')[0]
+    // ponytail: the project's folder is matched by its name; carry the card's `ruta` if they ever differ.
+    const key = !project ? folder(s) : project === 'general' ? '' : folders.find((f) => last(f, 1) === project) ?? project
     by.set(key, [...(by.get(key) ?? []), s])
   }
-  const last = (key: string, n: number) => key.split('/').slice(-n).join('/')
   const names = [...by.keys()].map((k) => last(k, 1))
   return [...by].map(([key, list]) => ({
     key, sessions: list,

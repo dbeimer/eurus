@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from eurus.application import questions as cards
+from eurus.application import tasks
 from eurus.code_agents.host import acp, codex_brain, confine, store
 from eurus.code_agents.host import questions as Q
 from eurus.code_agents.host.acp import AcpError, Conn, dig
@@ -173,6 +174,7 @@ class OpenOpts:
     writable: list | None = None  # task sessions: the folders inside the project it may write
     protected: list | None = None  # roots to protect besides the ones derived from `cwd`
     question: dict | None = None  # restored: it comes back paused
+    held: list | None = None  # restored: answers it had not received
 
     @classmethod
     def from_msg(cls, m: dict) -> OpenOpts:
@@ -267,7 +269,7 @@ async def open_session(o: OpenOpts) -> dict:
         starting=True, title=o.title, llm=o.llm, llm_mcp=o.mcp or [], mcp_off=o.mcp_off or [],
         llm_tuning=o.tuning or {}, llm_skills=o.skills,
         kind=o.kind, task=o.task, writable=o.writable or [], protected=o.protected or [],
-        question=o.question,
+        question=o.question, held=o.held or [],
     )  # fmt: skip
     c.order.append(sid)
     c.changed()
@@ -280,7 +282,15 @@ async def open_session(o: OpenOpts) -> dict:
         turn = o.turn_id or new_turn_id()
         out["turnId"] = turn
         _spawn(_quiet(prompt(sid, o.message, turn, None, None)))
+    else:
+        _deliver_held(sid)
     return out
+
+
+def _deliver_held(sid: str) -> None:
+    """The session may be free now: the answers it could not take go in."""
+    if (s := CORE.sessions.get(sid)) and s.held:
+        _spawn(_quiet(Q.deliver(s, prompt)))
 
 
 async def _quiet(coro) -> None:
@@ -369,7 +379,14 @@ async def start(sid: str, gen: int, o: OpenOpts, profile: dict, base: str) -> di
         skills = s.llm_skills if s else None
         if o.resume and caps["loadSession"]:
             params = {"sessionId": o.resume, "cwd": cwd, "mcpServers": mcp}
-            session = await conn.request("session/load", session_params(llm, params, caps, skills))
+            if s:
+                s.loading = True
+            try:
+                load = session_params(llm, params, caps, skills)
+                session = await conn.request("session/load", load)
+            finally:
+                if s:
+                    s.loading = False
             session["sessionId"] = o.resume
         else:
             params = {"cwd": cwd, "mcpServers": mcp}
@@ -522,6 +539,7 @@ async def set_mcp(sid: str, name: str, on: bool) -> dict:
                     log(f"{sid}: {option} {value} after an MCP switch: {exc}")
     finally:
         s.starting = False
+        _deliver_held(sid)
     CORE.persist()
     return mcp_state(sid)
 
@@ -767,8 +785,10 @@ def emit_update(sid: str, update: dict) -> None:
         if kind == "agent_message_chunk" and dig(update, "content", "type") == "text":
             chunk = dig(update, "content", "text")
             s.turn[1] += chunk if isinstance(chunk, str) else ""
+            _follow_marks(s, chunk if isinstance(chunk, str) else "")
         elif kind == "tool_call":
             s.turn[1] = ""
+            _follow_marks(s, "\n")
     if kind == "session_info_update":
         title = update.get("title")
         if isinstance(title, str) and title.strip():
@@ -776,6 +796,19 @@ def emit_update(sid: str, update: dict) -> None:
     s.replay.record(update)
     turn = {"turnId": s.turn[0]} if s.turn is not None else {}
     CORE.to_viewers(s, {"ev": "update", "update": update, **turn})
+
+
+def _follow_marks(s: Session, text: str) -> None:
+    """A coding session's «Criterio N: hecho», told to the clients as soon as its line ends."""
+    if s.kind != "code":
+        return
+    *lines, s.line = (s.line + text).split("\n")
+    for number in filter(None, map(tasks.mark_in, lines)):
+        s.marks.append(number)
+        CORE.broadcast(
+            {"ev": "criterion", "session": s.id, "task": s.task, "number": number,
+             "turnId": s.turn[0], "key": f"{s.turn[0]}#{len(s.marks)}"}
+        )  # fmt: skip
 
 
 def on_update(sid: str, gen: int, update: dict) -> None:
@@ -796,7 +829,8 @@ def on_update(sid: str, gen: int, update: dict) -> None:
     elif kind == "session_info_update":
         changed = True
     elif kind in ("tool_call", "tool_call_update"):
-        if ev := subagent_event(s, update):
+        ev = subagent_event(s, update)  # always: a replayed one is remembered, not announced
+        if ev and not s.loading:
             CORE.broadcast(ev)
     elif kind == "config_option_update":
         co = update.get("configOptions")
@@ -924,6 +958,7 @@ async def prompt(
         c.broadcast(
             {"ev": "resolved", "request": answered, "session": sid, "option": None, "by": "user"}
         )
+    held, s.held = s.held, []
     fut = None
     if wait is not None:
         fut = asyncio.get_running_loop().create_future()
@@ -934,6 +969,8 @@ async def prompt(
         blocks = list(content)
     else:
         blocks = []
+    if held:
+        blocks.insert(0, {"type": "text", "text": "\n\n".join(h["message"] for h in held)})
     typed = "\n".join(
         b["text"] for b in blocks if dig(b, "type") == "text" and isinstance(dig(b, "text"), str)
     )
@@ -951,7 +988,9 @@ async def prompt(
     s.last_task = typed
     s.busy, s.failed, s.cancelled = True, False, False
     s.turn = [turn, ""]
+    s.marks, s.line = [], ""
     s.origin = origin
+    s.since = time.monotonic()
     gen = s.gen
     for b in bubbles:
         s.replay.record(b)
@@ -1001,10 +1040,11 @@ async def _run_turn(sid: str, gen: int, turn: str, conn: Conn, params: dict) -> 
     turn_ended(sid, gen, turn, result, error)
 
 
-async def respawn(sid: str, gen: int) -> tuple[int, Conn]:
+async def respawn(sid: str, gen: int, fresh: bool = False) -> tuple[int, Conn]:
     """Kills the session's agent process and starts a new one that `session/load`s the same agent
-    session, under a new `gen` (the old process's late messages are dropped). The turn in
-    progress stays busy; viewers wipe their transcript and get the replayed history."""
+    session (`fresh`: nothing was said in it, there is nothing to load), under a new `gen` (the
+    old process's late messages are dropped). The turn in progress stays busy; viewers wipe
+    their transcript and get the replayed history."""
     c = CORE
     c.gen += 1
     new_gen = c.gen
@@ -1020,7 +1060,8 @@ async def respawn(sid: str, gen: int) -> tuple[int, Conn]:
     s.gen = new_gen
     s.plan = None
     s.replay.clear()
-    o = OpenOpts(model=s.model(), worktree=s.worktree, isolate=False, resume=agent_sid)
+    o = OpenOpts(model=s.model(), worktree=s.worktree, isolate=False)
+    o.resume = None if fresh else agent_sid
     turn, s.turn = s.turn, None
     c.to_viewers(
         s, {"ev": "update", "update": {"sessionUpdate": "session_loading", "sessionId": agent_sid}}
@@ -1042,6 +1083,105 @@ async def respawn(sid: str, gen: int) -> tuple[int, Conn]:
     return new_gen, s.conn
 
 
+async def _compact(s: Session) -> None:
+    """The agent's own compaction, as it is. One that has none starts from the files."""
+    if not any(str(c.get("name")).lstrip("/") == "compact" for c in s.commands):
+        return
+    began = time.monotonic()
+    blocks = [{"type": "text", "text": "/compact"}]
+    result = await s.conn.request("session/prompt", {"sessionId": s.session_id, "prompt": blocks})
+    if dig(result, "stopReason") == "cancelled":
+        raise HostError("cancelled")
+    s.spent = acp.spent(s.spent, result, time.monotonic() - began, s.model())
+
+
+async def to_code(
+    sid: str, message: str, turn: str | None = None, model: str | None = None,
+    cwd: str | None = None, request: str | None = None,
+) -> dict:  # fmt: skip
+    """A task session goes on from its analysis to its code: compacts, comes back without the
+    write protection, takes the model of the code and gets the handoff. `request` is the open
+    question this answers. If any step fails it is again what it was, protected."""
+    s = CORE.sessions.get(sid)
+    if s is None:
+        raise HostError("Session not found")
+    if s.kind != "task":
+        raise HostError("not_a_task_session")
+    base = resolve_path(cwd) or s.cwd
+    if not os.path.isdir(base):
+        raise HostError(f"Directory not found: {base}")
+    if s.question and s.question["id"] != request:
+        raise HostError("waiting_answer")
+    if s.busy or s.starting or s.external:
+        raise HostError("busy")
+    if not s.connected():
+        await load(sid, None, None, None)
+        s = CORE.sessions.get(sid) or s
+        if not s.connected() or s.busy or s.starting:
+            raise HostError("Not connected")
+    question, s.question = s.question, None
+    before = (s.kind, s.cwd, s.worktree, s.writable, s.protected)
+    conversation, analysis, made = s.session_id, s.model(), None
+    fresh = not s.replay.trimmed and not any(
+        x.get("sessionUpdate") == "user_message_chunk" for x in s.replay.items
+    )
+    s.starting = True  # nothing else may reach the agent meanwhile (`prompt`)
+    CORE.changed()
+    try:
+        if not fresh:
+            await _compact(s)
+        try:
+            made = await isolate_cwd(sid, base)
+        except (store.GitError, OSError) as exc:
+            raise HostError(f"worktree_failed: {exc}") from None
+        s.cwd, s.worktree = (made[0], made[2]) if made else (base, None)
+        s.kind, s.writable, s.protected, s.deny = "code", [], [], []
+        remember_conversation(s)
+        await respawn(sid, s.gen, fresh)
+        if model and model != s.model():
+            await set_model(sid, model)
+            if s.worktree:
+                store.update_worktree(s.worktree, {"model": model})
+        analysis_spent, s.spent = s.spent, {}
+        s.starting = False
+        sent = await prompt(sid, message, turn or new_turn_id(), None, None)
+        if sent.get("error"):
+            s.spent = analysis_spent
+            raise HostError(sent["error"])
+    except BaseException as exc:
+        if CORE.sessions.get(sid) is not s:
+            raise HostError("Session closed") from None
+        # Protected first, whatever happens next.
+        moved, wt = s.kind != before[0], s.worktree
+        s.kind, s.cwd, s.worktree, s.writable, s.protected = before
+        s.session_id = conversation
+        remember_conversation(s)
+        if moved:
+            s.starting = True
+            with contextlib.suppress(Exception):
+                await respawn(sid, s.gen, fresh)
+                if analysis and s.model() != analysis:
+                    await set_model(sid, analysis)
+            if s.conn is None:
+                s.failed = True  # its next message opens it again, protected
+        if made and wt:
+            _spawn(release_worktree(wt))
+        if s.question is None:
+            s.question = question
+        s.starting = False
+        CORE.changed()
+        if isinstance(exc, HostError | AcpError):
+            raise HostError(str(exc)) from None
+        raise
+    if question:
+        CORE.broadcast(
+            {"ev": "resolved", "request": question["id"], "session": sid, "option": None}
+        )
+    CORE.changed()
+    return {"session": sid, "turnId": sent["turnId"], "cwd": s.cwd, "isolated": bool(made),
+            "model": s.model(), "spent": analysis_spent}  # fmt: skip
+
+
 def turn_ended(sid: str, gen: int, turn: str, result: dict | None, error: str | None) -> None:
     c = CORE
     s = live(sid, gen)
@@ -1049,7 +1189,12 @@ def turn_ended(sid: str, gen: int, turn: str, result: dict | None, error: str | 
         return
     if s.llm and error is None:
         error = llm_failure(result)
+    s.spent = acp.spent(s.spent, result, time.monotonic() - s.since, s.model())
     reply = s.turn[1] if s.turn else ""
+    if s.turn:
+        _follow_marks(s, "\n")
+    if s.kind == "code":
+        reply = tasks.without_marks(reply)
     s.turn = None
     s.busy = False
     s.origin = None
@@ -1064,6 +1209,7 @@ def turn_ended(sid: str, gen: int, turn: str, result: dict | None, error: str | 
         card, reply = cards.parse(reply)
         if card:
             Q.ask(s, card, turn)
+    _deliver_held(sid)
     question = s.question
     response = reply if error is None else f"{reply}{chr(10) * 2 if reply else ''}Error: {error}"
     c.to_viewers(s, {"ev": "turn_ended", "turnId": turn, "stopReason": stop, "error": error})
@@ -1076,6 +1222,10 @@ def turn_ended(sid: str, gen: int, turn: str, result: dict | None, error: str | 
     notice = {"session": sid, "turnId": turn, "response": response, "stopReason": stop}
     if question:
         notice["question"] = question["id"]
+        notice["asked"] = question.get("turn") == turn  # this turn raised it: it is its message
+    if s.marks:
+        notice["marks"] = s.marks
+    notice["spent"], s.spent = s.spent, {}
     if is_direct(turn):
         notice["direct"] = True
         notice["message"] = task
@@ -1320,7 +1470,7 @@ async def load_into(sid: str, session_id: str) -> dict:
     if (s.kind == "task") != bool(conv) or (conv and conv.get("task") != s.task):
         # A task session never holds another conversation, nor a task's one goes unprotected.
         raise LoadError("load_failed", "task_session")
-    if s.question and session_id != s.session_id:
+    if (s.question or s.held) and session_id != s.session_id:
         raise LoadError("load_failed", "waiting_answer")
     conn, caps, cwd, gen = s.conn, s.capabilities, s.cwd, s.gen
     s.plan = None
@@ -1580,6 +1730,7 @@ def restore_opts(p: dict) -> OpenOpts:
         kind=p.get("kind"), task=text(p.get("task")), writable=paths(p.get("writable")),
         protected=paths(p.get("protected")),
         question=p["question"] if isinstance(p.get("question"), dict) else None,
+        held=p["held"] if isinstance(p.get("held"), list) else None,
     )  # fmt: skip
 
 
@@ -1738,5 +1889,6 @@ def end_external(s: Session) -> None:
         finally:
             s.starting = False
             CORE.changed()
+            _deliver_held(s.id)
 
     _spawn(reload())

@@ -25,7 +25,8 @@ su contexto. Es historia, no el contexto en vivo: lo que la conversación actual
 
 `conversationResume` cierra la actual (sin resumirla: ya está entera en disco), carga en el
 contexto del modelo los mensajes de la elegida desde su último resumen de compactación
-(máximo `conversation.resume_limit`) y sigue escribiendo en ese mismo archivo. Eurus no dice
+(máximo `conversation.resume_limit`) y sigue escribiendo en ese mismo archivo. Si son más de 20
+(`LONG`), los compacta en cuanto Eurus queda en silencio. Eurus no dice
 nada; el cliente lee los mensajes con `conversationRead` y los muestra. Las conversaciones
 antiguas sin `.jsonl` entran como antes: su resumen, que el modelo presenta. No reabre
 ventanas ni sesiones.
@@ -35,3 +36,7 @@ ventanas ni sesiones.
 `/compact` en la ventana principal (o `conversationCompact`): el modelo escribe un resumen de la
 conversación, que sustituye a los mensajes en su contexto, y se guarda como mensaje `summary`.
 La conversación sigue entera en disco y en la ventana.
+
+Por voz («compacta la conversación») es la tool `compact_conversation`: compacta al terminar esa
+respuesta, con el mismo resumen, y Eurus dice si pudo. Si está ocupado, se reintenta en el
+siguiente silencio.

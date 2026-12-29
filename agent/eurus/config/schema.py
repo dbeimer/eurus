@@ -498,6 +498,13 @@ FIELDS: tuple[Field, ...] = (
         min=1,
         max=50,
     ),
+    _f(
+        "code_agents.card_model",
+        "text",
+        "Agentes de código",
+        "Modelo rápido que entiende los cambios por voz de una tarjeta, como proveedor/modelo; "
+        "vacío, el de la voz.",
+    ),
     _ro(
         "code_agents.trusted_commands",
         "Agentes de código",
@@ -513,15 +520,6 @@ FIELDS: tuple[Field, ...] = (
         apply="live",
         min=0,
         max=50,
-    ),
-    _f(
-        "tasks.models.light", "text", "Tareas", "Modelo «perfil/modelo» de lo ligero.", apply="live"
-    ),
-    _f(
-        "tasks.models.medium", "text", "Tareas", "Modelo «perfil/modelo» de lo medio.", apply="live"
-    ),
-    _f(
-        "tasks.models.high", "text", "Tareas", "Modelo «perfil/modelo» de lo difícil.", apply="live"
     ),
     _f(
         "tasks.judge",

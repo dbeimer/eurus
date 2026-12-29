@@ -665,6 +665,20 @@
    "anotar"
   ]
  },
+ "compact_conversation": {
+  "examples": [
+   "compacta la conversación",
+   "resume lo que llevamos y sigue",
+   "aligera el contexto",
+   "comprime la conversación"
+  ],
+  "keywords": [
+   "compactar",
+   "resumir la conversación",
+   "aligerar",
+   "contexto"
+  ]
+ },
  "new_conversation": {
   "examples": [
    "empecemos de cero",

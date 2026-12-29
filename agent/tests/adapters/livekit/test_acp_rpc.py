@@ -23,6 +23,9 @@ class FakeHandle:
     async def wait_for_playout(self):
         await self.released.wait()
 
+    def done(self):
+        return self.released.is_set()
+
 
 def make_runtime(agent_state="listening", handle=None):
     state = SimpleNamespace(
@@ -166,6 +169,18 @@ async def test_duplicate_turn_is_acknowledged_and_ignored():
     again = json.loads(await voice.acp_response(rpc(NOTICE)))
     assert again == {"ok": True, "duplicate": True}
     assert len(voice.notices) == 1 and stages(runtime) == ["received"]
+
+
+@pytest.mark.asyncio
+async def test_one_notice_with_the_open_tasks_and_none_for_what_was_seen_on_screen():
+    runtime, _ = make_runtime(agent_state="speaking")
+    voice = AcpVoice(make_room(), runtime)
+    voice.questions.tasks = SimpleNamespace(cover=AsyncMock(return_value="Tareas: demo/x"))
+    await voice.acp_response(rpc({**NOTICE, "turnId": "turn-seen-1-a"}))
+    assert not voice.notices and stages(runtime) == ["received"]
+    await voice.acp_response(rpc(NOTICE))
+    (notice,) = voice.notices.values()
+    assert voice.body(notice).endswith("Tareas: demo/x") and "Tareas" not in notice.text
 
 
 @pytest.mark.asyncio
@@ -1246,7 +1261,7 @@ async def test_cancel_tool_targets_the_busy_panel_and_skips_idle_ones():
 
     tools = ToolContext(voice.wrap_tools([function_tool(raw_cancel, raw_schema=schema)]))
     cancel = tools.function_tools["acp_cancel"]
-    assert json.loads(await cancel(raw_arguments={})) == {"success": True}
+    assert json.loads(await cancel(raw_arguments={})) == {"success": True, "queued": 0}
     idle = json.loads(await cancel(raw_arguments={"session": "acp-2"}))
     assert idle == {"success": False, "error": "idle"}
     runtime.state.bridge = "acp-1"  # bridged: the bridged session, and the bridge stays
@@ -1437,12 +1452,114 @@ async def test_history_keeps_only_the_latest_update_of_each_open_session():
     ]:
         await voice.acp_response(reply(session, turn, text))
         await settle(voice)
-    # the old acp-1 update is gone, not just relabelled: it cannot compete with the new one
-    assert len(stored()) == 2 and "Sigue trabajando." not in "".join(stored())
-    assert "Otra sesión." in stored()[0] and "Terminó." in stored()[1]
-    sessions.pop()  # the user closes acp-2: its update leaves the history too
+    # the old acp-1 update is only its line of the index: it cannot compete with the new one
+    old, other, new = stored()
+    assert "ya dicho" in old and "ya dicho" not in other + new
+    assert "Otra sesión." in other and "Terminó." in new
+    sessions.pop()  # the user closes acp-2: its update is a line too
     await voice._listing()
-    assert len(stored()) == 1 and "Terminó." in stored()[0]
+    assert ["ya dicho" in t for t in stored()] == [True, True, False]
+
+
+def keeping(runtime):
+    """The agent of `make_runtime` with a history that really changes."""
+
+    async def update(ctx):
+        runtime.agent.chat_ctx = ctx
+
+    runtime.agent.update_chat_ctx.side_effect = update
+    return lambda: [
+        i.text_content for i in runtime.agent.chat_ctx.items if acp_rpc.UPDATE_TAG in i.text_content
+    ]
+
+
+@pytest.mark.asyncio
+async def test_spoken_notice_becomes_index_and_a_cut_one_stays_whole():
+    from eurus.agent.tool_search import STALE_LIMIT, index_told
+    from eurus.tools.recall_tool import recall
+
+    long = "Terminó la migración. " + "detalle " * 100
+
+    async def heard(interrupted):
+        handle = FakeHandle(interrupted=interrupted)
+        handle.released.set()
+        runtime, _ = make_runtime(handle=handle)
+        stored = keeping(runtime)
+        voice = AcpVoice(make_room(), runtime, code_agents=NO_AUTO_REPLY)
+        await voice.acp_response(reply("acp-1", "t1", long))
+        await settle(voice)
+        assert "detalle" in stored()[0]  # whole while it is told
+        ctx = runtime.agent.chat_ctx.copy()
+        # the rest of a batch: a long result told long ago
+        ctx.items.append(llm.FunctionCall(call_id="c", name="x", arguments="{}"))
+        ctx.items.append(
+            llm.FunctionCallOutput(call_id="c", name="x", output="y" * STALE_LIMIT, is_error=False)
+        )
+        ctx.add_message(role="assistant", content="Listo.")
+        ctx.add_message(role="user", content="uno")
+        ctx.add_message(role="user", content="dos")
+        seen = [t for i in index_told(ctx).items if (t := getattr(i, "text_content", None))]
+        return voice, stored, next(t for t in seen if t.startswith(acp_rpc.UPDATE_TAG))
+
+    _, _, line = await heard(False)
+    assert "ya dicho · ref h" in line and "detalle" not in line and len(line) < 200
+    assert "Terminó la migración." in await recall(None, line.rpartition("ref ")[2])
+    voice, stored, line = await heard(True)
+    assert "ya dicho" not in line and long.strip() in line
+    await voice.queue.clear()  # never told; a newer one of the same session does not take it away
+    voice.runtime.session.generate_reply.return_value.interrupted = False
+    await voice.acp_response(reply("acp-1", "t2", "Otra cosa."))
+    await settle(voice)
+    assert len(stored()) == 2 and long.strip() in stored()[0] and "Otra cosa." in stored()[1]
+
+
+@pytest.mark.asyncio
+async def test_notice_instructions_once_in_the_prompt_and_not_in_each_notice():
+    from eurus.adapters.livekit import question_voice
+    from eurus.adapters.livekit.proactive import NOTICE_INSTRUCTIONS
+    from eurus.agent.prompts import build_instructions
+
+    prompt = " ".join(build_instructions(contexts={"code"}).split())
+    for rule in (
+        "one or two spoken sentences per topic",
+        "report where it ended, once",
+        "answer with `question_answer` giving the option and the `source`",
+    ):
+        assert prompt.count(rule) == 1
+    runtime, _ = make_runtime()
+    voice = AcpVoice(make_room(), runtime)
+    for turn in ("t1", "t2"):
+        await voice.acp_response(reply("acp-1", turn, "Hecho."))
+        await settle(voice)
+        said = runtime.session.generate_reply.call_args.kwargs["instructions"]
+        assert len(said) < 400 and "spoken sentences" not in said and "«Notices»" in said
+    for text in (
+        NOTICE_INSTRUCTIONS,
+        question_voice.QUESTION_INSTRUCTIONS,
+        question_voice.FORM_INSTRUCTIONS,
+    ):
+        assert len(text) < 400
+    assert "Questions of a code agent" in prompt and "## Notices" in prompt
+
+
+@pytest.mark.asyncio
+async def test_live_state_names_open_sessions_their_task_and_what_waits():
+    panels = [
+        {"session": "a", "cwd": "/w/web", "state": "working", "isActive": True, "task": "demo/x"},
+        {"session": "b", "cwd": "/w/pagos", "state": "idle", "hidden": True},
+    ]
+    runtime, _ = make_runtime(agent_state="speaking")
+    voice = AcpVoice(client(sessions=panels), runtime)
+    assert voice.live_state() == ""
+    await voice._listing()
+    assert voice.live_state().splitlines() == [
+        "Open code-agent sessions:",
+        "- web: working, active, task demo/x",
+        "- pagos: idle, panel closed",
+    ]
+    card = {"title": "¿Qué formato?"}
+    await voice.questions.add({"id": "q", "session": "a", "card": card})
+    assert voice.live_state().endswith("Waiting for the user's answer:\n- web: ¿Qué formato?")
 
 
 # ─── Tool contexts (add-tool-contexts, design D9) ──────────────────────────────────────
@@ -2309,6 +2426,157 @@ async def test_replaces_swaps_in_place_and_reports_already_sent_and_not_found():
     assert len(sends(room)) == 1  # nothing else went out
 
 
+def correcting(cancel=None, busy=True):
+    """A session mid-turn whose client answers `cancel` to cancelAcp (default: it works)."""
+    runtime, _ = make_runtime()
+    state = {"on": busy}
+    room = client(sessions=[{"session": "acp-1", "isActive": True, "busy": busy}], busy=state)
+    answer = room.local_participant.perform_rpc.side_effect
+
+    async def perform_rpc(**kw):
+        if kw["method"] == "cancelAcp":
+            return json.dumps(cancel or {"success": True})
+        return await answer(**kw)
+
+    room.local_participant.perform_rpc.side_effect = perform_rpc
+    return runtime, room, AcpVoice(room, runtime), state
+
+
+def cancels(room):
+    calls = room.local_participant.perform_rpc.call_args_list
+    return [c for c in calls if c.kwargs["method"] == "cancelAcp"]
+
+
+async def end_turn(voice, state, turn="t1", stop="cancelled", **extra):
+    state["on"] = False
+    end = {"session": "acp-1", "turnId": turn, "response": "a", "stopReason": stop, **extra}
+    await voice.acp_response(rpc(end))
+
+
+CORRECTION = {"message": "mejor pytest", "interrupt": True}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("replaces", [False, True])
+@pytest.mark.parametrize("direct", [{}, {"direct": True}])  # also over a turn typed in the panel
+async def test_send_interrupt_cancels_and_delivers_the_whole_queue_once(replaces, direct):
+    _, room, voice, state = correcting()
+    send, seen = wrapped(voice)
+    await queue(voice, "acp-1", "uno", "dos")
+    voice._user_turns += 1
+    args = {**CORRECTION, "replaces": "q1"} if replaces else CORRECTION
+    reply = json.loads(await send(raw_arguments=args))
+    assert reply["interrupting"] is True and reply["queued"] is True and "turnId" not in reply
+    assert all("interrupt" not in a for a in seen)  # the host never sees it
+    assert len(cancels(room)) == 1 and sends(room) == []
+    await end_turn(voice, state, **direct)
+    texts = ["mejor pytest", "dos"] if replaces else ["uno", "dos", "mejor pytest"]
+    lines = "\n".join(f"{i}. {t}" for i, t in enumerate(texts, 1))
+    assert [s["message"] for s in sends(room)] == [f"{HEADER}\n{lines}"]
+    await queue(voice, "acp-1", "tres")
+    await end_turn(voice, state, "t2")  # a later stop keeps the queue
+    assert len(sends(room)) == 1 and waiting(voice) == {"acp-1": ["tres"]}
+
+
+@pytest.mark.asyncio
+async def test_send_interrupt_when_the_turn_ends_first_goes_out_once():
+    _, room, voice, state = correcting()
+    send, _seen = wrapped(voice)
+    await send(raw_arguments=CORRECTION)
+    await end_turn(voice, state, stop="end_turn")  # it ended by itself, not cancelled
+    assert [s["message"] for s in sends(room)] == ["mejor pytest"]
+    await queue(voice, "acp-1", "otra")
+    await end_turn(voice, state, "t2")
+    assert len(sends(room)) == 1 and waiting(voice) == {"acp-1": ["otra"]}
+
+
+@pytest.mark.asyncio
+async def test_send_interrupt_never_cancels_the_turn_that_carries_the_message():
+    """The turn ends while the message is being queued: that end already delivers it."""
+    _, room, voice, state = correcting()
+    send, _seen = wrapped(voice)
+    add, ending, gate = voice.outbox.add, [], asyncio.Event()
+    answer = room.local_participant.perform_rpc.side_effect
+
+    async def slow_send(**kw):
+        if kw["method"] == "sendToAcp":
+            await gate.wait()
+        return await answer(**kw)
+
+    async def add_as_it_ends(*args, **kw):
+        id = await add(*args, **kw)
+        ending.append(asyncio.create_task(end_turn(voice, state, stop="end_turn")))
+        while not sends(room):
+            await asyncio.sleep(0)
+        asyncio.get_running_loop().call_soon(gate.set)
+        return id
+
+    room.local_participant.perform_rpc.side_effect = slow_send
+    voice.outbox.add = add_as_it_ends
+    reply = json.loads(await send(raw_arguments=CORRECTION))
+    await ending[0]
+    assert reply == {"success": True, "session": "acp-1", "turnId": "t"}
+    assert cancels(room) == [] and len(sends(room)) == 1
+
+
+@pytest.mark.asyncio
+async def test_send_interrupt_then_stop_keeps_the_queue():
+    _, room, voice, state = correcting()
+    send, _seen = wrapped(voice)
+    stop, _stops = wrapped(voice, "acp_cancel", {"success": True})
+    await send(raw_arguments=CORRECTION)
+    assert json.loads(await stop(raw_arguments={})) == {"success": True, "queued": 1}
+    await end_turn(voice, state)
+    assert sends(room) == [] and waiting(voice) == {"acp-1": ["mejor pytest"]}
+
+
+@pytest.mark.asyncio
+async def test_send_interrupt_with_a_failed_cancel_keeps_the_message_and_says_so():
+    _, room, voice, state = correcting(cancel={"success": False, "error": "Session not found"})
+    send, _seen = wrapped(voice)
+    reply = json.loads(await send(raw_arguments=CORRECTION))
+    assert reply["success"] is False and reply["error"] == "cancel_failed"
+    assert reply["queued"] is True and "interrupting" not in reply
+    await end_turn(voice, state)  # no mark left behind
+    assert sends(room) == [] and waiting(voice) == {"acp-1": ["mejor pytest"]}
+
+
+@pytest.mark.asyncio
+async def test_send_interrupt_to_a_free_session_goes_directly():
+    _, room, voice, _state = correcting(busy=False)
+    send, seen = wrapped(voice, result={"success": True, "session": "acp-1", "turnId": "t"})
+    assert json.loads(await send(raw_arguments=CORRECTION))["turnId"] == "t"
+    assert seen == [{"message": "mejor pytest"}]
+    await queue(voice, "acp-1", "uno", "dos")  # what a stop left waiting
+    reply = json.loads(await send(raw_arguments={**CORRECTION, "replaces": "q1"}))
+    assert reply == {"success": True, "session": "acp-1", "turnId": "t"}
+    assert [s["message"] for s in sends(room)] == [f"{HEADER}\n1. mejor pytest\n2. dos"]
+    assert cancels(room) == []
+
+
+@pytest.mark.asyncio
+async def test_send_interrupt_is_refused_inline_and_in_autonomous_replies():
+    _, room, voice, _state = correcting()
+    send, seen = wrapped(voice)
+    refused = {"success": False, "error": "interrupt_not_allowed"}
+    inline = await send(raw_arguments={**CORRECTION, "waitForResponse": True})
+    voice._answerable = {"acp-1": "t"}
+    autonomous = await send(raw_arguments={**CORRECTION, "session": "acp-1"})
+    assert json.loads(inline) == json.loads(autonomous) == refused
+    assert seen == [] and cancels(room) == [] and waiting(voice) == {}
+
+
+@pytest.mark.asyncio
+async def test_session_cancel_reports_queued_and_keeps_the_queue():
+    _, room, voice, state = correcting()
+    stop, _seen = wrapped(voice, "acp_session", {"success": True})
+    await queue(voice, "acp-1", "uno", "dos")
+    reply = json.loads(await stop(raw_arguments={"action": "cancel"}))
+    assert reply == {"success": True, "queued": 2}
+    await end_turn(voice, state)
+    assert sends(room) == [] and waiting(voice) == {"acp-1": ["uno", "dos"]}
+
+
 @pytest.mark.asyncio
 async def test_check_drops_a_paused_flow_message_silently_and_tells_about_the_users():
     runtime, _ = make_runtime(agent_state="speaking")
@@ -2601,7 +2869,10 @@ async def test_session_tool_cancels_like_acp_cancel_and_lists_with_queued():
 
     tools = ToolContext(voice.wrap_tools([function_tool(raw_session, raw_schema=schema)]))
     act = tools.function_tools["acp_session"]
-    assert json.loads(await act(raw_arguments={"action": "cancel"})) == {"success": True}
+    assert json.loads(await act(raw_arguments={"action": "cancel"})) == {
+        "success": True,
+        "queued": 0,
+    }
     idle = json.loads(await act(raw_arguments={"action": "cancel", "session": "acp-2"}))
     assert idle == {"success": False, "error": "idle"}
     listing = json.loads(await act(raw_arguments={"action": "list"}))
@@ -2614,10 +2885,11 @@ async def test_session_tool_cancels_like_acp_cancel_and_lists_with_queued():
     ]
 
 
-def _send_probe(monkeypatch, used: bool):
+def _send_probe(monkeypatch, used: bool, **target):
     runtime, _ = make_runtime()
     voice = AcpVoice(make_room(), runtime)
-    monkeypatch.setattr(voice, "_resolve", AsyncMock(return_value={"session": "a", "used": used}))
+    found = {"session": "a", "used": used, **target}
+    monkeypatch.setattr(voice, "_resolve", AsyncMock(return_value=found))
     return wrapped_send(voice)
 
 
@@ -2633,3 +2905,39 @@ async def test_a_code_order_does_not_go_into_a_used_session(monkeypatch, used, e
     assert (out.get("error") == "needs_new_session") is refused
     assert bool(sent) is not refused
     assert not sent or set(sent[0]) == {"message", "session"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["code", "task"])
+async def test_a_code_order_goes_on_in_the_session_that_writes_its_task(monkeypatch, kind):
+    send, sent = _send_probe(monkeypatch, True, kind=kind, task="demo/a")
+    args = {"message": "arregla", "session": "a", "purpose": "code"}
+    await send(raw_arguments=args)
+    assert bool(sent) is (kind == "code")  # an analysis goes to its code with `code_start`
+
+
+@pytest.mark.asyncio
+async def test_session_list_complete_with_total_and_without_empty_fields():
+    from livekit.agents.llm import ToolContext
+
+    runtime, _ = make_runtime()
+    voice = AcpVoice(client(), runtime)
+    panels = [
+        {"session": f"acp-{n}", "title": "título " * 60, "plan": None, "hidden": False,
+         "busy": n == 0, "worktree": {}}
+        for n in range(40)
+    ]  # fmt: skip
+    schema = {"name": "acp_session", "description": "d", "parameters": {"type": "object"}}
+
+    async def raw_session(raw_arguments: dict) -> str:
+        return json.dumps({"success": True, "sessions": panels})
+
+    tools = ToolContext(voice.wrap_tools([function_tool(raw_session, raw_schema=schema)]))
+    out = await tools.function_tools["acp_session"](raw_arguments={"action": "list"})
+    listing = json.loads(out)
+    assert listing["total"] == 40
+    assert listing["sessions"][0] == {
+        "session": "acp-0", "title": "título " * 60, "busy": True, "queued": 0
+    }  # fmt: skip
+    assert [s["session"] for s in listing["sessions"]] == [p["session"] for p in panels]
+    assert all(s["title"] == "título " * 60 and "plan" not in s for s in listing["sessions"])

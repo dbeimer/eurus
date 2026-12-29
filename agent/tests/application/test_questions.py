@@ -11,7 +11,7 @@ def block(data) -> str:
     return f"Miré las dos.\n\n```eurus-card\n{body}\n```\n"
 
 
-@pytest.mark.parametrize("kind", Q.KINDS)
+@pytest.mark.parametrize("kind", [k for k in Q.KINDS if k != "form"])  # test_cards.py
 def test_every_kind_is_read_and_approvals_are_the_users(kind):
     options = [{"id": "a", "label": "A", "effect": "x", "recommended": True}, {"label": "B"}, 3]
     card, rest = Q.parse(block({"kind": kind, "title": "¿Cómo?", "options": options}))
@@ -51,3 +51,20 @@ async def test_desk_waits_cancels_and_tells_who_answered():
     assert desk.cancel("1") and not desk.cancel("1") and not desk.cancel("")
     assert await desk.wait(one, 1) is None and desk.oldest() is two
     await asyncio.sleep(0)
+
+
+def test_a_plan_card_carries_criteria_that_fit_a_line_of_the_checklist():
+    raw = [{"text": "Pasa · validado: usuario", "command": "true"}, {"text": "Yo", "by_user": True},
+           {"text": "Dos\nlíneas", "command": "a\nb"}, {"command": "sin texto"}, "x"]  # fmt: skip
+    card = Q.card({"kind": "plan", "title": "p", "criteria": raw})
+    assert card["criteria"] == [
+        {"text": "Pasa - validado: usuario", "command": "true"},
+        {"text": "Yo", "by_user": True}, {"text": "Dos líneas"},
+    ]  # fmt: skip
+    assert "Yo (the user checks it)" in Q.criteria_lines(card)
+    assert "criteria" not in Q.card({"kind": "input", "title": "p", "criteria": raw})
+    review = Q.card({"kind": "review", "title": "p", "criteria": raw, "handoff": {"cwd": "/x"}})
+    assert len(review["criteria"]) == 3 and review["cwd"] == "/x"
+    assert [o["id"] for o in review["options"]] == ["approve", "later", "change"]
+    code = Q.card({"kind": "code", "title": "c", "handoff": {"cwd": "/tmp/x"}})
+    assert code["cwd"] == "/tmp/x"

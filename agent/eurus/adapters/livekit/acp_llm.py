@@ -19,7 +19,7 @@ from loguru import logger
 
 from eurus.adapters.livekit.tool_server import schema_of
 from eurus.adapters.mcp.oauth import OAuthNeedsLogin
-from eurus.agent.tool_search import ATTACHED
+from eurus.agent.tool_search import ATTACHED, calls_open, indexed
 from eurus.code_agents import client as acp_client
 from eurus.config.paths import ACP_LLM_PATH, ACP_SKILLS_DIR
 from eurus.config.reasoning import resolve, thinking_off
@@ -299,8 +299,8 @@ def _content(parts: list, sep: str, sees: bool = True) -> str | list[dict]:
     return blocks or ""
 
 
-def full_prompt(items: list, sees: bool = True) -> str | list[dict]:
-    """Clean start: the instructions and the whole conversation."""
+def full_prompt(items: list, sees: bool = True, state: str = "") -> str | list[dict]:
+    """Clean start: the instructions, the whole conversation and how things are now."""
     head = [i for i in items if i.type == "message" and i.role in ("system", "developer")]
     rest = []
     for i in items:
@@ -312,6 +312,8 @@ def full_prompt(items: list, sees: bool = True) -> str | list[dict]:
         parts += ["<instrucciones>", "\n\n".join(_text(i) for i in head), "</instrucciones>\n"]
     if rest:
         parts += ["<conversacion>", *rest, "</conversacion>\n"]
+    if state:
+        parts += ["<estado_actual>", state, "</estado_actual>\n"]
     return _content([*parts, "Responde al último mensaje del usuario."], "\n", sees)
 
 
@@ -365,6 +367,7 @@ class AcpLLM(llm.LLM):
         self._skills_dir = skills_dir
         self.mcp = None
         self.state = None
+        self.live_state = None  # () -> str: open sessions and questions, for a clean session
         self._servers: list[dict] = []
         self._inbox: deque[dict] = deque()
         self._wake = asyncio.Event()
@@ -375,6 +378,9 @@ class AcpLLM(llm.LLM):
         # the next diff instead of resetting the session.
         # ponytail: grows with the conversation; trim if a call ever lasts thousands of items.
         self._seen: set[str] = set()
+        self._indexed: set[str] = set()  # told items the agent session has only as a line
+        self._epoch = 0  # conversation; `forget` starts another
+        self._sent_epoch = 0  # the one the agent session holds
         self._turn: str | None = None  # ACP turn in progress
         self._attached = False
         self._sees = True
@@ -419,6 +425,14 @@ class AcpLLM(llm.LLM):
         if self._listening:
             await self._call("end", id=self._session)
         self._mark_path.unlink(missing_ok=True)
+
+    def forget(self) -> None:
+        """Another conversation (reset) or a rewritten one (compact): the next turn opens a clean
+        agent session with the history as it is then. The instructions keep their id across
+        conversations, so `_since` alone would take it for the same one."""
+        self._epoch += 1
+        if self._mark:
+            self._save(lastItemId=None)
 
     # ── plumbing ─────────────────────────────────────────────────────────────
 
@@ -576,6 +590,33 @@ class AcpLLM(llm.LLM):
             except APIConnectionError as exc:
                 logger.warning("ACP LLM | no se pudo abrir la sesión al arrancar | {}", exc)
 
+    @property
+    def idle(self) -> bool:
+        return not (self._lock.locked() or self._pending or self._turn is not None)
+
+    async def renew(self, items: list) -> None:
+        """In a silence: opens the clean agent session that history with a new batch of the
+        index needs, so the next turn finds it open. That turn sends the conversation."""
+        if not self._seen or indexed(items) <= self._indexed or calls_open(items):
+            return
+        async with self._lock:
+            try:
+                await self._open()
+                sid = await self._reset()
+            except APIConnectionError as exc:
+                logger.warning("ACP LLM | sesión limpia no preparada, la abre el turno | {}", exc)
+                return
+            self._save(sessionId=sid, lastItemId=None)
+            self._seen, self._indexed, self._unused = set(), indexed(items), True
+            logger.info("ACP LLM | sesión limpia preparada en un silencio")
+
+    async def _reset(self) -> str:
+        self._link_skills()
+        sid = (await self._call("reset", id=self._session)).get("sessionId")
+        sid = sid or self._mark.get("sessionId") or ""
+        await self._set_effort(sid)
+        return sid
+
     async def _reattach(self) -> None:
         self._attached = False
 
@@ -602,6 +643,7 @@ class AcpLLMStream(llm.LLMStream):
     def __init__(self, acp: AcpLLM, **kw) -> None:
         super().__init__(acp, **kw)
         self._acp = acp
+        self._epoch = acp._epoch  # its history is of this conversation, however late it runs
         self._retry_on_chunk_sent = False  # after text, an error is final (D8)
 
     async def _run(self) -> None:
@@ -613,9 +655,10 @@ class AcpLLMStream(llm.LLMStream):
             items = list(self._chat_ctx.items)
             last = items[-1].id if items else None
             previous = dict(acp._mark)
+            working = bool(acp._pending) or calls_open(items)
             try:
                 if not await self._continue(items):
-                    await self._send(items)
+                    await self._send(items, working)
                 acp._save(lastItemId=last)
                 await self._read()
             except asyncio.CancelledError:
@@ -653,20 +696,23 @@ class AcpLLMStream(llm.LLMStream):
         acp._cancel()
         return False
 
-    async def _send(self, items: list) -> None:
+    async def _send(self, items: list, working: bool) -> None:
         acp = self._acp
         sid, fresh = await acp._open()
         fresh, acp._unused = fresh or acp._unused, False
         mark = acp._mark
-        since = acp._since(items) if mark.get("sessionId") == sid else None
+        same = mark.get("sessionId") == sid and acp._sent_epoch == self._epoch
+        since = acp._since(items) if same else None
+        told = indexed(items)
+        if told - acp._indexed and not working:
+            since = None  # the agent cannot drop them: a clean session with the clean history
         if since is None:
             if not fresh:
-                acp._link_skills()
-                reset = await acp._call("reset", id=acp._session)
-                sid = reset.get("sessionId") or sid
-                await acp._set_effort(sid)
-            content = full_prompt(items, acp._sees)
-            acp._seen = set()
+                sid = await acp._reset() or sid
+            state = acp.live_state() if acp.live_state else ""
+            content = full_prompt(items, acp._sees, state)
+            acp._seen, acp._delivered, acp._indexed = set(), set(), told
+            acp._sent_epoch = self._epoch
         else:
             content = _content(new_items(since, acp._delivered), "\n\n", acp._sees)
             if not content:

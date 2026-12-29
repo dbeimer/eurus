@@ -130,17 +130,29 @@ class SpeechThenSilenceStream(FakeVADStream):
         super().__init__([])
         self.queue: asyncio.Queue = asyncio.Queue()
         self.speech: list[rtc.AudioFrame] = []
-        self.silence = 0.0
+        self.silence = self.time = 0.0
 
     def push_frame(self, frame):
+        self.time += frame.duration
         if any(bytes(frame.data)):
             self.speech.append(frame)
             self.silence = 0.0
             return
         self.silence += frame.duration
         if self.speech and self.silence >= 0.8:
-            self.queue.put_nowait(_end(bytes(self.speech[0].data)[0]))
+            event = _end(bytes(self.speech[0].data)[0])
+            event.timestamp = self.time
+            self.queue.put_nowait(event)
             self.speech = []
+        self.queue.put_nowait(
+            VADEvent(
+                type=VADEventType.INFERENCE_DONE,
+                samples_index=0,
+                timestamp=self.time,
+                speech_duration=0,
+                silence_duration=0,
+            )
+        )
 
     def end_input(self):
         self.queue.put_nowait(None)
@@ -190,3 +202,49 @@ async def test_closing_the_backlog_closes_the_wrapped_stt():
     inner = Inner()
     await BacklogSTT(stt=inner, vad=SimpleNamespace()).aclose()
     assert inner.closed  # StreamAdapter alone would leave the model loaded
+
+
+@pytest.mark.asyncio
+async def test_talking_on_after_the_dictation_gives_two_phrases_and_only_one_dictated():
+    adapter = BacklogSTT(stt=FakeSTT(), vad=SpeechThenSilenceVAD())
+    stream = adapter.stream()
+    stream.push_frame(_frame(1))
+    adapter.end_dictation()  # no pause: the next word comes right after
+    stream.push_frame(_frame(2))
+    assert await adapter.dictated_tail(timeout=2) == ["frase 1"]
+    adapter.close_phrase()
+    stream.end_input()
+    texts = [
+        e.alternatives[0].text
+        async for e in stream
+        if e.type == stt.SpeechEventType.FINAL_TRANSCRIPT
+    ]
+    await stream.aclose()
+    assert texts == ["frase 1", "frase 2"]
+    assert adapter.for_eurus("frase 1 frase 2") == "frase 2"
+
+
+def test_asleep_and_dictating_keeps_every_phrase(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from eurus.adapters.livekit import stt_backlog
+    from eurus.bootstrap.worker import _gate_backlog
+
+    monkeypatch.setattr(stt_backlog, "FLOOR", tmp_path / "listener")
+    mic = SimpleNamespace(source=rtc.TrackSource.SOURCE_MICROPHONE, muted=False)
+    user = SimpleNamespace(identity="app", track_publications={"mic": mic})
+    adapter = BacklogSTT(stt=FakeSTT(), vad=SimpleNamespace())
+    agent = SimpleNamespace(dictation=False, external=None)
+    runtime = SimpleNamespace(
+        agent=agent,
+        session=SimpleNamespace(stt=adapter),
+        wake=SimpleNamespace(awake=False),
+        _spawn=lambda coro: coro.close(),
+    )
+    room = SimpleNamespace(name="desktop", on=Mock())
+    _gate_backlog(SimpleNamespace(room=room, add_shutdown_callback=Mock()), runtime, user)
+    assert adapter.policy() == LATEST
+    agent.dictation = True
+    assert adapter.policy() == ALL
+    mic.muted = True
+    assert adapter.policy() == LATEST

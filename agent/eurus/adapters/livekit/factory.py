@@ -213,12 +213,15 @@ async def create_session(
         else:
             turn_detection = inference.TurnDetector(version="v1-mini")
         whisper = await _backlog(whisper, detector, pipeline)
+        from eurus.adapters.livekit.speech_stream import without_cards
+
         session = AgentSession(
             stt=whisper,
             llm=brain,
             tts=speech,
             vad=detector,
             max_tool_steps=MAX_TOOL_STEPS,
+            tts_text_transforms=[without_cards, "filter_markdown", "filter_emoji"],
             conn_options=_conn_options(pipeline.get("llm_provider")),
             turn_handling={
                 "turn_detection": turn_detection,

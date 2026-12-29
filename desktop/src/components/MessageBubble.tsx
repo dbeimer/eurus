@@ -1,18 +1,20 @@
-import { createContext, memo, useContext } from 'react'
+import { createContext, memo, useContext, useSyncExternalStore } from 'react'
+import { sentOfCard, watchSent } from '../lib/sentCards'
 import { usePanelApi } from '../hooks/usePanelApi'
 import { Wrench, FileText, FilePen, Loader, CheckCircle, AlertCircle, ArrowUpRight, Play, Music, Film, Image as ImageIcon } from 'lucide-react'
 import type { Message, Part } from '../types/acp'
-import { groupToolRuns, summarizeCounts } from './toolGroups'
+import { diffsOf, groupToolRuns, summarizeCounts } from './toolGroups'
 import { toolMedia, type ToolMedia } from './toolMedia'
 import MarkdownRenderer from './MarkdownRenderer'
 import QuestionCard from './QuestionCard'
-import { answerOf, splitCard, type EurusCard } from '../lib/eurusCard'
+import { CANCELLED, answerOf, onlyAnswer, partialCard, sentOf, splitCard, type CardValue, type EurusCard } from '../lib/eurusCard'
 import { useQuestions } from './OpenQuestions'
 import { mentionedTask } from '../lib/tasks'
 import { CompleteButton } from './TasksBar'
 import RawDebug from './RawDebug'
 import DiffView from './DiffView'
 import Collapsible from './Collapsible'
+import StreamingCard from './StreamingCard'
 import SubagentCard from './SubagentCard'
 import { fileIcon, withMentions } from './SlashMenu'
 import type { ToolCallPart } from '../types/acp'
@@ -54,19 +56,21 @@ const mono = 'ui-monospace, SFMono-Regular, Menlo, monospace'
 /** Any tool call, opened like the terminal's: what it was given and what it answered. */
 function ToolDetails({ part, quiet }: { part: ToolCallPart; quiet?: boolean }) {
   const input = part.rawInput && typeof part.rawInput === 'object' ? part.rawInput as Record<string, unknown> : null
-  const args = input && Object.keys(input).length ? JSON.stringify(input, null, 2) : null
+  const diffs = diffsOf(part)
+  const args = !diffs.length && input && Object.keys(input).length ? JSON.stringify(input, null, 2) : null
   const output = outputOf(part)
   const verb = part.status === 'running' ? 'Usando' : part.status === 'error' ? 'Falló' : 'Usó'
   const pre: React.CSSProperties = { margin: '4px 0 0', fontSize: '10px', color: 'var(--color-fg-tertiary)', whiteSpace: 'pre-wrap', maxHeight: '240px', overflow: 'auto', lineHeight: 1.5, fontFamily: mono }
   const label: React.CSSProperties = { margin: '6px 0 0', fontSize: '9px', fontWeight: 600, letterSpacing: '0.05em', textTransform: 'uppercase', color: 'var(--color-fg-placeholder)' }
   return (
-    <details style={{ margin: 0, fontSize: '11px', borderLeft: `2px solid ${statusColor(part.status)}`, paddingLeft: '10px' }}>
+    <details open={diffs.length > 0 || undefined} style={{ margin: 0, fontSize: '11px', borderLeft: `2px solid ${statusColor(part.status)}`, paddingLeft: '10px' }}>
       <summary style={{ cursor: 'pointer', listStyle: 'none', display: 'flex', alignItems: 'center', gap: '6px', userSelect: 'none', color: 'var(--color-fg-tertiary)', minWidth: 0 }}>
         <ToolStatusIcon status={part.status} />
         <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
           {quiet ? `${verb} ${part.title.replace(/_/g, ' ')}` : <code style={{ fontFamily: mono, color: 'var(--color-fg-2)' }}>{part.title}</code>}
         </span>
       </summary>
+      {diffs.map((d, i) => <DiffView key={i} path={d.path} oldText={d.oldText ?? null} newText={d.newText} />)}
       {args && <><p style={label}>Entrada</p><Collapsible text={args}>{(t) => <pre style={pre}>{t}</pre>}</Collapsible></>}
       {output && <><p style={label}>Salida</p><Collapsible text={output}>{(t) => <pre style={pre}>{t}</pre>}</Collapsible></>}
     </details>
@@ -90,38 +94,54 @@ export function mediaOwners(messages: Message[]): Map<string, string> {
 }
 export const MediaOwners = createContext<Map<string, string> | null>(null)
 
-/** Message id → what was chosen for the card it ends with, from the next message. */
-export function cardAnswers(messages: Message[]): Map<string, string> {
-  const answers = new Map<string, string>()
+/** What the next message answered to the card a message ends with; `merged` marks that reply, not
+ *  drawn when the card itself shows what it said. */
+interface Answer { said?: string; sent?: Record<string, CardValue>; merged?: boolean; /** Another message follows: nothing of this one is still arriving. */ over?: boolean }
+export function cardAnswers(messages: Message[]): Map<string, Answer> {
+  const answers = new Map<string, Answer>()
+  const textOf = (m: Message) => m.parts.map((p) => (p.type === 'text' ? p.text : '')).join('')
   for (let i = 0; i + 1 < messages.length; i++) {
-    const reply = messages[i + 1].parts.map((p) => (p.type === 'text' ? p.text : '')).join('')
-    const answer = answerOf(reply)
-    if (answer) answers.set(messages[i].id, answer)
+    const set = (j: number, more: Answer) => answers.set(messages[j].id, { ...answers.get(messages[j].id), ...more })
+    set(i, { over: true })
+    const reply = textOf(messages[i + 1])
+    const said = answerOf(reply)
+    if (!said) continue
+    const sent = sentOf(reply) ?? undefined
+    set(i, { said, sent })
+    const shownByCard = said === CANCELLED || (sent && !reply.includes('\nCon estas palabras: ') && messages[i].parts.some((p) => p.type === 'text' && splitCard(p.text)?.card.kind === 'form'))
+    if (shownByCard && onlyAnswer(reply)) set(i + 1, { merged: true })
   }
   return answers
 }
-export const CardAnswers = createContext<Map<string, string> | null>(null)
+export const CardAnswers = createContext<Map<string, Answer> | null>(null)
 
 /** The card in the history. While it is still open it is the live one over the text box: not twice. */
-function HistoryCard({ card, session, answered }: { card: EurusCard; session?: string; answered?: string | null }) {
-  const open = useQuestions().some((q) => q.panelId === session && q.source === 'question' && q.card?.title === card.title)
-  if (open && !answered) return null
+function HistoryCard({ card, session, answered }: { card: EurusCard; session?: string; answered?: Answer }) {
+  const info = card.kind === 'info' // nothing to answer: never the open one, never answered
+  const open = useQuestions().some((q) => q.panelId === (session ?? 'eurus') && q.source === 'question' && q.card?.title === card.title)
+  // Eurus's own has no next message with what was sent: it arrives apart.
+  const kept = useSyncExternalStore(watchSent, () => (session ? undefined : sentOfCard(card.title, card.parts)))
+  if (!info && open && !answered && !kept) return null
   return (
-    <div className="eu-well" style={{ padding: 12, margin: '6px 0' }}>
-      <QuestionCard title={card.title} detail={card.detail} options={card.options} answered={answered} />
+    <div className="eu-well" style={{ padding: 'var(--eu-gap)', margin: 'var(--eu-gap) 0' }}>
+      <QuestionCard title={card.title} detail={card.detail} criteria={card.criteria} options={card.options} parts={answered?.said === CANCELLED ? undefined : card.parts} info={info} answered={info ? undefined : answered?.said} sent={info ? undefined : answered?.sent ?? kept} />
     </div>
   )
 }
 
-/** Agent text, with its `eurus-card` block drawn as the card. */
-function AgentText({ text, session, answered }: { text: string; session?: string; answered?: string | null }) {
+/** Agent text, with its `eurus-card` and `eurus-result` blocks drawn as cards. */
+function AgentText({ text, session, answered, over }: { text: string; session?: string; answered?: Answer; over?: boolean }) {
   const split = splitCard(text)
+  const partial = split || over ? null : partialCard(text) // cut short, it stays as code
+  if (partial) {
+    return <>{partial.before && <MarkdownRenderer content={partial.before} />}<StreamingCard card={partial.card} next={partial.next} /></>
+  }
   if (!split) return <MarkdownRenderer content={text} />
   return (
     <>
-      {split.before && <MarkdownRenderer content={split.before} />}
+      {split.before && <AgentText text={split.before} session={session} answered={answered} over={over} />}
       <HistoryCard card={split.card} session={session} answered={answered} />
-      {split.after && <MarkdownRenderer content={split.after} />}
+      {split.after && <AgentText text={split.after} session={session} answered={answered} over={over} />}
     </>
   )
 }
@@ -206,6 +226,7 @@ function MessageBubble({ message, agentName, panelId, quiet, raw = !quiet }: Mes
     if (parent && agentIds.has(parent)) childrenOf.set(parent, [...(childrenOf.get(parent) ?? []), p])
   }
   const nested = new Set([...childrenOf.values()].flat().map((p) => p.toolCallId))
+  if (answered?.merged) return null // its card shows it
 
   // Subagent children render inside their SubagentCard, so they never join a top-level run.
   const visibleParts = message.parts.filter((p) => !(p.type === 'tool_call' && nested.has(p.toolCallId)))
@@ -219,7 +240,7 @@ function MessageBubble({ message, agentName, panelId, quiet, raw = !quiet }: Mes
           {withMentions(part.text, [...(message.files ?? []), ...(message.images ?? []).flatMap((img) => img.name ? [img.name] : [])])}
         </p>
       ) : (
-        <AgentText text={part.text} session={panelId} answered={answered} />
+        <AgentText text={part.text} session={panelId} answered={answered} over={!!message.stopReason || answered?.over} />
       )
     } else if (part.type === 'thought') {
       content = (
@@ -395,6 +416,19 @@ function MessageBubble({ message, agentName, panelId, quiet, raw = !quiet }: Mes
       <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
         {groupToolRuns(visibleParts).map((seg) => {
           if (seg.type === 'part') return renderPart(seg.part, seg.index)
+          if (seg.type === 'edits') {
+            return ( // Edits of one file in a row: one block, their diffs in order.
+              <details key={seg.items[0].part.toolCallId} open style={{ margin: 0, fontSize: '11px', borderLeft: '2px solid var(--color-edge-secondary)', paddingLeft: '10px' }}>
+                <summary style={{ cursor: 'pointer', listStyle: 'none', display: 'flex', alignItems: 'center', gap: '6px', userSelect: 'none', color: 'var(--color-fg-tertiary)' }} title={seg.path}>
+                  {seg.running ? <ToolStatusIcon status="running" /> : <FilePen size={11} strokeWidth={1.5} />}
+                  {seg.items.length} ediciones · {seg.path.split('/').pop()}
+                </summary>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '6px' }}>
+                  {seg.items.map(({ part, index }) => renderPart(part, index, true))}
+                </div>
+              </details>
+            )
+          }
           return (
             <div key={seg.items[0].part.toolCallId}>
             <details style={{ margin: 0, fontSize: '11px', borderLeft: '2px solid var(--color-edge-secondary)', paddingLeft: '10px' }}>

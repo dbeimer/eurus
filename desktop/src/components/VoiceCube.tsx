@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect } from 'react'
 import { useVoiceAssistant, useTrackVolume, useLocalParticipant, RoomAudioRenderer } from '@livekit/components-react'
 import { voiceDataRef } from './CubeCanvas'
 import type { LiveKitStatus } from '../hooks/useLiveKit'
+import { isSpeaking, useWaitingSound } from '../hooks/useSounds'
 import { PhoneOff, Mic, MicOff } from 'lucide-react'
 
 const AGENT_LABELS: Record<string, string> = {
@@ -31,9 +32,14 @@ const btnStyle: React.CSSProperties = {
 }
 
 function VoiceCubeInner({ onDisconnect }: { onDisconnect: () => void }) {
-  const { state: agentState, audioTrack } = useVoiceAssistant()
+  const { state: agentState, audioTrack, agentAttributes } = useVoiceAssistant()
   const { localParticipant, isMicrophoneEnabled } = useLocalParticipant()
   const volume = useTrackVolume(audioTrack)
+  // An answer is on its way: typing while a tool runs or the outside agent in the call works,
+  // another sound while Eurus thinks.
+  const working = !!agentAttributes?.['eurus.tool'] || agentAttributes?.['eurus.external.state'] === 'working'
+  const quiet = isSpeaking(agentState, agentAttributes) || agentAttributes?.['eurus.floor'] === 'elsewhere'
+  useWaitingSound(quiet ? null : working ? 'tools' : agentState === 'thinking' ? 'thinking' : null)
 
   // Write voice data to the shared ref so CubeCanvas picks it up without remounting
   useLayoutEffect(() => {

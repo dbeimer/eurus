@@ -41,4 +41,9 @@ assert.equal(ids(ordered([...three, b('4', '/a')], ['3', '1', '2'])), '3,1,2,4')
 const groups = projectGroups([b('1', '/u/me'), b('2', '/w/zeta'), b('3', '/tmp/wt', '/w/alfa/'), { session: '4', cwd: null }, b('5', '/x/web'), b('6', '/y/web'), b('7', '/w/alfa')], '/u/me/')
 assert.deepEqual(groups.map((g) => `${g.name}:${ids(g.sessions)}`), ['alfa:3,7', 'x/web:5', 'y/web:6', 'zeta:2', 'General:1,4'])
 
+// A session with a task: the task's project, whatever folder it works in.
+const t = (session: string, cwd: string, task: string) => ({ session, cwd, task })
+const tasked = projectGroups([t('1', '/w/alfa/memory/tareas/x', 'alfa/x'), b('2', '/w/alfa'), t('3', '/w/alfa/sub', 'alfa/x'), t('4', '/m/tareas/y', 'beta/y'), t('5', '/m/tareas/z', 'general/z')], '/u/me')
+assert.deepEqual(tasked.map((g) => `${g.name}:${ids(g.sessions)}`), ['alfa:1,2,3', 'beta:4', 'General:5'])
+
 console.log('agentsLayout ok')

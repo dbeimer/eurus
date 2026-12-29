@@ -465,6 +465,8 @@ export interface EurusAPI {
   acpReadFile: (filePath: string) => Promise<string>
   /** Dropped paths as attachments; without paths, the file picker first. */
   filesAttach: (paths?: string[]) => Promise<import('./acp').Attachment[]>
+  /** A local audio file as a data URL; null if it cannot be read. */
+  filesAudio: (path: string) => Promise<string | null>
   acpListDir: (dirPath: string) => Promise<{ name: string; isDirectory: boolean }[]>
   /** The user's home folder (`~` in `@` paths, written out as attachments have it). */
   homeDir: () => Promise<string>
@@ -644,7 +646,9 @@ export interface EurusAPI {
   // Unified ConfirmationWindow queue
   onConfirmationEnqueue: (cb: (payload: { request: ConfirmationRequest; index: number; total: number }) => void) => () => void
   onConfirmationVoiceUpdate: (cb: (payload: ConfirmationVoiceUpdate) => void) => () => void
-  confirmationRespond: (payload: { requestId: string; optionId: string | null; text?: string }) => void
+  confirmationRespond: (payload: { requestId: string; optionId: string | null; text?: string; model?: string; ops?: import('../lib/eurusCard').CardOp[]; rev?: number }) => void
+  /** Changes to an open card with fields, all or none; it stays open. */
+  confirmationCard: (payload: { requestId: string; rev: number; ops: import('../lib/eurusCard').CardOp[] }) => Promise<{ ok: boolean; rev?: number; error?: string }>
   confirmationQuestions: () => Promise<ConfirmationRequest[]>
   onQuestionsState: (cb: (open: ConfirmationRequest[]) => void) => () => void
   confirmationSurface: (chat: boolean) => void
@@ -762,6 +766,8 @@ export interface ConfirmationRequest {
   /** A question of a code agent: its session and card. */
   panelId?: string
   card?: import('../lib/eurusCard').EurusCard
+  /** Of a card with fields: what the ACP host holds. */
+  form?: import('../lib/eurusCard').CardForm
   details?: ConfirmationRequestDetails
   options: ConfirmationOption[]
   voice?: {

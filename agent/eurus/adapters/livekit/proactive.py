@@ -4,25 +4,20 @@ one shared instance per runtime (eurus/application/proactive.py)."""
 from __future__ import annotations
 
 import json
+import time
 
 from loguru import logger
 
+from eurus.agent.tool_search import NOTICE, told_line
 from eurus.application.mailbox import Merge
-from eurus.application.proactive import Entry, ProactiveQueue, Source
+from eurus.application.proactive import TAG, Entry, ProactiveQueue, Source
 
 STALE_TEXT = "(aviso antiguo, pide detalles si los quieres)"
-# One instruction for every source (docs/code-agents.md, «Avisos»). Each line it points at
-# starts with `[notification]`; its shape says how much context it needs (queue.line).
+# How to tell any notice is in the fixed prompt (NOTICES_GUIDANCE); each delivery only points at
+# its lines, which start with `[notification]`.
 NOTICE_INSTRUCTIONS = (
     "{count} new notice(s) for the user, in arrival order, as `[notification]` lines.{items}\n\n"
-    "Tell the user in their language, in one or two spoken sentences per topic, as one natural "
-    "report. Talk about the result. A line without «sobre» is about what you were just "
-    "discussing with the user: link it to that conversation and do not name the subject. A "
-    "line «sobre «topic»» is about that topic: refer to it by those words. The name in "
-    "parentheses after the topic (project and agent, flow, terminal) appears only the first "
-    "time: say it once; without it, do not name anything. Never say «the session says» or "
-    "read an id. Never read file paths or code aloud. Say only what is new in this "
-    "conversation. Offer details if they want them."
+    "Tell them now, as «Notices» says."
 )
 CONTINUES_NOTE = (
     "\n\nThis continues what you were just saying about the same topic: add only what is new, "
@@ -41,6 +36,33 @@ def notice_notes(batch: list[Entry]) -> str:
     return CONTINUES_NOTE if any(e.continues for e in batch) else ""
 
 
+def notice_key(entry: Entry) -> str:
+    return f"{entry.source}:{entry.key}"
+
+
+def notice_extra(entries: list[Entry], about: str) -> dict:
+    """`extra` of the history message that keeps these notices whole until they are told."""
+    return {NOTICE: {"keys": [notice_key(e) for e in entries], "about": about, "told": False}}
+
+
+def about(source: Source, entry: Entry) -> str:
+    """Who and what a notice is about, for its line of the index."""
+    parts = [source.name(entry), source.topic(entry)]
+    return " · ".join(dict.fromkeys(p for p in parts if p)) or entry.source
+
+
+def mark_told(runtime, entry: Entry) -> bool:
+    """The user heard the notice whole: its message may go to the index (`index_told`). False
+    when the history does not keep it."""
+    key = notice_key(entry)
+    for item in runtime.agent.chat_ctx.items:
+        notice = (getattr(item, "extra", None) or {}).get(NOTICE) or {}
+        if key in notice.get("keys", ()):
+            notice["told"] = True
+            return True
+    return False
+
+
 class LiveKitVoice:
     def __init__(self, runtime) -> None:
         self.runtime = runtime
@@ -51,6 +73,8 @@ class LiveKitVoice:
         return (
             not self.runtime.stopped.is_set()  # closing session: say()/generate_reply() raise
             and not getattr(self.runtime, "client_away", False)  # its app is restarting
+            # Dictating: notices wait; ending it pokes the queue.
+            and not getattr(getattr(self.runtime, "agent", None), "dictation", False)
             and session.agent_state == "listening"
             # The SDK reports "listening" before it clears the just-finished speech.
             and (speech is None or speech.done())
@@ -94,6 +118,21 @@ class TextSource(Source):
 
     def body(self, entry: Entry) -> str:
         return STALE_TEXT if entry.stage == "stale" else entry.text
+
+    async def on_stage(self, entry: Entry, stage: str) -> None:
+        """Told: its line stays in the history, so Eurus knows what it was and finds the rest."""
+        if stage != "spoken":
+            return
+        try:
+            if mark_told(self.runtime, entry):
+                return
+            agent = self.runtime.agent
+            ctx = agent.chat_ctx.copy()
+            line = told_line(time.time(), about(self, entry), entry.text or self.body(entry))
+            ctx.add_message(role="user", content=f"{TAG} {line}", extra={NOTICE: {"indexed": True}})
+            await agent.update_chat_ctx(ctx)
+        except Exception as exc:
+            logger.warning("Notice not indexed | {}", exc)
 
     async def deliver(self, batch: list[Entry]):
         queue = self.runtime.proactive
