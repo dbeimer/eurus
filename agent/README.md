@@ -32,7 +32,8 @@ the terminal.
   ACP agents by voice, with per-session git worktrees.
 - **Flows**: multi-step, multi-agent recipes defined in `FLOW.md` files (`eurus/flows/`).
 - **Memory and recall**: what matters is always loaded; the rest, and every past conversation, is
-  found by meaning with a local model. Project cards, and resuming the last conversation.
+  found by meaning with a local model ([docs/memory.md](docs/memory.md)). Project cards, and
+  resuming the last conversation.
 - **Skills and MCP**: `SKILL.md` folders and any MCP server as tools.
 
 ## Requirements
@@ -69,8 +70,8 @@ and never committed.
 
 Docs are in Spanish for now (`docs/`). Good entry points:
 [architecture](docs/architecture.md), [console and voice pipeline](docs/console.md),
-[memory](docs/memory.md), [ACP host](docs/acp.md), [code agents](docs/code-agents.md),
-[flows](docs/flows.md), [client contract](docs/client-contexts.md).
+[ACP host](docs/acp.md), [code agents](docs/code-agents.md), [flows](docs/flows.md),
+[client contract](docs/client-contexts.md).
 
 ## Development
 
