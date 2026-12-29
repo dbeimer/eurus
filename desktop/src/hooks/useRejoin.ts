@@ -3,11 +3,12 @@ import { createRetries } from '../lib/retries'
 import type { LauncherStatus } from '../types/api'
 import { type useLiveKit, wait } from './useLiveKit'
 
-type Link = Pick<ReturnType<typeof useLiveKit>, 'status' | 'micOpen' | 'connect' | 'disconnect' | 'leaveWithoutAgent' | 'setMicEnabled'>
+type Link = Pick<ReturnType<typeof useLiveKit>, 'status' | 'micOpen' | 'connect' | 'disconnect' | 'leaveWithoutAgent'>
 
 interface Options {
   launch: LauncherStatus | null
   micOn: boolean
+  openMic: () => Promise<void>
   onGiveUp: () => void
   onServerBack: () => void
 }
@@ -52,7 +53,7 @@ export function useRejoin(link: Link, options: Options) {
       if (superseded()) return
       if (!connected) continue
       setRejoining(false)
-      if (micWasOpen && latest.current.micOn) await link.setMicEnabled(true)
+      if (micWasOpen && latest.current.micOn) await latest.current.openMic()
       return
     }
     if (superseded()) return

@@ -2,7 +2,7 @@ import React, { Suspense, lazy, useState, useRef, useEffect, useLayoutEffect, us
 import { Mic, Plus, AudioLines, ArrowUp, Check, MicOff, Square, Power, Keyboard, Moon, Sun, PanelLeft, PanelRight, ArrowLeft, LayoutGrid, X, Maximize2, Minimize2 } from 'lucide-react'
 import type { ClipboardData, LauncherStatus } from '../types/api'
 import { RoomContext, type AgentState, useLocalParticipant, useTrackTranscription, useRoomContext, useTrackVolume, useVoiceAssistant } from '@livekit/components-react'
-import { ConnectionState, createAudioAnalyser, type RemoteAudioTrack, RoomEvent, Track, type LocalAudioTrack } from 'livekit-client'
+import { ConnectionState, createAudioAnalyser, type RemoteAudioTrack, Track, type LocalAudioTrack } from 'livekit-client'
 import { fileToAttachment } from '../utils/files'
 import type { Attachment } from '../types/acp'
 import { useFileDrop } from '../hooks/useFileDrop'
@@ -636,6 +636,7 @@ const InputWindow: React.FC = () => {
   const [micOn, setMicOn] = useState(false)
   const { status: voiceStatus, connect: voiceConnect, disconnect: voiceDisconnect, reconnect: voiceReconnect } = useRejoin(link, {
     launch, micOn,
+    openMic: () => openMic(),
     onGiveUp: () => { setNotice('No se pudo volver a conectar con Eurus'); void stopMic() },
     onServerBack: () => { if (callWanted.current) void startCall(false) },
   })
@@ -884,14 +885,6 @@ const InputWindow: React.FC = () => {
     void voiceReconnect()
   }
   useEffect(() => window.eurus?.onLivekitCommand((action) => livekitControl.current(action)), [])
-  useEffect(() => {
-    const onMicError = (err: Error) => {
-      setNotice(`No se pudo abrir el micrófono: ${err.message}`)
-      void stopMic()
-    }
-    room.on(RoomEvent.MediaDevicesError, onMicError)
-    return () => { room.off(RoomEvent.MediaDevicesError, onMicError) }
-  }, [room]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Mirror micOn into the voice data ref so CubeCanvas can render a persistent
   // listening look while the user has the mic on, even if the agent is silent.
@@ -995,6 +988,12 @@ const InputWindow: React.FC = () => {
     await setMicEnabled(false)
   }
 
+  const openMic = async () => {
+    if (await setMicEnabled(true)) return setMicOn(true)
+    setNotice('No se pudo abrir el micrófono')
+    await stopMic()
+  }
+
   // To the text box, in the view in use; a call ends first (its box mounts then, and is focused).
   const focusText = useRef(false)
   useEffect(() => {
@@ -1011,9 +1010,7 @@ const InputWindow: React.FC = () => {
   }
 
   // Mic button of the text box = dictation into it.
-  const startDictation = async () => {
-    if (await setMicEnabled(true)) setMicOn(true)
-  }
+  const startDictation = () => openMic()
 
   const dictateToAgent = async () => {
     callAfterDictation.current = inCall ? { mic: room.localParticipant.isMicrophoneEnabled } : null
@@ -1029,7 +1026,7 @@ const InputWindow: React.FC = () => {
     wakeIntent.current = wake
     if (!isConnected && !(await voiceConnect())) return setInCall(false)
     if (!callWanted.current) return
-    if (await setMicEnabled(true)) setMicOn(true)
+    await openMic()
   }
 
   // Hang up: mic off and out of the room (Eurus ends its session).
