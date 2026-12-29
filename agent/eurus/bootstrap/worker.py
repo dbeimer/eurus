@@ -280,7 +280,7 @@ REJOIN_ATTRIBUTE = "eurus.rejoin"  # set by a client that restarts into the same
 def _keep_for_rejoin(room, runtime):
     """A client with `eurus.rejoin` that leaves without clearing it (its app restarts) finds the
     session as it was: only then the SDK does not close it. Hanging up clears it first. If nobody
-    comes back, LiveKit closes the empty room (20 s) and the job ends with it.
+    comes back, LiveKit closes the empty room (`departure_timeout`) and the job ends with it.
 
     While it is away `runtime.client_away` holds the notices (`LiveKitVoice.is_safe`).
     """

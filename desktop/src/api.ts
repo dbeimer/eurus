@@ -249,7 +249,7 @@ export function createApi(asLabel?: string) {
     onAgentViewOpen: (cb) => on('agent-view:open', cb),
 
     // LiveKit
-    livekitGetConnectionDetails: (resume) => invoke('livekit:get-connection-details', resume),
+    livekitGetConnectionDetails: (how) => invoke('livekit:get-connection-details', how),
 
     // Active window tracking
     onActiveWindowUpdated: (cb) => on('active-window:updated', cb),
