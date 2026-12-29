@@ -258,6 +258,32 @@ async def test_restart_restores_sessions_and_announces_the_cut_turn(core_home):
 
 
 @pytest.mark.asyncio
+async def test_restart_does_not_announce_old_subagents(core_home):
+    home, procs = core_home
+    client, events = await connect(home)
+    sid = (await client.call("open", cwd=str(home / "work"), isolate=False))["session"]
+    await client.call("prompt", id=sid, content="hola")
+    await wait_event(events, "notice")
+    client.close()
+
+    stop(procs[0])
+    (home / ".eurus/acp.sock").unlink(missing_ok=True)
+    procs.append(start_host(home))
+    client, events = await connect(home)
+    await client.call("hello", role="voice")
+    for _ in range(50):
+        listed = (await client.call("list"))["sessions"]
+        if listed and listed[0]["connected"]:
+            break
+        await asyncio.sleep(0.1)
+    assert listed[0]["connected"]
+    replay = (await client.call("attach", id=sid, sub="x"))["replay"]
+    assert any(u.get("toolCallId") == "old-sub" for u in replay)  # the history was replayed
+    assert [e for e in events if e["ev"] == "tool_call"] == []
+    client.close()
+
+
+@pytest.mark.asyncio
 async def test_a_question_survives_a_host_restart_and_resumes_the_session(core_home):
     home, procs = core_home
     client, events = await connect(home)

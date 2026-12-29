@@ -137,15 +137,24 @@ async def handle(cid: int, op: str, m: dict):
         if rid.startswith("q-"):
             return await Q.respond(rid, m, S.prompt)
         return {"ok": S.respond(rid, m)}
+    if op == "card":  # operations on an open form
+        return Q.change(_required(m, "request"), m)
     if op == "dismiss":
         return await Q.dismiss(_required(m, "request"), _required(m, "message"), S.prompt)
     if op == "question":
+        if m.get("id") is None and isinstance(m.get("card"), dict):
+            return {"question": Q.ask_own(cards.card(m["card"]))}
         s = c.sessions.get(_required(m, "id"))
         if s is None:
             raise HostError("Session not found")
         if not isinstance(m.get("card"), dict):
             raise HostError("card required")
         return {"question": Q.ask(s, cards.card(m["card"]), text(m.get("turnId")) or "")}
+    if op == "to_code":
+        return await S.to_code(
+            _required(m, "id"), _required(m, "message"), text(m.get("turnId")),
+            text(m.get("model")), text(m.get("cwd")), text(m.get("request")),
+        )  # fmt: skip
     if op == "options":
         return S.options(text(m.get("id")))
     if op == "auth":

@@ -13,6 +13,22 @@ export type ToolRunSegment =
       counts: Partial<Record<GroupableKind, number>>
       running: boolean
     }
+  | { type: 'edits'; items: { part: ToolCallPart; index: number }[]; path: string; running: boolean }
+
+// An edit's changes: the call's `diff` content, or its arguments where history kept only those.
+export function diffsOf(part: ToolCallPart): { path: string; oldText?: string; newText: string }[] {
+  const sent = (part.content ?? []).flatMap((c) => (c.type === 'diff' ? [c] : []))
+  if (sent.length) return sent
+  const { file_path: path, old_string: oldText, new_string: newText } = (part.rawInput ?? {}) as Record<string, unknown>
+  return typeof path === 'string' && typeof oldText === 'string' && typeof newText === 'string' ? [{ path, oldText, newText }] : []
+}
+
+/** The file a call edited, when it can join the edits next to it. */
+function editedFile(p: Part): string | undefined {
+  if (p.type !== 'tool_call' || p.status === 'failed' || p.status === 'error') return
+  const diffs = diffsOf(p)
+  return diffs.every((d) => d.path === diffs[0]?.path) ? diffs[0]?.path : undefined
+}
 
 function isGroupable(p: Part): p is ToolCallPart & Part {
   return (
@@ -30,6 +46,13 @@ const isRunning = (status: string) =>
 export function groupToolRuns(parts: Part[]): ToolRunSegment[] {
   const out: ToolRunSegment[] = []
   let run: { part: ToolCallPart; index: number }[] = []
+  let edits: { part: ToolCallPart; index: number }[] = []
+  let file: string | undefined
+  const flushEdits = () => {
+    if (edits.length >= 2) out.push({ type: 'edits', items: edits, path: file!, running: edits.some(({ part }) => isRunning(part.status)) })
+    else for (const { part, index } of edits) out.push({ type: 'part', part, index })
+    edits = []
+  }
   const flush = () => {
     if (run.length >= 2) {
       const counts: Partial<Record<GroupableKind, number>> = {}
@@ -44,12 +67,19 @@ export function groupToolRuns(parts: Part[]): ToolRunSegment[] {
     run = []
   }
   parts.forEach((part, index) => {
-    if (isGroupable(part)) run.push({ part, index })
+    const edited = editedFile(part)
+    if (edited === undefined || edited !== file) flushEdits()
+    file = edited
+    if (edited !== undefined) {
+      flush()
+      edits.push({ part: part as ToolCallPart, index })
+    } else if (isGroupable(part)) run.push({ part, index })
     else {
       flush()
       out.push({ type: 'part', part, index })
     }
   })
+  flushEdits()
   flush()
   return out
 }

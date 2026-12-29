@@ -33,6 +33,7 @@ def agent():
     agent.enable_wake(WakeState(acoustic=False))
     agent.acp = AsyncMock()
     agent.acp.route_turn.side_effect = lambda text: text
+    agent.acp.live_state = lambda: ""  # nothing open
     return agent
 
 

@@ -1,5 +1,7 @@
 import { useEffect, useState, type RefObject } from 'react'
 import type { ConfirmationRequest } from '../types/api'
+import { sessionName, useAgents } from '../hooks/useAgents'
+import { modelOffer } from '../lib/eurusCard'
 import QuestionCard from './QuestionCard'
 
 /** The open questions the backend holds while the chat is in view. */
@@ -37,21 +39,27 @@ export function usePanelInView(ref: RefObject<HTMLElement | null>, session: stri
  *  shows only its `own` session's. */
 export default function OpenQuestions({ session, bubble, questionsOnly, own }: { session?: string; bubble?: boolean; questionsOnly?: boolean; own?: boolean }) {
   const all = useQuestions()
+  const agents = useAgents()
   const open = all.filter((q) => (own ? q.source === 'question' && q.panelId === session : bubble ? q.source !== 'question' : !questionsOnly || q.source === 'question'))
   const current = open.find((q) => q.panelId === session) ?? open[0]
   if (!current?.card) return null
-  const from = current.panelId && current.panelId !== session && `De la sesión ${current.panelId}`
+  // Eurus's own card comes from nowhere else.
+  const from = current.panelId !== session && current.panelId !== 'eurus' ? current.panelId : undefined
+  const origin = agents.find((a) => a.session === from)
   return (
-    <div key={current.id} className="eu-well" ref={bubble ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined}
-      style={bubble ? { margin: 0, padding: 12, alignSelf: 'flex-start', width: 'min(100%, 420px)', flexShrink: 0 }
-        : { margin: own ? '0 var(--eu-gap) var(--eu-gap)' : '0 0 var(--eu-gap)', padding: 12, maxHeight: '55%', overflowY: 'auto', flexShrink: 0 }}>
-      {(open.length > 1 || from) && (
-        <div style={{ fontSize: 11, color: 'var(--color-fg-tertiary)', marginBottom: 6 }}>
-          {[from, open.length > 1 && `${open.length} preguntas esperan`].filter(Boolean).join(' · ')}
-        </div>
-      )}
-      <QuestionCard title={current.card.title} detail={current.card.detail} options={current.options} freeText={current.source === 'question'}
-        onAnswer={(optionId, text) => window.eurus?.confirmationRespond({ requestId: current.id, optionId, text })} />
+    <div key={current.id} className="eu-well eu-asked" data-own={own || undefined} ref={bubble ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined}>
+      <div className="eu-asked-scroll">
+      <QuestionCard title={current.card.title} detail={current.card.detail} criteria={current.card.criteria} offer={modelOffer(current.card)} options={current.options} freeText={current.source === 'question'}
+        origin={(open.length > 1 || from) && (
+          <>
+            {from && <>De la sesión <button className="eu-info-link eu-origin" onClick={() => window.eurus?.panelShow(from)}>{origin ? sessionName(origin) : 'Sesión'}</button></>}
+            {from && open.length > 1 && ' · '}
+            {open.length > 1 && `${open.length} preguntas esperan`}
+          </>
+        )}
+        parts={current.card.parts} send={current.card.send} form={current.form && { ...current.form, id: current.id }}
+        onAnswer={(optionId, text, model, last) => window.eurus?.confirmationRespond({ requestId: current.id, optionId, text, model, ...last })} />
+      </div>
     </div>
   )
 }

@@ -1,5 +1,6 @@
 import asyncio
 import json
+from collections import defaultdict
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -1372,6 +1373,7 @@ async def test_queued_flow_message_keeps_its_flow_turn_id_and_run_origin():
 
     voice = AcpVoice.__new__(AcpVoice)
     voice.labels, voice._roots, voice._last_root = {}, {}, {}
+    voice._flushing = defaultdict(asyncio.Lock)
     voice._emit = AsyncMock()
     voice.outbox = AcpOutbox(voice._emit, voice._labelled, lambda: 0)
     calls: list[dict] = []

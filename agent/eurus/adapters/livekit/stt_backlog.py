@@ -6,6 +6,9 @@ awake, every phrase in order; asleep or muted, only the newest one. Muting close
 in progress (`close_phrase`): it is transcribed and sent as the only audio, the older backlog is
 dropped, and nothing more comes in while the microphone is locked.
 
+A dictation ends on an exact cut (`end_dictation`): the phrase in progress is closed there, and
+the phrases before it are remembered so the turn they land in reaches Eurus without them.
+
 With several clients connected at once (desktop and iPhone, one room each), only the one
 holding the floor is transcribed: the last to connect or open its microphone takes it.
 """
@@ -72,7 +75,8 @@ def backlog_policy(
     attending: Callable[[], bool] = lambda: False,
 ) -> Callable[[], str]:
     """Another client holding the floor drops everything, asleep or muted keeps the newest
-    phrase, awake (or `attending`: an outside agent has the voice) keeps them all."""
+    phrase, awake (or `attending`: a dictation, or an outside agent has the voice) keeps them
+    all."""
 
     def policy() -> str:
         holder = floor_holder()
@@ -90,6 +94,10 @@ class BacklogSTT(stt.StreamAdapter):
         super().__init__(stt=stt, vad=vad)
         self.policy: Callable[[], str] = lambda: ALL  # set once the user joins
         self._streams: weakref.WeakSet[_BacklogStream] = weakref.WeakSet()
+        # Phrases sent and not yet seen in a turn: [text, dictated].
+        # ponytail: the last 200; a single turn with more phrases would not be matched.
+        self._heard: deque[list] = deque(maxlen=200)
+        self._tail: list[str] = []  # dictated phrases the client may still be missing
 
     async def aclose(self) -> None:
         await super().aclose()
@@ -112,9 +120,70 @@ class BacklogSTT(stt.StreamAdapter):
         for stream in list(self._streams):
             stream.close_phrase()
 
+    def end_dictation(self) -> None:
+        """Everything said until now was dictated, also what is still being transcribed."""
+        for phrase in self._heard:
+            phrase[1] = True
+        self._tail = [text for text, _ in self._heard]
+        for stream in list(self._streams):
+            stream.cut_dictation()
+
+    async def dictated_tail(self, timeout: float = 4.0) -> list[str]:
+        """The last dictated phrases, once the audio before the cut is transcribed."""
+        waits = [asyncio.create_task(s.cut_reached.wait()) for s in self._streams]
+        if waits:
+            _, late = await asyncio.wait(waits, timeout=timeout)
+            for task in late:
+                task.cancel()
+        return list(self._tail)
+
+    def sent(self, text: str, dictated: bool) -> None:
+        self._heard.append([text, dictated])
+        if dictated:
+            self._tail.append(text)
+
+    def for_eurus(self, text: str, *, consume: bool = True) -> str:
+        """A turn's text without its dictated phrases. The SDK builds it joining consecutive
+        phrases, so it is matched whole; `consume` forgets them and the older ones."""
+        words, heard = text.split(), list(self._heard)
+        for first in range(len(heard)):
+            joined: list[str] = []
+            for last in range(first, len(heard)):
+                joined += heard[last][0].split()
+                if joined == words:
+                    if consume:
+                        for _ in range(last + 1):
+                            self._heard.popleft()
+                    turn = heard[first : last + 1]
+                    if not any(dictated for _, dictated in turn):
+                        return text
+                    return " ".join(t.strip() for t, dictated in turn if not dictated)
+                if joined != words[: len(joined)]:
+                    break
+        return text
+
 
 class _BacklogStream(StreamAdapterWrapper):
     CLOSING_SILENCE = 1.0  # seconds; above the VAD's min_silence_duration (0.45 s by default)
+
+    def __init__(self, *args, **kwargs) -> None:
+        self._pushed = self._forwarded = 0.0  # seconds of audio received, and given to the VAD
+        self._cut = 0.0  # where the last dictation ended, in seconds received
+        self.cut_reached = asyncio.Event()
+        self.cut_reached.set()
+        super().__init__(*args, **kwargs)
+
+    def push_frame(self, frame: rtc.AudioFrame) -> None:
+        super().push_frame(frame)
+        self._pushed += frame.duration
+
+    def cut_dictation(self) -> None:
+        """The closing silence is longer than the VAD needs: a phrase begun before the cut
+        ends before it, and one begun later ends after it."""
+        self.close_phrase()
+        self._cut = self._pushed
+        if self._cut and not self._input_ch.closed:
+            self.cut_reached.clear()
 
     def close_phrase(self) -> None:
         """Behind the frames already queued, so the phrase ends where the audio ended."""
@@ -130,6 +199,7 @@ class _BacklogStream(StreamAdapterWrapper):
         pending: deque = deque()  # (VAD event, speech end time measured when it arrived)
         arrived = asyncio.Event()
         closed = False
+        start = self._forwarded  # the VAD counts from zero; a retry starts another one
 
         async def forward_input() -> None:
             async for item in self._input_ch:
@@ -137,6 +207,7 @@ class _BacklogStream(StreamAdapterWrapper):
                     vad_stream.flush()
                 else:
                     vad_stream.push_frame(item)
+                    self._forwarded += item.duration
             vad_stream.end_input()
 
         async def collect() -> None:
@@ -155,6 +226,9 @@ class _BacklogStream(StreamAdapterWrapper):
                     await arrived.wait()
                     continue
                 event, speech_end_time = pending.popleft()
+                heard_until = start + event.timestamp
+                if heard_until >= self._cut - 0.1:  # the VAD works in windows of 32 ms
+                    self.cut_reached.set()
                 if event.type == VADEventType.START_OF_SPEECH:
                     self._event_ch.send_nowait(stt.SpeechEvent(stt.SpeechEventType.START_OF_SPEECH))
                     continue
@@ -180,6 +254,7 @@ class _BacklogStream(StreamAdapterWrapper):
                     continue
                 if not result.alternatives or not result.alternatives[0].text:
                     continue
+                self._stt.sent(result.alternatives[0].text, heard_until <= self._cut)
                 self._event_ch.send_nowait(
                     stt.SpeechEvent(
                         type=stt.SpeechEventType.FINAL_TRANSCRIPT,

@@ -4,6 +4,7 @@ write that file; "preguntar" ends the turn with a question card)."""
 
 import json
 import sys
+import time
 
 pending: dict[int, tuple[str, int, str]] = {}  # our request id → (session, prompt id, kind)
 next_id = 1000
@@ -48,10 +49,13 @@ for line in sys.stdin:
     elif method == "session/load":
         names = [m["name"] for m in params.get("mcpServers", [])]
         said = " ".join(["viejo", *names])
+        time.sleep(0.5)  # a client that reconnects after a restart sees what the replay causes
         update(
             params["sessionId"],
             {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": said}},
         )
+        old = {"sessionUpdate": "tool_call", "toolCallId": "old-sub", "title": "Task"}
+        update(params["sessionId"], {**old, "rawInput": {"subagent_type": "explorer"}})
         result = {}
     elif method == "session/list":
         result = {

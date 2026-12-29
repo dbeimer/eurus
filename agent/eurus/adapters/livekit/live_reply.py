@@ -15,7 +15,8 @@ SOURCE = "live_reply"
 SUB = "voice"  # this viewer of the session, in the ACP host
 SENTENCE = re.compile(r"[.!?…。！？\n]+(?=\s|$)")
 SLACK = 300  # characters past the cap to look for the end of the sentence
-NOT_READ = ("direct-", "flow-")  # typed in the panel, or a flow's: never announced either
+# Typed in the panel, answered on screen, or a flow's: never announced either.
+NOT_READ = ("direct-", "turn-seen-", "flow-")
 
 
 class LiveReply(Source):

@@ -5,6 +5,7 @@ import pytest
 
 from eurus.adapters.livekit import conversation_history
 from eurus.application import context_files as cf
+from eurus.application.state import ConversationState
 
 
 def rpc(monkeypatch, tmp_path):
@@ -86,3 +87,85 @@ async def test_delete_a_saved_conversation_but_never_the_current(monkeypatch, tm
     listed = (await call("conversationList"))["conversations"]
     assert [c["id"] for c in listed] == ["20260102-100000"]
     assert (await call("conversationDelete", id="../last"))["code"] == "not_found"
+
+
+@pytest.mark.asyncio
+async def test_long_conversation_resumes_compacted_and_a_short_one_whole(monkeypatch, tmp_path):
+    import asyncio
+    from unittest.mock import AsyncMock, Mock
+
+    from livekit.agents import llm
+
+    from eurus.adapters.livekit import conversation_context as cc
+    from eurus.adapters.livekit.session import SessionRuntime
+
+    monkeypatch.setattr(cf, "DIR", tmp_path / "conversations")
+    monkeypatch.setattr(cf, "KEEP", 30)
+    monkeypatch.setattr(cc, "summarize", AsyncMock(return_value="resumen breve"))
+    for cid, count in (("20260101-100000", cc.LONG + 2), ("20260102-100000", cc.LONG)):
+        cf.start(cid)
+        for i in range(count):
+            cf.message("assistant" if i % 2 else "user", f"mensaje {i}")
+    cf.start("20260103-100000")
+    cf.message("user", "hoy")
+
+    runtime = SessionRuntime(Mock(_activity=None))
+    runtime.state.state = "listening"
+
+    async def update(ctx):
+        runtime.agent.chat_ctx = ctx
+
+    async def done():
+        runtime.state.result = SimpleNamespace(code="reset_complete")
+        runtime.agent.chat_ctx = llm.ChatContext()
+
+    def launch(_what):
+        runtime.interaction.task = asyncio.ensure_future(done())
+        return True
+
+    runtime.agent = SimpleNamespace(chat_ctx=llm.ChatContext(), update_chat_ctx=update)
+    runtime.interaction = SimpleNamespace(launch=launch, task=None)
+    methods = {}
+    participant = SimpleNamespace(register_rpc_method=lambda name, fn: methods.setdefault(name, fn))
+    conversation_history.register(participant, runtime)
+
+    async def resume(cid):
+        data = SimpleNamespace(payload=json.dumps({"id": cid}))
+        assert json.loads(await methods["conversationResume"](data))["code"] == "resumed"
+        await asyncio.gather(*runtime._event_tasks)
+        return [i.text_content for i in runtime.agent.chat_ctx.items]
+
+    assert await resume("20260101-100000") == [cc.COMPACTED + "resumen breve"]
+    kept = cf.messages("20260101-100000")  # the window reads it whole
+    assert len(kept) == cc.LONG + 3 and kept[-1]["role"] == "summary"
+    assert not cc.is_long("20260101-100000")  # already compacted: not again
+    assert len(await resume("20260102-100000")) == cc.LONG
+
+
+@pytest.mark.asyncio
+async def test_the_voice_offer_resumes_compacted_once_its_reply_ends(monkeypatch, tmp_path):
+    from unittest.mock import AsyncMock, Mock
+
+    from livekit.agents import llm
+
+    from eurus.adapters.livekit import conversation_context as cc
+
+    monkeypatch.setattr(cf, "DIR", tmp_path / "conversations")
+    monkeypatch.setattr(cf, "KEEP", 30)
+    cf.start("20260101-100000")
+    for i in range(cc.LONG + 2):
+        cf.message("assistant" if i % 2 else "user", f"mensaje {i}")
+    cf.start()
+    agent = SimpleNamespace(
+        chat_ctx=llm.ChatContext(), update_chat_ctx=AsyncMock(), rebuild=AsyncMock()
+    )
+    runtime = Mock(
+        state=ConversationState(),
+        session=Mock(_activity=None),
+        agent=agent,
+        bus=SimpleNamespace(emit=AsyncMock()),
+    )
+    agent.resume_offer = offer = cc.ResumeOffer(runtime, "20260101-100000", 0, [], True)
+    assert (await offer._resume(None)).startswith("resumed")
+    runtime.request_compact.assert_called_once_with("resume")
+    runtime.session.llm.forget.assert_called_once_with()

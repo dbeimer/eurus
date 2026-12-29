@@ -2,13 +2,16 @@
 
 import asyncio
 import json
+import signal
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
-from eurus.adapters.livekit.task_rpc import TaskEngine, users_turn
+from eurus.adapters.livekit.judging import run_commands
+from eurus.adapters.livekit.task_rpc import TaskEngine, TaskNotices, users_turn
+from eurus.application.mailbox import Drop, Keep
 from eurus.code_agents.host import confine
 from eurus.config.settings import tasks_options
 
@@ -23,6 +26,12 @@ class Host:
         self.calls: list[tuple[str, dict]] = []
         self.listeners: list = []
         self.answers: dict[str, dict] = {}
+        self.models: list[str] = []  # what the agent offers now; the first, the one in use
+
+    def _options(self, session):
+        listed = [{"modelId": m, "name": m.title()} for m in self.models]
+        current = session.get("model") or (self.models or [None])[0]
+        return {"models": {"availableModels": listed, "currentModelId": current}}
 
     async def call(self, op, timeout=30, **args):
         self.calls.append((op, args))
@@ -33,13 +42,32 @@ class Host:
             return self.answers[op]
         if op == "open":
             sid = f"acp-{len(self.sessions) + 1}"
-            self.sessions.append({"session": sid, "kind": args.get("kind"), "busy": True,
-                                  "task": args.get("task")})  # fmt: skip
-            return {"session": sid, "cwd": args["cwd"], "isolated": args.get("isolate", False)}
+            self.sessions.append({"session": sid, "kind": args.get("kind"),
+                                  "busy": "message" in args, "task": args.get("task")})  # fmt: skip
+            return {"session": sid, "cwd": args["cwd"], "isolated": args.get("isolate", False),
+                    "init": self._options({})}  # fmt: skip
+        session = next((s for s in self.sessions if s["session"] == args.get("id")), {})
+        if op == "options":
+            return {"options": self._options(session)}
+        if op == "set_option":
+            session["model"] = args["value"]
+        if op in ("prompt", "to_code"):
+            session["busy"] = True
+        if op == "to_code":
+            session.update(kind="code", question=None)
+            return {"session": args["id"], "turnId": args["turnId"], "cwd": args["cwd"],
+                    "isolated": False, "spent": {"seconds": 5, "tokens": {"input": 7}}}  # fmt: skip
         return {"ok": True}
 
     def of(self, op):
-        return [a for name, a in self.calls if name == op]
+        """Its calls, but the first message of a task session: `first_message` has it."""
+        return [a for name, a in self.calls
+                if name == op and "turn-task" not in str(a.get("turnId"))]  # fmt: skip
+
+    def rest(self):
+        """Every turn is over."""
+        for session in self.sessions:
+            session["busy"] = False
 
     def get(self, sid):
         return next(s for s in self.sessions if s["session"] == sid)
@@ -76,6 +104,19 @@ def engine(root, host):
 
 async def act(engine, action, **p):
     return await engine.act({"action": action, **p}, by_user=True)
+
+
+def first_message(host) -> str:
+    return next(a["content"] for op, a in reversed(host.calls)
+                if op == "prompt" and "turn-task" in a["turnId"])  # fmt: skip
+
+
+def write_documents(engine, ref, plan="## Uno\na\n"):
+    folder = engine.files.folder(*ref.split("/"))
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "resumen.md").write_text("## Objetivo\nentrar\n")
+    (folder / "plan.md").write_text(plan)
+    return folder
 
 
 async def add(engine, title="Arreglar login", **p):
@@ -156,7 +197,7 @@ async def test_a_task_session_gets_its_brief_folder_and_protection(engine, host,
     assert opened["kind"] == "task" and opened["task"] == ref and opened["cwd"] == str(repo)
     assert opened["writable"] == [str(folder), str(repo / "openspec" / "changes")]
     assert opened["protected"] == [str(repo)]
-    assert "tarjeta `plan`" in opened["message"] and str(folder) in opened["message"]
+    assert "tarjeta `review`" in first_message(host) and str(folder) in first_message(host)
     assert "## Siguiente paso" in (folder / "resumen.md").read_text()
     assert (await engine.rpc_get({"ref": ref}))["session"] == "acp-1"
     again = await act(engine, "start", ref=ref)
@@ -174,7 +215,7 @@ async def test_a_lost_session_is_replaced_from_the_summary_only(engine, host, ro
     (root / "demo/tareas/arreglar-login/resumen.md").write_text("## Objetivo\nentrar")
     host.sessions.clear()
     await act(engine, "start", ref=ref)
-    message = host.of("open")[-1]["message"]
+    message = first_message(host)
     assert "Continúas" in message and "entrar" in message
 
 
@@ -191,13 +232,236 @@ async def test_the_limit_queues_and_starts_in_order_once(engine, host):
     assert len(host.of("open")) == 5
 
 
-async def test_models_by_level_and_a_rejected_one_is_told(engine, host):
-    engine.options["models"]["high"] = "claude/opus"
-    host.answers["open"] = {"session": "x", "modelError": "no"}
-    out = await act(engine, "add", title="Difícil", level="high", start=True)
-    assert out["ok"] and out["warnings"]
-    assert (host.of("open")[0]["profile"], host.of("open")[0]["model"]) == ("claude", "opus")
-    engine.queue.post.assert_awaited()
+async def test_a_task_waits_for_the_model_the_user_wants_among_the_ones_offered(engine, host):
+    host.models = ["grande", "rapido"]
+    out = await act(engine, "add", title="Difícil", project="demo", level="high", start=True)
+    assert out["needs_model"] and [m["id"] for m in out["models"]] == host.models
+    ref = out["task"]["ref"]
+    assert not host.sessions[0]["busy"] and (await engine.rpc_get({"ref": ref}))["needsModel"]
+    gone = await act(engine, "start", ref=ref, model="retirado")
+    assert gone["code"] == "model_unavailable" and gone["models"]
+    out = await act(engine, "start", ref=ref, model="Rapido", proposed_model="grande",
+                    model_reason="es difícil")  # fmt: skip
+    assert out["existed"] and "needs_model" not in out and len(host.of("open")) == 1
+    assert host.sessions[0]["model"] == "rapido" and "Ahora ofrece: grande" in first_message(host)
+    stage = (await engine.rpc_get({"ref": ref}))["stages"]["analysis"]
+    assert (stage["model"], stage["proposed"]) == ("rapido", "grande")
+    assert stage["chosen_by"] == "usuario"
+    assert (stage["level"], stage["reason"]) == ("high", "es difícil")
+
+
+async def test_a_model_named_from_the_start_is_not_asked_and_a_missing_one_is_told(engine, host):
+    host.models = ["grande", "rapido"]
+    out = await act(engine, "add", title="Uno", start=True, model="rapido")
+    assert "needs_model" not in out and host.sessions[0]["busy"]
+    out = await act(engine, "add", title="Dos", start=True, model="retirado")
+    assert out["needs_model"] and "retirado" in out["warnings"][0]
+    engine.options["max_active"] = 1
+    queued = await act(engine, "add", title="Tres", start=True)
+    assert queued["queued"] and not engine.queue.post.await_count
+    host.rest()
+    await engine.pump()  # nobody is waiting for its answer now: a notice has Eurus propose one
+    assert engine.queue.post.await_args.args[0].kind == "task_model"
+
+
+async def test_the_proposal_marks_one_of_the_models_offered(engine, host):
+    host.models = ["grande", "rapido"]
+    engine._voice_llm = lambda: None
+    engine._complete = AsyncMock(return_value='```{"model": "grande", "reason": "es largo"}```')
+    ref = (await act(engine, "add", title="Uno", start=True))["task"]["ref"]
+    await engine.idle()
+    got = await engine.rpc_get({"ref": ref})
+    assert (got["proposed"], got["reason"]) == ("grande", "es largo")
+
+
+async def test_creating_the_session_of_a_task_twice_gives_the_same_one(engine, host):
+    ref = await add(engine)
+    first = await engine.gate("acp_create_session", {"task": ref, "message": "haz esto"})
+    assert first["success"] and "haz esto" in first_message(host)
+    again = await engine.gate("acp_create_session", {"task": ref, "message": "y esto"})
+    assert again["existed"] and again["session"] == first["session"]
+    assert "acp_send" in again["detail"]
+    assert (await act(engine, "start", ref=ref))["session"] == first["session"]
+    host.sessions.append({"session": "otra", "used": True})
+    refused = await engine.gate("acp_send", {"task": ref, "session": "otra", "message": "x"})
+    assert refused["error"] == "use_task_session" and refused["session"] == first["session"]
+    assert len(host.of("open")) == 1
+
+
+async def test_a_session_opened_apart_and_linked_is_the_one_of_its_task(engine, host):
+    host.sessions.append({"session": "s1"})
+    ref = await add(engine)
+    await act(engine, "link", ref=ref, session="s1")
+    assert (await act(engine, "start", ref=ref))["session"] == "s1" and not host.of("open")
+    write_documents(engine, ref)
+    await review(engine, host, ref, session="s1")
+    await answer(engine, "q-r", "approve")
+    assert [p["text"] for p in engine.points("demo", "arreglar-login")] == ["Va"]
+    assert not host.of("to_code") and not host.of("open")  # it writes the code itself
+
+
+# ── One approval ────────────────────────────────────────────────────────────
+
+
+async def review(engine, host, ref, rid="q-r", session=None, **card):
+    """The session shows the card that approves its plan and starts its code."""
+    host.rest()
+    sid = session or engine.resolve(ref)[1].meta["sesion"]
+    card = {"kind": "review", "title": "Plan", "criteria": [{"text": "Va", "command": "true"}],
+            "handoff": ORDER, "level": "medium", **card}  # fmt: skip
+    question = {"id": rid, "session": sid, "kind": "question", "card": card, "turn": "turn-1"}
+    host.get(sid)["question"] = question
+    engine.on_event({"ev": "request", "request": question})
+    await engine.idle()
+
+
+async def analysed(engine, host, **p):
+    host.models = ["grande", "rapido"]
+    ref = await add(engine, type="analizar", start=True, model="grande", **p)
+    write_documents(engine, ref)
+    return ref
+
+
+async def test_approving_starts_the_code_in_the_same_session_without_another_card(engine, host):
+    ref = await analysed(engine, host)
+    refused = await engine.code_start({**ORDER, "task": ref, "user_ordered": True})
+    assert refused["code"] == "analysis_not_approved"
+    await review(engine, host, ref, model="rapido", model_reason="solo edita")
+    assert (await engine.code_start({**ORDER, "task": ref}))["code"] == "analysis_not_approved"
+    engine.on_event({"ev": "resolved", "request": "q-r", "option": "approve", "by": "user"})
+    host.get("acp-1")["question"] = None
+    await engine.idle()
+    [moved] = host.of("to_code")
+    assert (moved["id"], moved["model"]) == ("acp-1", "rapido")
+    folder = engine.files.folder(*ref.split("/"))
+    assert f"{folder}/plan.md" in moved["message"] and "1. Va" in moved["message"]
+    assert len(host.of("open")) == 1 and not host.of("question")
+    got = await engine.rpc_get({"ref": ref})
+    assert got["session"] == "acp-1" and got["codeSessions"] == [] and got["stage"] == "codigo"
+    code, analysis = got["stages"]["code"], got["stages"]["analysis"]
+    assert (code["model"], code["chosen_by"], code["level"]) == (
+        "rapido", "propuesta aceptada", "medium"
+    )  # fmt: skip
+    assert analysis["result"] == "aprobado" and analysis["tokens"]["input"] == 7
+
+
+async def test_the_model_changed_on_the_card_is_the_one_used(engine, host):
+    ref = await analysed(engine, host)
+    await review(engine, host, ref, model="rapido", model_reason="solo edita")
+    host.get("acp-1")["question"] = None
+    engine.on_event({"ev": "resolved", "request": "q-r", "option": "approve", "by": "user",
+                     "model": "grande"})  # fmt: skip
+    await engine.idle()
+    assert host.of("to_code")[0]["model"] == "grande"
+    code = engine.state(*ref.split("/"))["stages"]["code"]
+    assert (code["proposed"], code["chosen_by"]) == ("rapido", "usuario")
+
+
+async def test_eurus_alone_approves_nothing(engine, host):
+    ref = await analysed(engine, host)
+    await review(engine, host, ref)
+    await answer(engine, "q-r", "approve", by="eurus")
+    assert not host.of("to_code") and not engine.approved(*ref.split("/"))
+
+
+async def test_a_plan_changed_after_it_was_shown_or_approved_is_asked_again(engine, host):
+    ref = await analysed(engine, host)
+    await review(engine, host, ref)
+    write_documents(engine, ref, "Un párrafo antes de todo\n## Uno\na\n")
+    assert (await act(engine, "approve_rest", ref=ref))["code"] == "stale_review"
+    host.get("acp-1")["question"] = None
+    await answer(engine, "q-r", "approve")
+    assert not host.of("to_code") and "otra vez" in host.of("prompt")[-1]["content"]
+    assert engine.queue.post.await_args.args[0].kind == "task_stale"
+    await review(engine, host, ref, rid="q-2")
+    host.get("acp-1")["question"] = None
+    await answer(engine, "q-2", "later")
+    write_documents(engine, ref, "## Uno\notra cosa\n")
+    assert (await act(engine, "program", ref=ref))["code"] == "stale_review"
+    host.rest()
+    assert (await engine.code_start({**ORDER, "task": ref}))["code"] == "analysis_not_approved"
+
+
+async def test_left_for_later_opens_nothing_until_it_is_asked_for(engine, host):
+    ref = await analysed(engine, host)
+    await review(engine, host, ref, model="rapido", model_reason="solo edita")
+    host.get("acp-1")["question"] = None
+    await answer(engine, "q-r", "later")
+    got = await engine.rpc_get({"ref": ref})
+    assert not host.of("to_code") and got["deferred"] and engine.approved(*ref.split("/"))
+    assert got["codeModel"] == "rapido" and len(got["codeModels"]) == 2
+    await propose(engine, host, ref)  # the agent insists: the user already said when
+    assert "después" in host.of("dismiss")[-1]["message"] and not host.of("to_code")
+    assert (await act(engine, "program", ref=ref, model="grande"))["ok"]
+    await engine.idle()
+    assert host.of("to_code")[0]["model"] == "grande"
+    assert not (await engine.rpc_get({"ref": ref}))["deferred"]
+
+
+@pytest.mark.parametrize("start", [False, True])
+async def test_the_last_part_accepted_leaves_a_button_unless_the_user_said_go(engine, host, start):
+    ref = await analysed(engine, host)
+    await review(engine, host, ref)
+    assert (await act(engine, "approve_rest", ref=ref, start=start))["ok"]
+    [sent] = host.of("respond")
+    assert sent["option"] == ("approve" if start else "later")
+    host.get("acp-1")["question"] = None
+    await answer(engine, "q-r", sent["option"])
+    assert len(host.of("to_code")) == start
+    assert bool((await engine.rpc_get({"ref": ref}))["deferred"]) is not start
+
+
+async def test_an_approved_plan_starts_without_asking_and_only_if_nothing_was_added(engine, host):
+    ref = await analysed(engine, host)
+    await review(engine, host, ref, handoff=None)
+    host.get("acp-1")["question"] = None
+    await answer(engine, "q-r", "approve")
+    engine.user_ordering = lambda: False
+    offered = await engine.code_start({**ORDER, "task": ref})
+    assert offered["code"] == "needs_model" and len(offered["models"]) == 2
+    host.models = ["grande"]
+    outside = {**ORDER, "context_file": "/otra/parte.md"}
+    assert (await engine.code_start({**outside, "task": ref}))["asked"] and not host.of("to_code")
+    await propose(engine, host, ref)  # the agent's own card, with nothing new
+    assert host.of("to_code")[0]["request"] == "q-1" and "q-1" not in engine.asked
+
+
+async def test_an_analysis_is_not_approved_without_its_plan_and_summary(engine, host):
+    ref = await add(engine, type="analizar", start=True)
+    await review(engine, host, ref)
+    told = host.of("dismiss")[0]["message"]
+    assert "resumen.md" in told and "plan.md" in told
+    assert (await act(engine, "approve_rest", ref=ref))["code"] == "documents_missing"
+    write_documents(engine, ref)
+    await review(engine, host, ref, criteria=[])
+    assert "criteria" in host.of("dismiss")[1]["message"]
+
+
+async def test_each_stage_adds_what_its_turns_took(engine, host):
+    ref = await analysed(engine, host)
+    for turn in ("t1", "t1", "t2"):  # told twice counts once
+        engine.on_event({"ev": "notice", "notice": {
+            "session": "acp-1", "turnId": turn, "stopReason": "end_turn", "response": "ya",
+            "spent": {"seconds": 2, "tokens": {"input": 3, "output": 1}}}})  # fmt: skip
+        await engine.idle()
+    stage = engine.state(*ref.split("/"))["stages"]["analysis"]
+    assert stage["seconds"] == 4 and stage["tokens"] == {"input": 6, "output": 2}
+    assert "code" not in engine.state(*ref.split("/"))["stages"]
+
+
+async def test_its_own_result_is_not_sent_back_and_what_fails_stops_after_a_few(engine, host):
+    ref = await analysed(engine, host)
+    await review(engine, host, ref, criteria=[{"text": "Va", "command": "false"}])
+    host.get("acp-1")["question"] = None
+    await answer(engine, "q-r", "approve")
+    engine.queue.post.reset_mock()
+    for n in range(5):
+        await end_turn(engine, host, f"t{n}", marks=[1])
+    sent = host.of("prompt")
+    assert len(sent) == 3 and all("no pasan" in p["content"] for p in sent)
+    assert not any("Resultado de la sesión" in p["content"] for p in sent)
+    assert "tras 3 intentos" in engine.queue.post.await_args.args[0].text
+    assert engine.state(*ref.split("/"))["stages"]["code"]["result"] == "0/1 criterios"
 
 
 async def test_no_sandbox_leaves_the_task_pending(engine, host):
@@ -228,6 +492,8 @@ async def test_code_start_direct_asked_invalid_and_unapproved(engine, host):
     ref = await add(engine, type="analizar")
     assert (await engine.code_start({**ORDER, "task": ref}))["code"] == "analysis_not_approved"
     ref = await add(engine, "Otra", type="hacer", start=True)
+    assert (await engine.code_start({**ORDER, "task": ref}))["code"] == "busy"
+    host.rest()
     assert (await engine.code_start({**ORDER, "task": ref}))["asked"]
     card = host.of("question")[-1]["card"]
     assert card["kind"] == "code" and card["handoff"]["objective"] == "login"
@@ -235,6 +501,7 @@ async def test_code_start_direct_asked_invalid_and_unapproved(engine, host):
 
 
 async def propose(engine, host, ref, rid="q-1"):
+    host.rest()
     sid = engine.resolve(ref)[1].meta["sesion"]
     question = {"id": rid, "session": sid, "kind": "question",
                 "card": {"kind": "code", "title": "c", "handoff": ORDER}}  # fmt: skip
@@ -253,12 +520,13 @@ async def test_the_answer_to_a_proposal(engine, host, option):
     await propose(engine, host, ref)
     await answer(engine, "q-1", option)
     await answer(engine, "q-1", option)
-    code = [a for a in host.of("open") if a["kind"] == "code"]
-    assert len(code) == (1 if option == "accept" else 0)
+    assert len(host.of("to_code")) == (1 if option == "accept" else 0)
+    assert len(host.of("open")) == 1
     assert bool((await engine.rpc_get({"ref": ref}))["deferred"]) == (option == "later")
     if option == "later":
         assert (await act(engine, "program", ref=ref))["ok"]
-        assert host.of("open")[-1]["kind"] == "code"
+        await engine.idle()
+        assert len(host.of("to_code")) == 1 == len(host.of("open"))
 
 
 async def test_a_postponed_proposal_goes_stale_when_the_plan_changes(engine, host, root):
@@ -278,9 +546,9 @@ async def test_code_without_an_approved_analysis_is_sent_back(engine, host):
     )
 
 
-async def test_the_result_reaches_the_task_once_and_unvalidated_without_block(engine, host):
+async def test_the_result_of_an_earlier_separate_session_reaches_the_task_once(engine, host):
     ref = await add(engine, type="hacer", start=True)
-    await engine.code_start({**ORDER, "task": ref, "user_ordered": True})
+    host.sessions.append({"session": "acp-2", "kind": "code", "task": ref})
     notice = {"session": "acp-2", "turnId": "t9", "stopReason": "end_turn", "response": "ya"}
     for _ in range(2):
         engine.on_event({"ev": "notice", "notice": notice})
@@ -291,8 +559,7 @@ async def test_the_result_reaches_the_task_once_and_unvalidated_without_block(en
 
 async def test_review_by_parts_approves_once_everything_is_accepted(engine, host, root):
     ref = await add(engine, start=True)
-    plan = root / "demo/tareas/arreglar-login/plan.md"
-    plan.write_text("## Uno\na\n## Dos\nb\n")
+    plan = write_documents(engine, ref, "## Uno\na\n## Dos\nb\n") / "plan.md"
     host.sessions[0]["question"] = {"id": "q-r", "card": {"kind": "review"}}
     got = await engine.rpc_get({"ref": ref})
     assert [(r["part"], r["accepted"]) for r in got["review"]] == [("Uno", False), ("Dos", False)]
@@ -333,8 +600,10 @@ async def test_checks_run_only_accepted_commands_confined_while_analysing(engine
     engine.on_event({"ev": "request", "request": plan})
     await engine.idle()
     await answer(engine, "q-p", "go")
+    assert "`true` · validado: comando" in listed.read_text()  # just accepted: they run now
+    assert not host.of("prompt") and not host.of("question")
     report = (await act(engine, "check", ref=ref))["checks"]
-    assert report["passed"] == ["Pasa"]
+    assert report["passed"] == []
     assert [f["point"] for f in report["failed"]] == ["Escribe", "No existe"]
     assert report["not_accepted"] == ["echo otro"] and report["yours"] == ["A mano"]
     assert not (repo / "a.py").exists()
@@ -429,6 +698,7 @@ async def test_software_factory_from_a_task_never_works_in_the_original(
         {**ORDER, "task": ref, "flow": "software-factory", "user_ordered": True}
     )
     assert out["ok"], out
+    await engine.idle()
     [opened] = host.of("open")
     assert opened["cwd"] == str(repo) and opened["isolate"] and "message" not in opened
     [run] = engine.flows.runs.values()
@@ -443,7 +713,7 @@ async def test_software_factory_from_a_task_never_works_in_the_original(
 async def test_one_due_task_points_its_notice_at_it(engine):
     ref = await add(engine, due="2026-12-23")
     await engine.announce_due(datetime(2026, 12, 23, 10))
-    assert engine.queue.post.await_args.args[0].data == {"ref": f"task:{ref}"}
+    assert engine.queue.post.await_args.args[0].data["ref"] == f"task:{ref}"
 
 
 async def test_eurus_cannot_complete_a_task_on_its_own(engine):
@@ -483,7 +753,7 @@ async def test_a_proposal_survives_a_session_that_does_not_open(engine, host, ho
     working = host.call
 
     async def broken(op, timeout=30, **args):
-        if op == "open":
+        if op == "to_code":
             raise RuntimeError("boom")
         return await working(op, timeout, **args)
 
@@ -494,9 +764,13 @@ async def test_a_proposal_survives_a_session_that_does_not_open(engine, host, ho
         await answer(engine, "q-1", "accept")
         engine.queue.post.assert_awaited()
     else:
-        assert (await act(engine, "program", ref=ref))["code"] == "failed"
+        assert (await act(engine, "program", ref=ref))["starting"]
+        await engine.idle()
+        engine.queue.post.assert_awaited()
     host.call = working
     assert (await act(engine, "program", ref=ref))["ok"]
+    await engine.idle()
+    assert len(host.of("to_code")) == 1
 
 
 async def finished_stage(engine, session="acp-1", turn="t1"):
@@ -592,7 +866,8 @@ async def test_project_work_needs_a_task_and_leaves_its_progress(engine, host, r
     assert (engine.files.folder("demo", "arreglar-login") / "avance.md").read_text().count(
         "Login arreglado"
     ) == 1
-    assert engine.queue.post.await_args.args[0].kind == "task_cover"
+    engine.queue.post.assert_not_awaited()  # one notice per turn: the session's
+    assert f"{ref}: Arreglar login" in await engine.cover("s1")
 
 
 async def test_a_session_moves_between_tasks_when_linked(engine, host):
@@ -646,4 +921,335 @@ async def test_a_new_task_prefers_a_new_session(engine, host):
     args = {"message": "haz", "task": ref, "session": "old"}
     assert (await engine.gate("acp_send", args))["error"] == "new_session_preferred"
     assert await engine.gate("acp_send", {**args, "reuse": True}) is None
-    assert await engine.gate("acp_create_session", {"task": ref, "message": "haz"}) is None
+
+
+async def test_checks_inherit_neither_the_env_file_nor_the_ignored_signals(tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text("EURUS_PRUEBA=del-archivo\n")
+    monkeypatch.setattr("eurus.config.settings.PROJECT_DIR", tmp_path)
+    monkeypatch.setenv("EURUS_PRUEBA", "secreta")
+    monkeypatch.setenv("OTRA_PRUEBA", "visible")
+    before = signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    try:
+        commands = ['echo "[$EURUS_PRUEBA][$OTRA_PRUEBA]"', "kill -TERM $$; echo vivo"]
+        results = [(code, out) async for _, code, out in run_commands(commands, None, 10)]
+        assert signal.getsignal(signal.SIGTERM) is signal.SIG_IGN  # Eurus's own, untouched
+    finally:
+        signal.signal(signal.SIGTERM, before)
+    assert results == [(0, "[][visible]\n"), (-signal.SIGTERM, "")]
+
+
+# ── Acceptance criteria ─────────────────────────────────────────────────────
+
+CRITERIA = [
+    {"text": "Existe a", "command": "test -f a"},
+    {"text": "Existe b", "command": "test -f b"},
+    {"text": "Se ve bien", "by_user": True},
+]
+BLOCK = '```eurus-result\n{"changed": "login", "validated": "pytest"}\n```'
+
+
+async def accept_plan(engine, ref, criteria=CRITERIA, rid="q-plan", option="go"):
+    engine.core.rest()
+    sid = engine.resolve(ref)[1].meta["sesion"]
+    card = {"kind": "plan", "title": "Plan", "criteria": criteria}
+    question = {"id": rid, "session": sid, "kind": "question", "card": card}
+    engine.on_event({"ev": "request", "request": question})
+    await engine.idle()
+    await answer(engine, rid, option)
+
+
+async def coding(engine, host, tmp_path, criteria=CRITERIA):
+    """A task with its criteria agreed and its coding session at work in a folder of its own."""
+    tree = tmp_path / "worktree"
+    tree.mkdir()
+    ref = await add(engine, type="hacer", start=True)
+    await accept_plan(engine, ref, criteria)
+    await engine.code_start({**ORDER, "task": ref, "user_ordered": True})
+    await engine.idle()
+    host.get("acp-1")["cwd"] = str(tree)
+    host.calls.clear()
+    return ref, tree
+
+
+async def mark(engine, ref, number, key="t#1"):
+    engine.on_event({"ev": "criterion", "session": "acp-1", "task": ref, "number": number,
+                     "turnId": "t1", "key": key})  # fmt: skip
+    await engine.idle()
+
+
+async def end_turn(engine, host, turn="t1", response=BLOCK, busy=False, **extra):
+    host.get("acp-1")["busy"] = busy
+    notice = {"session": "acp-1", "turnId": turn, "stopReason": "end_turn",
+              "response": response, **extra}  # fmt: skip
+    engine.on_event({"ev": "notice", "notice": notice})
+    await engine.idle()
+
+
+async def states(engine, ref):
+    return [p["state"] for p in (await engine.rpc_get({"ref": ref}))["checklist"]]
+
+
+async def test_live_checklist_moves_with_each_mark_and_only_commands_validate(
+    engine, host, tmp_path
+):
+    ref, tree = await coding(engine, host, tmp_path)
+    (tree / "a").touch()
+    await mark(engine, ref, 1, "t#1")
+    assert await states(engine, ref) == ["validated", "open", "open"]
+    before = engine.rev
+    await mark(engine, ref, 2, "t#2")  # its command fails: still working, no reproach
+    assert await states(engine, ref) == ["validated", "claimed", "open"] and engine.rev > before
+    await mark(engine, ref, 3, "t#3")  # the user's
+    await mark(engine, ref, 9, "t#4")
+    assert await states(engine, ref) == ["validated", "claimed", "open"]
+    assert not host.of("prompt") and not host.of("question")
+    [listed] = (await engine.rpc_list({}))["tasks"]
+    assert listed["criteria"] == {"validated": 1, "total": 3}
+
+
+async def test_live_checklist_every_turn_runs_all_again_and_returns_what_fails(
+    engine, host, tmp_path
+):
+    ref, tree = await coding(engine, host, tmp_path)
+    (tree / "a").touch()
+    await mark(engine, ref, 1)
+    (tree / "a").unlink()  # broken later in the same turn
+    (tree / "b").touch()
+    engine._complete = AsyncMock()
+    await end_turn(engine, host, marks=[1, 2])
+    assert await states(engine, ref) == ["open", "validated", "open"]
+    [sent] = host.of("prompt")
+    assert sent["id"] == "acp-1" and "Cambió: login" not in sent["content"]
+    assert "no pasan" in sent["content"] and "Existe a" in sent["content"]
+    assert "Existe b" not in sent["content"]
+    engine._complete.assert_not_awaited()
+
+
+async def test_live_checklist_unmarked_criteria_go_back_once_then_the_user_is_told(
+    engine, host, tmp_path
+):
+    ref, tree = await coding(engine, host, tmp_path)
+    (tree / "a").touch()
+    await end_turn(engine, host)
+    [sent] = host.of("prompt")  # nobody marked b, and it is not done: back to the coding session
+    assert sent["id"] == "acp-1" and "2. Existe b" in sent["content"]
+    assert "Existe a" not in sent["content"] and "Se ve bien" not in sent["content"]
+    assert await states(engine, ref) == ["validated", "open", "open"]
+    engine.queue.post.reset_mock()
+    await end_turn(engine, host, "t2", "No se puede sin la clave")
+    assert "no pasan" in host.of("prompt")[-1]["content"] and len(host.of("prompt")) == 2
+    told = [c.args[0] for c in engine.queue.post.await_args_list]
+    assert any(e.kind == "task_criteria" and "Existe b" in e.text for e in told)
+
+
+async def test_live_checklist_a_result_cut_with_its_process_is_resumed(
+    engine, host, root, tmp_path
+):
+    ref, tree = await coding(engine, host, tmp_path)
+    host.sessions.append({"session": "acp-2", "kind": "code", "task": ref})
+    with engine.editing(*ref.split("/")) as state:
+        state["unsent"] = {"t1": {"session": "acp-2", "response": BLOCK, "pid": None}}
+        state["returned"] = {"acp-2": "-"}
+    other = TaskEngine(root, host, options=tasks_options({}), queue=engine.queue)
+    await other._resume_results()
+    await other._resume_results()
+    assert [p["id"] for p in host.of("prompt")] == ["acp-1"]
+
+
+async def test_live_checklist_the_handoff_numbers_only_what_the_agent_marks(engine, host, tmp_path):
+    ref = await add(engine, type="hacer", start=True)
+    await accept_plan(engine, ref, [CRITERIA[2], *CRITERIA[:2]])
+    await engine.code_start({**ORDER, "task": ref, "user_ordered": True})
+    await engine.idle()
+    message = host.of("to_code")[-1]["message"]
+    assert "2. Existe a (se comprueba con `test -f a`)\n3. Existe b" in message
+    assert "`Criterio N: hecho`" in message and "Se ve bien" not in message
+
+
+async def test_agreed_criteria_become_the_checklist_and_keep_what_was_validated(engine, host, root):
+    ref = await add(engine, type="analizar", start=True)
+    listed = root / "demo/tareas/arreglar-login/checklist.md"
+    await accept_plan(engine, ref, option="change")
+    assert not listed.exists()
+    await accept_plan(engine, ref, rid="q-2")
+    assert listed.read_text() == (
+        "- [ ] Existe a · comprobar: `test -f a`\n- [ ] Existe b · comprobar: `test -f b`\n"
+        "- [ ] Se ve bien · lo compruebas tú\n"
+    )
+    assert engine.state("demo", "arreglar-login")["commands"] == ["test -f a", "test -f b"]
+    assert not host.of("prompt")  # what is not done yet is nobody's failure
+    await act(engine, "check_point", ref=ref, index=2)
+    await accept_plan(engine, ref, [CRITERIA[2], {"text": "Va", "command": "true"}], "q-3")
+    assert listed.read_text() == (
+        "- [x] Se ve bien · lo compruebas tú · validado: usuario\n"
+        "- [x] Va · comprobar: `true` · validado: comando\n"
+    )
+    await accept_plan(engine, ref, [], "q-4")  # a plan of steps takes nothing back
+    assert engine.state("demo", "arreglar-login")["commands"] == ["true"]
+
+
+async def test_agreed_criteria_are_required_before_proposing_code(engine, host):
+    ref = await add(engine, type="analizar", start=True)
+    write_documents(engine, ref)
+    assert (await act(engine, "approve_rest", ref=ref))["ok"]
+    await propose(engine, host, ref)
+    assert "criterios" in host.of("dismiss")[0]["message"]
+    assert not engine.state("demo", "arreglar-login").get("proposal")
+    assert (await engine.code_start({**ORDER, "task": ref}))["code"] == "criteria_not_agreed"
+    await accept_plan(engine, ref)
+    await propose(engine, host, ref, "q-9")
+    assert len(host.of("dismiss")) == 1 == len(host.of("to_code"))
+
+
+async def test_a_code_proposal_opens_in_its_own_folder(engine, host, tmp_path):
+    out = await act(engine, "add", title="Sin ruta", type="hacer", start=True)
+    ref = out["task"]["ref"]
+    sid = engine.resolve(ref)[1].meta["sesion"]
+    card = {"kind": "code", "title": "c", "handoff": ORDER, "cwd": str(tmp_path)}
+    question = {"id": "q-1", "session": sid, "kind": "question", "card": card}
+    engine.on_event({"ev": "request", "request": question})
+    await engine.idle()
+    host.rest()
+    await answer(engine, "q-1", "accept")
+    assert host.of("to_code")[-1]["cwd"] == str(tmp_path)
+
+
+@pytest.mark.parametrize("option", ["accept", "reject"])
+async def test_close_card_comes_once_and_completes_only_on_a_yes(engine, host, tmp_path, option):
+    engine.ask_user = AsyncMock(return_value=option)
+    ref, tree = await coding(engine, host, tmp_path)
+    for name in "ab":
+        (tree / name).touch()
+    await end_turn(engine, host, marks=[1, 2])
+    [call] = engine.ask_user.await_args_list
+    question, options = call.args
+    assert "2 de 3" in question and "- Se ve bien" in question
+    assert [o["label"] for o in options] == ["Completar la tarea", "Todavía no"]
+    got = await engine.rpc_get({"ref": ref})
+    assert bool(got.get("done")) is (option == "accept")
+    assert got["checklist"][2]["state"] == "open"  # completing validates nothing of the user's
+    if option == "reject":
+        await end_turn(engine, host, "t2", marks=[1])
+        assert engine.ask_user.await_count == 1  # nothing changed
+        (tree / "a").unlink()
+        await end_turn(engine, host, "t3")
+        (tree / "a").touch()
+        await end_turn(engine, host, "t4", marks=[1])
+        assert engine.ask_user.await_count == 2
+
+
+async def test_close_card_waits_for_a_whole_check_in_green(engine, host, tmp_path):
+    engine.ask_user = AsyncMock(return_value="reject")
+    ref, tree = await coding(engine, host, tmp_path)
+    (tree / "a").touch()
+    await end_turn(engine, host, marks=[1, 2])
+    engine.ask_user.assert_not_awaited()  # b fails
+    host.rest()
+    (tree / "b").touch()
+    (tree / "a").unlink()  # validated before, broken since: only the final check can tell
+    await act(engine, "check", ref=ref)
+    await engine.idle()
+    engine.ask_user.assert_not_awaited()
+    assert await states(engine, ref) == ["open", "validated", "open"]
+    assert "Existe a" in host.of("prompt")[-1]["content"]
+    (tree / "a").touch()
+    host.get("acp-1")["busy"] = True
+    await act(engine, "check", ref=ref)
+    await engine.idle()
+    engine.ask_user.assert_not_awaited()  # code at work
+    host.get("acp-1")["busy"] = False
+    await act(engine, "check", ref=ref)
+    await engine.idle()
+    engine.ask_user.assert_awaited_once()
+
+
+async def test_close_card_nobody_answered_may_come_back_and_never_cuts_code(engine, host, tmp_path):
+    ref, tree = await coding(engine, host, tmp_path)
+    for name in "ab":
+        (tree / name).touch()
+    engine.ask_user = AsyncMock(side_effect=RuntimeError("se fue"))
+    await end_turn(engine, host, marks=[1, 2])
+
+    async def later(question, options):
+        host.get("acp-1")["busy"] = True  # new code while the card waited
+        return "accept"
+
+    engine.ask_user = later
+    await end_turn(engine, host, "t2", marks=[])
+    assert not (await engine.rpc_get({"ref": ref})).get("done") and not host.of("cancel")
+
+
+async def test_close_card_does_not_come_out_before_any_work(engine, host):
+    engine.ask_user = AsyncMock()
+    ref = await add(engine, type="analizar", start=True)
+    await accept_plan(engine, ref, [{"text": "Va", "command": "true"}])
+    engine.ask_user.assert_not_awaited()
+
+
+async def test_voice_list_complete_by_project_and_without_empty_fields(engine):
+    titles = [f"Tarea número {n} " + "con un título muy largo " * 20 for n in range(30)]
+    for title in titles:
+        await add(engine, title)
+    assert (await act(engine, "add", title="Comprar pan", project="general"))["ok"]
+
+    async def ask(**p):
+        return json.loads(await engine._task_tool({"action": "list", **p}))
+
+    everything = await ask()
+    assert everything["total"] == 31 == len(everything["tasks"])
+    mine = await ask(project="Demo")
+    assert (mine["project"], mine["total"]) == ("demo", 30)
+    assert [t["title"] for t in mine["tasks"]] == [t.strip() for t in titles]
+    for task in mine["tasks"]:
+        assert not [v for v in task.values() if v is None or v is False or v in ("", [], {})]
+    assert (await ask(query="nada de esto"))["total"] == 0
+    wrong = await ask(project="otro")
+    assert wrong == {"ok": False, "code": "unknown_project", "projects": ["general", "demo"]}
+    # The windows get what they always got.
+    raw = await engine.rpc_list({"project": "demo"})
+    assert len(raw["tasks"]) == 31 and set(raw) == {"tasks", "projects"}
+    assert raw["tasks"][0]["due"] is None and raw["tasks"][0]["overdue"] is False
+
+
+def failed_start(engine):
+    return next(
+        c.args[0] for c in engine.queue.post.await_args_list if c.args[0].kind == "task_code"
+    )
+
+
+async def test_a_stale_task_notice_is_not_said(engine, host):
+    """«The code did not start» until a session of its task opens, or the task is closed."""
+    ref = await add(engine, type="hacer", start=True)
+    host.sessions[0]["task"] = ref  # its analysis does not count
+    host.sessions.append({"session": "old", "kind": "code", "task": ref})  # nor an earlier one
+    engine.open_code = AsyncMock(return_value={"ok": False, "code": "failed"})
+    await propose(engine, host, ref)
+    await answer(engine, "q-1", "accept")
+    entry, notices = failed_start(engine), TaskNotices(None, engine)
+    assert isinstance(await notices.check(entry), Keep)
+    host.sessions.append({"session": "by-hand", "kind": "code", "task": ref})
+    assert isinstance(await notices.check(entry), Drop)
+    host.sessions.pop()
+    await act(engine, "complete", ref=ref, stop=True)
+    assert isinstance(await notices.check(entry), Drop)
+
+
+async def test_a_stale_task_notice_of_due_dates_leaves_out_the_closed_ones(engine):
+    one, two = [await add(engine, t, due="2026-01-01") for t in ("Uno", "Dos")]
+    await engine.announce_due(datetime(2026, 6, 1))
+    entry, notices = engine.queue.post.await_args.args[0], TaskNotices(None, engine)
+    assert "Uno" in notices.body(entry) and "Dos" in notices.body(entry)
+    await act(engine, "complete", ref=one)
+    assert isinstance(await notices.check(entry), Keep)
+    assert "Uno" not in notices.body(entry) and "Dos" in notices.body(entry)
+    await act(engine, "complete", ref=two)
+    assert isinstance(await notices.check(entry), Drop)
+
+
+@pytest.mark.parametrize("kind", ["review", "analysis"])
+async def test_approving_every_part_answers_the_card_that_asks_it(engine, host, root, kind):
+    ref = await add(engine, type="analizar", start=True)
+    write_documents(engine, ref)
+    host.sessions[0]["question"] = {"id": "q-9", "card": {"kind": kind}}
+    assert (await act(engine, "approve_rest", ref=ref))["ok"]
+    assert [a["request"] for a in host.of("respond")] == ["q-9"]

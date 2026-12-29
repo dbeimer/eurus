@@ -4,14 +4,19 @@ import json
 import re
 
 import pytest
-from livekit.agents import llm
+from livekit.agents import function_tool, llm
 
 from eurus.agent import prompts
-from eurus.agent.agent import EurusVoiceAgent
+from eurus.agent.agent import LIVE_TAG, EurusVoiceAgent
 from eurus.agent.tool_search import (
     ATTACHED,
     BLOCK_TAG,
+    NOTICE,
+    STALE_LIMIT,
+    STALE_NOTE,
     STILL_RUNNING,
+    index_told,
+    indexed,
     render,
     strip_old_tool_calls,
     unwrap,
@@ -322,3 +327,177 @@ async def test_tool_find_returns_at_least_five_and_more_when_asked():
 
     assert len(hits(await agent.tool_find(None, "abrir una terminal", count=1))) == 5
     assert len(hits(await agent.tool_find(None, "abrir una terminal", count=7))) == 7
+
+
+def _query(ctx, call_id, args, out, name="task"):
+    ctx.items.append(llm.FunctionCall(call_id=call_id, name=name, arguments=json.dumps(args)))
+    ctx.items.append(
+        llm.FunctionCallOutput(call_id=call_id, name=name, output=json.dumps(out), is_error=False)
+    )
+
+
+def _outputs(ctx):
+    items = index_told(ctx).items
+    return {i.call_id: i.output for i in items if i.type == "function_call_output"}
+
+
+def test_only_latest_list_stays_in_the_request():
+    big = {"ok": True, "tasks": ["x" * (STALE_LIMIT // 2)]}
+    ctx = llm.ChatContext.empty()
+    _query(ctx, "a", {"action": "list"}, big)
+    _query(ctx, "show", {"action": "show", "ref": "demo/x"}, big)
+    _query(ctx, "sessions", {"action": "list"}, big, name="acp_session")
+    _query(ctx, "b", {"action": "list", "project": "demo"}, big)
+    assert index_told(ctx) is ctx  # one out of date: below the batch
+    _query(ctx, "c", {"name": "task", "arguments": {"action": "list"}}, big, name="tool_call")
+    out = _outputs(ctx)
+    assert out["a"].startswith("Lista de tareas consultada a las ")
+    assert out["a"].endswith(STALE_NOTE) and out["b"].endswith(STALE_NOTE)
+    assert all(json.loads(out[k]) == big for k in ("show", "sessions", "c"))
+    assert STALE_NOTE not in str(ctx.items)  # the original is untouched
+    _query(ctx, "d", {"action": "list"}, big)
+    again = _outputs(ctx)
+    assert again["a"] == out["a"] and json.loads(again["c"]) == big  # waits for its batch
+
+
+def test_a_failed_query_does_not_expire_the_list_before():
+    big = {"ok": True, "tasks": ["x" * STALE_LIMIT]}
+    ctx = llm.ChatContext.empty()
+    _query(ctx, "a", {"action": "list"}, big)
+    _query(ctx, "b", {"action": "list", "project": "z"}, {"ok": False, "code": "unknown_project"})
+    assert index_told(ctx) is ctx
+
+
+@pytest.mark.asyncio
+async def test_a_live_list_run_with_tool_call_is_never_cut():
+    whole = json.dumps({"tasks": ["x" * 9000]})
+
+    async def task(raw_arguments: dict) -> str:
+        return whole
+
+    schema = {"name": "task", "description": "d", "parameters": {"type": "object"}}
+    agent = await _ready(_agent(core=["get_time"]))
+    agent.search.tools["task"] = function_tool(task, raw_schema=schema)
+    assert await agent.search.call("task", {"action": "list"}) == whole
+    assert len(await agent.search.call("task", {"action": "add"})) < 4000
+
+
+BIG = "resultado " * (STALE_LIMIT // 10)
+
+
+def _told(call_id="a", *, turns=2, interrupted=False, message="corto"):
+    """A result, Eurus' reply about it and the user turns that followed."""
+    ctx = llm.ChatContext.empty()
+    ctx.add_message(role="user", content="¿cómo va x?")
+    _query(ctx, call_id, {"action": "show", "ref": "demo/x", "text": message}, BIG)
+    ctx.add_message(role="assistant", content="Va bien.", interrupted=interrupted)
+    for n in range(turns):
+        ctx.add_message(role="user", content=f"otra cosa {n}")
+    return ctx
+
+
+def test_told_result_becomes_index():
+    ctx = _told(message="encargo largo " * 60)
+    out = index_told(ctx)
+    [line] = [i.output for i in out.items if i.type == "function_call_output"]
+    assert re.fullmatch(r"\d\d:\d\d · task show demo/x · ya dicho · ref h\d+", line)
+    [call] = [i for i in out.items if i.type == "function_call"]
+    args = json.loads(call.arguments)  # still valid arguments, the long one cut with its ref
+    assert args["ref"] == "demo/x" and len(args["text"]) < 200 and "[ref h" in args["text"]
+    said = [i.text_content for i in out.items if i.type == "message"]
+    assert said == ["¿cómo va x?", "Va bien.", "otra cosa 0", "otra cosa 1"]
+    assert BIG in str(ctx.items)  # the history itself is untouched
+    ctx.add_message(role="user", content="y otra")
+    again = [i.output for i in index_told(ctx).items if i.type == "function_call_output"]
+    assert again == [line]  # the same in every later request: the cache holds
+
+
+def test_untold_result_stays_whole():
+    def whole(ctx, **kw):
+        return index_told(ctx, **kw) is ctx
+
+    assert whole(_told(turns=1))  # they may still be asking about it
+    assert whole(_told(interrupted=True, turns=4))
+    assert whole(_told(), more=False)  # mid-turn: no new batch
+    silent = _told(turns=3)
+    silent.items[:] = [i for i in silent.items if getattr(i, "role", "") != "assistant"]
+    assert whole(silent)
+    notices = _told(turns=1)  # what Eurus adds with the user's role is not a user turn
+    notices.add_message(role="user", content="aviso", extra={NOTICE: {"told": False}})
+    notices.add_message(role="user", content="foto", extra={ATTACHED: True})
+    assert whole(notices)
+    small = _told()
+    small.items[2].output = "x" * 5000  # told, but below the batch
+    assert whole(small)
+    skill = _told()
+    skill.items[1].name = "skill_view"  # the procedure it is following
+    assert whole(skill)
+
+
+class _Brain:
+    """A direct model: it keeps no history of its own."""
+
+
+@pytest.mark.asyncio
+async def test_one_live_state_per_request_current_and_never_stored(monkeypatch):
+    from types import SimpleNamespace
+
+    from livekit.agents import Agent
+
+    sent = []
+
+    async def node(agent, chat_ctx, tools, model_settings):
+        sent.append(chat_ctx)
+        yield "vale"
+
+    monkeypatch.setattr(Agent.default, "llm_node", node)
+    monkeypatch.setattr("eurus.agent.agent.dataset.record", lambda *a, **k: None)
+    agent = EurusVoiceAgent()
+    monkeypatch.setattr(agent, "_voice_llm", lambda: _Brain())
+    now = ["- assistant: working"]
+    agent.acp = SimpleNamespace(live_state=lambda: now[0])
+    ctx = llm.ChatContext.empty()
+
+    async def turn(text):
+        ctx.add_message(role="user", content=text)
+        [c async for c in agent.llm_node(ctx, [], None)]
+        return [i.text_content for i in sent[-1].items if LIVE_TAG in (i.text_content or "")]
+
+    assert await turn("hola") == [f"{LIVE_TAG}\n- assistant: working"]
+    now[0] = "- assistant: idle"
+    assert await turn("¿y ahora?") == [f"{LIVE_TAG}\n- assistant: idle"]  # one, the current
+    assert LIVE_TAG not in str(ctx.items)
+    now[0] = ""
+    assert await turn("nada abierto") == []
+
+
+@pytest.mark.asyncio
+async def test_an_acp_brain_gets_no_state_nor_new_batches_in_a_turn_only_when_quiet(monkeypatch):
+    from types import SimpleNamespace
+
+    from livekit.agents import Agent
+
+    sent, renewed = [], []
+
+    async def node(agent, chat_ctx, tools, model_settings):
+        sent.append(chat_ctx)
+        yield "vale"
+
+    async def renew(items):
+        renewed.append(indexed(items))
+
+    monkeypatch.setattr(Agent.default, "llm_node", node)
+    monkeypatch.setattr("eurus.agent.agent.dataset.record", lambda *a, **k: None)
+    brain = SimpleNamespace(renew=renew, idle=False)
+    ctx = _told()
+    agent = EurusVoiceAgent()
+    agent._chat_ctx = ctx
+    monkeypatch.setattr(agent, "_voice_llm", lambda: brain)
+    agent.acp = SimpleNamespace(live_state=lambda: "- assistant: working")
+    [c async for c in agent.llm_node(ctx, [], None)]
+    assert LIVE_TAG not in str(sent[-1].items) and BIG in str(sent[-1].items)
+    await agent.tidy()
+    assert renewed == []  # the brain is in a turn
+    brain.idle = True
+    await agent.tidy()
+    assert renewed == [{i.id for i in ctx.items if i.type == "function_call_output"}]

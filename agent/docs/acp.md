@@ -34,8 +34,9 @@ Una línea JSON por mensaje. Petición `{"req": n, "op": "...", ...}` → respue
 | `detach` | `id`, `sub` | `{ok}` |
 | `prompt` (con pregunta abierta: `{session, error: "waiting_answer", question}`) | `id?`, `content` (texto o bloques ACP), `turnId?`, `sub?` (visor que lo envía: no recibe su propia burbuja), `wait?` (s) | `{session, turnId}`; con `wait`, al terminar el turno `{…, response}` o `{…, timeout: true}`; ocupada → `{session, error: "busy"}`; con un turno de otro cliente en curso → `{session, error: "busy", external: true}` |
 | `cancel` | `id` | `{success}` |
-| `respond` | `request`, permiso: `option` (optionId o nada = cancelar); escritura: `accepted`, `content?`; pregunta: `option?`, `text?`, `by?` (`user` por defecto, o `eurus`), `source?` | `{ok}` (`false` si ya estaba resuelta); pregunta: `{ok, session, turnId}` o `{ok: false, error: already_answered\|user_only\|empty_answer\|busy\|…}` |
+| `respond` | `request`, permiso: `option` (optionId o nada = cancelar); escritura: `accepted`, `content?`; pregunta: `option?`, `text?`, `by?` (`user` por defecto, o `eurus`), `source?`, `model?` (uno de los `models` de la tarjeta; si no está, `model_unavailable` y sigue abierta) | `{ok}` (`false` si ya estaba resuelta); pregunta: `{ok, session, turnId}`, `{ok, session, queued: true}` si la sesión está ocupada (ver «Una sola respuesta») o `{ok: false, error: already_answered\|user_only\|empty_answer\|…}` |
 | `dismiss` | `request`, `message` | `{ok}`: retira una pregunta que aún no puede ofrecerse y le manda ese texto al agente |
+| `to_code` | `id`, `message` (el encargo), `turnId?`, `model?`, `cwd?`, `request?` (la pregunta abierta que esto responde) | `{session, turnId, cwd, isolated, model, spent}`: una sesión de tarea pasa del análisis al código (abajo). Errores: `busy`, `waiting_answer`, `not_a_task_session`, `worktree_failed: …` o el del agente; en todos sigue protegida |
 | `question` | `id`, `card`, `turnId?` | `{question}`: pausa esa sesión con una tarjeta (lo usa el motor de flujos) |
 | `auth` | `profile`, `login?` | `{supported, kind?, installed?, signedIn?, pending?, models?}`: la cuenta de Claude o ChatGPT de ese agente y, con la sesión iniciada, los modelos que puede elegir (`[{id, name, efforts}]`; `efforts`, cuánto puede razonar cada uno; la primera consulta tarda unos segundos y se guarda hasta reiniciar el host). `login` abre la página del proveedor en el navegador con el programa oficial y vuelve enseguida; el cliente repregunta hasta `signedIn`. Eurus no lee ni guarda las credenciales |
 | `options` | `id?` | `{session, profileName, cwd, options, profiles}` |
@@ -57,6 +58,10 @@ Una línea JSON por mensaje. Petición `{"req": n, "op": "...", ...}` → respue
 **Turnos:** `turnId` con prefijo `direct-` (escrito por el usuario en un cliente; es el valor por defecto), `flow-` (motor de flujos) o `llm-` (cerebro de voz; sin `notice` al terminar) van tal cual. Cualquier otro (`turn-…`) es un turno de voz: el host ACP antepone `[Eurus voice]` y, en cada uno, las reglas de cómo responder (dichas solo al abrir la sesión, los agentes volvían a los textos largos). Son dos: `VOICE_REPORT`, si Eurus contará el resultado, y `VOICE_LIVE`, si la voz está viendo la sesión (`attach` con `sub: "voice"`, el modo puente) y suena todo lo que escribe. Las instrucciones de Eurus van en el primer turno si el agente no acepta `systemPrompt`.
 
 **Sesión LLM** (`open{id: "eurus-llm", llm: true, mcpServers}`): el cerebro de voz cuando `pipeline.llm_provider: acp` (`eurus/adapters/livekit/acp_llm.py`). Oculta, sin worktree (cwd `~/.eurus/llm`), solo con los `mcpServers` que trae el `open` (el MCP local del proveedor y los de Eurus, ver «MCP y skills del cerebro»), sin las instrucciones de Eurus y, de lo propio del agente, solo comandos, archivos y web: Eurus no le publica sus equivalentes (`NATIVE_TOOLS` en `eurus/agent/agent.py`: `terminal*`, `web_search`, `get_time`, `script_run`, las de skills, la búsqueda de tools y el MCP `filesystem`), y `NATIVE_TOOLS_GUIDANCE` sustituye a sus guías. En Claude Code, `LLM_NATIVE`, `ToolSearch`, `Skill` y las de leer recursos MCP, sin los ajustes, hooks ni conectores del usuario; en Codex, en modo `workspace-write` (lo que sale del sandbox lo aprueba el host) y detrás de `host/codex_brain.py`, que añade a cada hilo la configuración que apaga sus demás tools y los MCP del usuario (`codex-acp` pisa la de `codex -c` y mezcla la de `CODEX_CONFIG` sin orden fijo). `pipeline.llm_effort` fija cuánto razona, en cada sesión nueva del agente; sin elegirlo, nada donde el modelo lo admite y `low` donde no (`eurus/config/reasoning.py`). `open{tuning: {thinking?, maxTokens?, verbosity?}}` va en el entorno del agente al arrancarlo: en Claude Code `thinking` entra en cada petición (`CLAUDE_CODE_EXTRA_BODY`; sus interruptores no apagan los modelos nuevos) y `maxTokens` en `CLAUDE_CODE_MAX_OUTPUT_TOKENS`; en Codex, `codex_brain.py` pone el esfuerzo `none` en cada turno y la extensión (`model_verbosity`) en cada hilo. Un cambio de `tuning` abre otra sesión. Los avisos del agente llegan como `notice` y un fallo termina el turno con `error`: nunca como texto de la respuesta. Los perfiles «Claude Code» y «Codex» valen aunque el usuario no tenga uno con ese nombre. Los permisos los decide el host sin evento `request`: aprueba las tools de esos servidores y los comandos, archivos y web del agente, como `terminal` con los demás cerebros; rechaza cualquier otra, los commits sin firma y los force push. No sale en `list` ni la resuelve un `id?` omitido. Se guarda con su bandera y sus `mcpServers` en `code-agents.json`. Un `open` de la sesión existente con otros `mcpServers` (otro proceso de Eurus) la vuelve a cargar con ellos; si su agente murió, la abre de nuevo (con `resume`).
+
+**Conversación nueva del cerebro.** El agente guarda su propia copia del historial, así que vaciar el de Eurus no basta. Al reiniciar (voz, botón o RPC) y al compactar, `AcpLLM.forget` hace que el turno siguiente pida `reset` y envíe las instrucciones y el historial tal como quedaron. Lo mismo pasa cuando una tanda de lo ya dicho pasa a índice ([long-results.md](long-results.md)): dentro de la sesión no se puede borrar nada, y se abre otra con el historial limpio. Eso se hace en un silencio (`EurusVoiceAgent.tidy` → `AcpLLM.renew`, tras 3 s escuchando), nunca en mitad de un turno ni con llamadas pendientes; el turno siguiente la encuentra abierta y le envía la conversación. Un turno cancelado o adelantado no reinicia la sesión.
+
+**Estado vivo.** Al abrir una sesión, el primer turno lleva un solo `<estado_actual>` con las sesiones de código abiertas y las preguntas pendientes; los turnos siguientes no lo repiten, y lo que cambia llega por los avisos. Con un modelo directo va al final de cada petición y no se guarda en el historial.
 
 **MCP y skills del cerebro.** Solo para la sesión LLM; las demás reciben los MCP con «Agentes de código» activado, como siempre.
 
@@ -100,6 +105,7 @@ Lee el proyecto y no puede escribir en él: su agente se lanza con `sandbox-exec
 - Su entrada MCP `eurus` lleva `EURUS_SESSION_KIND=task`: no publica `eurus_create_session`, `eurus_send_to_session` ni `eurus_cancel_session`.
 - `kind`, `task`, `writable` y `protected` se guardan en `code-agents.json`; una sesión sin `kind` se comporta como siempre.
 - `~/.eurus/task-conversations.json` recuerda las conversaciones de tareas: `load` y `open{resume}` las abren siempre protegidas, y una sesión de tarea no carga otra conversación (`load_failed`, `task_session`). Antes de volver a una versión anterior de Eurus hay que cerrar estas sesiones.
+- **Al código en la misma sesión** (`to_code`): 1) manda `/compact` si el agente lo tiene en sus `commands`, con el modelo que tenía; 2) prepara el worktree si la carpeta es de un repositorio git; 3) pasa a `kind: "code"`, sale de `task-conversations.json` y relanza el agente sin protección con `session/load` (una sesión en la que no se habló empieza vacía); 4) pone `model`; 5) envía el encargo, junto con las respuestas en espera (`held`). Mientras dura está en `starting`. Si un paso falla vuelve a ser de tarea, protegida, con su modelo y su conversación. Quién puede pedirlo lo decide Eurus: solo con el plan aprobado. Comprobado con Claude; compactar y recargar con Codex y OpenCode, **sin comprobar**.
 - No detiene a un agente hostil: evita errores y desobediencia.
 
 **Qué escribe sin pasar por el host** (comprobado el 23-12-2026): Claude en `auto` y `acceptEdits` y OpenCode en `build` crean archivos sin ninguna petición; en `default`, las reglas `allow` del usuario tampoco llegan al host.
@@ -123,12 +129,108 @@ Una sesión pregunta terminando su turno con un bloque (la regla va en `EURUS_IN
 ```
 ````
 
-- **Clases:** `plan`, `choice`, `input`, `review`, `analysis`, `code`. Las respuestas a `plan`, `review`, `analysis` y `code` son solo del usuario (`userOnly`, lo decide el host). Un JSON ilegible o una clase desconocida pausan igual, como `input` con el texto del bloque.
-- **Pregunta** (en `request`, `requests` y `attach`, solo para clientes con `questions: true`): `{id, session, kind: "question", card, userOnly, task, turn}`. El bloque se quita del texto del aviso y de `wait`; el aviso lleva `question` con su id.
+- **Clases:** `plan`, `choice`, `input`, `review`, `analysis`, `code`, `form`. Las respuestas a `plan`, `review`, `analysis`, `code` y `form` son solo del usuario (`userOnly`, lo decide el host). `plan`, `review` y `analysis` admiten `criteria`; `review`, `analysis` y `code`, `handoff` y `cwd` ([tasks.md](tasks.md)). Una `review` o `analysis` con `handoff` lleva siempre las mismas opciones (`approve`, `later`, `change`), ponga lo que ponga el agente. En una sesión de tarea, una tarjeta con `handoff` recibe del host `models` (los que ofrece el agente en ese momento) y `model`: el propuesto, con `model_reason`, o el que está en uso. Un JSON ilegible o una clase desconocida pausan igual, como `input` con el texto del bloque.
+- **Pregunta** (en `request`, `requests` y `attach`, solo para clientes con `questions: true`): `{id, session, kind: "question", card, userOnly, task, turn}`. El bloque se quita del texto del aviso y de `wait`; el aviso lleva `question` con su id y `asked: true` si la hizo ese mismo turno: ese aviso no se anuncia, aunque la pregunta ya esté respondida.
 - **Pausa:** no caduca, se guarda en `code-agents.json` y sobrevive a los reinicios. `prompt` responde `waiting_answer`, salvo un turno `direct-` (lo escrito por el usuario es la respuesta). Permisos y escrituras se rechazan, y un `tool_call` sin turno (trabajo en segundo plano) se cancela. `cancel` la conserva; `end` y `reset` la borran.
-- **Una sola respuesta:** la primera cierra la pregunta (`resolved` con `by` y `text`) y manda al agente un turno con la opción, las palabras y quién respondió. Si no se puede enviar, sigue abierta. La respuesta de un turno `flow-` es `flow-answer-…`, que el motor de flujos evalúa aunque la ejecución esté en pausa.
-- **Voz:** en puente, si el agente ya la dijo en voz alta en ese turno, Eurus no la repite; si no, Eurus la pregunta una vez y la saca de su cola (los demás avisos siguen). La tool `question_answer` decide `by` por los turnos del usuario; como `eurus` exige `source` y respeta `code_agents.auto_reply_limit`.
+- **Una sola respuesta:** la primera cierra la pregunta (`resolved` con `by` y `text`) y manda al agente un turno con la opción, las palabras y quién respondió. Con la sesión ocupada, arrancando o en un turno de otro cliente, la pregunta se cierra igual y el host guarda la respuesta (`held` en `code-agents.json`, sobrevive a un reinicio): la entrega una vez al quedar libre, y si el agente acabó ese turno con otra tarjeta, junto con la respuesta de esa. Con cualquier otro error sigue abierta. Si se cierra sin que la haya respondido Eurus (en pantalla, escribiendo o porque desaparece), Eurus lo anota sin hablar en su historial para no volver a pedirla; lo mismo con los permisos. La respuesta de un turno `flow-` es `flow-answer-…`, que el motor de flujos evalúa aunque la ejecución esté en pausa.
+- **Confirmaciones:** la respuesta que ejecuta Eurus en una sesión de tarea (aplazar un encargo, lanzarlo con un flujo, aceptar los comandos de comprobación) viaja en un turno `turn-ack-…`. Lo que diga el agente en él queda en su chat y en la actividad, sin anunciarse, salvo que acabe en error o con otra pregunta. Aprobar un encargo que sigue en la misma sesión no gasta un turno: la respuesta espera en `held` y viaja con él en `to_code`, cuyo turno es el que trabaja y sí se anuncia (sin Eurus conectado, la respuesta se envía al agente). En una sesión suelta la respuesta pone a trabajar al agente y su resultado se anuncia. Si la respuesta se dio en pantalla (`via: "screen"`), el turno es `turn-seen-…`: su resultado queda en el chat y en la actividad sin anunciarse ni leerse en vivo, salvo que acabe en error o con otra pregunta.
+- **Voz:** si se responde en pantalla mientras Eurus la está diciendo, se calla; solo corta esa pregunta (o permiso), nunca otra cosa que esté diciendo. En puente, si el agente ya la dijo en voz alta en ese turno, Eurus no la repite; si no, Eurus la pregunta una vez y la saca de su cola (los demás avisos siguen). La tool `question_answer` decide `by` por los turnos del usuario; como `eurus` exige `source` y respeta `code_agents.auto_reply_limit`.
 - El relé del iPhone no reenvía preguntas todavía.
+
+### Tarjetas informativas (`info`)
+
+`{"kind": "info", "title", "detail"?, "parts": [...]}` en cualquier punto del mensaje. Solo se muestra: no crea pregunta ni pausa la sesión, y no lleva envío ni «Deshacer». El escritorio la dibuja donde está el bloque; en el aviso y en `wait` va su contenido en palabras (`questions.told`). Partes: las que solo se muestran, `list` y `table` (de lectura). Un `checklist` necesita `task`.
+
+Eurus la escribe igual, como bloque en su respuesta. No se guarda con la conversación al recargarla.
+
+### La malla
+
+En `form` e `info`, cada parte puede llevar `span` (`half` o `third`: cuánto de la fila quiere; sin él, entera) y `column` (un nombre: las partes seguidas con el mismo se apilan en una columna, al lado de la siguiente columna o parte; dentro, `span` vuelve a repartir filas). Sin sitio, todo se apila. El orden, los números y la voz no cambian.
+
+### Tarjetas con campos (`form`)
+
+Una pregunta con varios datos que se deciden juntos. El usuario la rellena por voz o con clic, y el
+agente solo recibe el resultado:
+
+```json
+{"kind": "form", "title": "Preparar la publicación", "send": "Publicar",
+ "parts": [
+  {"id": "que", "type": "multi", "label": "¿Qué incluimos?", "options": ["Escritorio", "iPhone"]},
+  {"id": "canal", "type": "one", "label": "Canal", "options": ["Estable", "Beta"], "value": "Estable"},
+  {"id": "usuarios", "type": "slider", "label": "Usuarios", "min": 0, "max": 100, "step": 10},
+  {"id": "correo", "type": "yesno", "label": "¿Avisamos por correo?"},
+  {"id": "nota", "type": "text", "label": "Nota", "optional": true}]}
+```
+
+| Tipo | Lleva | Valor |
+|---|---|---|
+| `one` | `options` | El texto de una opción |
+| `multi` | `options` | Lista de opciones |
+| `compare` | `options`: `{label, image?, facts: {dato: texto}}` | El texto de una opción. Se ven en columnas, con sus datos alineados |
+| `order` | `options` | Todas las opciones, en su orden. Lo que se ve al abrirla ya es una respuesta |
+| `list` | `rows`: textos | Filas `{id, text}` |
+| `table` | `columns` (hasta 6: texto, o `{id?, label, options?}` si la celda se elige), `rows`: listas de celdas | Filas `{id, <columna>: texto}` |
+| `slider` | `min`, `max`, `step` | Número |
+| `yesno` | | Verdadero o falso |
+| `text` | | Texto, hasta 4000 caracteres |
+
+**Completar una frase.** Una parte `text` cuyo `label` lleva `___` se escribe en el propio hueco (uno por parte).
+
+**Unir parejas.** `match` lleva `items` y `options` (desordenadas); el valor es una lista con la opción de cada elemento, en su orden (`""` sin unir, y así está sin responder). `answer` va igual, y cada pareja cuenta por separado.
+
+**Mientras llega.** El escritorio dibuja la tarjeta en cuanto se abre el bloque: título, cada parte al completarse y la silueta de la siguiente según su tipo (`partialCard`). Los ejercicios de Eurus llegan enteros por su herramienta.
+
+**Por voz.** La tarjeta se dibuja en el chat y no se lee: se dice una frase que la acompaña. Solo una decisión en la conversación directa con la sesión se pregunta en alto con sus opciones.
+
+**Tarjetas de Eurus.** Eurus las escribe en su respuesta como un bloque `eurus-card`, igual que una sesión (se dibuja mientras llega y la voz lo omite: `without_cards`). Al terminar la respuesta, una con campos se abre en el host sin sesión (`question` sin `id`, `session: "eurus"`): se ve, se rellena por clic o por voz (`question_answer`), se deshace y se envía como la de un agente. Al responderla, el `resolved` lleva `values` y `message`; la que está en su chat queda como se dejó, corregida (`cardSent`), y si se envió con el botón recibe el mensaje como turno. Hay una a la vez y no sobrevive al reinicio del host.
+
+**Corrección.** Un campo puede llevar `answer`, `accept` (otras formas válidas) y `why`. La tarjeta abierta no los enseña; enviada, se queda en el historial como se dejó, con lo incorrecto tachado, la respuesta buena al lado, el porqué y el recuento, y el mensaje de respuesta no se dibuja. No distingue mayúsculas ni el punto final. El que escribe la tarjeta no repite la corrección.
+
+**Partes que solo se muestran.** No llevan número, no cuentan como campos, no bloquean el envío ni llegan en la respuesta; su `label` es opcional.
+
+| Tipo | Lleva |
+|---|---|
+| `note` | `text` |
+| `image`, `audio` | `path` (también se acepta `src`), un archivo local. Varias `image` seguidas, sin `span` ni `column`, se ven como un carrusel. El audio suena en la propia tarjeta, de uno en uno |
+| `progress` | `value` y `max` (100 si falta) |
+| `checklist` | `task` (`proyecto/id`); sin él, la tarea de la sesión que pregunta |
+| `flashcards` | `cards`: `{front, back}` (hasta 50). Una a la vez: clic para voltear, flechas y «Repasar» / «La sabía», que se cuentan solo mientras se dibuja. Se usa en `info`; no se voltea por voz |
+
+- **Límites:** 12 partes, 12 opciones por parte, 50 filas, 500 caracteres por celda, 12 KiB. Todo es obligatorio salvo `optional`; una lista o tabla vacía está sin responder. `value` es el valor inicial (en `list` y `table`, también `rows`).
+- **Filas:** cada una tiene un `id` que no cambia al moverla ni se vuelve a usar. El agente puede darlo: `{"id", …}`, o una celda de más al principio. Si no, Eurus pone `r1`, `r2`…
+- **Checklist de una tarea:** la tarjeta guarda solo la referencia; los puntos se leen de la tarea (`taskGet`) y se marcan en ella (`check_point`), con el mismo componente que la vista de la tarea. Solo se marcan los que comprueba el usuario. Por voz es `set` en `parte.número`, sin mezclarlo con otros cambios: `QuestionVoice` lo lleva a la tarea y no pasa por el host. «Deshaz eso» justo después lo desmarca; el botón «Deshacer» solo deshace cambios de la tarjeta.
+- **Opciones con imagen:** una opción de `one` o `multi` puede ser `{"label", "image"}`, con la ruta absoluta de un archivo local (png, jpg, gif o webp, 20 MB). Con una basta para que la parte se vea como carrusel. El host guarda `options` como textos y las rutas aparte, en `images` (`{opción: ruta}`); el valor sigue siendo el texto. Las direcciones de internet se descartan y la opción queda sin imagen: mostrarla haría la petición. Ni el modelo de la vía rápida ni el cerebro reciben las rutas de imágenes y audios: por voz se elige por número o por nombre, no por lo que se ve.
+- **Mal escrita** (`application/cards.py`): se arregla lo que no admite duda; una parte ilegible o de tipo desconocido se pide como `text`, y sin partes utilizables la tarjeta pasa a `input`. `show`, `options_by`, `page`, `next` y `fill` están reservados: la parte que los lleve también pasa a `text`.
+- **Estado:** el host añade a la pregunta `rev`, `values`, `selected`, `history` (los últimos 20 grupos de cambios) y `revs` (quién cambió cada parte y en qué versión). Se guarda con ella. Es la única copia: los clientes envían operaciones, nunca la tarjeta.
+
+| Op | Argumentos | Respuesta |
+|---|---|---|
+| `card` | `request`, `ops`, `rev?` (la versión vista), `by?` (`user`, `eurus`), `via?` (`screen`, `voice`) | `{ok, rev, changed}`: lo cambiado desde `rev`, como `{at, value, by}` |
+
+- **Operaciones,** todas o ninguna, hasta 50 juntas:
+
+| `op` | Qué hace |
+|---|---|
+| `set` (`at`, `value`) | Cambia una parte; con `parte.opción` y `true` o `false`, una sola opción de un `multi`; con `parte.fila` o `parte.fila.columna`, una fila o una celda. `null` deja la parte sin responder y `[]` vacía una lista |
+| `add` (`at`, `value`, `before?`, `after?`) | Añade una fila: su texto, sus celdas en orden o `{columna: texto}`. Sin `before` ni `after`, al final |
+| `move` (`at`, `before?`, `after?`) | Mueve una fila, o una opción de un `order`. Siempre respecto a otra, nunca a una posición |
+| `remove` (`at`) | Quita una fila. Varias van juntas, sin preguntar, y un solo `undo` las devuelve a su sitio |
+| `select` (`at`) | Señala una parte o una fila |
+| `undo` | Deshace el último grupo |
+
+- **`at`** es el id o el texto visible de una parte. Una fila se señala por su id o su primera celda, y sin la parte si no hay duda.
+- **Errores:** `not_found`, `ambiguous` (con `candidates`), `invalid` (con `need`), `stale` (esa misma parte cambió después de `rev` desde otro sitio), `nothing_to_undo`, `unsupported` (también añadir, mover o quitar donde no hay filas), `already_answered`.
+- **Deshacer** quita el último grupo de quien lo pide (`by`) y no pisa lo que otro cambió después.
+- **Evento `card`** a los clientes con `questions: true`: `{request, session, rev, values, selected, history, changed, by, via}`.
+- **Cancelar:** `respond` con `option: "cancel"`, solo del usuario: cierra la tarjeta sin responderla y el agente recibe que se canceló. En el escritorio, el botón «Cancelar» o Esc; enviar es ⌘↵.
+- **Enviar:** `respond` con `option: "send"`, solo del usuario, y con `ops` finales si quedaba algo por aplicar. Con obligatorios vacíos responde `missing`. `text` sin opción la cierra sin enviarla. El agente recibe `Tarjeta enviada: [{id, label, value}]`.
+- **Límite conocido:** escribir en el chat de la sesión sigue contando como respuesta y la cierra.
+
+**Por voz.** Un cambio se ve, así que Eurus calla; habla solo si necesita una respuesta.
+
+- **Vía rápida** (`adapters/card_voice.py`, `adapters/livekit/card_orders.py`): con esa única pregunta abierta y ningún permiso esperando, cada frase va también a un modelo rápido, que la interpreta por su significado y devuelve operaciones. Si es un cambio claro se aplica y el turno acaba sin el cerebro; ante una duda, un error o más de 2 segundos, sigue el cerebro, que ya estaba en marcha. Nunca envía la tarjeta.
+- **Modelo:** `code_agents.card_model` (`proveedor/modelo`); vacío, el de `pipeline`. Con `acp` como cerebro y sin ese ajuste no hay vía rápida.
+- **Cerebro:** `question_answer` con `ops` y `rev`. En modo puente, lo que se dice con una tarjeta de esa sesión abierta va a Eurus, no al agente.
 
 ### Eventos globales (a todas las conexiones)
 
@@ -136,10 +238,11 @@ Una sesión pregunta terminando su turno con un bloque (la regla va en `EURUS_IN
 |---|---|---|
 | `sessions` | — | La lista cambió: se vuelve a pedir `list` |
 | `request` | `request` | Un agente espera un permiso o una escritura. Gana la primera `respond` |
-| `resolved` | `request`, `session`, `option` | Ya se respondió (o se canceló): cerrar la tarjeta |
-| `tool_call` | `session`, `toolCallId`, `kind` (`subagent_started`\|`subagent_completed`), `title`, `status?`, `report?` | Un subagente de Claude Code empezó o terminó |
+| `resolved` | `request`, `session`, `option`, y en una pregunta `by`, `text` y `model` | Ya se respondió (o se canceló): cerrar la tarjeta |
+| `tool_call` | `session`, `toolCallId`, `kind` (`subagent_started`\|`subagent_completed`), `title`, `status?`, `report?` | Un subagente de Claude Code empezó o terminó; el historial que reenvía `session/load` no emite subagentes |
 | `closed` | `id` | La sesión terminó (`end`) |
-| `notice` | `notice`: `{key, session, turnId, response, stopReason, direct?, message?}` | Solo a la conexión `voice` más reciente. Hasta su `ack`; si se desconecta antes, pasa a la siguiente |
+| `criterion` | `session`, `task`, `number`, `turnId`, `key` | Una sesión de código escribió `Criterio N: hecho` en su propia línea ([tasks.md](tasks.md)). Sale al cerrarse la línea |
+| `notice` | `notice`: `{key, session, turnId, response, stopReason, direct?, message?, marks?, question?, asked?, spent}` (`marks`: los criterios marcados en el turno; sus líneas no van en `response`; `spent`: `{seconds, model?, tokens?}` desde el aviso anterior, sin `tokens` si el agente no los informa) | Solo a la conexión `voice` más reciente. Hasta su `ack`; si se desconecta antes, pasa a la siguiente |
 
 ### Eventos de sesión (a cada visor `attach`)
 

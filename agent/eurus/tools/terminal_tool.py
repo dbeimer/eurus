@@ -34,7 +34,9 @@ def _browser_command(command: str) -> str:
     return _OPEN.sub(rf"\1 --headed --profile={BROWSER_DIR / 'profile'}", command)
 
 
-async def _shell(command: str, timeout: float, cwd: Path | None = None) -> tuple[int | None, str]:
+async def _shell(
+    command: str, timeout: float, cwd: Path | None = None, env: dict[str, str] | None = None
+) -> tuple[int | None, str]:
     # Own process group: a timeout or a cancel (a flow paused mid-command) kills `a && b`'s
     # children too, not only `sh`.
     proc = await asyncio.create_subprocess_shell(
@@ -42,6 +44,7 @@ async def _shell(command: str, timeout: float, cwd: Path | None = None) -> tuple
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         cwd=cwd,
+        env=env,
         start_new_session=True,
     )
     try:

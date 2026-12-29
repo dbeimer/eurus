@@ -30,6 +30,8 @@ from eurus.agent.tool_search import (
     FIND_MIN,
     META_TOOLS,
     ToolSearch,
+    calls_open,
+    index_told,
     strip_old_tool_calls,
     with_running_calls,
 )
@@ -139,6 +141,7 @@ def _wake_tools(agent):
     return [sleep, stay_silent]
 
 
+LIVE_TAG = "[Current state, added by Eurus; the user did not say it]"
 CONTINUE_NOTE = "[continue: answer what is still pending; do not repeat what you already said]"
 
 
@@ -170,6 +173,7 @@ class EurusVoiceAgent(Agent):
 
     dictation = False  # the client writes what the user says: transcribe, never answer
     dictation_by: str | None = None  # the client that turned it on: leaving turns it off
+    dictation_end = 0.0  # when the last one ended (time.time())
     # Attachments copy the context, add to it and write it back: several arriving together
     # (images of one message) would each write over the others without this.
     _attach_lock: asyncio.Lock | None = None
@@ -179,6 +183,7 @@ class EurusVoiceAgent(Agent):
     preflight_lead: float | None = None  # seconds the last adopted-looking preflight ran early
     wake = None  # WakeState, set by enable_wake when the asleep state applies
     external = None  # ExternalVoice: an agent outside Eurus that may borrow the call
+    card_orders = None  # CardOrders: simple spoken changes to the open card, without the brain
     resume_offer = None  # ResumeOffer while the startup offer to resume is open
     projects_dir = None  # project cards folder (None = the default); set by __init__
     active_project: str | None = None
@@ -634,10 +639,14 @@ class EurusVoiceAgent(Agent):
 
     async def on_user_turn_completed(self, turn_ctx, new_message) -> None:
         """Voice bridge: a turn for the code agent skips the model; one for Eurus loses the name."""
-        if self.dictation:
+        text = new_message.text_content or ""
+        spoken = self._without_dictation(new_message)
+        if self.dictation or (text and not spoken):
             self._turn_heard(False)
             raise StopResponse()  # the transcript already reached the client's input
-        text = new_message.text_content or ""
+        if spoken != text:  # the end of a dictation and the first words for Eurus
+            text = spoken
+            new_message.content = [text]
         if self.external is not None and self.external.takes(text):
             self._turn_heard(False)
             await self.external.heard(text)
@@ -657,6 +666,9 @@ class EurusVoiceAgent(Agent):
             wake.user_turn()
             woke = not was_awake  # it called Eurus by name: the bridge does not take it
         note_user_turn()
+        if self.card_orders is not None and await self.card_orders.takes(text, new_message):
+            self._turn_heard(True)  # said to Eurus, and seen on screen: no reply
+            raise StopResponse()
         await self.apply_pending()  # released contexts leave before this reply
         stamp = self._project_stamp  # general.md or the card edited on disk
         if stamp is not None and self._stamp() != stamp:
@@ -678,6 +690,18 @@ class EurusVoiceAgent(Agent):
             self._noted = (getattr(new_message, "id", None), pre[0])
         else:
             self._noted = (getattr(new_message, "id", None),)
+
+    def _without_dictation(self, message, *, consume: bool = True) -> str:
+        """What the turn says to Eurus: a dictation that just ended may share it."""
+        text = message.text_content or ""
+        try:
+            stt = self.session.stt
+        except (RuntimeError, AttributeError):  # not started
+            stt = None
+        if hasattr(stt, "for_eurus"):  # BacklogSTT knows which phrases were dictated
+            return stt.for_eurus(text, consume=consume)
+        started = (getattr(message, "metrics", None) or {}).get("started_speaking_at")
+        return "" if started is not None and started < self.dictation_end else text
 
     def _turn_heard(self, heard: bool) -> None:
         if self.on_turn is not None:
@@ -703,14 +727,21 @@ class EurusVoiceAgent(Agent):
             wake = self.wake
             if self.external is not None and self.external.takes(text):
                 return
-            if self.dictation or (wake is not None and not wake.awake and not wake.mentioned(text)):
+            if self.dictation or self._without_dictation(msg, consume=False) != text:
+                return
+            if wake is not None and not wake.awake and not wake.mentioned(text):
                 return
             if self._preflight is None or self._preflight[0] != msg.id:
                 self._preflight = (msg.id, text, time.monotonic())
-        chat_ctx = end_with_user_turn(chat_ctx)
+        # An agent as brain cannot drop what it already read: its batches wait for `tidy`.
+        more = not self._renews() and not calls_open(chat_ctx.items)
+        chat_ctx = end_with_user_turn(index_told(chat_ctx, more=more))
         if self.search.ready:  # the model looks for other tools itself, with tool_find
             chat_ctx = strip_old_tool_calls(chat_ctx)
         chat_ctx = with_running_calls(chat_ctx, list(RUNNING.values()))
+        if not self._renews() and (state := self.live_state()):  # an ACP brain asks for it
+            chat_ctx = chat_ctx.copy()
+            chat_ctx.add_message(role="user", content=f"{LIVE_TAG}\n{state}")
         text, calls, done = [], [], False
         try:
             async for chunk in Agent.default.llm_node(self, chat_ctx, tools, model_settings):
@@ -731,6 +762,21 @@ class EurusVoiceAgent(Agent):
             return self.session.llm
         except RuntimeError:  # not started (console before `start`, tests)
             return None
+
+    def live_state(self) -> str:
+        """How things are now: one block per request, never kept in the history."""
+        return self.acp.live_state() if self.acp is not None else ""
+
+    def _renews(self):
+        """The voice model's `renew`: only a brain that keeps its own history (ACP) has it."""
+        return getattr(self._voice_llm(), "renew", None)
+
+    async def tidy(self) -> None:
+        """In a silence: what was already told leaves an ACP brain's session, in batches."""
+        renew = self._renews()
+        if renew is None or not self._voice_llm().idle or calls_open(self.chat_ctx.items):
+            return
+        await renew(index_told(self.chat_ctx).items)
 
     @function_tool()
     async def tool_call(self, context: RunContext, name: str, arguments: dict | None = None) -> str:
@@ -968,6 +1014,17 @@ class EurusVoiceAgent(Agent):
         return "ok: the conversation clears when you finish speaking; say one short phrase"
 
     @function_tool()
+    async def compact_conversation(self, context: RunContext) -> str:
+        """
+        Compact this conversation when the user asks for it: it goes on from a summary of what
+        was said. It runs after your reply finishes playing: answer with one short phrase.
+        """
+        if self.conversation is None:
+            return "unavailable"
+        self.conversation.compact_requested = "voice"  # SessionRuntime compacts after playout
+        return "ok: it is compacted when you finish speaking; say one short phrase"
+
+    @function_tool()
     async def specs_focus(self, context: RunContext) -> str:
         """
         What the user is looking at in the desktop Specs window right now (project, tree,
@@ -1010,12 +1067,13 @@ class EurusVoiceAgent(Agent):
         offset: int = 0,
     ) -> str:
         """
-        Read the full text of a long tool result cut to a preview ("[ref rN: ...]"), when you
-        or the user need what the preview lacks. Narrow with `pattern` (case-insensitive line
-        filter) or a 1-based line range; a long answer is cut and says the `offset` to go on.
+        Read the full text of a long tool result cut to a preview ("[ref rN: ...]") or of
+        something already told ("ref hN"), when you or the user need what is missing. Narrow
+        with `pattern` (case-insensitive line filter) or a 1-based line range; a long answer is
+        cut and says the `offset` to go on.
 
         Args:
-            ref: The ref from the preview, e.g. "r3".
+            ref: The ref from the preview or the index, e.g. "r3" or "h12".
             pattern: Substring to keep only matching lines.
             start_line: First line to include.
             end_line: Last line to include.

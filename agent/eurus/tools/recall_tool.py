@@ -39,6 +39,15 @@ def offload(text: str, *, preview: int = PREVIEW, limit: int = LIMIT, tail: bool
     return f"{text[:preview]}\n{note}"
 
 
+def refer(text: str) -> str:
+    """The ref of a text the history keeps only as a line; the same text keeps its ref."""
+    ref = next((r for r, full in _store.items() if full == text), None)
+    if ref is None:
+        ref = f"h{next(_ids)}"
+        _store[ref] = text
+    return ref
+
+
 def restore(text: str) -> str:
     """The full text behind an `offload` preview, or `text` itself when it isn't one. For
     wrappers that need the whole result to bound it their own way."""
@@ -68,7 +77,7 @@ async def recall(
     `offset` that continues it.
 
     Args:
-        ref: The ref shown in the preview, e.g. "r3".
+        ref: The ref shown in the preview or the index, e.g. "r3" or "h12".
         pattern: Substring to filter lines by (case-insensitive).
         start_line: First line to include (1-based).
         end_line: Last line to include (inclusive).

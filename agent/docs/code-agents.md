@@ -22,10 +22,10 @@ Son nativas (`tools/acp_tool.py`) y llaman al host ACP con las operaciones de
 
 | Tool | Operación | Argumentos |
 |---|---|---|
-| `acp_send` | `sendToAcp` | `message` (obligatorio), `session`, `waitForResponse`, `attachments`, `files`, `replaces` (`id` de un mensaje en cola que se corrige). Dos modos, ver tabla siguiente. `attachments: true` (fuerza el modo evento) pasa los adjuntos del último mensaje escrito y `files` las rutas que Eurus nombre; los dos van como referencias (`resource_link` con la ruta), nunca el contenido: el agente lee lo que necesite. Las imágenes pegadas, sin archivo, se guardan en `~/.eurus/tmp/attachments` (un día) para tener ruta |
-| `acp_session` | `listAcpSessions`, `cancelAcp`, `endAcp`, `getAcpOptions` | `action` (`list`, `cancel`, `end`, `options`) y `session` opcional (obligatorio en `end`). `list` devuelve los paneles abiertos con su estado, ver «Estado de los paneles», y `queued` por sesión; `options`, modelo, esfuerzo, agente y modo (valores disponibles y actual) y los perfiles configurados |
+| `acp_send` | `sendToAcp` | `message` (obligatorio), `session`, `waitForResponse`, `attachments`, `files`, `replaces` (`id` de un mensaje en cola que se corrige), `interrupt` (`interrupt: true` detiene el turno en curso y entrega la cola, ver «Cola de entradas»). Dos modos, ver tabla siguiente. `attachments: true` (fuerza el modo evento) pasa los adjuntos del último mensaje escrito y `files` las rutas que Eurus nombre; los dos van como referencias (`resource_link` con la ruta), nunca el contenido: el agente lee lo que necesite. Las imágenes pegadas, sin archivo, se guardan en `~/.eurus/tmp/attachments` (un día) para tener ruta |
+| `acp_session` | `listAcpSessions`, `cancelAcp`, `endAcp`, `getAcpOptions` | `action` (`list`, `cancel`, `end`, `options`) y `session` opcional (obligatorio en `end`). `list` devuelve los paneles abiertos con su estado, ver «Estado de los paneles», y `queued` por sesión; `cancel` detiene el turno, retiene la cola y devuelve en `queued` cuántos mensajes esperan; `options`, modelo, esfuerzo, agente y modo (valores disponibles y actual) y los perfiles configurados |
 | `acp_outbox` | — (solo Eurus) | `action` (`list`, `remove`, `edit`), `session`, `id`, `text`. Gestiona la cola de entradas, ver «Cola de entradas» |
-| `acp_create_session` | `createAcpSession` | `cwd`, `message`, `profile` (nombre del perfil: claude, Hermes...), `isolate` (por defecto `true`, ver «Worktree por sesión»). Devuelve `session`, `turnId`, `cwd` efectivo, `isolated` y `branch` si se aisló; si falla el worktree, `worktree_failed` con `detail` |
+| `acp_create_session` | `createAcpSession` | `cwd`, `message`, `profile` (nombre del perfil: claude, Hermes...), `isolate` (por defecto `true`, ver «Worktree por sesión»). Devuelve `session`, `turnId`, `cwd` efectivo, `isolated` y `branch` si se aisló; con `task`, la única sesión de esa tarea ([tasks.md](tasks.md)); si el `model` pedido no está, `modelError` y `modelInUse`; si falla el worktree, `worktree_failed` con `detail` |
 | `acp_set_option` | `setAcpOption` | `configId` (`model`, `effort`, `agent`, `mode`), `value`, `session` opcional. Aplica en caliente a la sesión |
 | `acp_list_history` | `listAcpHistory` | `cwd` y `session` opcionales. Sesiones guardadas del agente (`session/list`): `{"success", "sessions": [{"sessionId", "cwd", "title", "updatedAt"}]}` |
 | `acp_load_session` | `loadAcpSession` | `sessionId` obligatorio, `cwd` opcional. Restaura la sesión (`session/load`) en un panel libre con ese `cwd` o en uno nuevo: `{"success", "session", "cwd"}` |
@@ -135,11 +135,22 @@ origen `acp_outbox`.
   nuevo (completo, ya con la corrección) ocupa su sitio y se emite `CODE_AGENT_OUTBOX` con
   `stage: "replaced"`. Si ese `id` ya salió, `{"success": false, "error": "already_sent",
   "turnId"}` y no se envía nada; si no existe, `not_found`.
+- **Detener y corregir.** `acp_send` con `interrupt: true`, solo o con `replaces`: si la sesión
+  está ocupada, el mensaje entra en la cola, se cancela el turno y, al terminar este, sale toda la
+  cola en orden, una sola vez. Devuelve lo mismo que al encolar más `interrupting: true`: va de
+  camino, aún no se ha enviado. Si el turno acabó antes de cancelarlo, el mensaje ya salió con ese
+  fin de turno, no se cancela nada y devuelve `turnId`. Si la cancelación falla, `{"success":
+  false, "error": "cancel_failed", "queued": true, "session", "id"}` y el mensaje sigue en cola.
+  Con la sesión libre se envía directo. Cualquier fin de turno borra la marca de interrupción, y
+  `acp_session` cancel también (gana «para»). No se admite en envíos autónomos ni con
+  `waitForResponse`: `interrupt_not_allowed`.
 - **Comprobación.** Al quedar libre la sesión, antes de entregar, cada mensaje se comprueba: la
   sesión sigue abierta (último `listAcpSessions`) y, si es de un flujo, la ejecución sigue en
   marcha. Los que no pasan salen como `dropped` con `reason: "check"`; si lo había pedido el
   usuario, se publica un aviso `outbox_dropped` (origen `acp`, `subject` = sesión) que Eurus
-  cuenta en una frase. Un turno terminado por cancelación no entrega ni descarta la cola.
+  cuenta en una frase. Un turno terminado por cancelación no entrega ni descarta
+  la cola, salvo que se cancelara para corregir (`interrupt: true`, o las palabras del usuario
+  en puente).
 - **Entrega.** Al llegar el `acpResponse` de la sesión, o al enviarle algo estando libre
   («continúa» tras cancelar), sale un solo `sendToAcp`: un mensaje, tal cual; varios, bajo la
   cabecera `QUEUED_HEADER` («Instrucciones acumuladas mientras trabajabas, en orden; si chocan,
@@ -189,7 +200,8 @@ otra cosa y no cambia.
 
 **Comprobación previa** (`Source.check`, antes de hablar): turno de una sesión cerrada, inicio
 de subagente que ya terminó (`finished_subagents`), pausa de un flujo que ya no está pausado,
-resultado de terminal que Eurus ya leyó. Descartan con `reason: "check"`.
+resultado de terminal que Eurus ya leyó, aviso de tareas ya cerradas, y «el código no arrancó» si
+después se abrió otra sesión de esa tarea. Descartan con `reason: "check"`.
 
 **Mensaje en curso.** La cola fija `playing` antes de llamar a `deliver`. Un aviso nuevo solo
 toca lo que suena si su `origin` coincide con el de algo que suena: si no lo contradice, lo
@@ -216,7 +228,9 @@ El tema es lo último que el usuario envió a la sesión (60 caracteres), el tí
 nombre del flujo y su etapa, el comando de la terminal o el `kind` del cliente. Una sola
 instrucción (`NOTICE_INSTRUCTIONS`, `adapters/livekit/proactive.py`) vale para todas las fuentes;
 la de los agentes de código (`TURN_DONE_INSTRUCTIONS`) y la de auto-respuesta se construyen
-sobre ella. La lectura literal del puente no cambia.
+sobre ella. Son cortas: las reglas de cómo contarlos están una sola vez en las instrucciones fijas
+(`NOTICES_GUIDANCE`, `agent/guidance.py`). El aviso dicho queda en el historial como índice
+([long-results.md](long-results.md)). La lectura literal del puente no cambia.
 
 ### Cancelar un turno
 
@@ -224,6 +238,8 @@ sobre ella. La lectura literal del puente no cambia.
 conserva su contexto y se reanuda con `acp_send` («continúa»). Eurus envuelve la tool:
 sin `session` usa la puenteada, si no la activa o la única abierta, y no sale del puente. Si
 el panel no está `busy` responde `{"success": false, "error": "idle"}` sin llamar al cliente.
+La cola se retiene a propósito y la respuesta trae `queued`, cuántos mensajes esperan. Para
+detener y corregir, `acp_send` con `interrupt: true` (ver «Cola de entradas»).
 
 En el cliente, toda cancelación (botón del panel, `cancelAcp`, `eurus_cancel_session`) pasa por
 `handleSessionsCancel`: cierra en el acto las confirmaciones de permiso de ese panel, las
@@ -255,7 +271,7 @@ Registrados en `eurus/adapters/livekit/acp_rpc.py`. Los payloads toleran campos 
 
 | RPC | Payload | Respuesta | Efecto |
 |---|---|---|---|
-| `acpResponse` | `{"session", "turnId", "response", "stopReason"}` (`response` puede ser `""`) | `{"ok": true}`, `{"ok": true, "duplicate": true}` o `{"ok": true, "cancelled": true}` | Con `stopReason: "cancelled"` solo emite `CODE_AGENT_TURN_DONE` (`stage: "received"`, `stopReason`): no se anuncia ni entrega el outbox. Si no, guarda el aviso en el buzón (texto acotado a 1200 caracteres) y emite `CODE_AGENT_TURN_DONE` con `stage: "received"`. Se habla después, en un momento seguro. Sin `session`/`turnId` se acepta con una clave derivada del texto. |
+| `acpResponse` | `{"session", "turnId", "response", "stopReason"}` (`response` puede ser `""`) | `{"ok": true}`, `{"ok": true, "duplicate": true}` o `{"ok": true, "cancelled": true}` | Con `stopReason: "cancelled"` solo emite `CODE_AGENT_TURN_DONE` (`stage: "received"`, `stopReason`): no se anuncia ni entrega el outbox, salvo que se cancelara para corregir (`interrupt: true` o puente). Si no, guarda el aviso en el buzón (texto acotado a 1200 caracteres) y emite `CODE_AGENT_TURN_DONE` con `stage: "received"`. Se habla después, en un momento seguro. Sin `session`/`turnId` se acepta con una clave derivada del texto. |
 | `acpToolCall` | libre (`title`, `kind`, `status`, `path`, `locations`...). El panel envía además `kind: subagent_started` (`title` = nombre del subagente) y `kind: subagent_completed` con `report` | `{"ok": true}` | Se guarda como `CODE_AGENT_TOOL` en la actividad. `subagent_started` (una frase) y `subagent_completed` (resumen breve del `report`) entran al mismo buzón que los turnos terminados: se anuncian juntos, en un solo reporte, cuando Eurus vuelve a escuchar. |
 | `requestPermissionByVoice` | `{"requestId", "session", "task", "question", "options": [{"id" \| "optionId", "label" \| "name", "kind", "intent"?}], "toolCall": {"title", "kind", "locations", "rawInput"}}`. `session` es el panel que pide; `task`, la última instrucción que recibió su agente, sin el recordatorio interno. `kind` de cada opción: `allow_once`, `allow_always`, `reject_once`…; sin `intent`, se deduce de `kind` | `{"decision": "answered", "optionId"}` / `{"decision": "cancelled"}` / `{"decision": "timeout"}` / `{"decision": "error", "reason"}` | Aprueba por contexto o pregunta por voz (ver «Flujo de un permiso») y espera hasta 19 s por ronda. |
 | `cancelPermissionByVoice` | `{"requestId"}` | `{"ok": true}` | Cancela la pregunta pendiente. |
@@ -369,6 +385,7 @@ una frase qué le respondió para que el usuario pueda corregirlo.
 code_agents:
   auto_reply: true      # false: el aviso nunca lleva tools (comportamiento anterior)
   auto_reply_limit: 4   # respuestas seguidas por sesión sin que hable el usuario
+  card_model: ""        # modelo rápido de las tarjetas con campos, `proveedor/modelo` (acp.md)
   # Comandos aprobados sin preguntar (ver «Flujo de un permiso»): regex sobre el inicio de cada
   # tramo. `[]` desactiva la condición (a). Un patrón inválido rechaza la carga.
   trusted_commands:

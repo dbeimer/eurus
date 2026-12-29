@@ -9,7 +9,7 @@ interface DiffContentProps {
 export default function DiffContent({ oldText, newText, path }: DiffContentProps) {
   return (
     <div style={{ padding: '8px 12px' }}>
-      <DiffView path={path} oldText={oldText} newText={newText} initialExpanded maxHeight="none" />
+      <DiffView path={path} oldText={oldText} newText={newText} maxHeight="none" />
     </div>
   )
 }

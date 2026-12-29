@@ -99,6 +99,10 @@ bridge:
 code_agents:
   auto_reply: true
   auto_reply_limit: 4
+  # Modelo rápido que entiende los cambios sencillos por voz de una tarjeta abierta (docs/acp.md,
+  # «Tarjetas con campos»), como `proveedor/modelo`. Vacío: el de `pipeline`. Si ese es `acp`, no
+  # hay modelo directo y todo pasa por el cerebro.
+  # card_model: anthropic/claude-haiku-5-5
   # Comandos que Eurus aprueba sin preguntar (docs/code-agents.md, «Flujo de un permiso»).
   # Expresiones regulares sobre el inicio de cada tramo de una cadena (`&&`, `;`, `|`, `||`):
   # todos los tramos deben encajar. `[]` desactiva la lista.
@@ -129,7 +133,7 @@ tool_scripts:
   # Juez de seguridad de un script nuevo. Sin `judge` usa el modelo de voz; mejor uno distinto.
   # judge: {provider: anthropic, model: claude-haiku-5-5}
   # Tools que un script no puede llamar por la API (403 `forbidden`).
-  exclude: [script_run, skill_run, skill_manage, new_conversation, sleep, stay_silent, tool_context, permission_choose, permission_describe, recall, settings]
+  exclude: [script_run, skill_run, skill_manage, new_conversation, compact_conversation, sleep, stay_silent, tool_context, permission_choose, permission_describe, recall, settings]
   # Tools que, si el script las llama, pasan al usuario aunque el juez diga `allow` (patrones glob).
   reserved_tools: ["*send*", "*mail*", "*pay*", "*publish*"]
 
@@ -204,13 +208,9 @@ projects:
   dir: eurus/memory/projects
 
 # Seguimiento de tareas (docs/tasks.md): sesiones de tarea trabajando a la vez (0: sin límite) y
-# «perfil/modelo» por dificultad y para el juez; vacío usa el modelo por defecto del perfil.
+# «proveedor/modelo» del juez; vacío usa el modelo de la voz.
 tasks:
   max_active: 3
-  models:
-    light: ""
-    medium: ""
-    high: ""
   judge: ""
 
 # Búsqueda web: la búsqueda de Claude con este modelo; sin
