@@ -44,6 +44,7 @@ import { EurusInfo } from '../components/InfoBar'
 import OpenQuestions from '../components/OpenQuestions'
 import TasksBar, { TasksToggle } from '../components/TasksBar'
 import TaskView from '../components/TaskView'
+import CaptureBar from '../components/CaptureBar'
 import { isSpeaking, useMicOnSound } from '../hooks/useSounds'
 import { EuCard, EuHeader, EuSplit, Framed } from '../components/EuWindow'
 
@@ -87,6 +88,7 @@ const COMMAND_HELP: Record<string, string> = {
   '/flujos': 'Abrir los flujos',
   '/contexto': 'Ver el prompt y el registro del contexto',
   '/diseño': 'Abrir el lienzo de diseño',
+  '/tarea': 'Anotar una tarea sin pasar por Eurus',
 }
 
 // `/skill args` → a request Eurus understands; flows are rewritten first, so they win a name clash.
@@ -418,7 +420,9 @@ const CompactView: React.FC<{
   onExpand: () => void; onText: () => void; onEnd: () => void
   /** The text box, as in the normal window (EurusComposer compact): out of a call, you can write. */
   composer: React.ReactNode
-}> = ({ micOn, inCall, voiceStatus, dragHandlers, onExpand, onText, onEnd, composer }) => {
+  capture: React.ReactNode
+}> = ({ micOn, inCall, voiceStatus, dragHandlers, onExpand, onText, onEnd, composer, capture }) => {
+  const capturing = !!capture
   const boxRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const pill = boxRef.current?.firstElementChild
@@ -426,12 +430,12 @@ const CompactView: React.FC<{
     const fit = new ResizeObserver(() => window.eurus?.inputFit(pill.clientHeight + 4 * 9)) // --eu-gap, twice above and below
     fit.observe(pill)
     return () => fit.disconnect()
-  }, [inCall])
+  }, [inCall, capturing])
   return (
     <div className="eu-compact" {...dragHandlers}>
       <Framed />
       <div ref={boxRef} className="eu-box eu-dock">
-        {inCall ? <VoiceBar micOn={micOn} voiceStatus={voiceStatus} onText={onText} onEnd={onEnd} onExpand={onExpand} /> : composer}
+        {capture || (inCall ? <VoiceBar micOn={micOn} voiceStatus={voiceStatus} onText={onText} onEnd={onEnd} onExpand={onExpand} /> : composer)}
       </div>
     </div>
   )
@@ -658,6 +662,8 @@ const InputWindow: React.FC = () => {
   const detailsOpen = infoOpen && asideTab === 'info'
   const showDetails = () => { setInfoOpen(!detailsOpen); setAsideTab('info') }
   const showTasks = () => { setInfoOpen(!tasksOpen); setAsideTab('tasks') }
+  const [capturing, setCapturing] = useState(false)
+  const capture = capturing && <CaptureBar onClose={() => setCapturing(false)} />
   // The task in view: beside its session's chat, or in the chat's place while it has none.
   const [taskRef, setTaskRef] = useState<string | null>(null)
   // Where question cards go: here while the chat is in view, else the confirmation window.
@@ -800,6 +806,7 @@ const InputWindow: React.FC = () => {
     '/compact': () => compact(),
     '/historial': () => setSideOpen(true),
     '/mapa': () => setShowMap((v) => !v),
+    '/tarea': () => setCapturing(true),
   }
   const loadFlows = () => {
     window.eurus?.agentRpc('flowList', {}).then((r) => {
@@ -823,8 +830,8 @@ const InputWindow: React.FC = () => {
   }
 
   useEffect(() => {
-    if (expanded && !inCall) inputRef.current?.focus()
-  }, [expanded, inCall])
+    if (expanded && !inCall && !capturing) inputRef.current?.focus()
+  }, [expanded, inCall, capturing])
 
   // Receive typed messages that main has redirected to the voice agent.
   // We publish them via LiveKit text stream on the standard `lk.chat` topic
@@ -1081,6 +1088,7 @@ const InputWindow: React.FC = () => {
     sidebar: () => setSideOpen((v) => !v),
     details: showDetails,
     updates: openUpdates,
+    task: commands['/tarea'],
   } as Record<string, () => void>)[id]?.()
   useEffect(() => window.eurus?.onMenuCommand((id) => menuRef.current(id)), [])
   // Finder's «Enviar a Eurus»: same as attaching them with the clip button.
@@ -1159,7 +1167,7 @@ const InputWindow: React.FC = () => {
         </div>
       )}
       {!expanded && (
-        <CompactView micOn={micOn} inCall={inCall} voiceStatus={voiceStatus} dragHandlers={dragHandlers}
+        <CompactView capture={capture} micOn={micOn} inCall={inCall} voiceStatus={voiceStatus} dragHandlers={dragHandlers}
           onExpand={() => window.eurus?.inputExpand()} onText={openText} onEnd={endCall}
           composer={
             <EurusComposer compact inputRef={inputRef} clipboardHistory={clipboardHistory} beforeSend={beforeSend}
@@ -1263,7 +1271,7 @@ const InputWindow: React.FC = () => {
 
           <OpenQuestions questionsOnly />
           <div className="eu-dock">
-          {inCall ? (
+          {capture || (inCall ? (
             <VoiceBar micOn={micOn} voiceStatus={voiceStatus} onText={openText} onEnd={endCall} />
           ) : (
           <EurusComposer inputRef={inputRef} clipboardHistory={clipboardHistory} beforeSend={beforeSend}
@@ -1272,11 +1280,12 @@ const InputWindow: React.FC = () => {
             attachPaths={attachPaths} pasteFiles={pasteFiles} dictationControls={dictationControls}
             startDictation={startDictation} startCall={() => startCall()} cancelDictation={cancelDictation}
             commands={commands} slashItems={slashItems} pickSlash={pickSlash} onSlash={() => { loadFlows(); loadSkills() }} />
-          )}
+          ))}
           </div>
           </div>
           </div>
           )}
+          {capture && (agent || taskRef) && <div className="eu-dock">{capture}</div>}
         </EuSplit>
       )}
 

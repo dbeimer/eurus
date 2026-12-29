@@ -88,6 +88,11 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
             }
         }
         "input:collapse" => windows::collapse_input(app, st),
+        "capture:done" => {
+            if let Some(pid) = st.capture_from.take().filter(|_| focused(app, "input")) {
+                host::activate_app(pid);
+            }
+        }
         "input:fit" => {
             if let Some(height) = a(0).as_f64() {
                 windows::fit_compact(app, st, height);

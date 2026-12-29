@@ -127,6 +127,11 @@ def tokens(text: str) -> list[str]:
     return [stem(w) for w in words if w not in _STOP and len(w) > 1]
 
 
+def alike(a: str, b: str) -> bool:
+    mine, theirs = set(tokens(a)), set(tokens(b))
+    return bool(mine and theirs) and len(mine & theirs) / len(mine | theirs) >= 0.5
+
+
 # ---------------------------------------------------------------- rankers
 
 Ranking = list[tuple[str, float]]  # (name, score), best first

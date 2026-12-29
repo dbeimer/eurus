@@ -471,7 +471,7 @@ def _wire_listening(participant, runtime, wake) -> None:
 
 def _register_tasks(room, runtime, voice, flows, settings):
     """Task tracking: the `task` and `code_start` tools, its RPCs and its due notices."""
-    from eurus.adapters.livekit.task_rpc import TaskEngine, TaskNotices, users_turn
+    from eurus.adapters.livekit.task_rpc import TaskEngine, TaskNotices, users_turn, users_words
     from eurus.code_agents import client as code_agents_client
     from eurus.tools import acp_tool
 
@@ -510,6 +510,7 @@ def _register_tasks(room, runtime, voice, flows, settings):
         queue=voice.queue,
         publish=lambda attrs: room.local_participant.set_attributes(attrs),
         user_ordering=user_ordering,
+        users_words=lambda: users_words(runtime.session.history.items),
         flows=flows,
         voice_llm=lambda: runtime.session.llm,
         connected=lambda: bool(room.remote_participants),

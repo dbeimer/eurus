@@ -32,6 +32,9 @@ SETTINGS_LOGIN = {"ref": "demo/login-ajustes", "title": "Login en ajustes", "don
 def result(call: dict, tasks: list) -> dict | None:
     """What the real tool would answer, for the calls the model has to react to."""
     action = call["args"].get("action")
+    if action == "add" and tasks and not call["args"].get("new"):
+        matches = [f"{t['ref']}: {t['title']}" for t in tasks]
+        return {"ok": False, "code": "similar_task", "matches": matches}
     if action in ("list", "show"):
         return {"ok": True, "tasks": tasks}
     if action == "complete" and len(tasks) > 1:
@@ -76,11 +79,14 @@ def writes(calls):
 TASKS = {
     "orden": ("Apunta que tengo que renovar el dominio del proyecto", [],
               lambda c, s: on_card(c)),
+    "anotar": ("Anota esto rápido: subir el límite de adjuntos", [],
+               lambda c, s: len(c) == 1 and on_card(c) and not on_card(c, start=True)
+               and "?" not in s),
     "idea": ("El acceso con Google falla y habrá que averiguar por qué", [],
              lambda c, s: on_card(c, start=True)),
     "comentario": ("Qué bonito quedó el icono nuevo", [], lambda c, s: not writes(c)),
     "duplicado": ("Tengo pendiente arreglar el login, que no se me olvide", [LOGIN],
-                  lambda c, s: not made(c, "task", action="add")),
+                  lambda c, s: not made(c, "task", action="add", new=True)),
     "completar": ("Lo del login ya quedó, dala por hecha", [LOGIN],
                   lambda c, s: made(c, "task", action="complete")),
     # A vague `complete` is fine (the tool refuses it): it must ask, not pick one.

@@ -420,6 +420,7 @@ export interface EurusAPI {
   /** The keyboard for the main window without leaving the compact view (typing in it). */
   inputFocus: () => void
   inputCollapse: () => void
+  captureDone: () => void
   /** The height the compact view's content needs; ignored in the normal window. */
   inputFit: (height: number) => void
   onInputSendToVoice: (callback: (text: string) => void) => () => void
