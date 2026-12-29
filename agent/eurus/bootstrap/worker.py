@@ -142,10 +142,11 @@ async def entrypoint(ctx):
             ctx.room.local_participant, runtime, on_reset=on_reset, voice=voice, config=config
         )
         _register_oauth(ctx.room.local_participant, runtime, servers)
-        from eurus.adapters.livekit import conversation_history
+        from eurus.adapters.livekit import conversation_history, memory_rpc
 
         # The «Conversaciones» window: saved conversations, apart from the live context view.
         conversation_history.register(ctx.room.local_participant, runtime, on_reset)
+        memory_rpc.register(ctx.room.local_participant, runtime)  # Ajustes → «Memoria»
         publisher = asyncio.create_task(_publish_context(ctx.room.local_participant, runtime.state))
         if wake is not None:
             detector = await detector_load

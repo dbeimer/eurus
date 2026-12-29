@@ -20,7 +20,6 @@ and `patch`; activation lives in the agent (it owns the prompt and the context r
 """
 
 import json
-import os
 import unicodedata
 from pathlib import Path
 from typing import NamedTuple
@@ -30,7 +29,7 @@ from eurus.application import event_types as ET
 from eurus.application import tasks as task_lines
 from eurus.application.events import emit
 from eurus.config import paths
-from eurus.tools.markdown_docs import parse_frontmatter, validate_name
+from eurus.tools.markdown_docs import parse_frontmatter, validate_name, write_document
 from eurus.tools.recall_tool import offload
 
 SECTIONS = ("Ritmo", "Metas", "Contexto", "Tareas", "Materiales")
@@ -211,13 +210,6 @@ def render_active(card: Card, cap: int) -> str:
 # ─── Writing ──────────────────────────────────────────────────────────────────
 
 
-def _write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".md.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
-
-
 def _error(code: str, **extra) -> str:
     return json.dumps({"ok": False, "code": code, **extra}, ensure_ascii=False)
 
@@ -262,7 +254,7 @@ async def _create(folder: Path, name: str, tipo: str, estado: str, description: 
     if error or not description.strip():
         return _error("invalid_value", reason=error or "description is required")
     try:
-        _write(card_path(folder, name), render(meta, {}))
+        write_document(card_path(folder, name), render(meta, {}))
     except OSError as exc:
         return _error("io_error", path=str(folder), reason=str(exc))
     await emit(ET.PROJECT_UPDATED, {"name": name, "action": "create"})
@@ -325,7 +317,7 @@ async def _patch(
             "invalid_value", reason="give a section (with content) or a field (with value)"
         )
     try:
-        _write(path, render(meta, sections))
+        write_document(path, render(meta, sections))
     except OSError as exc:
         return _error("io_error", path=str(path), reason=str(exc))
     await emit(ET.PROJECT_UPDATED, {"name": name, "action": "patch", **what})

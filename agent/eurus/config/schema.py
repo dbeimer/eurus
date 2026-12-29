@@ -551,7 +551,8 @@ FIELDS: tuple[Field, ...] = (
         "conversation.context_keep",
         "integer",
         "Conversación",
-        "Archivos de contexto de conversación que se conservan; 0 no guarda ninguno.",
+        "Conversaciones en el historial; las más antiguas se archivan y Eurus aún las encuentra. "
+        "0 no guarda ninguna.",
         apply="live",
         min=0,
         max=1000,

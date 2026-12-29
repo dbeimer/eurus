@@ -31,7 +31,9 @@ the terminal.
 - **Code agents** over ACP: start, talk to and approve sessions of Claude Code, OpenCode and other
   ACP agents by voice, with per-session git worktrees.
 - **Flows**: multi-step, multi-agent recipes defined in `FLOW.md` files (`eurus/flows/`).
-- **Memory and recall**: persistent memory, project cards, and resuming the last conversation.
+- **Memory and recall**: what matters is always loaded; the rest, and every past conversation, is
+  found by meaning with a local model ([docs/memory.md](docs/memory.md)). Project cards, and
+  resuming the last conversation.
 - **Skills and MCP**: `SKILL.md` folders and any MCP server as tools.
 
 ## Requirements

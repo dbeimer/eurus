@@ -651,6 +651,22 @@
    "captura"
   ]
  },
+ "memory_search": {
+  "examples": [
+   "¿qué decidimos la semana pasada?",
+   "¿te acuerdas de lo que te conté del viaje?",
+   "busca cuándo hablamos del contrato",
+   "¿de qué hablamos ayer?"
+  ],
+  "keywords": [
+   "recordar",
+   "acordarse",
+   "conversaciones",
+   "pasado",
+   "hablamos",
+   "decidimos"
+  ]
+ },
  "memory": {
   "examples": [
    "recuerda que me llamo como te dije",
