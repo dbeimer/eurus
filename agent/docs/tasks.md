@@ -197,8 +197,9 @@ conserva y la conversación queda en `estado.json` para retomarla.
 
 - **Por voz** («anota…», «que no se me olvide…»): un solo `task add`, sin `list` antes ni preguntas.
   La propia tool busca en esa ficha: si una abierta tiene un título parecido, no la agrega y responde
-  `similar_task` con ellas (`matches`); `new: true` la agrega igual. Parecido (`similar` en
-  `application/tasks.py`): todas las palabras del título más corto están en el otro.
+  `similar_task` con ellas (`matches`); `new: true` la agrega igual. Parecido es `alike` de
+  `application/capability_index.py`, el mismo criterio de los scripts con el mismo propósito: al
+  menos la mitad de las palabras en común.
 - **Por escrito**, en el escritorio: ⌥⌘T desde cualquier app, «Archivo › Nueva tarea» o `/tarea`.
   Va directo por `taskAction` `add`, sin pasar por el modelo ni cortar la llamada, a la ficha activa
   (`active` de `taskList`) o a la que se elija. Por aquí no se busca ninguna parecida.

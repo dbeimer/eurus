@@ -3,6 +3,8 @@ import type { Stage, Task } from '../hooks/useTasks'
 
 export const plain = (s: string) => s.normalize('NFKD').replace(/\p{Diacritic}/gu, '').toLowerCase()
 
+export const projectName = (project: string) => (project === 'general' ? 'General' : project)
+
 export const inProgress = (t: Task) => !!(t.waiting || t.busy || t.queued || t.needsModel || t.codeSessions.length)
 
 /** «En curso» (those waiting for the user first) and the rest by project, overdue first. */

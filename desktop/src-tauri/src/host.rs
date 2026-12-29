@@ -722,7 +722,6 @@ fn make_panel(win: &WebviewWindow) {
     let _ = win;
 }
 
-/// The app in front, unless it is Eurus.
 pub fn frontmost_app() -> Option<i32> {
     #[cfg(target_os = "macos")]
     unsafe {
@@ -737,7 +736,6 @@ pub fn frontmost_app() -> Option<i32> {
     None
 }
 
-/// Gives the keyboard back to another app.
 pub fn activate_app(pid: i32) {
     #[cfg(target_os = "macos")]
     unsafe {

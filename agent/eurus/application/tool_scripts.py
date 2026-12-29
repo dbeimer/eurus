@@ -12,6 +12,8 @@ import unicodedata
 from datetime import datetime
 from pathlib import Path
 
+from eurus.application.capability_index import alike
+
 LOG_NAME = "log.jsonl"
 
 # ─── eurus_tools.py ──────────────────────────────────────────────────────────
@@ -173,16 +175,6 @@ def script_path(directory: Path, purpose: str, language: str, now: datetime | No
     return directory / f"{stamp}-{slug(purpose)}.{'sh' if language == 'bash' else 'py'}"
 
 
-_STOP = set(
-    "el la los las un una unos unas de del al y o a en con por para que se mi tu su lo es son "
-    "the a an of to and or in on for with my your is are it this that me te dime dame".split()
-)
-
-
-def _words(text: str) -> set[str]:
-    return {w for w in re.findall(r"\w+", text.lower()) if w not in _STOP and len(w) > 1}
-
-
 def append_log(directory: Path, record: dict) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / LOG_NAME).open("a", encoding="utf-8") as fh:
@@ -190,19 +182,17 @@ def append_log(directory: Path, record: dict) -> None:
 
 
 def similar(directory: Path, purpose: str, limit: int = 3, recent: int = 200) -> list[dict]:
-    """Earlier purposes that look like this one: word Jaccard >= 0.5 over the last `recent`
-    log lines. ponytail: Jaccard on words; embeddings if it ever misses."""
+    """Earlier purposes that look like this one, over the last `recent` log lines."""
     path = directory / LOG_NAME
     if not path.exists():
         return []
-    mine, found = _words(purpose), []
+    found = []
     for line in path.read_text(encoding="utf-8").splitlines()[-recent:]:
         try:
             old = json.loads(line)
         except ValueError:
             continue
-        theirs = _words(str(old.get("purpose", "")))
-        if mine and theirs and len(mine & theirs) / len(mine | theirs) >= 0.5:
+        if alike(purpose, str(old.get("purpose", ""))):
             found.append({"purpose": old["purpose"], "date": old.get("date", "")})
     return found[-limit:]
 

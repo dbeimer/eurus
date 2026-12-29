@@ -8,9 +8,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from livekit.agents import ChatContext
 
 from eurus.adapters.livekit.judging import run_commands
 from eurus.adapters.livekit.task_rpc import TaskEngine, TaskNotices, users_turn, users_words
+from eurus.agent.tool_search import NOTICE
 from eurus.application.mailbox import Drop, Keep
 from eurus.code_agents.host import confine
 from eurus.config.settings import tasks_options
@@ -157,12 +159,12 @@ def test_what_eurus_says_before_a_tool_keeps_the_users_turn():
 
 
 def test_the_users_words_are_the_last_ones_they_said():
-    def said(role, text):
-        return SimpleNamespace(type="message", role=role, text_content=text)
-
-    history = [said("user", "hola"), said("user", " anota esto "), said("assistant", "Anoto")]
-    assert users_words(history) == "anota esto"
-    assert users_words([SimpleNamespace(type="function_call")]) == ""
+    history = ChatContext.empty()
+    assert users_words(history.items) == ""
+    for role, text in (("user", "hola"), ("user", " anota esto "), ("assistant", "Anoto")):
+        history.add_message(role=role, content=text)
+    history.add_message(role="user", content="[aviso] terminó", extra={NOTICE: {"about": "x"}})
+    assert users_words(history.items) == "anota esto"
 
 
 @pytest.mark.parametrize("option", ["accept", "reject"])
@@ -858,7 +860,7 @@ async def test_jotting_something_down_takes_one_call_and_keeps_the_users_words(e
     assert out["ok"] and out["task"]["project"] == "demo"
     detail = (await engine.rpc_get({"ref": out["task"]["ref"]}))["detail"]
     assert detail == "El usuario dijo: «anota renovar el dominio, que vence en enero»"
-    engine.user_ordering = lambda: False  # Eurus' own idea: it says the context itself
+    engine.user_ordering = lambda: False
     own = json.loads(await engine._task_tool({"action": "add", "title": "Otra cosa"}))
     assert own["code"] == "detail_required"
 
@@ -870,7 +872,7 @@ async def test_a_task_like_an_open_one_is_not_added_twice(engine):
     assert refused["code"] == "similar_task" and refused["matches"] == [f"{ref}: Arreglar login"]
     assert len((await engine.rpc_list({}))["tasks"]) == 1
     assert json.loads(await engine._task_tool({**again, "new": True}))["ok"]
-    assert (await engine.rpc_action(again))["ok"]  # by hand in the app nothing is refused
+    assert (await engine.rpc_action(again))["ok"]
 
 
 async def test_the_list_says_which_card_is_in_use(engine):
@@ -1233,7 +1235,7 @@ async def test_voice_list_complete_by_project_and_without_empty_fields(engine):
         return json.loads(await engine._task_tool({"action": "list", **p}))
 
     everything = await ask()
-    assert everything["total"] == 31 == len(everything["tasks"]) and "active" not in everything
+    assert everything["total"] == 31 == len(everything["tasks"])
     mine = await ask(project="Demo")
     assert (mine["project"], mine["total"]) == ("demo", 30)
     assert [t["title"] for t in mine["tasks"]] == [t.strip() for t in titles]
@@ -1242,7 +1244,7 @@ async def test_voice_list_complete_by_project_and_without_empty_fields(engine):
     assert (await ask(query="nada de esto"))["total"] == 0
     wrong = await ask(project="otro")
     assert wrong == {"ok": False, "code": "unknown_project", "projects": ["general", "demo"]}
-    # The windows get every field.
+    # The windows get what they always got.
     raw = await engine.rpc_list({"project": "demo"})
     assert len(raw["tasks"]) == 31 and set(raw) == {"tasks", "projects", "active"}
     assert raw["tasks"][0]["due"] is None and raw["tasks"][0]["overdue"] is False

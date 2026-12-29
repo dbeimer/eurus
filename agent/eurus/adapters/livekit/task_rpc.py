@@ -24,10 +24,11 @@ from eurus.adapters.livekit.factory import build_llm
 from eurus.adapters.livekit.llm_text import complete as llm_complete
 from eurus.adapters.livekit.proactive import TextSource
 from eurus.adapters.task_file import GENERAL, TaskError, TaskFiles
-from eurus.agent.tool_search import live_list, without_empty
+from eurus.agent.tool_search import live_list, user_spoke, without_empty
 from eurus.application import flows as F
 from eurus.application import questions as Q
 from eurus.application import tasks as T
+from eurus.application.capability_index import alike
 from eurus.application.mailbox import Drop, Entry, Keep
 from eurus.code_agents import ops
 from eurus.code_agents.host import confine
@@ -210,9 +211,8 @@ def users_turn(items) -> bool:
 
 
 def users_words(items) -> str:
-    """What the user last said, as they said it."""
-    said = [i for i in items if i.type == "message" and i.role == "user"]
-    return (said[-1].text_content or "").strip() if said else ""
+    said = next((i for i in reversed(items) if user_spoke(i)), None)
+    return (said.text_content or "").strip() if said else ""
 
 
 class TaskNotices(TextSource):
@@ -1663,9 +1663,9 @@ class TaskEngine:
                     return name
         return None
 
-    def _open_tasks(self, project: str | None) -> list[str]:
+    def _open_tasks(self, project: str | None, like: str | None = None) -> list[str]:
         return [f"{p}/{t.id}: {t.title}" for p, t in self._all()
-                if project is None or p == project]  # fmt: skip
+                if project in (None, p) and (like is None or alike(like, t.title))]  # fmt: skip
 
     async def _target(self, name: str, args: dict) -> dict:
         if name == "acp_create_session":
@@ -2325,32 +2325,26 @@ class TaskEngine:
             # Who speaks is the turns' word: validations and approvals only in the user's.
             # Eurus' tasks go to the card in use, whoever's turn it is; the app says its own.
             if action == "add":
-                p["project"] = p.get("project") or self.active_card()
-                if refused := self._refused_add(p):
+                p["project"] = p.get("project") or self.active_card() or GENERAL
+                p["detail"] = str(p.get("detail") or "").strip() or self._dictated()
+                if not p["detail"]:
+                    return json.dumps({"ok": False, "code": "detail_required"})
+                similar = self._open_tasks(p["project"], like=str(p.get("title") or ""))
+                if similar and p.get("new") is not True:
+                    refused = _error(TaskError("similar_task", similar))
                     return json.dumps(refused, ensure_ascii=False)
             out = await self.act(p, by_user=self.user_ordering())
         if live_list("task", raw_arguments) and out.get("ok") is not False:
             out = without_empty(out)
         return json.dumps(out, ensure_ascii=False)
 
-    def _refused_add(self, p: dict) -> dict | None:
-        """Why Eurus cannot add it yet. Something the user jots down goes in with their words."""
-        if not str(p.get("detail") or "").strip():
-            said = self.users_words() if self.user_ordering() else ""
-            if not said:
-                return {"ok": False, "code": "detail_required"}
-            p["detail"] = f"El usuario dijo: «{said}»"
-        project = str(p.get("project") or GENERAL)
-        if p.get("new") is True or project not in self.files.projects():
-            return None
-        found = T.similar(str(p.get("title") or ""), self.files.read(project)[0])
-        matches = [f"{project}/{t.id}: {t.title}" for t in found]
-        return {"ok": False, "code": "similar_task", "matches": matches} if matches else None
+    def _dictated(self) -> str:
+        said = self.users_words() if self.user_ordering() else ""
+        return f"El usuario dijo: «{said}»" if said else ""
 
     async def _voice_list(self, p: dict) -> dict:
         """The clients' list, whole, with its total and only the project asked for."""
         out = {"ok": True, **await self.rpc_list(p)}
-        del out["active"]  # its prompt has it
         if wanted := str(p.get("project") or "").strip():
             known = {name.casefold(): name for name in out["projects"]}
             project = known.get(wanted.casefold())

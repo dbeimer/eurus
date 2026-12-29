@@ -99,24 +99,6 @@ def test_handoff_needs_order_objective_validation_and_one_context_file():
     assert "- a.py" in message and "/x/contexto.md" in message and "eurus-result" in message
 
 
-@pytest.mark.parametrize("title, same", [
-    ("Arreglar login", True),
-    ("Arreglar el LOGIN con Google", True),
-    ("Arreglar el menú", False),
-    ("Login Apple", False),
-    ("Login", False),
-])  # fmt: skip
-def test_similar_titles(title, same):
-    assert bool(T.similar(title, [T.Task("Arreglar el login")])) is same
-
-
-def test_similar_titles_tell_numbers_apart():
-    tasks = [T.Task("Guion del vídeo 3"), T.Task("Comprar")]
-    assert T.similar("Guion vídeo 4", tasks) == []
-    assert T.similar("comprar", tasks) == [tasks[1]]
-    assert T.similar("", tasks) == []
-
-
 def test_result_block_or_unvalidated():
     body = json.dumps({"changed": "a.py", "validated": "pytest ok"})
     got = T.result(f"Listo\n```eurus-result\n{body}\n```")

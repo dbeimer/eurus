@@ -419,9 +419,9 @@ const CompactView: React.FC<{
   onExpand: () => void; onText: () => void; onEnd: () => void
   /** The text box, as in the normal window (EurusComposer compact): out of a call, you can write. */
   composer: React.ReactNode
-  /** A new task being written (CaptureBar): in the pill's place, also in a call. */
   capture: React.ReactNode
 }> = ({ micOn, inCall, voiceStatus, dragHandlers, onExpand, onText, onEnd, composer, capture }) => {
+  const capturing = !!capture
   const boxRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const pill = boxRef.current?.firstElementChild
@@ -429,7 +429,7 @@ const CompactView: React.FC<{
     const fit = new ResizeObserver(() => window.eurus?.inputFit(pill.clientHeight + 4 * 9)) // --eu-gap, twice above and below
     fit.observe(pill)
     return () => fit.disconnect()
-  }, [inCall, !capture]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [inCall, capturing])
   return (
     <div className="eu-compact" {...dragHandlers}>
       <Framed />
@@ -1095,7 +1095,7 @@ const InputWindow: React.FC = () => {
     sidebar: () => setSideOpen((v) => !v),
     details: showDetails,
     updates: openUpdates,
-    task: () => setCapturing(true),
+    task: commands['/tarea'],
   } as Record<string, () => void>)[id]?.()
   useEffect(() => window.eurus?.onMenuCommand((id) => menuRef.current(id)), [])
   // Finder's «Enviar a Eurus»: same as attaching them with the clip button.
@@ -1278,7 +1278,7 @@ const InputWindow: React.FC = () => {
 
           <OpenQuestions questionsOnly />
           <div className="eu-dock">
-          {inCall ? (
+          {capture || (inCall ? (
             <VoiceBar micOn={micOn} voiceStatus={voiceStatus} onText={openText} onEnd={endCall} />
           ) : (
           <EurusComposer inputRef={inputRef} clipboardHistory={clipboardHistory} beforeSend={beforeSend}
@@ -1287,15 +1287,14 @@ const InputWindow: React.FC = () => {
             attachPaths={attachPaths} pasteFiles={pasteFiles} dictationControls={dictationControls}
             startDictation={startDictation} startCall={() => startCall()} cancelDictation={cancelDictation}
             commands={commands} slashItems={slashItems} pickSlash={pickSlash} onSlash={() => { loadFlows(); loadSkills() }} />
-          )}
+          ))}
           </div>
           </div>
           </div>
           )}
+          {capture && (agent || taskRef) && <div className="eu-dock">{capture}</div>}
         </EuSplit>
       )}
-
-      {expanded && capture && <div className="eu-capture-over">{capture}</div>}
 
       {/* Brain permission requests now route through main → ConfirmationWindow. */}
 

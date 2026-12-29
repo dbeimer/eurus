@@ -65,15 +65,12 @@ def one_line(text: str) -> str:
     return " ".join(str(text).split())
 
 
-def plain_words(title: str) -> list[str]:
+def slug(title: str) -> str:
     plain = unicodedata.normalize("NFKD", title.casefold())
     plain = "".join(c for c in plain if not unicodedata.combining(c))
-    return re.findall(r"[a-z0-9]+", plain)
-
-
-def slug(title: str) -> str:
+    words = re.findall(r"[a-z0-9]+", plain)
     out = ""
-    for word in plain_words(title):
+    for word in words:
         if out and len(out) + len(word) > 40:
             break
         out = f"{out}-{word}" if out else word[:40]
@@ -86,22 +83,6 @@ def unique_id(wanted: str, taken: set) -> str:
         n += 1
         candidate = f"{wanted}-{n}"
     return candidate
-
-
-def similar(title: str, tasks: list[Task]) -> list[Task]:
-    """The ones that read like the same task: every word of the shorter title is in the other."""
-    wanted, out = _key_words(title), []
-    for task in tasks:
-        words = _key_words(task.title)
-        shared = wanted & words
-        if shared and (wanted == words or (len(shared) > 1 and shared in (wanted, words))):
-            out.append(task)
-    return out
-
-
-def _key_words(title: str) -> set[str]:
-    """Without articles and the like; a number tells apart «vídeo 3» from «vídeo 4»."""
-    return {w for w in plain_words(title) if len(w) > 3 or any(c.isdigit() for c in w)}
 
 
 def section_range(lines: list[str], section: str = SECTION) -> tuple[int, int] | None:

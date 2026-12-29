@@ -106,7 +106,6 @@ pub struct State {
     /// `{ tools, enabled }` as the orb last reported the shared tools (add-shared-client-tools).
     pub shared_tools: Value,
     pub pending_mic: Option<String>,
-    /// The app (pid) that had the keyboard when a new task was asked for.
     pub capture_from: Option<i32>,
     pub current_cwd: String,
     pub bridge_port: Option<u16>,
@@ -515,7 +514,10 @@ fn register_shortcuts(app: &AppHandle) {
         }
         windows::send_mic(app, st, "text");
     });
-    bind("CommandOrControl+Alt+T", |app, st| windows::capture_task(app, st));
+    bind("CommandOrControl+Alt+T", |app, st| {
+        st.capture_from = host::frontmost_app().or(st.capture_from.take());
+        menu::run(app, st, "task");
+    });
     bind("CommandOrControl+Shift+R", |app, st| relaunch(app, st));
 }
 

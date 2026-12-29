@@ -419,7 +419,6 @@ export interface EurusAPI {
   /** The keyboard for the main window without leaving the compact view (typing in it). */
   inputFocus: () => void
   inputCollapse: () => void
-  /** The box for a new task closed: the keyboard goes back to the app that had it. */
   captureDone: () => void
   /** The height the compact view's content needs; ignored in the normal window. */
   inputFit: (height: number) => void

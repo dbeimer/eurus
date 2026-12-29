@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Check, Circle, ListTodo, Plus, RotateCcw, X } from 'lucide-react'
-import { taskRpc, useTasks, useTasksState, type Task } from '../hooks/useTasks'
-import { groupTasks, looseRuns, searchDone, taskStatus } from '../lib/tasks'
+import { taskRpc, useNewTask, useTasks, useTasksState, type Task } from '../hooks/useTasks'
+import { groupTasks, looseRuns, projectName, searchDone, taskStatus } from '../lib/tasks'
 
 /** The header button of the bar, with how many tasks wait for the user. */
 export function TasksToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
@@ -58,20 +58,9 @@ export function RunRow({ run }: { run: Run }) {
 
 function ProjectSection({ project, count, onAdded, children }: { project: string; count: number; onAdded?: () => void; children: React.ReactNode }) {
   const [adding, setAdding] = useState(false)
-  const [title, setTitle] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState(false)
-  const name = project === 'general' ? 'General' : project
-  const close = () => { setAdding(false); setTitle(''); setFailed(false) }
-  const add = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!title.trim() || busy) return
-    setBusy(true)
-    const r = await taskRpc('taskAction', { action: 'add', title, project })
-    setBusy(false)
-    setFailed(!r?.ok)
-    if (r?.ok) { close(); onAdded?.() }
-  }
+  const { title, setTitle, error, add, clear } = useNewTask(project, () => { setAdding(false); onAdded?.() })
+  const name = projectName(project)
+  const close = () => { setAdding(false); clear() }
   return (
     <section>
       <h4 style={{ alignItems: 'center', gap: 6 }}>
@@ -89,7 +78,7 @@ function ProjectSection({ project, count, onAdded, children }: { project: string
             onBlur={() => { if (!title.trim()) close() }} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); close() } }} />
         </form>
       )}
-      {failed && <p role="alert">No se pudo agregar la tarea.</p>}
+      {error && <p role="alert">No se pudo agregar la tarea.</p>}
       {children}
     </section>
   )
