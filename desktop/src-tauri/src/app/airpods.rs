@@ -1,7 +1,7 @@
 //! Press to Mute de los AirPods (macOS 14+), como la app del iPhone: la pulsación del tallo
 //! llega al orbe como `input:mic` `mute` / `unmute`; en llamada, silenciar apaga el micro y
-//! activarlo despierta a Eurus. El orbe devuelve el estado del micro con `set_muted`, así el
-//! sistema (y los AirPods) siguen al botón de la app.
+//! activarlo despierta a Eurus. El orbe devuelve el estado del micro con `set_muted`; a macOS solo
+//! se le comunica cuando hace falta, porque hace sonar su propio aviso.
 //!
 //! macOS solo entrega la pulsación a una app que graba el micro y tiene el manejador puesto. El
 //! micro de la llamada lo graba el proceso GPU de WebKit (que no lo acepta), así que durante la
@@ -99,7 +99,7 @@ mod mac {
         let restore = RcBlock::new(|| {
             let last = LAST_SET.load(Ordering::SeqCst);
             if last >= 0 {
-                set_muted(last == 1);
+                tell_system(last == 1);
             }
         });
         unsafe {
@@ -108,9 +108,20 @@ mod mac {
         }
     }
 
+    /// El botón de la app. macOS suena con cada cambio que se le comunica, así que solo se entera
+    /// si hace falta: al silenciar se cierra la captura (los AirPods ya no actúan) y basta con
+    /// recordarlo; al activar, solo si lo silenció una pulsación y sigue silenciado para él.
     pub fn set_muted(muted: bool) {
-        let Some(app) = shared() else { return };
         LAST_SET.store(muted as i8, Ordering::SeqCst);
+        let Some(app) = shared() else { return };
+        let system: Bool = unsafe { msg_send![app, isInputMuted] };
+        if !muted && system.as_bool() {
+            tell_system(false);
+        }
+    }
+
+    fn tell_system(muted: bool) {
+        let Some(app) = shared() else { return };
         let mut err: *mut AnyObject = ptr::null_mut();
         let _: Bool =
             unsafe { msg_send![app, setInputMuted: Bool::new(muted), error: &mut err] };

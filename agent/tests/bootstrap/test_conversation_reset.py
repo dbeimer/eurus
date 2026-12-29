@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from livekit.agents import Agent, AgentSession, function_tool, llm
 from livekit.agents.utils import http_context
+from livekit.agents.voice.generation import INSTRUCTIONS_MESSAGE_ID
 from livekit.plugins import openai
 from rich.console import Console
 
@@ -22,7 +23,9 @@ from eurus.presentation.console.view import ConsoleView
 
 def fake_session():
     context = llm.ChatContext()
-    context.add_message(role="system", content="identity and durable memory")
+    context.add_message(
+        role="system", content="identity and durable memory", id=INSTRUCTIONS_MESSAGE_ID
+    )
     context.add_message(role="user", content="old secret")
     context.items.extend(
         [
@@ -57,6 +60,30 @@ async def test_reset_discards_turns_and_tool_results_keeps_base_context():
         ("system", "identity and durable memory"),
     ]
     assert agent.instructions == "identity"
+    session.llm.forget.assert_called_once_with()
+
+
+@pytest.mark.asyncio
+async def test_reset_keeps_only_instructions_not_notices_nor_summaries():
+    class Quiet(Agent):
+        async def llm_node(self, chat_ctx, tools, model_settings):
+            yield "ok"
+
+    agent = Quiet(instructions="identity")
+    session = AgentSession(llm=openai.LLM(api_key="unused"))
+    async with http_context.open():
+        await session.start(agent)
+        try:
+            ctx = agent.chat_ctx.copy()
+            ctx.add_message(role="system", content="[notification] agente terminó")
+            ctx.add_message(role="developer", content="Summary of this conversation so far")
+            ctx.add_message(role="user", content="old secret")
+            await agent.update_chat_ctx(ctx)
+            await reset_context(session)
+            left = [(m.id, m.text_content) for m in agent.chat_ctx.items if m.type == "message"]
+            assert left == [(INSTRUCTIONS_MESSAGE_ID, "identity")]
+        finally:
+            await session.aclose()
 
 
 @pytest.mark.asyncio
@@ -404,3 +431,91 @@ async def test_reset_hook_clears_and_publishes_a_new_reset_attribute():
     assert calls == ["clear", "clear"]
     assert len(published) == 2
     assert published[0][RESET_ATTRIBUTE] != published[1][RESET_ATTRIBUTE]
+
+
+def voice_runtime(monkeypatch, *codes):
+    """A SessionRuntime with its events bound and a `compact` that answers `codes` in turn."""
+    from eurus.adapters.livekit import session as sessions
+
+    callbacks, answers, calls = {}, list(codes), []
+    fake = Mock(user_state="listening")
+    fake.on = lambda name: lambda cb: callbacks.__setitem__(name, cb)
+    runtime = sessions.SessionRuntime(fake)
+
+    async def compact(rt):
+        calls.append(rt)
+        return answers.pop(0)
+
+    monkeypatch.setattr(sessions, "compact", compact)
+    runtime._bind_events()
+
+    async def turn(*states):
+        for state in states:
+            callbacks["agent_state_changed"](SimpleNamespace(new_state=state))
+        while runtime._event_tasks:
+            await asyncio.gather(*runtime._event_tasks)
+            await asyncio.sleep(0)
+
+    return runtime, fake, calls, turn
+
+
+@pytest.mark.asyncio
+async def test_voice_compact_runs_once_eurus_finishes_speaking(monkeypatch):
+    from eurus.agent.agent import EurusVoiceAgent
+
+    runtime, session, calls, turn = voice_runtime(monkeypatch, "busy", "compacted")
+    agent = EurusVoiceAgent()
+    assert await agent.compact_conversation(None) == "unavailable"
+    agent.conversation = runtime.state
+    assert (await agent.compact_conversation(None)).startswith("ok")
+    assert "compact_conversation" in {t.id for t in agent.tools}
+    await turn("speaking")
+    assert calls == []
+    await turn("listening")  # the user got ahead: it waits for the next silence
+    assert len(calls) == 1 and runtime.state.compact_requested == "voice"
+    session.generate_reply.assert_not_called()
+    await turn("speaking", "listening")
+    assert len(calls) == 2 and not runtime.state.compact_requested
+    assert "compacted" in session.generate_reply.call_args.kwargs["instructions"]
+    await turn("speaking", "listening")
+    assert len(calls) == 2  # once
+
+
+@pytest.mark.asyncio
+async def test_voice_compact_that_fails_says_so_and_changes_nothing(monkeypatch):
+    from eurus.adapters.livekit import conversation_context
+    from eurus.adapters.livekit import session as sessions
+
+    runtime, session, _, turn = voice_runtime(monkeypatch)
+    monkeypatch.setattr(sessions, "compact", conversation_context.compact)
+    monkeypatch.setattr(
+        conversation_context, "summarize", AsyncMock(side_effect=TimeoutError("lento"))
+    )
+    context = llm.ChatContext()
+    context.add_message(role="user", content="lo que hablamos")
+    runtime.agent = SimpleNamespace(chat_ctx=context, update_chat_ctx=AsyncMock())
+    runtime.state.compact_requested = "voice"
+    await turn("speaking", "listening")
+    runtime.agent.update_chat_ctx.assert_not_awaited()
+    session.llm.forget.assert_not_called()
+    assert "stays whole" in session.generate_reply.call_args.kwargs["instructions"]
+
+
+@pytest.mark.asyncio
+async def test_the_agent_tidies_its_history_only_in_a_silence(monkeypatch):
+    from eurus.adapters.livekit import session as sessions
+
+    monkeypatch.setattr(sessions, "QUIET", 0.01)
+    runtime, session, _, turn = voice_runtime(monkeypatch)
+    runtime.agent = SimpleNamespace(tidy=AsyncMock())
+    await turn("listening", "thinking")
+    await asyncio.sleep(0.03)
+    runtime.agent.tidy.assert_not_awaited()  # Eurus is answering
+    session.user_state = "speaking"
+    await turn("listening")
+    await asyncio.sleep(0.03)
+    runtime.agent.tidy.assert_not_awaited()
+    session.user_state = "listening"
+    await turn("speaking", "listening")
+    await asyncio.sleep(0.03)
+    runtime.agent.tidy.assert_awaited_once_with()

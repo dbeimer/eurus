@@ -8,6 +8,7 @@ import UpdatesTab from './UpdatesTab'
 import VoiceAgentsSection from './VoiceAgentsSection'
 import { EuHeader, EuSplit } from './EuWindow'
 import { Action, hintStyle, Section, Tab, Toggle } from './SettingsSection'
+import SoundsTab from './SoundsTab'
 import type { AgentProfile, AppearanceConfig, AppSettings, LauncherStatus, LiveKitConfig, LiveKitState, McpServerEntry, McpServerHttp, OAuthStatus, VoiceAgent } from '../types/api'
 
 interface SettingsDialogProps {
@@ -877,7 +878,7 @@ function AppearanceEditor({
   )
 }
 
-const SECTIONS = [['eurus', 'Eurus'], ['agents', 'Agentes de código'], ['mcp', 'MCP'], ['voice', 'Conexión'], ['appearance', 'Apariencia'], ['updates', 'Actualizaciones']] as const
+const SECTIONS = [['eurus', 'Eurus'], ['agents', 'Agentes de código'], ['mcp', 'MCP'], ['voice', 'Conexión'], ['sounds', 'Sonidos'], ['appearance', 'Apariencia'], ['updates', 'Actualizaciones']] as const
 
 export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly, onProfileActivated }: SettingsDialogProps) {
   const [settings, _setSettings] = useState<AppSettings | null>(null)
@@ -1186,6 +1187,8 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
             />
           </div>
         )}
+
+        {activeTab === 'sounds' && !profilesOnly && <SoundsTab inputStyle={inputStyle} />}
 
         {activeTab === 'updates' && !profilesOnly && <UpdatesTab />}
 

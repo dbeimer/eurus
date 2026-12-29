@@ -56,7 +56,7 @@ def test_cancel_and_resume_guidance_only_with_acp_client():
 def test_auto_reply_guidance_only_with_acp_client():
     with_acp = build_instructions(contexts={"code"})
     rule = with_acp[with_acp.index("answer a finished agent's question") :]
-    assert "fact already stated" in rule and "destructive" in rule and "one sentence" in rule
+    assert "a fact stated" in rule and "destructive" in rule and "one sentence" in rule
     assert "finished agent's question" not in build_instructions()
 
 
@@ -88,15 +88,14 @@ def test_start_guidance_with_an_acp_client_before_any_session():
 
 
 def test_spec_decisions_and_approvals_guidance_only_with_acp_client():
-    from eurus.adapters.livekit.acp_rpc import AUTO_REPLY_INSTRUCTIONS, PERMISSION_INSTRUCTIONS
+    from eurus.adapters.livekit.acp_rpc import PERMISSION_INSTRUCTIONS
 
     with_acp = build_instructions(contexts={"code"})
     assert "client_specs_view" in with_acp and "tasks.md" in with_acp
     assert "client_specs_view" not in build_instructions()
     for text in ("client_specs_view", "fixing the failing tests", "repeating the build"):
-        assert text in AUTO_REPLY_INSTRUCTIONS
-    assert "next pending task" in AUTO_REPLY_INSTRUCTIONS
-    assert "design or artifact approval" in AUTO_REPLY_INSTRUCTIONS
+        assert text in " ".join(with_acp.split())
+    assert "next pending task" in with_acp and "design or artifact approval" in with_acp
     for text in ("`trusted`", "`ordered`", "window of approved commands", "`note`"):
         assert text in PERMISSION_INSTRUCTIONS
 

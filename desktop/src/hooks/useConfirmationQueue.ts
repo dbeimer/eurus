@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from 'react'
 import type { ConfirmationRequest } from '../types/api'
+import type { CardOp } from '../lib/eurusCard'
 
 export interface ActiveConfirmation {
   request: ConfirmationRequest
@@ -70,9 +71,9 @@ export function useConfirmationQueue() {
     return () => { off() }
   }, [])
 
-  const respond = useCallback((optionId: string | null, text?: string) => {
+  const respond = useCallback((optionId: string | null, text?: string, model?: string, last?: { ops: CardOp[]; rev: number }) => {
     if (!active) return
-    window.eurus?.confirmationRespond({ requestId: active.request.id, optionId, text })
+    window.eurus?.confirmationRespond({ requestId: active.request.id, optionId, text, model, ...last })
     // Optimistic clear — main will send the next enqueue if there's more.
     setActive(null)
   }, [active])

@@ -4,6 +4,8 @@ import asyncio
 import base64
 import json
 from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import aiohttp
 import pytest
@@ -11,16 +13,21 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 from livekit import rtc
 from livekit.agents import (
+    Agent,
     APIConnectionError,
     APIConnectOptions,
     APITimeoutError,
     function_tool,
     llm,
 )
+from livekit.agents.voice.generation import INSTRUCTIONS_MESSAGE_ID
 
 from eurus.adapters.livekit import acp_llm, factory
+from eurus.adapters.livekit import conversation_context as cc
+from eurus.adapters.livekit.context import reset_context
 from eurus.adapters.mcp.manager import MCPManager, passes
-from eurus.agent.tool_search import ATTACHED
+from eurus.agent.tool_search import ATTACHED, STALE_NOTE, index_told
+from eurus.application import context_files
 from eurus.application.state import ConversationState
 from eurus.code_agents.client import CoreUnavailable
 from eurus.config.mcp import ServerConfig
@@ -453,6 +460,32 @@ async def test_look_at_screen_answers_with_the_image_in_the_same_turn(tmp_path):
     await provider.aclose()
 
 
+async def test_answer_note_keeps_turn(tmp_path):
+    results = []
+
+    async def turn(host, _content):
+        entry = host.ops("open")[0]["mcpServers"][0]
+        params = {"name": "get_time", "arguments": {"city": "Lima"}}
+        _, called = await mcp(entry, "tools/call", params)
+        results.append(called["result"]["content"])
+        host.chunk("Vale.")
+        host.end()
+
+    host = FakeHost(turn)
+    provider = make(tmp_path, host)
+    c = ctx("hora en Lima")
+    _, calls = await collect(provider, c, [get_time])
+    call = {"call_id": calls[0].call_id, "name": "get_time"}
+    c.items.append(llm.FunctionCall(**call, arguments="{}"))
+    c.add_message(role="user", content="Ya respondido en pantalla.", extra={ATTACHED: True})
+    c.items.append(llm.FunctionCallOutput(**call, output="12:00", is_error=False))
+    text, _ = await collect(provider, c, [get_time])
+    assert text == "Vale."
+    assert [b["text"] for b in results[0]] == ["12:00", "Ya respondido en pantalla."]
+    assert len(host.ops("prompt")) == 1 and not host.ops("cancel")
+    await provider.aclose()
+
+
 async def test_attached_images_go_as_blocks(tmp_path):
     host = FakeHost()
     provider = make(tmp_path, host)
@@ -633,4 +666,194 @@ async def test_tool_changes_reach_the_agent_as_list_changed(tmp_path):
             assert json.loads(line[5:])["method"] == "notifications/tools/list_changed"
             _, listed = await mcp(entry, "tools/list")
             assert [t["name"] for t in listed["result"]["tools"]] == ["get_time"]
+    await provider.aclose()
+
+
+# ── conversación nueva, compactar y listas caducadas ─────────────────────────
+
+
+def live(*messages):
+    """A history whose instructions have LiveKit's fixed id, as in a call."""
+    c = llm.ChatContext()
+    c.add_message(role="system", content="Eres Eurus.", id=INSTRUCTIONS_MESSAGE_ID)
+    for role, text in messages:
+        c.add_message(role=role, content=text)
+    return c
+
+
+def in_call(provider, c):
+    executor = SimpleNamespace(drain=AsyncMock(), _pending_updates=[], _reply_task=None)
+    activity = SimpleNamespace(_tool_executor=executor, _speech_tasks=[], _rt_session=None)
+    agent = Agent(instructions="Eres Eurus.", chat_ctx=c)
+    return SimpleNamespace(
+        llm=provider, current_agent=agent, _activity=activity, interrupt=AsyncMock()
+    )
+
+
+async def test_new_conversation_resets_the_agent_session(tmp_path):
+    host = FakeHost()
+    provider = make(tmp_path, host)
+    c = live(("user", "secreto viejo"))
+    await collect(provider, c)
+    late = provider.chat(chat_ctx=c, conn_options=FAST)  # of the old one, still to run
+    session = in_call(provider, c)
+    await reset_context(session)
+    async with late:
+        async for _ in late:
+            pass
+    new = session.current_agent.chat_ctx.copy()
+    new.add_message(role="user", content="tema nuevo")
+    await collect(provider, new)
+    assert len(host.ops("reset")) == 1
+    sent = host.ops("prompt")[-1]["content"]
+    assert "Eres Eurus." in sent and "tema nuevo" in sent and "secreto viejo" not in sent
+    new.add_message(role="user", content="sigue")  # and from there, only what is new
+    await collect(provider, new)
+    assert len(host.ops("reset")) == 1 and host.ops("prompt")[-1]["content"] == "sigue"
+    await provider.aclose()
+
+
+async def test_forget_before_the_first_turn_resets_nothing(tmp_path):
+    host = FakeHost()
+    provider = make(tmp_path, host)
+    provider.forget()  # nothing opened yet: no mark that looks like another profile's
+    await collect(provider, live(("user", "hola")))
+    assert host.ops("reset") == [] and host.ops("end") == []
+    await provider.aclose()
+
+
+async def test_compact_resets_the_agent_session_with_the_summary(tmp_path, monkeypatch):
+    monkeypatch.setattr(context_files, "DIR", tmp_path / "conversations")
+    context_files.start()
+    host = FakeHost(say("resumen breve"))
+    provider = make(tmp_path, host)
+    c = live(("user", "historia larguísima"))
+    await collect(provider, c)
+    session = in_call(provider, c)
+    runtime = SimpleNamespace(
+        agent=session.current_agent, session=session, state=ConversationState()
+    )
+    assert await cc.compact(runtime) == "compacted"
+    after = runtime.agent.chat_ctx.copy()
+    after.add_message(role="user", content="sigamos")
+    await collect(provider, after)
+    assert len(host.ops("reset")) == 1
+    sent = host.ops("prompt")[-1]["content"]
+    assert cc.COMPACTED + "resumen breve" in sent and "sigamos" in sent
+    assert "historia larguísima" not in sent
+    await provider.aclose()
+
+
+def ask_list(c, call_id, mark, size=21_000):
+    out = json.dumps({"ok": True, "tasks": [mark + "x" * size]})
+    c.items.append(llm.FunctionCall(call_id=call_id, name="task", arguments='{"action": "list"}'))
+    c.items.append(llm.FunctionCallOutput(call_id=call_id, name="task", output=out, is_error=False))
+
+
+async def test_renews_without_old_lists_and_keeps_the_conversation(tmp_path):
+    host = FakeHost()
+    provider = make(tmp_path, host)
+    c = live(("user", "mis tareas"))
+    ask_list(c, "a", "PRIMERA")
+    c.add_message(role="assistant", content="Tienes una.")
+    c.add_message(role="user", content="gracias")
+    await collect(provider, index_told(c))
+    c.add_message(role="user", content="otra vez")
+    ask_list(c, "b", "SEGUNDA")
+    await collect(provider, index_told(c))  # a tool just answered: mid-turn
+    assert host.ops("reset") == []
+    c.add_message(role="user", content="¿y ahora?")
+    running = c.copy()
+    running.items.insert(-1, llm.FunctionCall(call_id="r", name="acp_send", arguments="{}"))
+    await collect(provider, index_told(running))
+    assert host.ops("reset") == []  # a call still runs
+    c.add_message(role="user", content="dime")
+    await collect(provider, index_told(c))
+    assert len(host.ops("reset")) == 1
+    sent = host.ops("prompt")[-1]["content"]
+    assert "PRIMERA" not in sent and STALE_NOTE in sent and "SEGUNDA" in sent
+    assert "Tienes una." in sent and "gracias" in sent and "dime" in sent
+    c.add_message(role="user", content="vale")
+    await collect(provider, index_told(c))
+    assert len(host.ops("reset")) == 1 and host.ops("prompt")[-1]["content"] == "vale"
+    await provider.aclose()
+
+
+def told_twice():
+    """A long result Eurus told two user turns ago."""
+    c = live(("user", "mis tareas"))
+    ask_list(c, "a", "PRIMERA")
+    c.add_message(role="assistant", content="Tienes una.")
+    c.add_message(role="user", content="gracias")
+    return c
+
+
+async def test_live_state_only_when_opening_a_clean_session(tmp_path):
+    host = FakeHost()
+    provider = make(tmp_path, host)
+    now = ["assistant: working"]
+    provider.live_state = lambda: now[0]
+    c = live(("user", "hola"))
+    await collect(provider, c)
+    sent = host.ops("prompt")[-1]["content"]
+    assert "<estado_actual>\nassistant: working\n</estado_actual>" in sent
+    now[0] = "assistant: idle"
+    c.add_message(role="user", content="sigue")
+    await collect(provider, c)
+    assert host.ops("prompt")[-1]["content"] == "sigue"  # the agent keeps its history: no copies
+    provider.forget()
+    c.add_message(role="user", content="otra")
+    await collect(provider, c)
+    sent = host.ops("prompt")[-1]["content"]
+    assert sent.count("<estado_actual>") == 1 and "idle" in sent and "working" not in sent
+    await provider.aclose()
+
+
+async def test_renews_in_silence_and_keeps_the_dialogue(tmp_path):
+    host = FakeHost()
+    provider = make(tmp_path, host)
+    c = told_twice()
+    await collect(provider, c)
+    c.add_message(role="assistant", content="De nada.")
+    c.add_message(role="user", content="qué hora es")
+    await collect(provider, c)
+    assert provider.idle and host.ops("reset") == []
+    await provider.renew(index_told(c).items)
+    assert len(host.ops("reset")) == 1 and len(host.ops("prompt")) == 2  # quiet: nothing is said
+    await provider.renew(index_told(c).items)
+    assert len(host.ops("reset")) == 1  # once per batch
+    c.add_message(role="assistant", content="Las diez.")
+    c.add_message(role="user", content="dime")
+    await collect(provider, index_told(c, more=False))
+    assert len(host.ops("reset")) == 1  # the turn finds it open
+    sent = host.ops("prompt")[-1]["content"]
+    assert "PRIMERA" not in sent and "ya dicho · ref h" in sent
+    for said in ("mis tareas", "Tienes una.", "gracias", "De nada.", "Las diez.", "dime"):
+        assert said in sent
+    c.add_message(role="user", content="vale")
+    await collect(provider, index_told(c, more=False))
+    assert host.ops("prompt")[-1]["content"] == "vale"
+    await provider.aclose()
+
+
+async def test_a_failed_renewal_leaves_it_to_the_next_turn(tmp_path):
+    host = FakeHost()
+    provider = make(tmp_path, host)
+    c = told_twice()
+    await collect(provider, c)
+    c.add_message(role="user", content="otra")
+    call = host.call
+
+    async def down(op, **args):
+        if op == "reset":
+            raise CoreUnavailable("fuera")
+        return await call(op, **args)
+
+    host.call = down
+    await provider.renew(index_told(c).items)
+    host.call = call
+    c.add_message(role="user", content="dime")
+    await collect(provider, index_told(c, more=False))
+    sent = host.ops("prompt")[-1]["content"]
+    assert len(host.ops("reset")) == 1 and "Tienes una." in sent and "PRIMERA" not in sent
     await provider.aclose()

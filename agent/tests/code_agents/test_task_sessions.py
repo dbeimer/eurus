@@ -143,3 +143,132 @@ def test_eurus_mcp_setting_and_memory(core, monkeypatch, tmp_path):
     assert [m["name"] for m in S.mcp_servers()] == ["eurus"]
     monkeypatch.setattr(S.store, "read", lambda: {"mcpServers": {}, "eurusTools": False})
     assert S.mcp_servers() == []
+
+
+# ── From the analysis to the code, in the same session ──────────────────────
+
+
+class Agent:
+    """An agent with models, `/compact` and tokens; `fails` breaks one step."""
+
+    def __init__(self, log, fails):
+        self.log, self.fails, self.model = log, fails, "grande"
+
+    def _state(self):
+        models = [{"value": m, "name": m.title()} for m in ("grande", "rapido")]
+        option = {"id": "model", "category": "model", "type": "select",
+                  "currentValue": self.model, "options": models}  # fmt: skip
+        return {"configOptions": [option]}
+
+    async def request(self, method, params):
+        what = params.get("prompt", [{}])[-1].get("text") or params.get("value") or ""
+        self.log.append((method, what))
+        if self.fails == (method, what) or self.fails == method:
+            raise S.AcpError("roto")
+        if method == "initialize":
+            return {"agentCapabilities": {"loadSession": True}}
+        if method == "session/set_config_option":
+            self.model = params["value"]
+        if method == "session/prompt":
+            count = {"inputTokens": 10, "outputTokens": 5, "cachedReadTokens": 100}
+            return {"stopReason": "end_turn", "usage": count}
+        return {"sessionId": "conv", **self._state()}
+
+    def kill(self):
+        self.log.append(("kill", ""))
+
+    def notify(self, *_):
+        pass
+
+
+@pytest.fixture
+def agent(core, monkeypatch):
+    out = type("Spy", (), {"log": [], "commands": [], "fails": None})()
+
+    async def spawn(profile, cwd, on):
+        out.commands.append((profile["command"], cwd))
+        return Agent(out.log, out.fails)
+
+    monkeypatch.setattr(S.Conn, "spawn", spawn)
+    monkeypatch.setattr(confine, "available", lambda: True)
+    return out
+
+
+async def analysed(core, tmp_path):
+    await S.open_session(opts(tmp_path))
+    s = core.sessions["t"]
+    s.commands = [{"name": "compact"}]
+    await S.prompt("t", "analiza", "turn-1", None, None)
+    await asyncio.sleep(0.01)
+    return s
+
+
+@pytest.mark.asyncio
+async def test_to_code_compacts_reopens_without_protection_changes_model_and_hands_off(
+    core, agent, tmp_path
+):
+    s = await analysed(core, tmp_path)
+    s.held = [{"message": "Aprobado", "turn": "turn-ack-1"}]
+    agent.log.clear()
+    out = await S.to_code("t", "Encargo", "turn-code-1", "rapido")
+    await asyncio.sleep(0.01)
+    assert [x for x in agent.log if x[0] != "initialize"] == [
+        ("session/prompt", "/compact"), ("kill", ""), ("session/load", ""),
+        ("session/set_config_option", "grande"), ("session/set_config_option", "rapido"),
+        ("session/prompt", "Encargo"),
+    ]  # fmt: skip
+    assert agent.commands[0][0] == confine.SANDBOX_EXEC != agent.commands[-1][0]
+    assert (s.id, s.kind, s.session_id, s.model()) == ("t", "code", "conv", "rapido")
+    assert not s.held and "conv" not in C.task_conversations()
+    assert out["spent"]["tokens"]["input"] == 10 and out["model"] == "rapido"
+    assert core.notices[-1][0]["turnId"] == "turn-code-1"
+    assert core.notices[-1][0]["spent"]["tokens"]["cacheRead"] == 100
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fails",
+    [("session/prompt", "/compact"), "session/load", ("session/set_config_option", "rapido")],
+)
+async def test_to_code_that_fails_leaves_the_analysis_protected(core, agent, tmp_path, fails):
+    s = await analysed(core, tmp_path)
+    s.conn.fails = agent.fails = fails
+    with pytest.raises(HostError, match="roto"):
+        await S.to_code("t", "Encargo", model="rapido")
+    assert (s.kind, s.starting, s.busy) == ("task", False, False) and s.writable
+    assert "conv" in C.task_conversations()
+    assert agent.commands[-1][0] == confine.SANDBOX_EXEC or s.conn is None
+
+
+@pytest.mark.asyncio
+async def test_to_code_waits_for_open_questions_and_closes_the_one_it_answers(
+    core, agent, tmp_path
+):
+    s = await analysed(core, tmp_path)
+    s.question = {"id": "q-1", "card": {"kind": "code", "title": "c"}, "turn": ""}
+    with pytest.raises(HostError, match="waiting_answer"):
+        await S.to_code("t", "Encargo")
+    assert s.kind == "task" and s.question
+    await S.to_code("t", "Encargo", request="q-1")
+    assert s.kind == "code" and s.question is None
+
+
+@pytest.mark.asyncio
+async def test_to_code_starts_from_the_files_when_the_agent_cannot_compact(core, agent, tmp_path):
+    s = await analysed(core, tmp_path)
+    s.commands = []
+    agent.log.clear()
+    await S.to_code("t", "Encargo")
+    assert ("session/prompt", "/compact") not in agent.log and s.kind == "code"
+
+
+def test_spent_adds_turns_and_never_makes_up_tokens():
+    from eurus.code_agents.host import acp
+
+    first = acp.spent({}, {"stopReason": "end_turn"}, 2, "m")
+    assert first == {"seconds": 2, "model": "m"}  # not reported: not zero
+    row = {"model": "real", "token_count": {"inputTokens": 3, "cachedInputTokens": 4}}
+    compacted = {"usage": {"inputTokens": 0}, "_meta": {"quota": {"model_usage": [row]}}}
+    again = acp.spent(first, compacted, 1, "m")
+    assert again["seconds"] == 3 and again["model"] == "real"
+    assert again["tokens"] == {"input": 3, "output": 0, "cacheRead": 4, "cacheWrite": 0}

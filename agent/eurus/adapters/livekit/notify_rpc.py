@@ -12,7 +12,7 @@ import uuid
 
 from loguru import logger
 
-from eurus.adapters.livekit.proactive import queue_for
+from eurus.adapters.livekit.proactive import about, notice_extra, queue_for
 from eurus.application.proactive import Entry
 from eurus.tools.recall_tool import offload
 
@@ -69,17 +69,18 @@ def register(participant, runtime) -> None:
         )
         if not await queue.post(entry):
             return json.dumps({"ok": True, "duplicate": True})
-        await remember(source, kind, key, entry.text)
+        await remember(entry)
         return json.dumps({"ok": True})
 
-    async def remember(source: str, kind: str, key: str, text: str) -> None:
+    async def remember(entry: Entry) -> None:
         """In the history too: speaking it may be dropped, and later turns can refer to it
         (a shortcut's `run_id` comes back as `key`)."""
         try:
             agent = runtime.agent
             ctx = agent.chat_ctx.copy()
-            line = f"{NOTICE_TAG}\n{source} · {kind} · key={key}: {text}"
-            ctx.add_message(role="user", content=line)
+            line = f"{NOTICE_TAG}\n{entry.source} · {entry.kind} · key={entry.key}: {entry.text}"
+            extra = notice_extra([entry], about(queue.source(entry.source), entry))
+            ctx.add_message(role="user", content=line, extra=extra)
             await agent.update_chat_ctx(ctx)
         except Exception as exc:
             logger.warning("Notice history not updated | {}", exc)

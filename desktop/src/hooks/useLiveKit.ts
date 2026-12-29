@@ -1,5 +1,7 @@
 import { useRef, useState, useCallback, useEffect } from "react";
-import { ConnectionState, Room, RoomEvent, RpcInvocationData, RemoteParticipant } from "livekit-client";
+import { keepSent } from "../lib/sentCards";
+import { ConnectionState, type LocalAudioTrack, Room, RoomEvent, RpcInvocationData, RemoteParticipant, Track } from "livekit-client";
+import { isSpeaking } from "./useSounds";
 import pkg from "../../package.json";
 import { mcpAdd, mcpConnect, mcpDisable, mcpEnable, mcpList, mcpRemove, mcpTest } from "../lib/mcpManage";
 import { CONTENT_TYPES as ADVERTISED_CONTENT_TYPES, desktopClient, desktopContexts, desktopTools, desktopWindowTypes } from "../client-capabilities";
@@ -187,6 +189,14 @@ export function useLiveKit() {
       const { action, ...rest } = JSON.parse(data.payload || "{}");
       if (action !== "undo" && action !== "redo") return JSON.stringify({ ok: false, code: "bad_args" });
       return canvasOp(action)({ ...data, payload: JSON.stringify(rest) });
+    });
+
+    room.localParticipant.registerRpcMethod("cardSent", async (data: RpcInvocationData) => {
+      // A card Eurus wrote was answered: the one in the chat stays as left.
+      const { title, parts, sent } = JSON.parse(data.payload || "{}");
+      if (typeof title !== "string" || !Array.isArray(parts) || !sent) return JSON.stringify({ ok: false, code: "bad_args" });
+      keepSent(title, parts, sent);
+      return JSON.stringify({ ok: true });
     });
 
     room.localParticipant.registerRpcMethod(
@@ -830,7 +840,8 @@ export function useLiveKit() {
     // The room, not `status`: callers enable the mic right after connect, before re-render.
     if (room.state !== ConnectionState.Connected) return;
     try {
-      await room.localParticipant.setMicrophoneEnabled(enabled);
+      if (enabled) await room.localParticipant.setMicrophoneEnabled(true);
+      else await closeMic(room);
     } catch (err) {
       console.error("[LiveKit] setMicEnabled error:", err);
     }
@@ -888,12 +899,16 @@ export function useLiveKit() {
   }, [room, status, getVoiceAgent]);
 
   // While on, Eurus transcribes the mic but never answers: the input window writes it down.
-  const setDictation = useCallback(async (active: boolean) => {
+  // Turning it off answers with the last dictated phrases (none if its STT can't tell them).
+  const setDictation = useCallback(async (active: boolean): Promise<string[] | undefined> => {
     const agent = status === "connected" ? getVoiceAgent() : null;
     if (!agent) return;
-    await room.localParticipant
-      .performRpc({ destinationIdentity: agent.identity, method: "setDictation", payload: JSON.stringify({ active }) })
-      .catch((err) => console.warn("[LiveKit] setDictation RPC failed:", err));
+    try {
+      return JSON.parse(await room.localParticipant
+        .performRpc({ destinationIdentity: agent.identity, method: "setDictation", payload: JSON.stringify({ active }) })).phrases;
+    } catch (err) {
+      console.warn("[LiveKit] setDictation RPC failed:", err);
+    }
   }, [room, status, getVoiceAgent]);
 
   // Wake word (eurus-agent docs/wake-word.md): wake or put Eurus to sleep by hand. The state
@@ -922,6 +937,57 @@ export function useLiveKit() {
     resetVoiceContext,
     clearBrainEvents,
   };
+}
+
+// WebKit plays Eurus' voice through the same audio unit that records the mic. Closing the mic while
+// it plays keeps the unit and marks it muted, and macOS chimes on each of those changes (muting and
+// unmuting). With the voice paused for a moment the unit closes whole: nothing changes, no chime.
+// That pause would cut a reply being said: then the mic is only silenced (nothing is sent) and it
+// closes when the reply ends, if still muted. Unmuting before that needs no new capture either.
+const UNIT_CLOSE_MS = 150;
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const replying = (room: Room) =>
+  Array.from(room.remoteParticipants.values())
+    .some((p) => isSpeaking(p.attributes["lk.agent.state"], p.attributes));
+
+async function quietly(room: Room, close: () => unknown) {
+  const playing = Array.from(room.remoteParticipants.values())
+    .flatMap((p) => Array.from(p.audioTrackPublications.values()))
+    .flatMap((pub) => pub.track?.attachedElements ?? [])
+    .filter((el) => !el.paused);
+  playing.forEach((el) => el.pause());
+  try {
+    if (playing.length) await wait(UNIT_CLOSE_MS);
+    await close();
+    if (playing.length) await wait(UNIT_CLOSE_MS);
+  } finally {
+    playing.forEach((el) => el.play().catch((err) => console.warn("[LiveKit] voice not resumed:", err)));
+  }
+}
+
+export async function closeMic(room: Room) {
+  const mic = room.localParticipant.getTrackPublication(Track.Source.Microphone)?.audioTrack as LocalAudioTrack | undefined;
+  const mute = () => room.localParticipant.setMicrophoneEnabled(false);
+  if (mic?.isMuted) return; // closed, or closing when the reply ends
+  if (!mic || !replying(room)) return quietly(room, mute);
+  if (!mic.stopOnMute) return void (await mute()); // silenced again in the same reply: `finish` waits
+  mic.stopOnMute = false;
+  const finish = () => {
+    if (mic.isMuted && replying(room)) return;
+    room.off(RoomEvent.ParticipantAttributesChanged, finish);
+    room.off(RoomEvent.ParticipantDisconnected, finish);
+    room.off(RoomEvent.Disconnected, finish);
+    mic.stopOnMute = true;
+    if (mic.isMuted) void quietly(room, () => { if (mic.isMuted) mic.mediaStreamTrack.stop(); });
+  };
+  try {
+    await mute();
+  } finally {
+    room.on(RoomEvent.ParticipantAttributesChanged, finish);
+    room.on(RoomEvent.ParticipantDisconnected, finish);
+    room.on(RoomEvent.Disconnected, finish);
+    finish(); // the reply may have ended meanwhile
+  }
 }
 
 const SHARED_ENABLED_KEY = "eurus.shared_enabled";

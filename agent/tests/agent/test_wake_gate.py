@@ -1,13 +1,16 @@
-from unittest.mock import AsyncMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from livekit.agents import StopResponse, llm
 from livekit.agents.llm import ToolContext
 
+from eurus.adapters.livekit.stt_backlog import BacklogSTT
 from eurus.agent.agent import EurusVoiceAgent
 from eurus.agent.prompts import build_instructions
 from eurus.application.state import ConversationState
 from eurus.application.wake import AWAKE, WakeState
+from eurus.bootstrap.worker import _end_dictation
 
 
 def turn(text):
@@ -113,3 +116,76 @@ async def test_each_turn_reports_whether_the_model_heard_it(agent):
     with pytest.raises(StopResponse):
         await agent.on_user_turn_completed(None, turn("texto dictado"))
     assert heard == [False, True, False]
+
+
+@pytest.fixture
+def dictating(agent, monkeypatch):
+    """Awake, dictating, with the batch STT that knows which phrases were dictated."""
+    stt = BacklogSTT(stt=MagicMock(), vad=None)
+    session = SimpleNamespace(stt=stt)
+    monkeypatch.setattr(EurusVoiceAgent, "session", property(lambda self: session))
+    agent.wake.set_awake(True)
+    agent.dictation, agent.dictation_by = True, "app"
+    return SimpleNamespace(agent=agent, session=session, stt=stt)
+
+
+@pytest.mark.asyncio
+async def test_a_turn_with_only_dictation_is_dropped_after_the_end(dictating):
+    dictating.stt.sent("compra pan ", False)
+    _end_dictation(dictating)
+    dictating.stt.sent("y leche.", True)  # it was still being transcribed at the cut
+    with pytest.raises(StopResponse):
+        await dictating.agent.on_user_turn_completed(None, turn("compra pan  y leche."))
+
+
+@pytest.mark.asyncio
+async def test_dictation_and_order_in_one_turn_leave_only_the_order(dictating):
+    dictating.stt.sent("compra pan.", False)
+    _end_dictation(dictating)
+    dictating.stt.sent("¿Qué hora es?", False)
+    message = turn("compra pan. ¿Qué hora es?")
+    assert dictating.agent._without_dictation(message, consume=False) == "¿Qué hora es?"
+    await dictating.agent.on_user_turn_completed(None, message)
+    assert message.content == ["¿Qué hora es?"]
+
+
+@pytest.mark.asyncio
+async def test_a_turn_after_the_dictation_is_heard_whole(dictating):
+    dictating.stt.sent("compra pan.", False)
+    with pytest.raises(StopResponse):
+        await dictating.agent.on_user_turn_completed(None, turn("compra pan."))
+    _end_dictation(dictating)
+    dictating.stt.sent("compra pan.", False)  # the same words, now for Eurus
+    message = turn("compra pan.")
+    await dictating.agent.on_user_turn_completed(None, message)
+    assert message.content == ["compra pan."]
+
+
+@pytest.mark.asyncio
+async def test_a_streaming_stt_drops_the_turn_begun_before_the_end(dictating):
+    dictating.session.stt = object()
+    _end_dictation(dictating)
+    end = dictating.agent.dictation_end
+    before, after = turn("compra pan"), turn("¿qué hora es?")
+    before.metrics = {"started_speaking_at": end - 1}
+    after.metrics = {"started_speaking_at": end + 1}
+    with pytest.raises(StopResponse):
+        await dictating.agent.on_user_turn_completed(None, before)
+    await dictating.agent.on_user_turn_completed(None, after)
+    _end_dictation(dictating)  # already off: the client's `false` on connect changes nothing
+    assert dictating.agent.dictation_end == end
+
+
+def test_notices_wait_for_the_dictation_and_go_when_it_ends():
+    from eurus.adapters.livekit.proactive import LiveKitVoice
+
+    runtime = SimpleNamespace(
+        agent=SimpleNamespace(dictation=True, dictation_by="app"),
+        session=SimpleNamespace(current_speech=None, agent_state="listening", user_state="away"),
+        stopped=MagicMock(is_set=lambda: False),
+        proactive=MagicMock(),
+    )
+    assert not LiveKitVoice(runtime).is_safe()
+    _end_dictation(runtime)
+    assert LiveKitVoice(runtime).is_safe()
+    runtime.proactive.poke.assert_called_once()

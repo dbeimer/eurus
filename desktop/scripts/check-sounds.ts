@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict'
+import { DEFAULT_SOUNDS, parseSounds, soundOf, TYPING } from '../src/lib/soundPrefs.ts'
+
+assert.deepEqual(parseSounds(null), DEFAULT_SOUNDS)
+assert.deepEqual(parseSounds('{roto'), DEFAULT_SOUNDS)
+const p = parseSounds(JSON.stringify({ thinking: { on: false, sound: 'Tink' }, mic: { sound: TYPING }, tools: { sound: '../x' } }))
+assert.deepEqual(p.thinking, { on: false, sound: 'Tink' })
+assert.equal(p.mic.sound, 'Submarine') // typing is not for the mic
+assert.equal(p.tools.sound, TYPING) // an unknown sound never reaches the file path
+assert.equal(soundOf(p, 'thinking'), null)
+assert.equal(soundOf(p, 'mic'), 'Submarine')
+assert.equal(soundOf({ ...p, on: false }, 'mic'), null)
+console.log('sounds: ok')

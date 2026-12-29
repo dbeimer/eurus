@@ -46,6 +46,26 @@ todavía no muestra el estado, así que no lo usa.
   decir el nombre; si no contestas, vuelve a dormirse.
 - Una conversación nueva no cambia el estado de escucha.
 
+## Durante un dictado
+
+Mientras el cliente dicta (`setDictation` con `{"active": true}`) Eurus está en pausa, no
+dormido: transcribe todas las frases en orden, también si se duerme entretanto, pero no responde
+y sus avisos esperan. Con el micrófono silenciado sigue valiendo solo la última frase.
+
+Al terminar (`{"active": false}`, o si el cliente se va) escucha al momento:
+
+- Se cierra la frase en curso. Lo dicho hasta ahí es dictado; lo dicho después es para Eurus,
+  aunque se siga hablando sin pausa. Si ambas cosas caen en el mismo turno, a Eurus le llega
+  solo lo segundo.
+- Los avisos que esperaban se dicen entonces.
+- La respuesta del RPC lleva `phrases`: las últimas frases dictadas, en cuanto están transcritas
+  (como mucho 4 s). El escritorio escribe en el cuadro solo esas; cancelar, enviar o cambiar de
+  sesión corta la escritura.
+
+Con un STT en streaming no hay corte por frase ni `phrases`: se descarta el turno que empezó
+antes de terminar el dictado, así que si se sigue hablando sin pausa esa primera frase cuenta
+como dictado. El texto escrito siempre se atiende.
+
 La lógica de estados vive en `eurus/application/wake.py` (`WakeState`, sin dependencias) y se
 prueba con reloj falso en `tests/application/test_wake.py`.
 

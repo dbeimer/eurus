@@ -392,7 +392,8 @@ def test_code_agents_options_reject_invalid_configuration_without_disclosure(opt
 def test_code_agents_options_defaults_and_overrides():
     from eurus.config.settings import TRUSTED_COMMANDS, code_agents_options
 
-    default = {"auto_reply": True, "auto_reply_limit": 4, "trusted_commands": TRUSTED_COMMANDS}
+    default = {"auto_reply": True, "auto_reply_limit": 4, "card_model": "",
+               "trusted_commands": TRUSTED_COMMANDS}  # fmt: skip
     assert code_agents_options({}) == default
     assert settings_from_dict({}).code_agents == default
     custom = settings_from_dict({"code_agents": {"auto_reply": False, "auto_reply_limit": 5}})

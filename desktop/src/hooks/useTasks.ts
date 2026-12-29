@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useVoiceAssistant } from '@livekit/components-react'
+import type { Criterion, ModelOffer } from '../lib/eurusCard'
 
 /** A task as Eurus gives it (eurus-agent docs/tasks.md). */
 export interface Task {
@@ -7,22 +8,45 @@ export interface Task {
   due: string | null; overdue: boolean; stage: string | null
   waiting: { card?: { title?: string } } | null
   session: string | null; codeSessions: string[]; runs?: string[]
+  criteria?: { validated: number; total: number }
   busy?: boolean; queued?: boolean; done?: string; discarded?: string; warning?: string
+  /** Its session is open and waits for the model of the analysis: `models`, `current`, `proposed`, `reason`. */
+  needsModel?: boolean; models?: ModelOffer['models']; current?: string | null; proposed?: string | null; reason?: string | null
+}
+
+/** What one stage took: without `tokens`, its agent does not report them. */
+export interface Stage {
+  model?: string; chosen_by?: string; proposed?: string; reason?: string; level?: 'light' | 'medium' | 'high'
+  tokens?: { input: number; output: number; cacheRead: number; cacheWrite: number }
+  seconds?: number; corrections?: number; result?: string
 }
 
 export interface TaskDetail extends Task {
   summary: string
-  checklist: { text: string; command?: string; validated?: string; byUser?: boolean }[]
+  checklist: Criterion[]
   documents: string[]
   change: string | null
   review: { file: string; part: string; digest: string; accepted: boolean }[]
+  /** Code approved and left for later, with what it can be written with. */
   deferred: unknown
+  codeModels?: ModelOffer['models']; codeModel?: string | null; codeModelReason?: string | null
+  stages?: { analysis?: Stage; code?: Stage }
   files?: string[]
   detail?: string
   contextFiles?: string[]
 }
 
 type Reply = { ok?: boolean; code?: string; rpcError?: string }
+
+const WHY: Record<string, string> = {
+  stale_review: 'El documento cambió: revísalo otra vez',
+  model_unavailable: 'Ese modelo ya no está disponible: elige otro',
+  documents_missing: 'Aún falta escribir el plan o el resumen',
+  waiting_answer: 'Su sesión espera una respuesta tuya: contéstala antes',
+  busy: 'Su sesión está trabajando',
+}
+/** What went wrong with an action, in words; null when nothing did. */
+export const whyNot = (r: Reply | null) => (!r ? 'Sin conexión con Eurus' : r.ok ? null : WHY[r.code ?? ''] ?? r.code ?? 'error')
 
 export async function taskRpc<T>(method: 'taskList' | 'taskGet' | 'taskAction', payload: object): Promise<(T & Reply) | null> {
   const reply = (await window.eurus?.agentRpc(method, payload).catch(() => null)) as (T & Reply) | null
@@ -49,8 +73,22 @@ export function useTasks(done: boolean): { tasks: Task[] | null; projects: strin
   return { tasks, projects, reload }
 }
 
-export function useTask(ref: string): { task: TaskDetail | null; missing: boolean; reload: () => void } {
+export function useTask(ref: string) {
   const { connected, rev } = useTasksState()
+  return useTaskAt(ref, connected, rev)
+}
+
+/** The same in a window without the room, that cannot hear of changes: it asks again now and then. */
+export function usePolledTask(ref: string) {
+  const [turn, setTurn] = useState(0)
+  useEffect(() => {
+    const id = window.setInterval(() => setTurn((n) => n + 1), 3000)
+    return () => window.clearInterval(id)
+  }, [])
+  return useTaskAt(ref, true, turn)
+}
+
+function useTaskAt(ref: string, connected: boolean, rev: number): { task: TaskDetail | null; missing: boolean; reload: () => void } {
   const [state, setState] = useState<{ task: TaskDetail | null; missing: boolean }>({ task: null, missing: false })
   const reload = useCallback(() => {
     void taskRpc<TaskDetail>('taskGet', { ref }).then((r) => {

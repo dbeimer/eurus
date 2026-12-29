@@ -420,6 +420,7 @@ pub fn on_core_event(app: &AppHandle, st: &mut State, msg: Value) {
             spawn(async move { refresh(&app).await });
         }
         "request" => on_request(app, st, msg["request"].clone()),
+        "card" => confirm::card_changed(app, st, &msg),
         "resolved" => {
             let Some(rid) = msg["request"].as_str() else { return };
             confirm::drop_request(app, st, rid);

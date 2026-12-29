@@ -13,6 +13,7 @@ import json
 import os
 import re
 import time
+from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -25,14 +26,24 @@ from eurus.adapters.livekit.acp_outbox import OUTBOX_LIMIT, AcpOutbox, compose  
 from eurus.adapters.livekit.client_tools import CALL_TIMEOUT
 from eurus.adapters.livekit.live_reply import LiveReply
 from eurus.adapters.livekit.llm_text import complete
-from eurus.adapters.livekit.proactive import NOTICE_INSTRUCTIONS, notice_notes, queue_for
+from eurus.adapters.livekit.proactive import (
+    NOTICE_INSTRUCTIONS,
+    about,
+    mark_told,
+    notice_extra,
+    notice_key,
+    notice_notes,
+    queue_for,
+)
 from eurus.adapters.livekit.question_voice import QuestionVoice
 from eurus.adapters.livekit.speech_stream import say_unwritten
+from eurus.agent.tool_search import ATTACHED, NOTICE, index_told, notice_index, without_empty
+from eurus.application import cards, questions
 from eurus.application import event_types as ET
 from eurus.application.bridge import addressed_to_assistant, strip_for_speech
 from eurus.application.mailbox import Drop, Keep, Merge
 from eurus.application.proactive import TAG, Entry, Source
-from eurus.application.questions import Asked, Desk, entry
+from eurus.application.questions import ACK_TURN, SEEN_TURN, Asked, Desk, entry
 from eurus.code_agents import client as core_client
 from eurus.code_agents import ops
 from eurus.config.settings import bridge_options, code_agents_options, skills_options
@@ -50,43 +61,22 @@ STALE_TEXT = "(resultado antiguo, pide detalles si los quieres)"
 FALLBACK_NOTICE = "Terminó una tarea del agente de código."
 # Persisted in the chat history before the spoken summary. `generate_reply(instructions=...)`
 # only lives in a copy of the context, so without this the model later sees its own
-# announcement with no source and "apologizes for making it up". One per session: the newest
-# replaces the previous, so an old notice never competes with the current state.
+# announcement with no source and "apologizes for making it up". One per session is whole: when a
+# newer one comes, the one already told stays as its line of the index, so it never competes with
+# the current state. One the user did not hear stays whole.
 # How to read it lives in the code-agent guidance (cached system prompt), not here.
 UPDATE_TAG = TAG
 # Two sends to one session closer than this are logged: usually a user turn split by a pause
 # that the model forwarded twice, reworded (text similarity cannot catch it).
 REPEAT_WINDOW = 15.0
 # The updates themselves are already in the history (UPDATE_TAG): the turn only points at them.
-# `{items}` is filled only if writing the history failed. The common instruction says how to
-# talk about any notice; this adds what is specific to code agents.
-TURN_DONE_INSTRUCTIONS = (
-    NOTICE_INSTRUCTIONS
-    + " These come from the code agents you delegated to. A finished task: say its outcome. A "
-    "started subagent: one short sentence. A finished subagent: the gist of its report. An "
-    "empty message means the agent finished without a final message: say that. Several updates "
-    "from one session are one task going on: report where it ended, once. A queued message "
-    "that was not sent: say so in one sentence."
-)
+# `{items}` is filled only if writing the history failed. How to tell them, and what is specific
+# to code agents, is in the fixed prompt (NOTICES_GUIDANCE, CODE_AGENTS_GUIDANCE).
+TURN_DONE_INSTRUCTIONS = NOTICE_INSTRUCTIONS + " They come from the code agents you delegated to."
 # Same notice turn, with tools open: the model may answer a finished agent's question itself.
 AUTO_REPLY_INSTRUCTIONS = TURN_DONE_INSTRUCTIONS + (
-    "\n\nIf a finished task ends with a question to you whose answer the user already decided, "
-    "answer the agent yourself with `acp_send` on that session, then tell the user in "
-    'one sentence what you answered ("le respondí que..."). Already decided means a fact '
-    "stated in this conversation or in your memory, or a confirmation or choice the user "
-    "expressed in their own words (they asked to archive the change and the agent asks whether "
-    "to archive it). Pass to the user as usual what nothing said decides, new scope or design "
-    "decisions, and anything the agent addresses to the user explicitly. Second case: the "
-    'result asks for a small decision (failing tests, a broken build, "shall I continue?") '
-    "inside an OpenSpec change. Find the change in the session task, the conversation or the "
-    "Specs window focus, read its `tasks.md` with `client_specs_view`, and decide only between "
-    "fixing the failing tests, repeating the build, or the next pending task of that file; "
-    "tell the user in one sentence what you decided. Without an identifiable change, only the "
-    "first case applies. Still the user's: design or artifact approval, scope, choices "
-    "between options and tasks outside that `tasks.md`. Use no other tool "
-    "except to look up that fact or that `tasks.md`. If `acp_send` refuses with "
-    "`auto_reply_limit` or "
-    "`auto_reply_not_allowed`, ask the user instead."
+    " In this turn you may answer a finished agent's question yourself with `acp_send`, within "
+    "the limits of «Open code-agent sessions»."
 )
 
 PERMISSION_INSTRUCTIONS = (
@@ -260,6 +250,7 @@ class Notice(Entry):
             origin=origin or (session, turn_id),
         )
         self.session, self.turn_id, self.held = session, turn_id, held
+        self.cover = ""  # the open tasks its result may cover, said to the model only
 
     def event(self, stage: str | None = None) -> dict:
         return {
@@ -338,6 +329,9 @@ class AcpVoice(Source):
             is_active=lambda run: self.flows is None or self.flows.is_active(run),
             on_user_drop=self._outbox_dropped,
         )
+        # Sessions whose turn `acp_send(interrupt)` is cancelling: its end hands the queue over.
+        self._interrupting: set[str] = set()
+        self._flushing: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         # Finished tasks already told: a resend of the same task is ignored (oldest go first).
         self.announced: dict[tuple[str, str], None] = {}
         self._last_send: dict[str, tuple[float, str]] = {}  # session → (monotonic, message)
@@ -346,6 +340,7 @@ class AcpVoice(Source):
         self._roots: dict[tuple[str, str], str] = {}
         self._last_root: dict[str, str] = {}  # session → root of the turn in flight
         self._open_ids: set[str] | None = None  # sessions of the last valid listing
+        self._listed: list[dict] = []  # that listing, for `live_state`
         self.names: dict[str, str] = {}  # session → "project · agent", how it is first named
         self.titles: dict[str, str] = {}
         self.finished_subagents: set[str] = set()  # toolCallIds whose completion arrived
@@ -424,6 +419,8 @@ class AcpVoice(Source):
         await self.runtime.bus.emit(kind, payload, conversation_id=state.conversation_id)
 
     async def on_stage(self, entry: Entry, stage: str) -> None:
+        if stage == "spoken" and isinstance(entry, Notice):
+            mark_told(self.runtime, entry)
         if isinstance(entry, Notice) and entry.kind == "task":
             if stage == "spoken":
                 self.announced[entry.key] = None
@@ -453,6 +450,8 @@ class AcpVoice(Source):
         if payload.get("direct"):
             # Typed straight to the panel: it stays there; Eurus reads it with acp_read_last_turns.
             await self._flow_interrupt(session, "el usuario escribió directamente en su panel")
+            if self._take_interrupt(session):
+                await self._flush(session)
             return json.dumps({"ok": True, "direct": True})
         if session and session == self.runtime.state.bridge:
             # Spoken as is: the preview is what gets read, the rest waits in `recall`.
@@ -466,10 +465,12 @@ class AcpVoice(Source):
             session, turn_id = "unknown", f"{hash(text[:200])}-{int(time.time() // 60)}"
         if (session, turn_id) in self.notices or (session, turn_id) in self.announced:
             return json.dumps({"ok": True, "duplicate": True})
-        cut = self.live.ended(session)
+        interrupted = self._take_interrupt(session)  # whatever way the turn ended
+        cut = self.live.ended(session) or interrupted
         if payload.get("stopReason") == "cancelled":
             # Stopped on request: kept in the activity for "what did it get done?", never
-            # announced, and the outbox waits for the next finished turn or "continúa".
+            # announced, and the outbox waits for the next finished turn or "continúa"
+            # (unless it was cut to hand it a correction).
             notice = Notice(session, turn_id, text)
             await self._emit(ET.CODE_AGENT_TURN_DONE, {**notice.event(), "stopReason": "cancelled"})
             await self._flow_interrupt(session, "el usuario canceló su turno")
@@ -478,7 +479,7 @@ class AcpVoice(Source):
             if any(e.origin == origin and e.kind == "task" for e in self.queue.entries):
                 # Something about this chain still waits or sounds: it is no longer true.
                 await self._post(Notice(session, turn_id, "", "task_cancelled", origin=origin))
-            if cut:  # the user's own words stopped it: the agent gets them now
+            if cut:  # stopped to correct it, not just to stop: the agent gets the queue now
                 await self._flush(session)
             self._poke()
             return json.dumps({"ok": True, "cancelled": True})
@@ -489,8 +490,9 @@ class AcpVoice(Source):
             await self._emit(ET.CODE_AGENT_TURN_DONE, self._labelled(notice.event(), session))
             self._track(asyncio.create_task(self.flows.on_turn(session, turn_id, raw)))
             return json.dumps({"ok": True, "flow": True})
-        if payload.get("question") in self.questions.open:
-            return json.dumps({"ok": True, "question": True})  # the question itself is asked
+        if payload.get("asked") or payload.get("question") in self.questions.open:
+            # The question itself is asked; answered before this arrived, there is nothing to say.
+            return json.dumps({"ok": True, "question": True})
         if self.flows is not None:
             self.flows.heard(session, raw)  # a paused stage's panel: resume reads this answer
         if session == self.runtime.state.bridge:
@@ -511,10 +513,24 @@ class AcpVoice(Source):
         told = self.live.told == (session, turn_id)  # already heard while it was written
         if told and payload.get("stopReason") == "error":  # all but how it ended
             notice.text, told = "Error: " + raw.rpartition("\n\nError: ")[2], False
+        ended = payload.get("stopReason") in (None, "end_turn")
         if told:
             notice.stage = "spoken"
             await self.on_stage(notice, "spoken")
+        elif ended and (
+            turn_id.startswith(SEEN_TURN)
+            or (turn_id.startswith(ACK_TURN) and session != self.runtime.state.bridge)
+        ):
+            # Seen on screen, or an answer Eurus carries out itself: kept, not announced.
+            self.announced[notice.key] = None
+            await self._emit(ET.CODE_AGENT_TURN_DONE, self._labelled(notice.event(), session))
         else:
+            tasks = self.questions.tasks
+            if ended and tasks is not None:
+                try:
+                    notice.cover = await tasks.cover(session)
+                except Exception as exc:  # the notice goes out without them
+                    logger.warning("Open tasks not read | {}", exc)
             await self._post(notice)
         await self._flush(session)  # the panel is idle now: hand it what waited
         if self.flows is not None and not self.outbox.pending(session):
@@ -544,6 +560,7 @@ class AcpVoice(Source):
         await self._forget_all()
 
     async def _forget_all(self) -> None:
+        self._interrupting.clear()
         await self.outbox.clear()  # a flow's queued message survives, like its run
         self.auto_replies.clear()
         self.remembered.clear()  # the history they lived in is gone
@@ -576,9 +593,11 @@ class AcpVoice(Source):
                 logger.warning("Notice ack failed | {}", exc)
         elif ev == "request":
             await self._request_from_core(msg.get("request") or {})
+        elif ev == "card":
+            self.questions.changed(msg)
         elif ev == "resolved":
-            self.questions.resolved(str(msg.get("request") or ""))
-            await self.cancel_permission({"requestId": msg.get("request")})
+            await self.questions.resolved(str(msg.get("request") or ""), msg)
+            await self.cancel_permission({**msg, "requestId": msg.get("request")})
         elif ev == "tool_call":
             await self.acp_tool_call(msg)
         elif ev in ("sessions", "closed"):
@@ -597,7 +616,7 @@ class AcpVoice(Source):
             for rid in [r for r in self.pending if r not in alive]:
                 await self.cancel_permission({"requestId": rid})
             for rid in [r for r in self.questions.open if r not in alive]:
-                self.questions.resolved(rid)
+                await self.questions.resolved(rid)
         for request in pending:
             await self._request_from_core(request)
         if self.live.session is not None:  # a new connection views nothing yet
@@ -687,7 +706,7 @@ class AcpVoice(Source):
             return None  # failure is not "no sessions": keep everything
         sessions = [s for s in result["sessions"] if isinstance(s, dict)]
         open_ids = {s.get("session") for s in sessions}
-        self._open_ids = {str(i) for i in open_ids}
+        self._open_ids, self._listed = {str(i) for i in open_ids}, sessions
         registry = getattr(self.runtime.agent, "registry", None)
         if registry is not None and registry.set_state("core", "acp_sessions", len(sessions)):
             await self.runtime.agent.rebuild()  # `code` follows the core's open sessions
@@ -709,10 +728,32 @@ class AcpVoice(Source):
         await self.outbox.set_open(open_ids)  # what waited for a closed panel is dropped
         if self.flows is not None:
             await self.flows.closed(open_ids)
-        closed = [s for s in self.remembered if s not in open_ids and s != "unknown"]
+        closed = {s for s in self.remembered if s not in open_ids and s != "unknown"}
         if closed:
-            await self._rewrite_history({}, closed)
+            await self._rewrite_history([], closed)
         return sessions
+
+    def live_state(self) -> str:
+        """The open sessions with their state and task, and what waits for the user's answer, as
+        the core last told them. "" when there is nothing open."""
+        lines = []
+        for s in self._listed:
+            sid = str(s.get("session"))
+            state = s.get("state") or ("working" if s.get("busy") else "idle")
+            notes = [state, *(["active"] if s.get("isActive") else [])]
+            notes += [f"task {s['task']}"] if s.get("task") else []
+            notes += ["panel closed"] if s.get("hidden") else []
+            lines.append(f"- {self.labels.get(sid) or sid}: {', '.join(notes)}")
+        out = ["Open code-agent sessions:", *lines] if lines else []
+        waiting = [
+            f"- {self.labels.get(p.session) or 'a session'}: "
+            f"{(p.request.get('card') or {}).get('title') or 'a question'}"
+            for p in self.questions.open.waiting()
+        ] + [
+            f"- {self.labels.get(p.session) or 'a session'} asks permission: {p.question}"
+            for p in self.pending.waiting()
+        ]
+        return "\n".join([*out, *(["Waiting for the user's answer:", *waiting] if waiting else [])])
 
     async def _resolve(self, session: str | None) -> dict | None:
         """The named panel, else the active one, else the only one."""
@@ -789,6 +830,10 @@ class AcpVoice(Source):
 
     async def _flush(self, session: str) -> None:
         """Deliver the session's outbox as one message; a busy panel keeps it for the next end."""
+        async with self._flushing[session]:
+            await self._flush_now(session)
+
+    async def _flush_now(self, session: str) -> None:
         message, entries, turn_id = await self._deliverable(session)
         if message is None:
             return
@@ -819,6 +864,32 @@ class AcpVoice(Source):
             name = get_raw_function_info(t).name if is_raw_function_tool(t) else ""
             wrapped.append(wrappers[name](t) if name in wrappers else t)
         return wrapped
+
+    def own_card(self, said: str) -> None:
+        """A form Eurus wrote in its reply, like a session does: the host holds it."""
+        if card := questions.own_form(said):
+            task = asyncio.create_task(self._open_card(card))
+            self._signals.add(task)
+            task.add_done_callback(self._signals.discard)
+
+    async def _open_card(self, card: dict) -> None:
+        try:
+            question = (await self.core.call("question", card=card))["question"]
+            host = [p["id"] for p in question["card"]["parts"]]
+            self.questions.exercises[question["id"]] = (card, host)
+            parts = json.dumps(cards.described(question, {})["parts"], ensure_ascii=False)
+            agent = self.runtime.agent
+            ctx = agent.chat_ctx.copy()
+            ctx.add_message(
+                role="user",
+                content=f"Tu tarjeta «{card.get('title')}» está en pantalla (question_id "
+                f"{question['id']}). Lo que responda por voz entra con question_answer (ops y "
+                f"luego la opción `send`). Partes: {parts}",
+                extra={ATTACHED: True},
+            )
+            await agent.update_chat_ctx(ctx)
+        except Exception as exc:
+            logger.warning("Card not opened | {}", exc)
 
     async def _outbox_tool(self, raw_arguments: dict) -> str:
         """`acp_outbox`: see what waits for a busy session, drop it or change it."""
@@ -870,25 +941,68 @@ class AcpVoice(Source):
             await self.outbox.replace(entry, text)
         return json.dumps({"success": True, "session": session, "id": entry.key[1]})
 
-    async def _replace(self, session: str | None, id: str, text: str) -> str:
+    def _take_interrupt(self, session: str) -> bool:
+        """Whether `acp_send(interrupt)` was cutting this turn; the mark is gone after this."""
+        marked = session in self._interrupting
+        self._interrupting.discard(session)
+        return marked
+
+    async def _interrupt(self, session: str, queued: dict, busy: bool = True) -> str:
+        """`acp_send(interrupt)`: `queued` waits; cancel the turn so its end delivers the queue."""
+        id = queued["id"]
+
+        def gone() -> str | None:
+            if self.outbox.get(session, id) is not None:
+                return None
+            if (session, id) not in self.outbox.sent:
+                return json.dumps({"success": False, "error": "not_found"})
+            turn = self.outbox.sent[(session, id)]
+            return json.dumps({"success": True, "session": session, "turnId": turn})
+
+        if not busy:  # nothing to cancel: what a stop left waiting goes out now
+            await self._flush(session)
+            return gone() or json.dumps(queued)
+        async with self._flushing[session]:
+            pass  # the turn just ended: cancelling now would cut the one that carries the message
+        if reply := gone():
+            return reply
+        self._interrupting.add(session)
+        if await self.cancel_turn(session):
+            return json.dumps({**queued, "interrupting": True})
+        self._interrupting.discard(session)
+        return gone() or json.dumps({**queued, "success": False, "error": "cancel_failed"})
+
+    async def _replace(
+        self, session: str | None, id: str, text: str, interrupt: bool = False
+    ) -> str:
         """`acp_send(replaces=id)`: the correction takes the place of a message still waiting."""
         target = await self._resolve(session or self.runtime.state.bridge)
         if target is None:
             return json.dumps({"success": False, "error": "no_session"})
         session = str(target["session"])
-        entry = self.outbox.get(session, id)
+        async with self._flushing[session]:  # a delivery under way takes the old text with it
+            entry = self.outbox.get(session, id)
+            if entry is not None:
+                await self.outbox.replace(entry, text)
         if entry is not None:
-            await self.outbox.replace(entry, text)
-            return json.dumps(
-                {"success": True, "queued": True, "session": session, "id": id, "replaced": True}
-            )
+            queued = {
+                "success": True,
+                "queued": True,
+                "session": session,
+                "id": id,
+                "replaced": True,
+            }
+            if interrupt:
+                return await self._interrupt(session, queued, busy=bool(target.get("busy")))
+            return json.dumps(queued)
         if (session, id) in self.outbox.sent:
             turn = self.outbox.sent[(session, id)]
             return json.dumps({"success": False, "error": "already_sent", "turnId": turn})
         return json.dumps({"success": False, "error": "not_found"})
 
     def _wrap_list(self, tool):
-        """`queued` per session: how many messages wait for its turn to end."""
+        """`queued` per session: how many messages wait for its turn to end. Every session, with
+        the total and without empty fields."""
 
         async def invoke(raw_arguments: dict) -> str:
             raw = await tool(raw_arguments=raw_arguments)
@@ -896,8 +1010,11 @@ class AcpVoice(Source):
                 result = json.loads(raw)
                 for panel in result["sessions"]:
                     panel["queued"] = len(self.outbox.pending(str(panel.get("session"))))
+                result["total"] = len(result["sessions"])
             except (ValueError, KeyError, TypeError, AttributeError):
                 return raw
+            if result.get("success") is not False:
+                result = without_empty(result)
             return json.dumps(result, ensure_ascii=False)
 
         return function_tool(invoke, raw_schema=get_raw_function_info(tool).raw_schema)
@@ -914,13 +1031,25 @@ class AcpVoice(Source):
         return function_tool(invoke, raw_schema=get_raw_function_info(tool).raw_schema)
 
     def _wrap_cancel(self, tool):
+        """Stopping keeps the queue: the answer says how many messages still wait (`queued`)."""
+
         async def invoke(raw_arguments: dict) -> str:
             target = await self._resolve(raw_arguments.get("session") or self.runtime.state.bridge)
             if target is None:
                 return json.dumps({"success": False, "error": "no_session"})
+            session = str(target["session"])
+            self._interrupting.discard(session)  # "stop" wins over a correction on its way
             if not target.get("busy"):
                 return json.dumps({"success": False, "error": "idle"})  # nothing to stop
-            return await tool(raw_arguments={**raw_arguments, "session": str(target["session"])})
+            raw = await tool(raw_arguments={**raw_arguments, "session": session})
+            try:
+                result = json.loads(raw)
+            except ValueError:
+                return raw
+            if not isinstance(result, dict) or not result.get("success"):
+                return raw
+            queued = len(self.outbox.pending(session))
+            return json.dumps({**result, "queued": queued}, ensure_ascii=False)
 
         return function_tool(invoke, raw_schema=get_raw_function_info(tool).raw_schema)
 
@@ -963,9 +1092,14 @@ class AcpVoice(Source):
             raw_arguments = {
                 k: v for k, v in raw_arguments.items() if k not in ("purpose", "user_named")
             }
+            if raw_arguments.get("interrupt") and (
+                answerable is not None or raw_arguments.get("waitForResponse")
+            ):  # only the user cuts a turn, and the answer comes later
+                return json.dumps({"success": False, "error": "interrupt_not_allowed"})
             if purpose == "code" and not named:
                 target = await self._resolve(raw_arguments.get("session"))
-                if target and target.get("used"):  # its conversation is not for new code
+                own = target and target.get("kind") == "code" and target.get("task")
+                if target and target.get("used") and not own:  # not for new code
                     return json.dumps({"success": False, "error": "needs_new_session"})
             if answerable is None:
                 return await send(raw_arguments)
@@ -997,9 +1131,10 @@ class AcpVoice(Source):
             session, waiting = raw_arguments.get("session"), []
             text = str(raw_arguments.get("message") or "")
             inline = raw_arguments.get("waitForResponse")
-            args = {k: v for k, v in raw_arguments.items() if k != "replaces"}
+            interrupt = bool(raw_arguments.get("interrupt"))
+            args = {k: v for k, v in raw_arguments.items() if k not in ("replaces", "interrupt")}
             if raw_arguments.get("replaces") and not inline:
-                return await self._replace(session, str(raw_arguments["replaces"]), text)
+                return await self._replace(session, str(raw_arguments["replaces"]), text, interrupt)
             if self.outbox and not inline:
                 if not session:
                     target = await self._resolve(None)
@@ -1026,7 +1161,8 @@ class AcpVoice(Source):
                     return raw
                 session = str(target.get("session"))
             id = await self.outbox.add(session, text, root=self._last_root.get(session))
-            return json.dumps({"success": True, "queued": True, "session": session, "id": id})
+            queued = {"success": True, "queued": True, "session": session, "id": id}
+            return await self._interrupt(session, queued) if interrupt else json.dumps(queued)
 
         return function_tool(invoke, raw_schema=get_raw_function_info(tool).raw_schema)
 
@@ -1112,16 +1248,23 @@ class AcpVoice(Source):
             self.live.heard(text)
         return None
 
-    async def cancel_turn(self, session: str) -> None:
+    async def cancel_turn(self, session: str) -> bool:
+        """True if the client took the cancellation; the turn's end arrives later."""
         try:
-            await self._rpc("cancelAcp", {"session": session})
+            result = await self._rpc("cancelAcp", {"session": session})
         except Exception as exc:
             logger.warning("cancelAcp failed | {}", exc)
+            return False
+        if not result.get("success"):
+            logger.warning("cancelAcp rejected | {}", result.get("error"))
+        return bool(result.get("success"))
 
     def _for_eurus(self, text: str) -> str | None:
         """The one routing rule: the text Eurus answers (its name stripped), or None when the
-        bridged session takes the turn. A pending permission always stays with Eurus."""
-        if self.runtime.state.bridge is None or self.pending:
+        bridged session takes the turn. A pending permission always stays with Eurus, and so does
+        a card with fields of that session: what is said fills it in, it does not close it."""
+        bridge = self.runtime.state.bridge
+        if bridge is None or self.pending or self.questions.holds_form(bridge):
             return text
         cfg = self.cfg
         return addressed_to_assistant(text, cfg["name"], cfg["aliases"], cfg["fuzzy_threshold"])
@@ -1208,6 +1351,7 @@ class AcpVoice(Source):
             "subagent_completed": f"subagent finished, report: {body}",
             "outbox_dropped": f"the message you queued for it was not sent: {body}",
             "task_cancelled": "the turn was cancelled",
+            "task": f"{body}\n{entry.cover}" if entry.cover and entry.stage != "stale" else body,
         }.get(entry.kind, body)
 
     def bridged(self) -> set:
@@ -1304,9 +1448,8 @@ class AcpVoice(Source):
             if self._prefetch[0] == key:
                 return
             self._prefetch[2].cancel()
-        ctx = self.runtime.agent.chat_ctx.copy()
-        lines = self._lines(batch)
-        self._store(ctx, lines, list(lines))  # the history as delivery will leave it
+        ctx = index_told(self.runtime.agent.chat_ctx, more=False).copy()
+        self._store(ctx, batch, {n.session for n in batch})  # as delivery will leave it
         ctx.add_message(
             role="system", content=[TURN_DONE_INSTRUCTIONS.format(count=len(batch), items="")]
         )
@@ -1356,39 +1499,51 @@ class AcpVoice(Source):
         lines = "\n".join(self.queue.line(n) for n in batch)
         return f" In arrival order:\n\n{lines}"
 
-    def _lines(self, batch: list[Notice]) -> dict[str, list[str]]:
-        lines: dict[str, list[str]] = {}
+    def _store(self, ctx, batch: list[Notice], sessions: set[str]) -> dict[str, str]:
+        """Add to `ctx` the update of each session of `batch`. Of the ones `sessions` had: what
+        was told stays as its line, what `batch` tells again (or a closed panel's) goes, and
+        what the user did not hear stays whole."""
+        old = {self.remembered[s] for s in sessions if s in self.remembered}
+        again = {notice_key(n) for n in batch}
+        items = []
+        for item in ctx.items:
+            if item.id in old:
+                notice = item.extra.get(NOTICE) or {}
+                if notice.get("told"):
+                    item = notice_index(item)
+                elif not batch or again.issuperset(notice.get("keys", ())):
+                    continue
+            items.append(item)
+        ctx.items = items
+        updates: dict[str, list[Notice]] = {}
         for notice in batch:
-            lines.setdefault(notice.session, []).append(self.queue.line(notice))
-        return lines
-
-    def _store(self, ctx, updates: dict[str, list[str]], drop: list[str]) -> dict[str, str]:
-        """Replace in `ctx` the stored update of the `drop` sessions with `updates`."""
-        old = {self.remembered[s] for s in drop if s in self.remembered}
-        ctx.items = [item for item in ctx.items if item.id not in old]
+            updates.setdefault(notice.session, []).append(notice)
         return {
-            session: ctx.add_message(role="user", content="\n".join(lines)).id
-            for session, lines in updates.items()
+            session: ctx.add_message(
+                role="user",
+                content="\n".join(self.queue.line(n) for n in notices),
+                extra=notice_extra(notices, about(self, notices[0])),
+            ).id
+            for session, notices in updates.items()
         }
 
     async def _remember(self, batch: list[Notice]) -> bool:
         """Keep the update in the model's history so later turns can refer to it."""
-        lines = self._lines(batch)
-        return await self._rewrite_history(lines, list(lines))
+        return await self._rewrite_history(batch, {n.session for n in batch})
 
-    async def _rewrite_history(self, updates: dict[str, list[str]], drop: list[str]) -> bool:
-        """Remove the stored update of the `drop` sessions and store `updates` (session → lines).
-        Removing an earlier message invalidates the prompt cache from there; one rewrite per
-        notice turn or closed panel keeps that rare."""
+    async def _rewrite_history(self, batch: list[Notice], sessions: set[str]) -> bool:
+        """Store `batch` and settle what `sessions` had (`_store`). Changing an earlier message
+        invalidates the prompt cache from there; one rewrite per notice turn or closed panel
+        keeps that rare."""
         try:
             agent = self.runtime.agent
             ctx = agent.chat_ctx.copy()
-            added = self._store(ctx, updates, drop)
+            added = self._store(ctx, batch, sessions)
             await agent.update_chat_ctx(ctx)
         except Exception as exc:
             logger.warning("Notice history not updated | {}", exc)
             return False
-        for session in drop:
+        for session in sessions:
             self.remembered.pop(session, None)
         self.remembered.update(added)
         return True
@@ -1513,7 +1668,7 @@ class AcpVoice(Source):
             agent = self.runtime.agent
             agent.registry.activate({"permission"}, "requestPermissionByVoice")
             await agent.rebuild()  # the turn that asks already sees the tools
-            self.runtime.session.generate_reply(
+            pending.handle = self.runtime.session.generate_reply(
                 instructions=PERMISSION_INSTRUCTIONS.format(
                     where=where or (pending.session and "this session") or UNKNOWN_SESSION,
                     request_id=pending.request_id,
@@ -1530,10 +1685,34 @@ class AcpVoice(Source):
             logger.warning("Permission prompt failed | {}", exc)
 
     async def cancel_permission(self, data) -> str:
-        request_id = str(_payload(data).get("requestId") or "")
-        if not self.pending.cancel(request_id) and request_id in self.pending:
+        event = _payload(data)
+        request_id = str(event.get("requestId") or "")
+        pending = self.pending.get(request_id)
+        if self.pending.cancel(request_id):  # chosen on a screen, or gone
+            pending.hush()
+            await self.note_closed(pending.question, pending.options, event)
+        elif pending is not None:
             self._forget(request_id)
         return json.dumps({"ok": True})
+
+    async def note_closed(self, title: str, options: list | None, event: dict) -> None:
+        """A question or permission closed without Eurus: a silent line in its history, so it
+        stops holding it as pending. Not a user turn (ATTACHED)."""
+        option, text = event.get("option"), str(event.get("text") or "").strip()
+        if option or event.get("by"):
+            chosen = next((o.get("label") for o in options or [] if o.get("id") == option), option)
+            line = f"El usuario ya respondió en pantalla «{title}»"
+            line += (f": {chosen}" if chosen else "") + (f" («{text}»)" if text else "")
+        else:
+            line = f"«{title}» se cerró sin respuesta"
+        line += ". Ya no está pendiente: no lo preguntes ni lo anuncies."
+        try:
+            agent = self.runtime.agent
+            ctx = agent.chat_ctx.copy()
+            ctx.add_message(role="user", content=line, extra={ATTACHED: True})
+            await agent.update_chat_ctx(ctx)
+        except Exception as exc:
+            logger.warning("Closed question not noted | {}", exc)
 
     def _forget(self, request_id: str) -> None:
         self.pending.pop(request_id, None)

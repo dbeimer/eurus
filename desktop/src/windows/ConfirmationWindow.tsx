@@ -4,6 +4,7 @@ import { useConfirmationQueue, type ActiveConfirmation } from '../hooks/useConfi
 import type { ConfirmationRequestDetails } from '../types/api'
 import { EuCard, EuHeader } from '../components/EuWindow'
 import QuestionCard from '../components/QuestionCard'
+import { modelOffer, type CardOp } from '../lib/eurusCard'
 
 function DetailsBlock({ details }: { details: ConfirmationRequestDetails }) {
   const rawInputPreview = (() => {
@@ -170,7 +171,7 @@ function VoiceCountdown({
   )
 }
 
-function ConfirmationCard({ active, onRespond }: { active: ActiveConfirmation; onRespond: (id: string | null, text?: string) => void }) {
+function ConfirmationCard({ active, onRespond }: { active: ActiveConfirmation; onRespond: (id: string | null, text?: string, model?: string, last?: { ops: CardOp[]; rev: number }) => void }) {
   const [showDetails, setShowDetails] = useState(false)
   const { request, index, total, voice, round, resetCounter } = active
   const voiceMode = voice && request.source === 'acp-tool'
@@ -189,7 +190,12 @@ function ConfirmationCard({ active, onRespond }: { active: ActiveConfirmation; o
           key={request.id}
           title={request.question && request.question !== request.details?.title ? request.question : null}
           detail={request.card?.detail}
+          criteria={request.card?.criteria}
+          offer={modelOffer(request.card)}
           options={request.options}
+          parts={request.card?.parts}
+          send={request.card?.send}
+          form={request.form && { ...request.form, id: request.id }}
           freeText={asked}
           // Buttons always rendered (voice mode keeps them as fallback).
           onAnswer={onRespond}

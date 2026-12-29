@@ -12,6 +12,7 @@ from loguru import logger
 
 from eurus.adapters.livekit import late_tools
 from eurus.adapters.livekit.backend import LiveKitBackend
+from eurus.adapters.livekit.conversation_context import compact
 from eurus.adapters.livekit.resources import close_components
 from eurus.adapters.livekit.response_audio import set_response_audio
 from eurus.agent.contexts import ContextRegistry
@@ -34,6 +35,15 @@ CONTINUE_INSTRUCTIONS = (
     "The tools you just enabled or loaded are available now. Complete the user's pending "
     "request with them; if nothing is left to do, say nothing."
 )
+COMPACTED_INSTRUCTIONS = (
+    "The conversation was just compacted: it goes on from its summary, now in your history. Tell "
+    "the user it is done in a few words."
+)
+NOT_COMPACTED_INSTRUCTIONS = (
+    "The conversation could not be compacted ({code}) and stays whole, as it was. Tell the user "
+    "in one short sentence."
+)
+QUIET = 3.0  # seconds of silence before an ACP brain's session is renewed
 # Keys of a result that only acknowledges an action (`acp_send` → {success, queued,
 # session}). Anything else carries something for the user to hear.
 ACK_KEYS = frozenset({"success", "ok", "queued", "session", "sessionId", "turnId", "windowId"})
@@ -81,6 +91,9 @@ def gate_preemptive_generation() -> None:
             logger.debug("Preemptive | modo directo: el turno es del agente, no sale a la API")
             return
         wake = getattr(activity._agent, "wake", None)
+        orders = getattr(activity._agent, "card_orders", None)
+        if orders is not None and (wake is None or wake.awake):
+            orders.start(info.new_transcript)  # together with the reply: a doubt costs no time
         if wake is None or wake.awake:
             original(activity, info)
         elif wake.mentioned(info.new_transcript):
@@ -91,6 +104,15 @@ def gate_preemptive_generation() -> None:
 
     gated._eurus_gated = True
     AgentActivity.on_preemptive_generation = gated
+
+
+def drop_preemptive(agent) -> None:
+    """Cancels the reply the SDK prepared for a turn that ends without one: `StopResponse` alone
+    leaves it running, and an ACP brain would go on with it."""
+    # ponytail: private LiveKit method (1.8.x), like the gate above; recheck on upgrade.
+    activity = getattr(agent, "_activity", None)
+    if cancel := getattr(activity, "_cancel_preemptive_generation", None):
+        cancel()
 
 
 class WakeAudioTee(AudioInput):
@@ -141,6 +163,7 @@ class SessionRuntime:
         self.reader = None  # reading tool's Reader, set by bootstrap with a local TTS
         self.agent = None  # set by bootstrap and by start()
         self.context_view = None  # ContextView, set by bootstrap; the worker binds its client
+        self._quiet: asyncio.TimerHandle | None = None  # `agent.tidy` if nobody speaks
         self.wake = None  # WakeState, set by attach_wake when the asleep state applies
 
     def attach_wake(self, wake, detector=None, maxsize: int = 50) -> None:
@@ -181,6 +204,51 @@ class SessionRuntime:
         task = asyncio.create_task(run())
         self._event_tasks.add(task)
         task.add_done_callback(self._event_tasks.discard)
+
+    def request_compact(self, by: str) -> None:
+        """Compacts when Eurus is free: now, or once its reply finishes playing."""
+        self.state.compact_requested = by
+        if self.state.state == "listening":
+            self._compact_after_reply()
+
+    def _compact_after_reply(self) -> None:
+        """Same compact as the client's `/compact`. If the user got ahead it waits for the next
+        silence; if it fails the conversation stays as it was, and whoever asked is told."""
+        state = self.state
+        asked, state.compact_requested = state.compact_requested, ""
+        conversation = state.conversation_id
+
+        async def run() -> None:
+            code = await compact(self)
+            if state.conversation_id != conversation:
+                return
+            if code == "busy":
+                state.compact_requested = state.compact_requested or asked
+            elif asked == "voice" and code != "compacted":
+                self.session.generate_reply(
+                    instructions=NOT_COMPACTED_INSTRUCTIONS.format(code=code), tool_choice="none"
+                )
+            elif asked == "voice" and state.state == "listening":
+                self.session.generate_reply(instructions=COMPACTED_INSTRUCTIONS, tool_choice="none")
+
+        self._spawn(run())
+
+    def _watch_quiet(self, listening: bool) -> None:
+        """After `QUIET` seconds with nobody speaking, the agent tidies its history."""
+        if self._quiet is not None:
+            self._quiet.cancel()
+            self._quiet = None
+        tidy = getattr(self.agent, "tidy", None)
+        if not listening or tidy is None:
+            return
+
+        async def run() -> None:
+            state = self.state
+            free = state.state == "listening" and not (state.transitioning or state.running_tools)
+            if free and self.session.user_state != "speaking":
+                await tidy()
+
+        self._quiet = asyncio.get_running_loop().call_later(QUIET, lambda: self._spawn(run()))
 
     def _continue_after_reply(self) -> None:
         """`tool_context enable` or a skill with `tools:` ended its reply: one more turn with the
@@ -248,8 +316,11 @@ class SessionRuntime:
                         self.wake.sleep_requested()
                 if event.new_state == "listening" and state.reset_requested:
                     self._reset_after_reply()
+                elif event.new_state == "listening" and state.compact_requested:
+                    self._compact_after_reply()
                 elif event.new_state == "listening" and state.continue_requested:
                     self._continue_after_reply()
+                self._watch_quiet(event.new_state == "listening")
                 if event.new_state in ("thinking", "speaking"):
                     self._emit(
                         ET.AGENT_THINKING if event.new_state == "thinking" else ET.AGENT_SPEAKING,
@@ -280,6 +351,8 @@ class SessionRuntime:
                         f"{lead * 1000:.0f}" if lead is not None else "-",
                     )
                 state.message(role, event.item.text_content or "")
+                if role == "assistant" and (acp := getattr(self.agent, "acp", None)):
+                    acp.own_card(event.item.text_content or "")
                 transcript.save(state.messages)
                 if role == "user":
                     context_files.set_title(event.item.text_content or "")
@@ -461,6 +534,9 @@ class SessionRuntime:
             self.agent = agent
             if hasattr(agent, "conversation"):
                 agent.conversation = self.state
+            llm = getattr(self.session, "llm", None)
+            if hasattr(llm, "live_state") and hasattr(agent, "live_state"):
+                llm.live_state = agent.live_state  # an ACP brain: only with a clean session
             if hasattr(agent, "event_context"):
                 agent.event_context = lambda: EventContext(self.bus, self.state.conversation_id)
             if self.state.interaction_mode == "text":
@@ -475,6 +551,7 @@ class SessionRuntime:
         if self._closed:
             return
         self._closed = True
+        self._watch_quiet(False)
         self.stopped.set()
         try:
             if self.mcp is not None:

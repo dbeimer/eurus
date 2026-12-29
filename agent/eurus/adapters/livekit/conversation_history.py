@@ -12,7 +12,12 @@ import json
 
 from loguru import logger
 
-from eurus.adapters.livekit.conversation_context import PREVIOUS_CONTEXT, compact, load_history
+from eurus.adapters.livekit.conversation_context import (
+    PREVIOUS_CONTEXT,
+    compact,
+    is_long,
+    load_history,
+)
 from eurus.application import context_files
 
 PART_CHARS = 6000  # of ASCII JSON: escaped again it stays under an RPC reply's 15 KiB
@@ -81,6 +86,8 @@ def register(participant, runtime, on_reset=None) -> None:
         context_files.start(picked)
         if await load_history(runtime, picked):  # as it was: nothing to summarize or to say
             logger.info("Conversation opened from the client's list | id={}", picked)
+            if is_long(picked):  # the window shows it whole; the model goes on from its summary
+                runtime.request_compact("resume")
             return json.dumps({"ok": True, "code": "resumed"})
         agent = runtime.agent
         ctx = agent.chat_ctx.copy()

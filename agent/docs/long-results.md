@@ -36,6 +36,23 @@ return offload(
 | Resultado de una tool descubierta (`tool_call`, docs/tool-search.md) | `eurus/agent/tool_search.py` `ToolSearch.call` | `TOOL_LIMIT` (4000), salvo que la tool ya haya aplicado el suyo; `skill_view` nunca (su cuerpo son las instrucciones) |
 | Respuesta de la sesión puenteada (se lee tal cual) | `eurus/adapters/livekit/acp_rpc.py` | `bridge.spoken_cap` (600), con `preview` igual al límite |
 
+## Lo ya dicho queda como índice
+
+`offload` recorta al entrar; `index_told` (`eurus/agent/tool_search.py`) limpia después. Un
+resultado, un argumento largo o un aviso que Eurus ya contó se queda en una línea con su hora, de
+qué era y un ref `hN`; `recall('hN')` devuelve el texto completo (`refer` en `recall_tool.py`).
+
+- **Cuándo:** un resultado, pasados 2 turnos del usuario desde que se dijo sin interrupción
+  (`TOLD_TURNS`); un aviso, en cuanto se oye entero; una lista (`task`, `acp_session`), en cuanto
+  hay otra más nueva: esa queda sin ref, con la nota de volver a consultarla. Solo desde 300
+  caracteres (`INDEX_MIN`). Lo que aún no se ha dicho sigue entero.
+- **Por tandas** de unos 20 000 caracteres (`STALE_LIMIT`): cada una rompe la caché del prompt.
+  Una línea ya puesta no cambia.
+- **Nunca** el cuerpo de una skill (`skill_view`): son instrucciones.
+- El historial real no se toca: solo cambia lo que viaja al modelo. Los `hN` viven en memoria,
+  como los `rN`, y se pierden al reiniciar Eurus.
+- Con un cerebro ACP, la tanda se aplica en un silencio y abre una sesión limpia ([acp.md](acp.md)).
+
 ## Momentos que deben usarlo cuando se implementen
 
 - Lectura de adjuntos y PDFs (`openspec/changes/add-chat-attachments`): el contenido extraído
@@ -56,6 +73,7 @@ return offload(
 - Texto del modo lectura (`reading`): nunca llega al modelo ni a la transcripción; va del
   archivo o del visor al sintetizador. La herramienta solo devuelve nombre, tamaño, progreso
   y estado. Ver [reading.md](reading.md).
+- Las preguntas abiertas (`acp_question_answer` sin argumentos, con las partes y los valores de cada tarjeta, hasta 12 KB) y las listas vivas de `tool_search`: el modelo necesita el estado actual entero para actuar sobre él, y solo vale la última respuesta.
 
 ## Cómo elegir `limit` y `preview`
 

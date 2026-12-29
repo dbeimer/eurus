@@ -3,6 +3,14 @@
 import asyncio
 
 from livekit.agents import AgentSession, llm
+from livekit.agents.voice.generation import INSTRUCTIONS_MESSAGE_ID
+
+
+def forget(session) -> None:
+    """The history was replaced: a brain that keeps its own copy (ACP) starts clean next turn."""
+    drop = getattr(session.llm, "forget", None)
+    if drop is not None:
+        drop()
 
 
 async def reset_context(session: AgentSession) -> None:
@@ -28,15 +36,13 @@ async def reset_context(session: AgentSession) -> None:
         await asyncio.gather(*(asyncio.shield(task) for task in tasks), return_exceptions=True)
         await session.interrupt(force=True)
     agent = session.current_agent
-    # Agent instructions are managed by the SDK, separately from user/tool turns.
+    # Only the instructions, which the SDK manages: notices and summaries are system messages
+    # too, and they belong to the old conversation.
     context = llm.ChatContext(
-        items=[
-            item
-            for item in agent.chat_ctx.items
-            if item.type == "message" and item.role in ("system", "developer")
-        ]
+        items=[item for item in agent.chat_ctx.items if item.id == INSTRUCTIONS_MESSAGE_ID]
     )
     await agent.update_chat_ctx(context)
+    forget(session)
     # The SDK logs some rejected Realtime deletions instead of raising. Check
     # acknowledged remote state so a partial reset cannot look successful.
     if activity._rt_session is not None:

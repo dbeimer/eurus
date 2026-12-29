@@ -201,8 +201,13 @@ def handoff_problems(data: dict) -> list[str]:
     return missing
 
 
-def handoff_message(data: dict) -> str:
-    """The first message of a coding session: nothing of the conversation it came from."""
+def handoff_message(
+    data: dict, points: list[dict] | None = None, read: list[str] | None = None,
+    summary: str | None = None,
+) -> str:  # fmt: skip
+    """What starts the code, whatever the conversation keeps. Of the checklist `points` it gets
+    the ones it can mark, numbered by their place in the list; `read`, the task's documents, and
+    `summary`, the one it brings up to date at the end."""
 
     def listed(value) -> str:
         items = value if isinstance(value, list) else [value] if value else []
@@ -216,8 +221,23 @@ def handoff_message(data: dict) -> str:
         f"## Decisiones ya tomadas\n{listed(data.get('decisions'))}",
         f"## Cómo se valida\n{data['validation']}",
     ]
+    criteria = [
+        f"{n}. {p['text']}" + (f" (se comprueba con `{p['command']}`)" if p["command"] else "")
+        for n, p in enumerate(points or [], 1) if not p["by_user"]
+    ]  # fmt: skip
+    if criteria:
+        parts.append(
+            "## Criterios de aceptación\n" + "\n".join(criteria) + "\n\n"
+            "Al terminar cada criterio, y antes de pasar al siguiente, escribe en su propia línea "
+            "`Criterio N: hecho`, con su número. Eurus lo comprueba en ese momento y el usuario lo "
+            "ve. No los juntes al final, no marques uno sin haberlo hecho y no edites checklist.md."
+        )
     if data.get("context_file"):
-        parts.append(f"## Contexto\nLee {data['context_file']}: es el único documento que viaja.")
+        read = list(dict.fromkeys([*(read or []), data["context_file"]]))
+    if read:
+        parts.append("## Contexto\nLéelos antes de empezar:\n" + "\n".join(f"- {x}" for x in read))
+    if summary:
+        parts.append(f"## Al terminar\nActualiza {summary} con lo que cambió y lo que falta.")
     parts.append(
         "Si el cambio crece más de lo descrito, detente y pregunta. Termina con este bloque:\n"
         '```eurus-result\n{"changed": "qué y dónde", "validated": "con qué y qué salió", '
@@ -240,19 +260,44 @@ def result(message: str) -> dict:
     return {**{k: str(data.get(k) or "") for k in keys}, "unvalidated": not data.get("validated")}
 
 
+# An agent says a criterion is done, on a line of its own; the number is its place in the list.
+_MARK = re.compile(r"^[\s>*_#-]*criterio\s+(\d+)\s*:\s*hecho[\s.*_]*$", re.I)
+_MARK_START = re.compile(r"^criterio\s*\d*\s*:?\s*h?e?c?h?o?[\s.*_]*$")
+
+
+def mark_in(line: str) -> int | None:
+    found = _MARK.match(line)
+    return int(found[1]) if found else None
+
+
+def may_be_mark(start: str) -> bool:
+    """A line still being written that could end up being one: not to be read aloud yet."""
+    start = start.strip().lstrip(">*_#- ").casefold()
+    return "criterio".startswith(start) or bool(_MARK_START.match(start))
+
+
+def without_marks(text: str) -> str:
+    return "\n".join(x for x in text.split("\n") if mark_in(x) is None).strip()
+
+
 # ── Review by parts ─────────────────────────────────────────────────────────
 
 
+START = "Inicio"
+
+
 def parts(text: str, spec: bool = False) -> dict[str, str]:
-    """`{title: text}` of a document: its `## ` sections, or each requirement of a spec.
-    Repeated titles are told apart with `#2`, `#3`."""
+    """`{title: text}` of a document, whole: its `## ` sections, or each requirement of a spec,
+    and in `START` what is outside them. Repeated titles are told apart with `#2`, `#3`."""
     head = "### Requirement" if spec else "## "
     stop = ("## ", "### Requirement") if spec else ("## ",)
     out: dict[str, str] = {}
-    title, body = None, []
+    title, body, loose = None, [], []
 
     def close() -> None:
-        if title is not None:
+        if title is None:
+            loose.extend(body)
+        else:
             key, n = title, 1
             while key in out:
                 n += 1
@@ -265,11 +310,13 @@ def parts(text: str, spec: bool = False) -> dict[str, str]:
             fenced = not fenced
         if not fenced and line.startswith(stop):
             close()
-            title, body = (line.lstrip("# ").strip(), []) if line.startswith(head) else (None, [])
+            named = line.startswith(head)
+            title, body = (line.lstrip("# ").strip(), []) if named else (None, [line])
             continue
         body.append(line)
     close()
-    return out
+    start = "\n".join(loose).strip()
+    return {START: start, **out} if start else out
 
 
 def digest(text: str) -> str:
@@ -295,6 +342,25 @@ def accept(accepted: dict, documents: dict[str, dict], name: str, title: str) ->
     return True
 
 
+def written(text: str) -> bool:
+    """Something besides headings: a template nobody filled in says nothing."""
+    return any(x.strip() and not x.lstrip().startswith("#") for x in text.splitlines())
+
+
+# ── What each stage took ────────────────────────────────────────────────────
+
+
+def add_spent(stage: dict, spent: dict) -> None:
+    """Adds a turn's `{seconds, model, tokens}` to a stage. Without `tokens`: not reported."""
+    stage["seconds"] = round(stage.get("seconds", 0) + (spent.get("seconds") or 0), 1)
+    if spent.get("model"):
+        stage["model"] = spent["model"]
+    if tokens := spent.get("tokens"):
+        total = stage.setdefault("tokens", {})
+        for key, value in tokens.items():
+            total[key] = total.get(key, 0) + value
+
+
 # ── Checklist ───────────────────────────────────────────────────────────────
 
 CHECKLIST = "checklist.md"
@@ -302,18 +368,20 @@ _POINT = re.compile(r"^- \[([ xX])\] (.*)$")
 _COMMAND = re.compile(r"^comprobar:\s*`(.+)`$")
 _VALIDATED = re.compile(r"^validado:\s*(comando|juez|usuario)$")
 BY_USER = "lo compruebas tú"
+CLAIMED = "por validar"  # the agent says it is done; nobody has checked it
 
 
 def checklist(text: str) -> list[dict]:
-    """``- [ ] Punto · comprobar: `cmd` `` or `· lo compruebas tú`, then `· validado: who`.
-    Ticked without saying who validated it is still to be validated."""
+    """``- [ ] Punto · comprobar: `cmd` `` or `· lo compruebas tú`, then `· por validar` or
+    `· validado: who`. `state`: open, claimed or validated; ticked without saying who validated
+    it is only claimed."""
     out = []
     for number, line in enumerate(text.split("\n")):
         found = _POINT.match(line.rstrip("\r"))
         if not found:
             continue
         point = {"line": number, "command": None, "by_user": False, "validated": None}
-        kept = []
+        kept, claimed = [], found[1] != " "
         for part in found[2].split(" · "):
             if match := _COMMAND.match(part.strip()):
                 point["command"] = match[1]
@@ -321,25 +389,43 @@ def checklist(text: str) -> list[dict]:
                 point["validated"] = match[1]
             elif part.strip() == BY_USER:
                 point["by_user"] = True
+            elif part.strip() == CLAIMED:
+                claimed = True
             else:
                 kept.append(part)
         point["text"] = " · ".join(kept).strip()
         point["done"] = found[1] != " " and point["validated"] is not None
+        point["state"] = "validated" if point["done"] else "claimed" if claimed else "open"
         out.append(point)
     return out
 
 
-def mark_point(text: str, index: int, by: str | None) -> str:
-    """The checklist with point `index` validated by `by`, or open again when None."""
+def mark_point(text: str, index: int, by: str | None, claimed: bool = False) -> str:
+    """The checklist with point `index` validated by `by`; when None, open again or `claimed`."""
     point = checklist(text)[index]
     lines = text.split("\n")
     line = lines[point["line"]]
     eol = "\r" if line.endswith("\r") else ""
-    parts = [p for p in line.rstrip("\r")[6:].split(" · ") if not _VALIDATED.match(p.strip())]
-    if by:
-        parts.append(f"validado: {by}")
+    parts = [
+        p for p in line.rstrip("\r")[6:].split(" · ")
+        if not _VALIDATED.match(p.strip()) and p.strip() != CLAIMED
+    ]  # fmt: skip
+    if by or claimed:
+        parts.append(f"validado: {by}" if by else CLAIMED)
     lines[point["line"]] = f"- [{'x' if by else ' '}] " + " · ".join(parts) + eol
     return "\n".join(lines)
+
+
+def write_checklist(criteria: list[dict], old: str = "") -> str:
+    """The checklist of the criteria the user accepted; one that did not change keeps its state."""
+    lines = old.split("\n")
+    kept = {(p["text"], p["command"], p["by_user"]): lines[p["line"]] for p in checklist(old)}
+    out = []
+    for c in criteria:
+        command, by_user = c.get("command"), c.get("by_user") is True
+        end = f" · comprobar: `{command}`" if command else f" · {BY_USER}" if by_user else ""
+        out.append(kept.get((c["text"], command, by_user), f"- [ ] {c['text']}{end}").rstrip("\r"))
+    return "\n".join(out) + "\n"
 
 
 def commands_in(text: str) -> list[str]:

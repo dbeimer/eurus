@@ -5,12 +5,11 @@ interface DiffViewProps {
   path: string
   oldText: string | null
   newText: string
-  initialExpanded?: boolean
   maxHeight?: string
 }
 
-export default function DiffView({ path, oldText, newText, initialExpanded = false, maxHeight = '300px' }: DiffViewProps) {
-  const [expanded, setExpanded] = useState(initialExpanded)
+export default function DiffView({ path, oldText, newText, maxHeight = '300px' }: DiffViewProps) {
+  const [expanded, setExpanded] = useState(true)
 
   const lines = useMemo(() => {
     const diff = computeUnifiedDiff(oldText ?? '', newText)

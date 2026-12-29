@@ -1,7 +1,7 @@
-import React, { Suspense, lazy, useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react'
+import React, { Suspense, lazy, useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from 'react'
 import { Mic, Plus, AudioLines, ArrowUp, Check, MicOff, Square, Power, Keyboard, Moon, Sun, PanelLeft, PanelRight, ArrowLeft, LayoutGrid, X, Maximize2, Minimize2 } from 'lucide-react'
 import type { ClipboardData, LauncherStatus } from '../types/api'
-import { RoomContext, type AgentState, useLocalParticipant, useTrackTranscription, useTrackVolume, useVoiceAssistant } from '@livekit/components-react'
+import { RoomContext, type AgentState, useLocalParticipant, useTrackTranscription, useRoomContext, useTrackVolume, useVoiceAssistant } from '@livekit/components-react'
 import { createAudioAnalyser, type RemoteAudioTrack, Track, type LocalAudioTrack } from 'livekit-client'
 import { fileToAttachment } from '../utils/files'
 import type { Attachment } from '../types/acp'
@@ -15,7 +15,7 @@ import { EURUS_DRAFT, getDraft, setDraft, useDraft } from '../lib/drafts'
 import { asFlowCommand } from '../components/flows/flowGraph'
 import { useTheme } from '../hooks/useTheme'
 import { openUpdates } from '../hooks/useUpdate'
-import { useLiveKit } from '../hooks/useLiveKit'
+import { closeMic, useLiveKit } from '../hooks/useLiveKit'
 import ContextBadges from '../components/ContextBadges'
 import ClipboardSuggestions from '../components/ClipboardSuggestions'
 import { keyImpulseRef, voiceDataRef } from '../components/CubeCanvas'
@@ -43,6 +43,7 @@ import { EurusInfo } from '../components/InfoBar'
 import OpenQuestions from '../components/OpenQuestions'
 import TasksBar, { TasksToggle } from '../components/TasksBar'
 import TaskView from '../components/TaskView'
+import { isSpeaking, useMicOnSound } from '../hooks/useSounds'
 import { EuCard, EuHeader, EuSplit, Framed } from '../components/EuWindow'
 
 const AgentView = lazy(() => import('../components/AgentView')) // brings the editor for the diffs
@@ -128,6 +129,8 @@ const WakeOnMicRelay: React.FC<{ dictating: boolean; setAwake: (awake: boolean) 
 // really off (no indicator, no ducking); the AirPods can't unmute then, the app's button does.
 const SystemMuteRelay: React.FC<{ micOn: boolean }> = ({ micOn }) => {
   const { isMicrophoneEnabled } = useLocalParticipant()
+  const { state, agentAttributes } = useVoiceAssistant()
+  useMicOnSound(isMicrophoneEnabled, isSpeaking(state, agentAttributes))
   useEffect(() => {
     window.eurus?.setInputMuted(!isMicrophoneEnabled)
   }, [isMicrophoneEnabled])
@@ -167,10 +170,11 @@ const SpokenHistoryRelay: React.FC<{ dictating: boolean; onChange: (h: SpokenHis
 
 // Dictation: what the user says (transcribed by Eurus) is written into the input after
 // whatever is already there; the not-yet-final guess goes to `onInterim` (shown in grey).
-// Typing or sending re-anchors, so speech never clobbers edits.
+// Typing or sending re-anchors, so speech never clobbers edits. Once finished, `tail` (null = no
+// more writing) lets in only what was dictated: the phrases Eurus names and those already begun.
 const DictationRelay: React.FC<{
-  active: boolean; draftKey: string; onInterim: (t: string) => void
-}> = ({ active, draftKey, onInterim }) => {
+  active: boolean; tail: string[] | null; onSent: () => void; draftKey: string; onInterim: (t: string) => void
+}> = ({ active, tail, onSent, draftKey, onInterim }) => {
   const [value, setValue] = useDraft(draftKey)
   const { localParticipant } = useLocalParticipant()
   const { segments } = useTrackTranscription({
@@ -180,14 +184,19 @@ const DictationRelay: React.FC<{
   })
   const anchor = useRef({ base: '', seen: new Set<string>() })
   const written = useRef<string | null>(null)
+  const dictated = useRef(new Set<string>()) // segments begun while dictating
+  const writing = active || tail !== null
   useEffect(() => {
-    if (!active) { written.current = null; return }
+    if (active) dictated.current = new Set(segments.map((s) => s.id))
+    if (!writing) { written.current = null; return }
     if (value === written.current) return
+    if (!active && !value) { written.current = null; onSent(); return } // sent: nothing may reappear
     anchor.current = { base: value, seen: new Set(segments.map((s) => s.id)) }
     written.current = value
-  }, [active, value, segments])
+  }, [active, writing, value, segments, onSent])
   useEffect(() => {
-    const fresh = active && written.current !== null ? segments.filter((s) => !anchor.current.seen.has(s.id)) : []
+    const mine = (s: (typeof segments)[number]) => active || dictated.current.has(s.id) || !!tail?.includes(s.text.trim())
+    const fresh = writing && written.current !== null ? segments.filter((s) => !anchor.current.seen.has(s.id) && mine(s)) : []
     const join = (final: boolean) => fresh.filter((s) => s.final === final).map((s) => s.text.trim()).filter(Boolean).join(' ')
     onInterim(join(false))
     const spoken = join(true)
@@ -196,7 +205,7 @@ const DictationRelay: React.FC<{
     if (next === written.current) return
     written.current = next
     setValue(next)
-  }, [active, segments, setValue, onInterim])
+  }, [active, tail, writing, segments, setValue, onInterim])
   return null
 }
 
@@ -296,11 +305,12 @@ function useVoiceLabel(micOn: boolean, voiceStatus: string) {
 }
 
 const MuteButton: React.FC<{ micOn: boolean; className: string; size: number }> = ({ micOn, className, size }) => {
+  const room = useRoomContext()
   const { localParticipant, isMicrophoneEnabled } = useLocalParticipant()
   const muted = micOn && !isMicrophoneEnabled
   return (
     <button className={className} data-active={muted} aria-pressed={muted} disabled={!micOn}
-      onClick={() => { wakeIntent.current = muted; localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled) }}
+      onClick={() => { wakeIntent.current = muted; void (isMicrophoneEnabled ? closeMic(room) : localParticipant.setMicrophoneEnabled(true)) }}
       title={muted ? 'Activar micrófono' : 'Silenciar micrófono'}>
       {muted ? <MicOff size={size} strokeWidth={1.5} /> : <Mic size={size} strokeWidth={1.5} />}
     </button>
@@ -893,16 +903,31 @@ const InputWindow: React.FC = () => {
     return () => { voiceDataRef.userMicOn = false }
   }, [micOn])
 
+  // After finishing a dictation its last phrase is still on its way: `[]` until Eurus says which
+  // ones are left, then those; null = nothing else gets written.
+  const [dictationTail, setDictationTail] = useState<string[] | null>(null)
+  const cutTail = useCallback(() => setDictationTail(null), [])
+  useEffect(() => {
+    if (!dictationTail) return
+    const timer = setTimeout(cutTail, dictationTail.length ? 1000 : 4500)
+    return () => clearTimeout(timer)
+  }, [dictationTail, cutTail])
+
   // Eurus answers in text only while the user chats with it by keyboard (mic off).
   useEffect(() => {
     if (voiceStatus !== 'connected') return
-    setOutputMode(micOn ? 'voice' : 'text')
-  }, [micOn, voiceStatus, setOutputMode])
+    setOutputMode(micOn || dictationTail ? 'voice' : 'text') // text mode drops the phrase being transcribed
+  }, [micOn, !dictationTail, voiceStatus, setOutputMode]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Mic on outside a call = dictation: Eurus transcribes into the text box, never answers.
   const dictating = micOn && !inCall
   useEffect(() => {
-    if (voiceStatus === 'connected') setDictation(dictating)
+    if (voiceStatus !== 'connected') return
+    let current = true
+    setDictation(dictating).then((phrases) => {
+      if (current && !dictating && phrases) setDictationTail((t) => t && (phrases.length ? phrases.map((p) => p.trim()) : null))
+    })
+    return () => { current = false }
   }, [dictating, voiceStatus, setDictation])
 
   // Dictation session: when it started (timer) and the text before it (Cancelar restores it).
@@ -912,6 +937,7 @@ const InputWindow: React.FC = () => {
     if (dictating) {
       dictationBase.current = getDraft(draftKey) // snapshot only on start, hence left out of deps
       setDictationStart(Date.now())
+      cutTail()
     } else {
       setDictationStart(null)
     }
@@ -919,7 +945,8 @@ const InputWindow: React.FC = () => {
 
   // A dictation to an agent started during a call goes back to it, with the mic as it was.
   const callAfterDictation = useRef<{ mic: boolean } | null>(null)
-  const finishDictation = async () => {
+  const endDictation = async (keepTail: boolean) => {
+    setDictationTail(keepTail ? [] : null)
     const call = callAfterDictation.current
     callAfterDictation.current = null
     if (call) {
@@ -929,13 +956,14 @@ const InputWindow: React.FC = () => {
     } else await stopMic()
     cardRef.current?.querySelector('textarea')?.focus()
   }
-  const dictatingRef = useRef(dictating), finishRef = useRef(finishDictation)
-  useEffect(() => { dictatingRef.current = dictating; finishRef.current = finishDictation })
+  const finishDictation = () => endDictation(true)
+  const dictatingRef = useRef(dictating), endRef = useRef(endDictation)
+  useEffect(() => { dictatingRef.current = dictating; endRef.current = endDictation })
   // Each view and each session has its own text box: a dictation ends with the one it started in.
-  useEffect(() => () => { if (dictatingRef.current) finishRef.current() }, [expanded, agent?.session])
+  useEffect(() => () => { cutTail(); if (dictatingRef.current) endRef.current(false) }, [expanded, agent?.session, cutTail])
 
   const cancelDictation = async () => {
-    await finishDictation()
+    await endDictation(false)
     setDraft(draftKey, dictationBase.current)
   }
 
@@ -1129,7 +1157,7 @@ const InputWindow: React.FC = () => {
     <WakeOnMicRelay dictating={dictating} setAwake={setAwake} />
     <SystemMuteRelay micOn={micOn} />
     <ResetRelay onReset={() => { if (Date.now() > muteResets.current) clearConversationLocal() }} />
-    <DictationRelay active={dictating && isConnected} draftKey={draftKey} onInterim={setInterim} />
+    <DictationRelay active={dictating && isConnected} tail={dictationTail} onSent={cutTail} draftKey={draftKey} onInterim={setInterim} />
     <EuCard ref={cardRef}>
         {/* Eurus' audio and the cube's voice data; nothing visible. */}
       {micOn && (
@@ -1204,7 +1232,7 @@ const InputWindow: React.FC = () => {
           {agent ? (
             <Suspense fallback={<div className="eu-talk" />}>
               <AgentView key={agent.session} agent={agent} call={sideOpen ? null : callControls} attachRef={agentAttach} onBack={() => openSession(null)} infoSlot={detailsOpen ? infoSlot : null}
-                dictation={{ on: dictating, available: isConnected, interim, controls: dictationControls, start: dictateToAgent, finish: finishDictation, cancel: cancelDictation }} />
+                dictation={{ on: dictating, available: isConnected, interim, controls: dictationControls, start: dictateToAgent, finish: () => endDictation(false), cancel: cancelDictation }} />
             </Suspense>
           ) : taskRef ? (
             <div className="eu-body"><div className="eu-col">{taskView}<OpenQuestions /></div></div>

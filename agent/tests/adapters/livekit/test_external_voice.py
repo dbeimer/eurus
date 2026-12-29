@@ -443,3 +443,13 @@ async def test_a_newer_question_takes_the_place_of_the_one_before(monkeypatch):
     await settle()
     assert await judge.cuts("one\ntwo", "ls") is True
     assert await one is False and first.cancelled()
+
+
+def test_the_marks_of_criteria_are_never_read_aloud():
+    from eurus.adapters.livekit.speech_stream import Speakable
+
+    text = "Listo el login.\nCriterio 1: hecho\n**Criterio 2: hecho**\nCriterios claros.\nSigo."
+    for size in (1, 7, len(text)):
+        speakable = Speakable()
+        said = "".join(speakable.feed(text[i : i + size]) for i in range(0, len(text), size))
+        assert said == "Listo el login.\nCriterios claros.\nSigo."

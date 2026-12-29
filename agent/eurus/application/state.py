@@ -22,6 +22,9 @@ class ConversationState:
     bridge_cwd: str = ""  # its project path (the repo for a worktree), to silence `specs`
     phase: Phase = "ready"
     reset_requested: bool = False  # the model asked; runs once its reply finishes playing
+    # "voice" (the user asked) or "resume" (a long saved conversation came back); runs once the
+    # reply finishes playing
+    compact_requested: str = ""
     continue_requested: bool = False  # tool_context enabled a context: chain one more turn
     sleep_requested: bool = False  # the `sleep` tool ran: Eurus sleeps once its reply plays
     partial: str = ""
@@ -83,6 +86,7 @@ class ConversationState:
         self.assistant_partial = ""
         self.bridge, self.bridge_label, self.bridge_cwd = None, "", ""
         self.reset_requested = False
+        self.compact_requested = ""
         self.continue_requested = False
         self.context_tokens = 0
         self.running_tools.clear()
