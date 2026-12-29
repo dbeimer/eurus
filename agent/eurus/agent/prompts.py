@@ -28,6 +28,7 @@ from eurus.agent.guidance import (
     MEMORY_GUIDANCE,
     NATIVE_TOOLS_GUIDANCE,
     NOTICES_GUIDANCE,
+    OUTSIDE_GUIDANCE,
     PDF_GUIDANCE,
     PEEKABOO_GUIDANCE,
     PROJECT_RESUME_GUIDANCE,
@@ -196,6 +197,7 @@ def _build_stable_tier(
         tool_contexts = tool_contexts.replace("editing skills and flows", "editing flows")
         tool_contexts = tool_contexts.replace("(`skill_manage`,\n  `flow_manage`", "(`flow_manage`")
     add("RECALL_GUIDANCE", recall)
+    add("OUTSIDE_GUIDANCE", OUTSIDE_GUIDANCE)
     add("NOTICES_GUIDANCE", NOTICES_GUIDANCE)
     add("RESET_GUIDANCE", RESET_GUIDANCE)
     add("TOOL_CONTEXTS_GUIDANCE", tool_contexts)

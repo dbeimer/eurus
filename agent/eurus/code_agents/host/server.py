@@ -66,7 +66,8 @@ def _requests(cid: int) -> list[dict]:
     """Pending permissions and writes, plus the open questions for who can show them."""
     client = CORE.clients.get(cid)
     asked = Q.open_questions() if client and client.questions else []
-    return [p.request for p in CORE.pending.values()] + asked
+    pending = [p.request for rid, p in CORE.pending.items() if not rid.startswith("llm-")]
+    return pending + asked
 
 
 def _required(m: dict, key: str) -> str:

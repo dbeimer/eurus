@@ -102,6 +102,9 @@ async def open_runtime(
                 only_tools=_only_tools(settings.data.get("pipeline", {})),
                 native_tools=native,
             )
+            runtime.agent.guard.trusted_commands = settings.code_agents["trusted_commands"]
+            if native:
+                session.llm.guard = runtime.agent.guard
             _bind_switches(settings, runtime)
             contexts = getattr(runtime.agent.registry, "contexts", None)
             if runtime.reader is not None and isinstance(contexts, dict):

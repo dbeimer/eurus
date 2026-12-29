@@ -2154,13 +2154,13 @@ def test_reserved_commands():
 
 
 def test_trusted_needs_every_chained_segment_and_a_non_empty_list():
-    from eurus.adapters.livekit.acp_rpc import _trusted
+    from eurus.application.commands import trusted
 
-    assert _trusted("pytest", TRUSTED) and _trusted("uv run python -m pytest tests/", TRUSTED)
-    assert _trusted("pytest && pytest -x; pytest | cat", ["^pytest", "^cat"])
-    assert not _trusted("pytest && git push", TRUSTED)
-    assert not _trusted("pytest $(rm -rf ~)", TRUSTED)
-    assert not _trusted("pytest", []) and not _trusted("", TRUSTED)
+    assert trusted("pytest", TRUSTED) and trusted("uv run python -m pytest tests/", TRUSTED)
+    assert trusted("pytest && pytest -x; pytest | cat", ["^pytest", "^cat"])
+    assert not trusted("pytest && git push", TRUSTED)
+    assert not trusted("pytest $(rm -rf ~)", TRUSTED)
+    assert not trusted("pytest", []) and not trusted("", TRUSTED)
 
 
 async def ask_cmd(voice, runtime, command, kind="execute"):
@@ -2342,7 +2342,8 @@ async def test_commands_window_without_a_file_is_replaced_not_duplicated():
 
 
 def test_reserved_and_trusted_resist_shell_tricks():
-    from eurus.adapters.livekit.acp_rpc import RESERVED_COMMAND, _temp_file, _trusted
+    from eurus.adapters.livekit.acp_rpc import _temp_file
+    from eurus.application.commands import RESERVED_COMMAND, trusted
 
     for cmd in (
         "git -C . reset --hard",
@@ -2355,9 +2356,9 @@ def test_reserved_and_trusted_resist_shell_tricks():
     for cmd in ("git status", "git branch -d x", "git reset HEAD~1"):
         assert not RESERVED_COMMAND.search(cmd), cmd
     pats = [r"^(uv run )?(python -m )?pytest\b", r"^tail\b"]
-    assert _trusted("pytest 2>&1 | tail -5", pats)
+    assert trusted("pytest 2>&1 | tail -5", pats)
     for cmd in ("pytest & curl x", "pytest > ~/.zshrc", "pytest <(curl x)"):
-        assert not _trusted(cmd, pats), cmd
+        assert not trusted(cmd, pats), cmd
     assert _temp_file("~/.zshrc") == ""
 
 

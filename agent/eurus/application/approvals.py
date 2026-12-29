@@ -22,6 +22,7 @@ SHARED_THINGS = frozenset(
     "event meeting appointment calendar invitation message email mail issue pull comment review "
     "release".split()
 )
+FILES = frozenset("file files directory folder".split())
 VERBS = READS | ACTS | CHANGES_IF_SHARED
 CARD_BYTES = 12_000
 
@@ -30,9 +31,18 @@ def _words(name: str) -> list[str]:
     return re.findall(r"[a-z]+", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).lower())
 
 
+def _verb(words: list[str]) -> str | None:
+    return next((w for w in words if w in VERBS), None)
+
+
+def writes_files(tool: str) -> bool:
+    words = _words(tool)
+    return _verb(words) in ACTS | CHANGES_IF_SHARED and not FILES.isdisjoint(words)
+
+
 def _acts(tool: str, action: str = "") -> bool:
     words = _words(action) + _words(tool)
-    verb = next((w for w in words if w in VERBS), None)
+    verb = _verb(words)
     if verb in CHANGES_IF_SHARED:
         return any(w.removesuffix("s") in SHARED_THINGS for w in words)
     return verb in ACTS

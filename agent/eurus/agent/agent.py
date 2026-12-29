@@ -19,6 +19,7 @@ from eurus.agent.contexts import (
     ContextRegistry,
     default_contexts,
 )
+from eurus.agent.guard import Guard
 from eurus.agent.prompts import (
     GUIDANCE_BY_TOOL,
     PROJECTS_LIST_NOTE,
@@ -33,6 +34,7 @@ from eurus.agent.tool_search import (
     calls_open,
     index_told,
     strip_old_tool_calls,
+    user_spoke,
     with_running_calls,
 )
 from eurus.agent.windows import WindowState
@@ -207,6 +209,7 @@ class EurusVoiceAgent(Agent):
         native_tools=False,
     ):
         self.event_context = event_context
+        self.guard = Guard()
         self.native_tools = native_tools
         self.search = self._new_search(tool_search or tool_search_options({}), embedder_factory)
         self.search.on_ready = self._search_ready
@@ -273,7 +276,7 @@ class EurusVoiceAgent(Agent):
         # already the generals, so a console without client never sees a specific tool.
         base = [t for t in self.base_tools if self._gated(t)]
         names = self._resolve(t.id for t in base)
-        self._tools = [t for t in base if t.id in names]
+        self._tools = [self.guard.watched(t) for t in base if t.id in names]
         self._instructions = build_instructions(
             compact=self.only_tools is not None,
             tts_provider=tts_provider,
@@ -460,7 +463,7 @@ class EurusVoiceAgent(Agent):
             if not self._gated(tool):
                 continue
             if tool.id not in out:
-                out[tool.id] = tool
+                out[tool.id] = self.guard.watched(tool)
             elif tool.id not in self._warned_duplicate:
                 self._warned_duplicate.add(tool.id)
                 logger.warning("Tool published once, later origin ignored | {}", tool.id)
@@ -738,6 +741,9 @@ class EurusVoiceAgent(Agent):
         chat_ctx = end_with_user_turn(index_told(chat_ctx, more=more))
         if self.search.ready:  # the model looks for other tools itself, with tool_find
             chat_ctx = strip_old_tool_calls(chat_ctx)
+        chat_ctx = self.guard.watch(
+            chat_ctx, lambda i: user_spoke(i) and i.text_content != CONTINUE_NOTE
+        )
         chat_ctx = with_running_calls(chat_ctx, list(RUNNING.values()))
         if not self._renews() and (state := self.live_state()):  # an ACP brain asks for it
             chat_ctx = chat_ctx.copy()

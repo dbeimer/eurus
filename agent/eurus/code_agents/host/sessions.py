@@ -20,6 +20,7 @@ from pathlib import Path
 
 from eurus.application import questions as cards
 from eurus.application import tasks
+from eurus.application.commands import GIT
 from eurus.code_agents.host import acp, codex_brain, confine, store
 from eurus.code_agents.host import questions as Q
 from eurus.code_agents.host.acp import AcpError, Conn, dig
@@ -682,11 +683,8 @@ def llm_permission(mcp: list, params: dict) -> str | None:
     return None
 
 
-# ponytail: substring heuristic over the command, like Eurus' RESERVED_COMMAND; `sh -c`,
-# aliases or scripts slip through. Extend the patterns when one gets past them.
-_GIT = r"\bgit(?:\s+(?:-[Cc]\s+\S+|-\S+))*\s+"
 UNSIGNED_COMMIT = re.compile(r"--no-gpg-sign\b|\bcommit\.gpgsign\s*=\s*false\b", re.I)
-FORCE_PUSH = re.compile(rf"{_GIT}push\b[^;&|\n]*\s(--force\S*|-\w*f\w*|\+\S+)")
+FORCE_PUSH = re.compile(rf"{GIT}push\b[^;&|\n]*\s(--force\S*|-\w*f\w*|\+\S+)")
 
 
 def command_of(params: dict) -> str:
@@ -725,8 +723,11 @@ class _Inbound(acp.Inbound):
         if s.llm:
             tc = dig(params, "toolCall") or {}
             params = {**params, "toolCall": {**self.tools.pop(tc.get("toolCallId"), {}), **tc}}
-            forced = FORCE_PUSH.search(command)
-            reply.set_result(None if forced else llm_permission(s.llm_mcp, params))
+            option = None if FORCE_PUSH.search(command) else llm_permission(s.llm_mcp, params)
+            if option is None:
+                reply.set_result(None)
+            else:
+                ask_eurus(s, params["toolCall"], option, reply)
             return
         rid = f"perm-{now_ms()}-{rand36(6)}"
         request = {
@@ -743,7 +744,8 @@ class _Inbound(acp.Inbound):
             reply.set_result(None)
             return
         if s.llm:
-            reply.set_result(new)
+            call = {"kind": "edit", "title": "Write", "rawInput": {"path": path, "content": new}}
+            ask_eurus(s, call, None, reply, new)
             return
         if s.kind == "task":
             # The host itself writes this file, outside the sandbox: same rules here.
@@ -767,6 +769,29 @@ class _Inbound(acp.Inbound):
         release_requests(self.sid)
         CORE.to_viewers(s, {"ev": "error", "message": f"Agent process exited ({reason})"})
         CORE.changed()
+
+
+EURUS_WAIT = 10.0
+
+
+def ask_eurus(
+    s: Session, call: dict, option: str | None, reply: asyncio.Future, proposed: str | None = None
+) -> None:
+    """Only Eurus knows what its brain has been reading and whether the user agreed
+    (docs/outside-content.md). Without an answer in time, no."""
+    if not s.viewers:
+        reply.set_result(None)
+        return
+    rid = f"llm-{now_ms()}-{rand36(6)}"
+    kind = "permission" if proposed is None else "write"
+    CORE.pending[rid] = Pending({"id": rid, "session": s.id, "kind": kind}, proposed, reply)
+    tool = dig(call, "_meta", "claudeCode", "toolName") or dig(call, "title")
+    CORE.to_viewers(s, {
+        "ev": "llm_permission", "request": rid, "option": option,
+        "tool": text(tool) or "", "kind": text(dig(call, "kind")) or "",
+        "input": call["rawInput"] if isinstance(call.get("rawInput"), dict) else {},
+    })  # fmt: skip
+    asyncio.get_running_loop().call_later(EURUS_WAIT, respond, rid, {})
 
 
 def paused(s: Session) -> bool:

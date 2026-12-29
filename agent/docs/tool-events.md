@@ -14,7 +14,7 @@ Cada mensaje es un JSON:
 
 - Al empezar llega `in_progress` (sin `content`); al terminar, `completed` o `failed` con `content`.
   Los dos comparten `toolCallId`: el cliente reemplaza la tarjeta.
-- Una llamada retenida hasta que el usuario la apruebe ([mcp.md](mcp.md)) llega como
+- Una llamada retenida hasta que el usuario la apruebe ([mcp.md](mcp.md), [outside-content.md](outside-content.md)) llega como
   `needs_approval`, y su desenlace con el mismo `toolCallId`: `in_progress` y luego `completed` o
   `failed` si la aprueba, `rejected` si no, `cancelled` si caduca o se retira. El chat muestra
   «Esperando aprobación» en la misma tarjeta (`ToolStatus.tsx`, también en los paneles ACP).

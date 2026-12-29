@@ -238,7 +238,8 @@ El logging de herramientas MCP omite su contenido; las trazas de transporte se
 suprimen por contexto y los campos sensibles de ejecución LiveKit se redactan.
 `application/` conserva sus eventos y puertos genéricos, sin importar MCP ni UI.
 
-Formato, ejemplos desactivados, comandos y límites: [MCP](mcp.md).
+Formato, ejemplos desactivados, comandos y límites: [MCP](mcp.md). Lo que otros escribieron y
+cuándo pregunta: [contenido ajeno](outside-content.md).
 
 ## Uso de contexto
 

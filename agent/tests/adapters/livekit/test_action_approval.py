@@ -69,12 +69,17 @@ class World:
         self.calls_path, self.verdict, self.asked = calls, "YES", []
         self.answer = asyncio.get_running_loop().create_future()
         self.rpcs: list[tuple[str, dict]] = []
+        self.shown: list[tuple[str, str]] = []
 
     async def rpc(self, *, method, payload, **_):
         self.rpcs.append((method, json.loads(payload)))
         if method == "requestPermissionFromBrain":
             return json.dumps({"optionId": await self.answer})
         return "{}"
+
+    async def send_text(self, text: str, **_) -> None:
+        event = json.loads(text)
+        self.shown.append((event["title"], event["status"]))
 
     async def ask(self, message: str) -> str:
         self.asked.append(message)
@@ -147,13 +152,7 @@ async def world(tmp_path, **kw):
             await runtime.start(w.agent)
             w.voice = w.agent.acp = AcpVoice(room, runtime)
             w.mcp.approvals = ActionApprovals(w.voice, judge)
-            w.shown = []
-
-            async def send_text(text, **_):
-                event = json.loads(text)
-                w.shown.append((event["title"], event["status"]))
-
-            room.local_participant.send_text = send_text
+            room.local_participant.send_text = w.send_text
             tool_events.register(room, runtime)
             await w.agent.rebuild()
             yield w
