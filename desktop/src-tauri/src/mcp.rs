@@ -493,7 +493,8 @@ pub async fn probe(config: &Value) -> Value {
         };
         config["headers"]["Authorization"] = json!(format!("Bearer {token}"));
     }
-    let listed = tokio::time::timeout(std::time::Duration::from_secs(10), list_remote_tools(&config)).await;
+    let wait = std::time::Duration::from_secs(config["timeoutSecs"].as_u64().unwrap_or(10));
+    let listed = tokio::time::timeout(wait, list_remote_tools(&config)).await;
     match listed {
         Ok(Ok(tools)) => json!({ "tools": tools }),
         Ok(Err(e)) if is_unauthorized(&e) => json!({ "needsAuth": true, "error": e }),

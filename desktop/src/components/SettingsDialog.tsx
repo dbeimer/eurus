@@ -3,6 +3,7 @@ import { X, Plus, Trash2, Pencil, FolderOpen } from 'lucide-react'
 import { profileColor } from '../lib/agentColor'
 import AgentConfigEditor, { fetchConfig, NO_STATE, type EditorState } from './AgentConfigEditor'
 import AgentSwitches from './AgentSwitches'
+import McpStore from './McpStore'
 import SharedToolsSection from './SharedToolsSection'
 import UpdatesTab from './UpdatesTab'
 import VoiceAgentsSection from './VoiceAgentsSection'
@@ -463,7 +464,7 @@ function McpServerItem({
     setTools(null)
     try {
       const { disabled: _, ...clean } = config as McpServerEntry & { disabled?: boolean }
-      const result = await window.eurus?.mcpProbe({ ...clean, id: name })
+      const result = await window.eurus?.mcpProbe({ ...clean, id: name, timeoutSecs: isHttp ? 10 : 60 })
       if (result?.needsAuth) setProbeError(usesOAuth ? 'Necesita conexión: pulsa Conectar.' : 'El servidor pide iniciar sesión: elige OAuth en Autenticación.')
       else if (result?.error) setProbeError(result.error)
       else setTools(result?.tools || [])
@@ -642,6 +643,7 @@ function McpServersEditor({
   onEurusTools,
   onChange,
   onSave,
+  openId,
 }: {
   servers: Record<string, McpServerEntry>
   eurusTools: boolean
@@ -649,6 +651,8 @@ function McpServersEditor({
   onChange: (s: Record<string, McpServerEntry>) => void
   /** Signing in with OAuth needs the server saved. */
   onSave: () => Promise<unknown>
+  /** The server that opens with its form: one just installed from the store. */
+  openId?: string
 }) {
   const [items, setItems] = useState<McpInternalItem[]>(() => recordToItems(servers))
   // Sign-in state of the OAuth servers (src-tauri/src/oauth.rs), kept fresh by `oauth:status`.
@@ -710,7 +714,7 @@ function McpServersEditor({
         {items.map((item) => (
           <McpServerItem
             key={item.stableId}
-            startOpen={item.stableId === added}
+            startOpen={item.stableId === added || item.name === openId}
             name={item.name}
             config={item.config}
             onUpdate={(c) => update(item.stableId, c)}
@@ -878,7 +882,7 @@ function AppearanceEditor({
   )
 }
 
-const SECTIONS = [['eurus', 'Eurus'], ['agents', 'Agentes de código'], ['mcp', 'MCP'], ['voice', 'Conexión'], ['sounds', 'Sonidos'], ['appearance', 'Apariencia'], ['updates', 'Actualizaciones']] as const
+const SECTIONS = [['eurus', 'Eurus'], ['agents', 'Agentes de código'], ['mcp', 'MCP'], ['store', 'Tienda MCP'], ['voice', 'Conexión'], ['sounds', 'Sonidos'], ['appearance', 'Apariencia'], ['updates', 'Actualizaciones']] as const
 
 export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly, onProfileActivated }: SettingsDialogProps) {
   const [settings, _setSettings] = useState<AppSettings | null>(null)
@@ -888,6 +892,7 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
     _setSettings(s)
   }, [])
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [openServer, setOpenServer] = useState<string>()
   const [saving, setSaving] = useState(false)
   type TabKey = (typeof SECTIONS)[number][0]
   const [activeTab, setActiveTab] = useState<TabKey>('eurus')
@@ -1002,6 +1007,19 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
     else { setSavedOk(true); setTimeout(() => setSavedOk(false), 2000) }
   }
   saveAllRef.current = saveAll
+
+  const showServer = (id: string) => {
+    setOpenServer(id)
+    setActiveTab('mcp')
+  }
+  const installServer = async (id: string, entry: McpServerEntry) => {
+    const ok = await save({ mcpServers: { ...savedRef.current.settings?.mcpServers, [id]: entry } })
+    const current = settingsRef.current
+    if (!ok || !current) return false
+    setSettings({ ...current, mcpServers: { ...current.mcpServers, [id]: entry } })
+    showServer(id)
+    return true
+  }
 
   const editingProfile = editingId ? (settings.profiles.find((p) => p.id === editingId) ?? null) : null
 
@@ -1171,7 +1189,13 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
             onEurusTools={(eurusTools) => setSettings({ ...settings, eurusTools })}
             onChange={(mcpServers) => setSettings({ ...settings, mcpServers })}
             onSave={() => save({ mcpServers: settingsRef.current?.mcpServers })}
+            openId={openServer}
           />
+        )}
+
+        {/* ── Tab: Tienda MCP ── */}
+        {activeTab === 'store' && !profilesOnly && (
+          <McpStore servers={settings.mcpServers ?? {}} onInstall={installServer} onOpen={showServer} />
         )}
 
         {/* ── Tab: Eurus: stays mounted, so its draft survives switching tabs ── */}
