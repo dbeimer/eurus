@@ -1,8 +1,13 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { X, Plus, Trash2, Pencil, FolderOpen } from 'lucide-react'
 import { profileColor } from '../lib/agentColor'
+import { freeId } from '../lib/freeId'
+import { isHttpServer, targetOf } from '../lib/mcpManage'
+import HeaderSearch from './HeaderSearch'
+import { rowLine, RowText } from './SettingsRow'
 import AgentConfigEditor, { fetchConfig, NO_STATE, type EditorState } from './AgentConfigEditor'
 import AgentSwitches from './AgentSwitches'
+import McpStore from './McpStore'
 import SharedToolsSection from './SharedToolsSection'
 import UpdatesTab from './UpdatesTab'
 import VoiceAgentsSection from './VoiceAgentsSection'
@@ -431,10 +436,9 @@ function McpServerItem({
   const [probeError, setProbeError] = useState<string | null>(null)
   const enabled = !config.disabled
   const forAgents = !!config.codeAgents
-  const isHttp = ('type' in config && config.type === 'http') || ('url' in config && !('command' in config))
+  const isHttp = isHttpServer(config)
   const http = config as McpServerHttp
   const usesOAuth = isHttp && http.auth === 'oauth'
-  const summary = isHttp ? http.url : [(config as { command?: string }).command, ...((config as { args?: string[] }).args ?? [])].filter(Boolean).join(' ')
 
   // A change made outside the JSON (auth, client_id) rewrites the text too.
   const setConfig = (next: McpServerEntry) => {
@@ -471,7 +475,7 @@ function McpServerItem({
     setTools(null)
     try {
       const { disabled: _, ...clean } = config as McpServerEntry & { disabled?: boolean }
-      const result = await window.eurus?.mcpProbe({ ...clean, id: name })
+      const result = await window.eurus?.mcpProbe({ ...clean, id: name, timeoutSecs: isHttp ? 10 : 60 })
       if (result?.needsAuth) setProbeError(usesOAuth ? 'Necesita conexión: pulsa Conectar.' : 'El servidor pide iniciar sesión: elige OAuth en Autenticación.')
       else if (result?.error) setProbeError(result.error)
       else setTools(result?.tools || [])
@@ -490,7 +494,7 @@ function McpServerItem({
     : tools ? `${tools.length} tools` : null
 
   return (
-    <div style={{ borderTop: '1px solid transparent', borderImage: 'var(--eu-line)', opacity: enabled ? 1 : 0.55, transition: 'opacity 0.2s' }}>
+    <div style={{ ...rowLine, opacity: enabled ? 1 : 0.55, transition: 'opacity 0.2s' }}>
       <div
         role="button"
         tabIndex={0}
@@ -500,15 +504,8 @@ function McpServerItem({
         onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setExpanded(!expanded) } }}
       >
         <Toggle on={enabled} onChange={() => { onUpdate({ ...config, disabled: enabled }); if (!enabled) probe() }} label={enabled ? 'Desactivar' : 'Activar'} />
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-            <span style={{ fontSize: 12, color: 'var(--color-fg-2)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name || 'sin nombre'}</span>
-            <span style={{ fontSize: 10, color: 'var(--color-fg-muted)', flexShrink: 0 }}>{isHttp ? (usesOAuth ? 'http · OAuth' : 'http') : 'stdio'}</span>
-          </div>
-          <div style={{ fontSize: 10.5, color: 'var(--color-fg-placeholder)', fontFamily: 'ui-monospace, monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: 1 }}>
-            {summary || 'sin configurar'}
-          </div>
-        </div>
+        <RowText title={name || 'sin nombre'} target={targetOf(config) || 'sin configurar'}
+          note={<span style={{ fontSize: 10, color: 'var(--color-fg-muted)', flexShrink: 0 }}>{isHttp ? (usesOAuth ? 'http · OAuth' : 'http') : 'stdio'}</span>} />
         {status && (
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 10.5, flexShrink: 0, color: probeError && !oauthState ? 'var(--color-danger)' : 'var(--color-fg-muted)' }}
             title={probeError ?? tools?.map((t) => t.name).join(', ')}>
@@ -610,7 +607,7 @@ function McpServerItem({
             {tools && (tools.length === 0 ? <span style={hintStyle}>El servidor no publica herramientas.</span> : (
               <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column' }}>
                 {tools.map((t) => (
-                  <li key={t.name} style={{ display: 'flex', gap: 8, padding: '4px 0', fontSize: 11, borderTop: '1px solid transparent', borderImage: 'var(--eu-line)' }}>
+                  <li key={t.name} style={{ display: 'flex', gap: 8, padding: '4px 0', fontSize: 11, ...rowLine }}>
                     <span style={{ color: 'var(--color-fg-2)', fontFamily: 'ui-monospace, monospace', flexShrink: 0 }}>{t.name}</span>
                     {t.description && <span style={{ color: 'var(--color-fg-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={t.description}>{t.description}</span>}
                   </li>
@@ -650,6 +647,7 @@ function McpServersEditor({
   onEurusTools,
   onChange,
   onSave,
+  openId,
 }: {
   servers: Record<string, McpServerEntry>
   eurusTools: boolean
@@ -657,6 +655,7 @@ function McpServersEditor({
   onChange: (s: Record<string, McpServerEntry>) => void
   /** Signing in with OAuth needs the server saved. */
   onSave: () => Promise<unknown>
+  openId?: string
 }) {
   const [items, setItems] = useState<McpInternalItem[]>(() => recordToItems(servers))
   // Sign-in state of the OAuth servers (src-tauri/src/oauth.rs), kept fresh by `oauth:status`.
@@ -684,13 +683,10 @@ function McpServersEditor({
 
   const [added, setAdded] = useState<string | null>(null)
   const add = () => {
-    let key = 'new-server'
-    let i = 1
-    const names = new Set(items.map((it) => it.name))
-    while (names.has(key)) { key = `new-server-${i++}` }
+    const name = freeId('new-server', (id) => items.some((it) => it.name === id))
     const stableId = crypto.randomUUID()
     setAdded(stableId)
-    emitChange([...items, { stableId, name: key, config: { command: '', args: [] } }])
+    emitChange([...items, { stableId, name, config: { command: '', args: [] } }])
   }
 
   const remove = (stableId: string) => {
@@ -718,7 +714,7 @@ function McpServersEditor({
         {items.map((item) => (
           <McpServerItem
             key={item.stableId}
-            startOpen={item.stableId === added}
+            startOpen={item.stableId === added || item.name === openId}
             name={item.name}
             config={item.config}
             onUpdate={(c) => update(item.stableId, c)}
@@ -757,23 +753,17 @@ function EurusMcpSection({ fromApp }: { fromApp: string[] }) {
       setOwn([...byId].map(([id, f]) => ({
         id,
         enabled: f.enabled !== false,
-        summary: String(f.url ?? [f.command, ...(Array.isArray(f.args) ? f.args : [])].filter(Boolean).join(' ')),
+        summary: targetOf(f),
       })))
     })
   }, [])
 
   const ownList = Array.isArray(own) ? own : []
   const ownOn = ownList.filter((s) => s.enabled).length
-  const rowStyle: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 2px', borderTop: '1px solid transparent', borderImage: 'var(--eu-line)' }
-  const text = (id: string, summary: string) => (
-    <div style={{ flex: 1, minWidth: 0 }}>
-      <div style={{ fontSize: 12, color: 'var(--color-fg-2)', fontWeight: 600 }}>{id}</div>
-      <div style={{ fontSize: 10.5, color: 'var(--color-fg-placeholder)', fontFamily: 'ui-monospace, monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{summary}</div>
-    </div>
-  )
+  const rowStyle: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 2px', ...rowLine }
   const ownRow = (s: EurusServer) => (
     <div key={`own-${s.id}`} style={{ ...rowStyle, opacity: s.enabled ? 1 : 0.5 }}>
-      {text(s.id, s.summary)}
+      <RowText title={s.id} target={s.summary} />
       <span style={{ fontSize: 10, color: 'var(--color-fg-muted)' }}>config.yaml</span>
       <span className="eu-dot" data-state={s.enabled ? 'connected' : 'disconnected'} title={s.enabled ? 'Activo' : 'Desactivado'} />
     </div>
@@ -886,7 +876,7 @@ function AppearanceEditor({
   )
 }
 
-const SECTIONS = [['eurus', 'Eurus'], ['agents', 'Agentes de código'], ['mcp', 'MCP'], ['voice', 'Conexión'], ['sounds', 'Sonidos'], ['appearance', 'Apariencia'], ['updates', 'Actualizaciones']] as const
+const SECTIONS = [['eurus', 'Eurus'], ['agents', 'Agentes de código'], ['mcp', 'MCP'], ['store', 'Tienda MCP'], ['voice', 'Conexión'], ['sounds', 'Sonidos'], ['appearance', 'Apariencia'], ['updates', 'Actualizaciones']] as const
 
 export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly, onProfileActivated }: SettingsDialogProps) {
   const [settings, _setSettings] = useState<AppSettings | null>(null)
@@ -896,6 +886,8 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
     _setSettings(s)
   }, [])
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [openServer, setOpenServer] = useState<string>()
+  const [storeQuery, setStoreQuery] = useState('')
   const [saving, setSaving] = useState(false)
   type TabKey = (typeof SECTIONS)[number][0]
   const [activeTab, setActiveTab] = useState<TabKey>('eurus')
@@ -926,7 +918,7 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
   }, [])
 
   // Eurus manages its MCPs from a conversation (lib/mcpManage.ts): take its changes to the
-  // registry, unless this window has unsaved edits of its own there.
+  // registry; with unsaved edits of its own here, only the servers added meanwhile.
   const savedRef = useRef(saved)
   savedRef.current = saved
   useEffect(() => {
@@ -936,7 +928,9 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
       if (!s) return
       const v = savedRef.current
       const cur = settingsRef.current
-      if (cur && eq(cur.mcpServers, v.settings?.mcpServers)) setSettings({ ...cur, mcpServers: s.mcpServers })
+      const known = v.settings?.mcpServers ?? {}
+      const added = Object.fromEntries(Object.entries(s.mcpServers ?? {}).filter(([id]) => !(id in known)))
+      if (cur) setSettings({ ...cur, mcpServers: eq(cur.mcpServers, v.settings?.mcpServers) ? s.mcpServers : { ...cur.mcpServers, ...added } })
       setSaved((w) => ({ ...w, settings: w.settings ? { ...w.settings, mcpServers: s.mcpServers } : s }))
     }
     const offs = [window.eurus?.onSettingsChanged(sync), window.eurus?.onConfigChanged(sync)]
@@ -1010,6 +1004,11 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
     else { setSavedOk(true); setTimeout(() => setSavedOk(false), 2000) }
   }
   saveAllRef.current = saveAll
+
+  const showServer = (id: string) => {
+    setOpenServer(id)
+    setActiveTab('mcp')
+  }
 
   const editingProfile = editingId ? (settings.profiles.find((p) => p.id === editingId) ?? null) : null
 
@@ -1179,7 +1178,12 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
             onEurusTools={(eurusTools) => setSettings({ ...settings, eurusTools })}
             onChange={(mcpServers) => setSettings({ ...settings, mcpServers })}
             onSave={() => save({ mcpServers: settingsRef.current?.mcpServers })}
+            openId={openServer}
           />
+        )}
+
+        {activeTab === 'store' && !profilesOnly && (
+          <McpStore query={storeQuery} servers={settings.mcpServers ?? {}} onOpen={showServer} />
         )}
 
         {/* ── Tab: Eurus: stays mounted, so its draft survives switching tabs ── */}
@@ -1269,7 +1273,9 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
         sideLabel="Secciones de ajustes"
         width={148}
         side={navItems}
-        header={<EuHeader lights={false} title={SECTIONS.find(([key]) => key === activeTab)?.[1] ?? 'Ajustes'} subtitle="Ajustes" />}
+        header={<EuHeader lights={false} title={SECTIONS.find(([key]) => key === activeTab)?.[1] ?? 'Ajustes'} subtitle="Ajustes">
+          {activeTab === 'store' && <HeaderSearch label="Buscar servidores MCP" value={storeQuery} onChange={setStoreQuery} />}
+        </EuHeader>}
       >
         {body}
         {saveBar}

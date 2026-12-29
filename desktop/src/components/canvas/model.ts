@@ -1,5 +1,6 @@
 // Pure transformations over an Excalidraw element list (add-architecture-canvas D5).
 // No Excalidraw import: these run under `node` in model.check.ts. `ops.ts` wraps them with the API.
+import { freeId } from '../../lib/freeId.ts'
 
 export type Box = { x: number; y: number; width: number; height: number }
 export type Binding = { elementId: string; focus: number; gap: number }
@@ -82,9 +83,7 @@ export const resolveAll = (els: El[], refs: string[]) => [...new Set(refs.map((r
 export function newId(els: El[], text: string): string {
   const base = norm(text).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'el'
   const taken = new Set(els.flatMap((e) => [e.id, eurus(e).id]))
-  let id = base
-  for (let i = 2; taken.has(id); i++) id = `${base}-${i}`
-  return id
+  return freeId(base, (id) => taken.has(id))
 }
 
 const center = (b: Box) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 })

@@ -2,6 +2,8 @@
 import type { Stage, Task } from '../hooks/useTasks'
 
 export const plain = (s: string) => s.normalize('NFKD').replace(/\p{Diacritic}/gu, '').toLowerCase()
+export const wordsOf = (query: string) => plain(query).split(/\s+/).filter(Boolean)
+export const hasWords = (text: string, words: string[]) => words.every((w) => plain(text).includes(w))
 
 export const inProgress = (t: Task) => !!(t.waiting || t.busy || t.queued || t.needsModel || t.codeSessions.length)
 
@@ -56,9 +58,9 @@ export function stageLines(s: Stage): string[] {
 }
 
 export function searchDone(tasks: Task[], query: string): Task[] {
-  const words = plain(query).split(/\s+/).filter(Boolean)
+  const words = wordsOf(query)
   return tasks
-    .filter((t) => words.every((w) => plain(`${t.title} ${t.project}`).includes(w)))
+    .filter((t) => hasWords(`${t.title} ${t.project}`, words))
     .sort((a, b) => (b.done ?? b.discarded ?? '').localeCompare(a.done ?? a.discarded ?? ''))
 }
 

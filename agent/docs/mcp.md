@@ -4,8 +4,9 @@ Eurus admite herramientas por **stdio**, **Streamable HTTP** y **SSE** explícit
 Las herramientas se suman a las integradas, tanto en texto como en voz y en consola
 como en worker. Los servidores HTTP con OAuth se conectan desde la app (ver
 [Servidores con OAuth](#servidores-con-oauth)). No admite recursos/prompts MCP, sampling,
-elicitation, inicio de sesión por device code ni instalación automática de servidores. Configura solo servidores de
-confianza: una herramienta puede modificar sistemas externos.
+elicitation ni inicio de sesión por device code. Los servidores se buscan e instalan en la app (ver
+[Tienda MCP](#tienda-mcp)). Configura solo servidores de confianza: una herramienta puede modificar
+sistemas externos.
 
 ## Dos fuentes: la aplicación y el agente
 
@@ -34,6 +35,25 @@ Eurus gestiona sus propios MCPs **solo en la aplicación**, con las herramientas
   sobre ellos se rechazan antes de llegar al cliente (`adapters/livekit/mcp_manage.py`). Tampoco se
   puede agregar un id que ya exista en cualquiera de las dos fuentes.
 - **Eventos:** cada acción emite `TOOL_MCP` con `stage: "manage"`, `action`, `origin` y `code`.
+
+## Tienda MCP
+
+Ajustes → Tienda MCP busca en el [registro oficial de MCP](https://registry.modelcontextprotocol.io)
+e instala en Ajustes → MCP (`desktop/src/lib/mcpRegistry.ts`, `components/McpStore.tsx`).
+
+- **Qué comprueba el registro:** que quien publica controla la cuenta de GitHub o el dominio de su
+  nombre, y que el paquete es suyo. No revisa el código ni la descripción, y casi no modera. La
+  tienda muestra siempre la cuenta o el dominio completos, junto al título.
+- **«Para empezar»:** una lista corta y fija (`FEATURED`) de servidores que publica la propia empresa
+  del servicio. Sus datos se leen del registro.
+- **Instalar:** guarda el servidor desactivado; no ejecuta nada. Si es una URL, prueba la conexión y,
+  si pide iniciar sesión, lo deja con OAuth para pulsar «Conectar». Se activa en Ajustes → MCP.
+- **En este Mac:** npm (`npx`), PyPI (`uvx`) y Docker, siempre stdio y con la versión publicada. El
+  comando completo se ve antes de instalar, y corre con los permisos del usuario al activarlo.
+- **No se instalan desde aquí:** los que solo ofrecen SSE, MCPB, NuGet o Cargo, ni las URL sin https o
+  con parámetros, que Eurus no admite.
+- **Búsqueda:** el registro solo busca un trozo del nombre, de tres letras o más. Su API está en vista
+  previa y sin garantía de disponibilidad: si no responde, los servidores ya instalados siguen igual.
 
 ## Servidores con OAuth
 
