@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -120,28 +121,66 @@ def test_llm_permissions_allow_the_announced_server_and_native_tools():
     assert ask({"title": "x", "kind": "other"}) is None
 
 
-def test_llm_native_tools_run_unasked_except_what_needs_the_user(core):
+@pytest.fixture
+def brain(core, monkeypatch):
+    """Asks for a command or a write as the brain; `eurus` answers what the host sends it."""
     add(core, ("eurus-llm", {"llm": True}))
-    inbound = S._Inbound("eurus-llm", 0)
+    core.sessions["eurus-llm"].viewers.add((1, "voice"))
+    inbound, asked = S._Inbound("eurus-llm", 0), []
 
-    async def ask(command):
-        reply = asyncio.get_running_loop().create_future()
-        call = {"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "execute"}
-        inbound.update(call)
-        tc = {"toolCallId": "t1", "rawInput": {"command": command}}
-        options = [{"optionId": "yes", "kind": "allow_once"}]
-        inbound.permission({"toolCall": tc, "options": options}, reply)
-        return await reply
+    def request(ask, eurus):
+        def to_viewers(s, event):
+            if event["ev"] != "llm_permission":
+                return
+            asked.append(event)
+            if eurus is not None:
+                accepted = eurus(event)
+                option = event["option"] if accepted else None
+                S.respond(event["request"], {"option": option, "accepted": accepted})
 
-    async def write():
-        reply = asyncio.get_running_loop().create_future()
-        inbound.write("/tmp/x", "", True, "new", reply)
-        return await reply
+        async def go():
+            monkeypatch.setattr(core, "to_viewers", to_viewers)
+            reply = asyncio.get_running_loop().create_future()
+            ask(reply)
+            return await reply
 
-    assert asyncio.run(ask("ls")) == "yes"
-    assert asyncio.run(ask("git push --force")) is None
-    assert asyncio.run(ask("git commit --no-gpg-sign -m x")) is None
-    assert asyncio.run(write()) == "new"
+        return asyncio.run(go())
+
+    def command(line, eurus=lambda event: True):
+        inbound.update({"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "execute"})
+        params = {
+            "toolCall": {"toolCallId": "t1", "rawInput": {"command": line}},
+            "options": [{"optionId": "yes", "kind": "allow_once"}],
+        }
+        return request(lambda reply: inbound.permission(params, reply), eurus)
+
+    def write(eurus=lambda event: True):
+        return request(lambda reply: inbound.write("/tmp/x", "", True, "new", reply), eurus)
+
+    return SimpleNamespace(command=command, write=write, asked=asked, core=core)
+
+
+def test_eurus_decides_what_its_brain_runs_and_writes(brain):
+    assert brain.command("ls") == "yes" and brain.write() == "new"
+    assert [(e["kind"], e["input"]) for e in brain.asked] == [
+        ("execute", {"command": "ls"}),
+        ("edit", {"path": "/tmp/x", "content": "new"}),
+    ]
+    assert brain.command("rm x", lambda event: False) is None
+    assert brain.write(lambda event: False) is None
+
+
+def test_a_brain_never_forces_a_push_nor_skips_the_signature(brain):
+    assert brain.command("git push --force") is None
+    assert brain.command("git commit --no-gpg-sign -m x") is None
+    assert brain.asked == []
+
+
+def test_a_brain_nobody_watches_or_answers_does_nothing(brain, monkeypatch):
+    monkeypatch.setattr(S, "EURUS_WAIT", 0.01)
+    assert brain.command("ls", None) is None and brain.core.pending == {}
+    brain.core.sessions["eurus-llm"].viewers.clear()
+    assert brain.command("ls") is None and brain.write() is None
 
 
 def test_only_claude_as_the_brain_is_told_to_ask_the_host(core, monkeypatch):

@@ -108,8 +108,8 @@ nombres no digan lo que hacen.
 | Consola, sin la aplicación | Nadie puede aprobar: la llamada se rechaza |
 | `eurus mcp call` | Se ejecuta: la escribe el usuario |
 
-**Límites.** Cubre los MCP, no la terminal, con la que un modelo puede actuar por otra vía. De voz,
-la pregunta la redacta el modelo; el contenido exacto está en la tarjeta. No es elicitation: los
+**Límites.** La terminal y las demás herramientas solo esperan después de leer contenido ajeno
+([outside-content.md](outside-content.md)). De voz, la pregunta la redacta el modelo; el contenido exacto está en la tarjeta. No es elicitation: los
 servidores que la exigen (Google en `/mcp/v1`) siguen sin poder usarse para enviar.
 
 ## Calendario de macOS

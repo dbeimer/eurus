@@ -103,7 +103,7 @@ async def entrypoint(ctx):
         judge = VoiceJudge(pipeline)
         voice.live.judge = VoiceJudge(pipeline, TURN, "eurus-judge-panel")
         external_voice.register(ctx.room.local_participant, runtime, voice, judge)
-        runtime.mcp.approvals = ActionApprovals(
+        runtime.mcp.approvals = runtime.agent.guard.approvals = ActionApprovals(
             voice, VoiceJudge(pipeline, session="eurus-judge-approval")
         )
         # Flows: general tools; their ACP stages ride on `voice` (add-agent-flows D4, D8).

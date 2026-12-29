@@ -65,4 +65,4 @@ Si el comando sigue en marcha al agotar `wait`, la respuesta lleva `running: tru
 
 ## Confianza
 
-La sala es la frontera de confianza: quien esté en ella obtiene una shell del usuario con su entorno. Eurus ejecuta sin lista fija de comandos bloqueados y decide por el contexto (`agent/guidance.py`). El socket del servicio solo lo abre el usuario (permisos 600).
+La sala es la frontera de confianza: quien esté en ella obtiene una shell del usuario con su entorno. Eurus ejecuta sin lista fija de comandos bloqueados y decide por el contexto (`agent/guidance.py`). Después de leer algo que escribió otra persona, lo que no sea solo mirar espera al usuario ([outside-content.md](outside-content.md)). El socket del servicio solo lo abre el usuario (permisos 600).

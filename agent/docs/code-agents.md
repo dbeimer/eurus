@@ -400,7 +400,8 @@ code_agents:
 
 `trusted_commands` es de solo lectura en la pantalla de ajustes: se edita en `config.yaml`
 (ejecutan órdenes, así que se revisan a mano). Revisa los patrones amplios: `pnpm build` ejecuta
-lo que diga el `package.json`.
+lo que diga el `package.json`. Eurus los trata también como trabajo de cada día en su propia terminal
+([outside-content.md](outside-content.md)).
 
 El turno de aviso abre las tools solo si `auto_reply` está activo y el lote trae al menos un
 aviso de tarea terminada (no `stale`) de una sesión que no está en puente y que no alcanzó el

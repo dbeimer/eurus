@@ -11,7 +11,6 @@ import asyncio
 import contextlib
 import json
 import os
-import re
 import time
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
@@ -42,6 +41,7 @@ from eurus.agent.tool_search import ATTACHED, NOTICE, index_told, notice_index, 
 from eurus.application import cards, questions
 from eurus.application import event_types as ET
 from eurus.application.bridge import addressed_to_assistant, strip_for_speech
+from eurus.application.commands import RESERVED_COMMAND, trusted
 from eurus.application.mailbox import Drop, Keep, Merge
 from eurus.application.proactive import TAG, Entry, Source
 from eurus.application.questions import ACK_TURN, SEEN_TURN, Asked, Desk, entry
@@ -55,6 +55,7 @@ RESPONSE_CAP = 1200
 # The client closes each round at 20 s and re-invokes while the user is undecided.
 ROUND_TIMEOUT = 19.0
 CARD_TIMEOUT = 3600.0
+ONLY_THE_USER = "needs_user: only the user can approve this. Ask them in one plain sentence."
 # Finished-turn notices wait in the proactive queue (source "acp") until a safe moment.
 # A turn that ends while messages wait for its session is held until the follow-up turn they
 # start ends too: one report of both, not the same results twice. Released after this long.
@@ -117,39 +118,9 @@ SKILL_BUILD_INSTRUCTIONS = (
     "Task: {task}"
 )
 UNKNOWN_SESSION = "an unknown session (do not name a project; you cannot approve it yourself)"
-# ponytail: substring heuristic over the command; `sh -c`, aliases or scripts slip through.
-# Extend the patterns when a reserved action gets past them.
-# Global options (`-C dir`, `-c k=v`, `--git-dir=..`) may sit between `git` and its subcommand.
-_GIT = r"\bgit(?:\s+(?:-[Cc]\s+\S+|-\S+))*\s+"
-_ARGS = r"[^;&|\n]*"
-RESERVED_COMMAND = re.compile(
-    rf"{_GIT}push\b|\brm\b{_ARGS}\s-(\w*[rR]|-recursive)"
-    rf"|{_GIT}(checkout|switch|clean|restore|stash\s+(drop|clear))\b"
-    rf"|{_GIT}reset\b{_ARGS}\s--hard\b"
-    rf"|{_GIT}branch\b{_ARGS}(\s-\w*D|\s--delete\b{_ARGS}\s(--force|-f)\b"
-    rf"|\s(--force|-f)\b{_ARGS}\s--delete\b)"
-)
-# Chained commands split here; a segment must match a trusted pattern on its own.
-CHAIN_SPLIT = re.compile(r"&&|\|\||[;|\n]")
-# Left in a segment after the split, these hide a second command or a write: a lone `&`
-# (background), redirections and process substitution. `2>&1` alone is harmless.
-SHELL_TRICKS = re.compile(r"[&<>]")
 COMMANDS_WINDOW_LINES = 50
 REASONS = ("trusted", "ordered", "task")
 PATH_KINDS = ("edit", "delete", "move")
-
-
-def _trusted(command: str, patterns: list[str]) -> bool:
-    """Every chained segment of `command` matches a trusted pattern; no patterns, never."""
-    # ponytail: substitutions are refused whole instead of parsed; `sh -c` still slips by.
-    if not patterns or "$(" in command or "`" in command:
-        return False
-    parts = [p.strip() for p in CHAIN_SPLIT.split(command.replace("2>&1", ""))]
-    if any(SHELL_TRICKS.search(part) for part in parts):
-        return False
-    return all(any(re.match(p, part) for p in patterns) for part in filter(None, parts)) and any(
-        parts
-    )
 
 
 def _temp_file(path) -> str:
@@ -1806,12 +1777,10 @@ class AcpVoice(Source):
         if alone and option.get("intent") == "allow":
             refused = self._reserved(pending, option, ordered=reason == "ordered") or (
                 reason == "trusted"
-                and not _trusted(
-                    self._command(pending), self.agents_cfg.get("trusted_commands", [])
-                )
+                and not trusted(self._command(pending), self.agents_cfg.get("trusted_commands", []))
             )
             if refused:
-                return "needs_user: only the user can approve this. Ask them in one plain sentence."
+                return ONLY_THE_USER
         if pending.on_choice is not None:
             return await pending.on_choice(option)
         pending.auto = alone and option.get("intent") == "allow"

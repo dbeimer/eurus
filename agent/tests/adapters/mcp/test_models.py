@@ -31,7 +31,9 @@ async def test_pipeline_delivers_mcp_results_and_preserves_tools(local_server, m
         requests.append(data)
         outputs = [m for m in data["messages"] if m.get("role") == "tool"]
         if outputs:
-            assert json.loads(outputs[-1]["content"])["structuredContent"] == {"echo": "hola"}
+            opening, content, _ = outputs[-1]["content"].splitlines()
+            assert opening.startswith("<outside_content ")
+            assert json.loads(content)["structuredContent"] == {"echo": "hola"}
             delta = {"content": "confirmed hola"}
             finish = "stop"
         else:

@@ -39,6 +39,7 @@ from eurus.adapters.livekit.judging import run_commands
 from eurus.adapters.livekit.judging import verdict as judge_verdict
 from eurus.adapters.livekit.llm_text import complete as llm_complete
 from eurus.adapters.livekit.proactive import TextSource
+from eurus.agent.guard import look_aside
 from eurus.application import event_types as ET
 from eurus.application import flows as F
 from eurus.application.mailbox import Drop, Keep, Merge
@@ -775,7 +776,7 @@ class FlowEngine:
         allowed = {n: published[n] for n in stage.tools if n in published}
         text = ""
         for _ in range(stage.max_steps):
-            text, calls = await self._chat(model, ctx, list(allowed.values()))
+            text, calls = await self._chat(model, look_aside(ctx), list(allowed.values()))
             if not calls:
                 ctx.add_message(role="assistant", content=text)
                 return text

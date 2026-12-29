@@ -1,5 +1,6 @@
-"""An action in the user's name waits, with its exact arguments, as one more permission of
-`AcpVoice`: on a card and by voice (docs/mcp.md, «Aprobación antes de actuar»)."""
+"""An action in the user's name, or one that something Eurus read could be behind
+(docs/outside-content.md), waits, with its exact arguments, as one more permission of `AcpVoice`:
+on a card and by voice (docs/mcp.md, «Aprobación antes de actuar»)."""
 
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ from loguru import logger
 from eurus.adapters.livekit.acp_rpc import CARD_TIMEOUT, PendingPermission
 from eurus.adapters.livekit.question_voice import OWN
 from eurus.agent.tool_search import ATTACHED, NOTICE
+from eurus.application import outside
 from eurus.application.approvals import detail
 from eurus.application.proactive import Entry
 from eurus.tools.recall_tool import offload
@@ -62,6 +64,10 @@ class ActionApprovals:
             held = await self._open(question, arguments, run)
         return NEEDS_APPROVAL.format(id=held.request_id)
 
+    async def announce(self, text: str) -> None:
+        """Asks for one that no call of the model is waiting to hear about."""
+        await self.voice.queue.post(Entry(SOURCE, "action_pending", uuid.uuid4().hex, text))
+
     async def _open(self, question: str, arguments: dict, run) -> PendingPermission:
         held = PendingPermission(
             request_id=uuid.uuid4().hex[:8],
@@ -109,7 +115,7 @@ class ActionApprovals:
             kind, text = "action_done", await run()
         except Exception as exc:
             kind, text = "action_failed", str(exc)
-        text = f"{held.question}: {offload(text, limit=RESULT_CAP)}"
+        text = outside.mark(offload(text, limit=RESULT_CAP), held.question)
         await self.voice.queue.post(
             Entry(SOURCE, kind, held.request_id, text, subject=held.request_id)
         )

@@ -20,6 +20,7 @@ from loguru import logger
 from eurus.adapters.livekit.tool_server import schema_of
 from eurus.adapters.mcp.oauth import OAuthNeedsLogin
 from eurus.agent.tool_search import ATTACHED, calls_open, indexed
+from eurus.application import outside
 from eurus.code_agents import client as acp_client
 from eurus.config.paths import ACP_LLM_PATH, ACP_SKILLS_DIR
 from eurus.config.reasoning import resolve, thinking_off
@@ -367,8 +368,10 @@ class AcpLLM(llm.LLM):
         self._skills_dir = skills_dir
         self.mcp = None
         self.state = None
+        self.guard = None
         self.live_state = None  # () -> str: open sessions and questions, for a clean session
         self._servers: list[dict] = []
+        self._deciding: set[asyncio.Task] = set()
         self._inbox: deque[dict] = deque()
         self._wake = asyncio.Event()
         self._pending: dict[str, _Call] = {}  # MCP calls LiveKit runs, by call_id
@@ -449,8 +452,49 @@ class AcpLLM(llm.LLM):
         if msg.get("id") == self._session and msg.get("sub") == SUB:
             if msg.get("ev") in ("error", "closed"):
                 self._attached = False
+            if msg.get("ev") == "llm_permission":
+                self._permit(msg)
+                return
             self._measure(msg.get("update") or {})
+            self._notice_reading(msg.get("update") or {})
             self._push(msg)
+
+    def _permit(self, msg: dict) -> None:
+        """The host asks before the agent uses one of its own tools."""
+
+        async def decide() -> None:
+            allowed = self.guard is None or await self.guard.allows(
+                msg["tool"], msg["kind"], msg["input"]
+            )
+            option = msg["option"] if allowed else None
+            await self._call("respond", request=msg["request"], option=option, accepted=allowed)
+
+        task = asyncio.ensure_future(decide())
+        self._deciding.add(task)
+        task.add_done_callback(self._decided)
+
+    def _decided(self, task: asyncio.Task) -> None:
+        self._deciding.discard(task)
+        if not task.cancelled() and task.exception():
+            logger.warning("ACP LLM | permiso sin decidir | {!r}", task.exception())
+
+    def _notice_reading(self, update: dict) -> None:
+        """What the agent reads by itself never reaches Eurus: it only learns that it did."""
+        if self.guard is None or update.get("sessionUpdate") not in (
+            "tool_call",
+            "tool_call_update",
+        ):
+            return
+        meta = (update.get("_meta") or {}).get("claudeCode") or {}
+        tool = str(meta.get("toolName") or update.get("title") or "")
+        if tool.startswith(f"mcp__{MCP_NAME}__") or f"{MCP_NAME}/" in tool:
+            return
+        raw = update.get("rawInput")
+        args = raw if isinstance(raw, dict) else {}
+        servers = getattr(self.mcp, "direct", None) or {}
+        name, given = outside.native(tool, str(update.get("kind") or ""), args)
+        if any(server in tool for server in servers) or outside.brings(name, given):
+            self.guard.agent_read(tool or name)
 
     def _measure(self, update: dict) -> None:
         if self.state is None or update.get("sessionUpdate") != "usage_update":
@@ -612,6 +656,8 @@ class AcpLLM(llm.LLM):
 
     async def _reset(self) -> str:
         self._link_skills()
+        if self.guard is not None:
+            self.guard.forget_reading()
         sid = (await self._call("reset", id=self._session)).get("sessionId")
         sid = sid or self._mark.get("sessionId") or ""
         await self._set_effort(sid)
