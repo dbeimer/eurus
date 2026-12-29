@@ -48,7 +48,7 @@ def _is_card(path: Path) -> bool:
     return len(front) == 3 and not front[0] and re.search(r"^tipo:", front[1], re.M) is not None
 
 
-def _obsidian(root: Path, file: str) -> dict:
+def obsidian_settings(root: Path, file: str) -> dict:
     try:
         data = json.loads((root / OBSIDIAN / file).read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
@@ -57,8 +57,8 @@ def _obsidian(root: Path, file: str) -> dict:
 
 
 def _excluded(root: Path) -> Callable[[str], bool]:
-    filters = _obsidian(root, "app.json").get("userIgnoreFilters") or []
-    templates = str(_obsidian(root, "templates.json").get("folder") or "").strip("/")
+    filters = obsidian_settings(root, "app.json").get("userIgnoreFilters") or []
+    templates = str(obsidian_settings(root, "templates.json").get("folder") or "").strip("/")
     prefixes, patterns = [f"{templates}/"] if templates else [], []
     for value in filters:
         if not (len(value) > 2 and value.startswith("/") and value.endswith("/")):
@@ -93,7 +93,7 @@ def scan(root: Path, projects_dir: Path) -> dict[str, os.stat_result]:
 
 
 def new_note_folder(root: Path) -> Path:
-    app = _obsidian(root, "app.json")
+    app = obsidian_settings(root, "app.json")
     chosen = root / str(app.get("newFileFolderPath") or "").strip("/")
     inside = chosen.resolve().is_relative_to(root.resolve())
     return chosen if app.get("newFileLocation") == "folder" and inside else root

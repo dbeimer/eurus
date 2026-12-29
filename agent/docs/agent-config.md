@@ -67,7 +67,8 @@ van completos en todas.
 }
 ```
 
-- `type`: `text`, `number`, `integer`, `boolean`, `choice` (con `choices`) o `list` (de textos).
+- `type`: `text`, `number`, `integer`, `boolean`, `choice` (con `choices`), `list` (de textos)
+  o `lines` (textos que pueden llevar comas: uno por línea).
   `number` e `integer` pueden traer `min` y `max`.
 - `apply`: `live` surte efecto en la sesión en curso; `session`, en la próxima sesión de sala
   (el worker carga la configuración al empezar cada sesión, no al arrancar el proceso).

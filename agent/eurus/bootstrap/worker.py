@@ -116,6 +116,8 @@ async def entrypoint(ctx):
         flows.register(ctx.room.local_participant)  # the «Flujos» window (D9)
         task_engine = _register_tasks(ctx.room, runtime, voice, flows, settings)
         routines = _register_routines(ctx.room, runtime, voice, settings)
+        reviews = _register_reviews(runtime, voice, settings)
+        routines.before = reviews.tick
         # Clients watch Eurus's terminals (the shells live in the terminal host).
         TerminalRelay(ctx.room, terminals_client.get()).register()
         terminal_notice.register(runtime, terminals_client.get())  # `done` → notice
@@ -134,6 +136,7 @@ async def entrypoint(ctx):
         config = _agent_config(runtime, voice, screen, settings.data)
         config.appliers["tasks"] = task_engine.options.update
         config.appliers["routines"] = routines.options.update
+        config.appliers["reviews"] = reviews.options.update
         _register_rpc(
             ctx.room.local_participant, runtime, on_reset=on_reset, voice=voice, config=config
         )
@@ -541,6 +544,21 @@ def _register_routines(room, runtime, voice, settings):
         connected=lambda: bool(room.remote_participants),
     )
     engine.register(room.local_participant)
+    return engine
+
+
+def _register_reviews(runtime, voice, settings):
+    from eurus.adapters.livekit.reviews import ReviewEngine
+    from eurus.config import paths
+
+    engine = ReviewEngine(
+        runtime,
+        settings.projects_dir,
+        paths.REVIEWS_PATH,
+        queue=voice.queue,
+        options=dict(settings.reviews),
+    )
+    runtime.agent.base_tools += engine.tools
     return engine
 
 

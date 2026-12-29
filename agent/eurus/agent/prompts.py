@@ -36,6 +36,7 @@ from eurus.agent.guidance import (
     RECALL_GUIDANCE,
     RESET_GUIDANCE,
     RESUME_OFFER_GUIDANCE,
+    REVIEW_GUIDANCE,
     SCREEN_DELEGATE_PDF,
     SCREEN_GUIDANCE,
     SCREEN_SHARE_GUIDANCE,
@@ -276,6 +277,7 @@ GUIDANCE_BY_TOOL: dict[str, tuple[str, str]] = {
     "project": ("PROJECTS_GUIDANCE", PROJECTS_GUIDANCE),
     "task": ("TASKS_GUIDANCE", TASKS_GUIDANCE),
     "client_window": ("CONTEXT_VIEW_GUIDANCE", CONTEXT_VIEW_GUIDANCE),
+    "goals_review": ("REVIEW_GUIDANCE", REVIEW_GUIDANCE),
 }
 PROJECTS_LIST_NOTE = (
     "\nThere is no `<available_projects>` index here: call `project` `list` to see the cards "

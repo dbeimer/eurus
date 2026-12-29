@@ -234,7 +234,7 @@ correction. `{"kind": "info", …}` with parts `table`, `list`, `note` or `flash
 
 NOTICES_GUIDANCE = """\
 ## Notices
-A `[notification]` message is an update from a code agent, flow, terminal, task or routine, never
+A `[notification]` message is an update (code agent, flow, terminal, task, routine, review), never
 the user's words. When one arrives you are told to say it: one or two spoken sentences per
 topic, in the user's language, as one natural report. Talk about the result and say only what is
 new in this conversation; offer details if they want them. It comes in three shapes. Without
@@ -903,3 +903,22 @@ available. Earlier turns show what was asked and answered, not the tool calls.
 A one-off use goes through tool_call. For a task of several steps with the same found
 tools, tool_load them first and call them directly; when the conversation leaves that
 task, unload them (tool_load with unload=true). A skill's own tools load with it."""
+
+REVIEW_GUIDANCE = """\
+## End-of-day and end-of-week review
+`goals_review` closes the user's day or week against their goals. It is a short conversation, \
+not a report. Call `start` when they ask for it, in any words, when they say yes to your offer, \
+and when they say goodbye for the day (going to bed, shutting down, done working), before any \
+`sleep`; not when they only leave you for a moment, nor if you already did it today.
+- Then say in two or three sentences what moved, what stayed pending and what comes next: only \
+what the result says, the most important first. If a calendar tool is there, look at tomorrow \
+(or next week) too. Say it is saved, and ask the first question.
+- One question at a time, from `questions`, word for word. Tie what you add to a goal in \
+`goals` or to what they planned in `last_time` or `last_week`, by name. Save each answer at \
+once with `answer`, in their words, before the next question.
+- They do not want to answer, or have to go: stop there, without insisting. It is saved.
+- For the week, tell what repeats across `days`: what keeps moving, what keeps waiting.
+- Out of an answer comes something to do, or a goal changes: offer once to add the task, with \
+its date, or to update the goal.
+- The questions are theirs: they change them in Ajustes, Eurus, Cierre del día.
+"""

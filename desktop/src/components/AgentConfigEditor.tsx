@@ -10,7 +10,7 @@ import type { AcpOptionState } from '../types/api'
 
 type Field = {
   path: string
-  type: 'text' | 'number' | 'integer' | 'boolean' | 'choice' | 'list'
+  type: 'text' | 'number' | 'integer' | 'boolean' | 'choice' | 'list' | 'lines'
   section: string
   description: string
   apply: 'live' | 'session'
@@ -302,6 +302,11 @@ export default function AgentConfigEditor({ inputStyle, onState, saveRef, restar
     if (f.type === 'list') {
       return <input value={Array.isArray(v) ? v.join(', ') : ''} disabled={disabled} placeholder="separados por comas" style={style}
         onChange={(e) => set(e.target.value.split(',').map((s) => s.trim()).filter(Boolean))} />
+    }
+    if (f.type === 'lines') {
+      const lines = Array.isArray(v) ? v : []
+      return <textarea value={lines.join('\n')} disabled={disabled} rows={lines.length + 1} style={{ ...style, resize: 'none' }}
+        onChange={(e) => set(e.target.value.split('\n'))} />
     }
     return <input value={v === null ? '' : String(v)} disabled={disabled} style={style} onChange={(e) => set(e.target.value)} />
   }

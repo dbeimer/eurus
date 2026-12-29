@@ -217,6 +217,20 @@ tasks:
 routines:
   model: ""
 
+# Cierre del día y de la semana (docs/reviews.md): hora a la que Eurus lo ofrece (vacío: solo si lo
+# pides o te despides), día del semanal (ninguno, lunes … domingo) y las preguntas de cada uno.
+reviews:
+  day_at: ""
+  week_day: ninguno
+  day_questions:
+    - ¿Qué más avanzaste hoy que no esté en la lista?
+    - ¿Qué de hoy te acercó a una de tus metas?
+    - ¿Cuál es tu plan para mañana?
+  week_questions:
+    - ¿Cuál de tus metas avanzó esta semana y cuál se quedó quieta?
+    - ¿Qué vas a dejar, delegar o hacer distinto?
+    - ¿En qué te vas a enfocar la próxima semana?
+
 # Búsqueda web: la búsqueda de Claude con este modelo; sin
 # EURUS_ANTHROPIC_API_KEY o si falla, DuckDuckGo. `country`: ISO de dos letras (p. ej. PE), opcional.
 web_search:

@@ -140,6 +140,9 @@ solo el final y las pausas de una ejecución; sus turnos intermedios no pasan po
 Las rutinas (`RoutineEngine`, `adapters/livekit/routines.py`) publican por el origen `routines` lo
 que encuentran al encender Eurus y a sus horas. Ver [routines.md](routines.md).
 
+El cierre del día (`ReviewEngine`, `adapters/livekit/reviews.py`) publica por el origen `reviews` su
+oferta y lo que quedó del último, con el mismo reloj que las rutinas. Ver [reviews.md](reviews.md).
+
 ## Configuración y recursos de voz
 
 `load_settings()` carga YAML explícitamente; `environment=True` carga `.env`.

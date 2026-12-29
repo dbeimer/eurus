@@ -35,7 +35,13 @@ async def test_worker_uses_shared_lifecycle_and_retains_host_greeting(monkeypatc
             closed.set()
 
     settings = Mock(
-        data={}, log_path="unused", mcp_servers=(), tasks={}, routines={}, projects_dir=Path()
+        data={},
+        log_path="unused",
+        mcp_servers=(),
+        tasks={},
+        routines={},
+        reviews={},
+        projects_dir=Path(),
     )
     runtime.agent.base_tools = []
     monkeypatch.setattr(local, "open_runtime", open_runtime)
@@ -192,7 +198,13 @@ async def test_worker_resumes_only_on_request_with_a_saved_transcript(
         yield runtime
 
     settings = Mock(
-        data={}, log_path="unused", mcp_servers=(), tasks={}, routines={}, projects_dir=Path()
+        data={},
+        log_path="unused",
+        mcp_servers=(),
+        tasks={},
+        routines={},
+        reviews={},
+        projects_dir=Path(),
     )
     runtime.agent.base_tools = []
     monkeypatch.setattr(local, "open_runtime", open_runtime)

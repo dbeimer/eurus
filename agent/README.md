@@ -72,7 +72,7 @@ and never committed.
 Docs are in Spanish for now (`docs/`). Good entry points:
 [architecture](docs/architecture.md), [console and voice pipeline](docs/console.md),
 [ACP host](docs/acp.md), [code agents](docs/code-agents.md), [flows](docs/flows.md),
-[routines](docs/routines.md), [client contract](docs/client-contexts.md).
+[routines](docs/routines.md), [reviews](docs/reviews.md), [client contract](docs/client-contexts.md).
 
 ## Development
 
