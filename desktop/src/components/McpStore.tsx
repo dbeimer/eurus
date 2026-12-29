@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
-  featuredServers, iconsOf, installedId, installOptions, localId, MIN_QUERY, publisherOf, searchServers,
+  FEATURED, featuredServers, iconsOf, installedId, installOptions, localId, MIN_QUERY, publisherOf, searchServers,
   type Field as RegistryField, type InstallOption, type RegistryServer, type Values,
 } from '../lib/mcpRegistry'
 import { installServer, isHttpServer, targetOf } from '../lib/mcpManage'
@@ -111,6 +111,11 @@ function ServerIcon({ server, title }: { server: RegistryServer; title: string }
   )
 }
 
+/** The open server: the whole row, tinted, so its details read as its own. */
+const openBox: React.CSSProperties = { gridColumn: '1 / -1', padding: '0 8px', margin: '4px 0', borderRadius: 8, background: 'rgb(var(--ink) / 0.06)' }
+
+const mark: React.CSSProperties = { fontSize: 10, color: 'var(--color-fg-muted)', flexShrink: 0 }
+
 function StoreItem({ server, servers, onOpen }: {
   server: RegistryServer
   servers: Record<string, McpServerEntry>
@@ -121,16 +126,21 @@ function StoreItem({ server, servers, onOpen }: {
   const installed = installedId(server, servers)
   const publisher = publisherOf(server.name)
   const title = server.title ?? localId(server.name, [])
+  // The registry has no "official" flag, and a look-alike domain is anyone's to buy: only the list checked here.
+  const official = FEATURED.includes(server.name)
   const status = installed ? 'Instalado' : server.deprecated ? 'Obsoleto' : null
   const links = [['Web', server.websiteUrl], ['Código', server.repository?.url]].filter((l): l is [string, string] => isWeb(l[1]))
 
   return (
-    <div style={{ minWidth: 0, gridColumn: expanded ? '1 / -1' : undefined }}>
+    <div style={{ minWidth: 0, ...(expanded && openBox) }}>
       <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
         style={{ display: 'flex', alignItems: 'flex-start', gap: 8, width: '100%', padding: '6px 2px', border: 0, background: 'none', cursor: 'pointer' }}>
         <ServerIcon server={server} title={title} />
         <RowText title={title} byline={publisher} description={server.description} lines={expanded ? undefined : 1}
-          note={status && <span style={{ fontSize: 10, color: 'var(--color-fg-muted)', flexShrink: 0 }}>{status}</span>} />
+          note={<>
+            {status && <span style={mark}>{status}</span>}
+            {official && <span style={{ ...mark, marginLeft: 'auto', color: 'color-mix(in srgb, var(--color-diff-add) 55%, var(--color-fg-muted))' }}>Oficial</span>}
+          </>} />
       </button>
       {expanded && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--eu-gap)', padding: '2px 2px 14px' }}>
