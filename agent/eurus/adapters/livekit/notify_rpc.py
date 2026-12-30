@@ -35,8 +35,9 @@ def register(participant, runtime) -> None:
         if not isinstance(payload, dict):
             return _error("payload must be an object")
         source, kind, text = (str(payload.get(k) or "").strip() for k in ("source", "kind", "text"))
-        if payload.get("priority", "report") != "report":
-            return _error("only report notices can be published")
+        priority = payload.get("priority", "report")
+        if priority not in ("report", "digest", "urgent"):
+            return _error("priority must be report, digest or urgent")
         if not source or not kind or not text:
             return _error("source, kind and text are required")
         if source in queue.sources:
@@ -65,6 +66,7 @@ def register(participant, runtime) -> None:
             data={"supersedes": True} if payload.get("supersedes") is True else None,
             subject=str(payload.get("subject") or "") or source,
             origin=(source, origin),
+            priority=priority,
             **times,
         )
         if not await queue.post(entry):

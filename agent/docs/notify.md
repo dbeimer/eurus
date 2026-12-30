@@ -14,7 +14,7 @@ usuario en silencio y tras la gracia. Lo registra `eurus/adapters/livekit/notify
 | `text` | texto | sí | Lo que hay que contar. Más de 1000 caracteres pasa por `offload`. |
 | `key` | texto | no | Clave única dentro de `source`. Un `key` que ya espera es un duplicado. Sin él, cada llamada es un aviso nuevo. |
 | `project` | texto | no | Carpeta del proyecto. Si la sesión de código puenteada con Eurus trabaja en ella (o en un worktree suyo), el aviso se descarta. |
-| `priority` | texto | no | Solo `report` (por defecto). Cualquier otro valor se rechaza. |
+| `priority` | texto | no | `report` (por defecto), `digest` o `urgent`; ver «Niveles». Cualquier otro valor se rechaza. |
 | `subject` | texto | no | De qué cosa trata el aviso (un repositorio, una compilación). Por defecto, `source`. Decide el foco y la presentación (ver «Cómo se dice»). |
 | `origin` | texto | no | El tema concreto. Dos avisos del mismo `source` y `origin` que esperan juntos se combinan en uno, con los contenidos en orden. Por defecto, `key`: cada aviso es su propio tema. |
 | `supersedes` | booleano | no | `true`: este aviso deja obsoleto al que espera con su mismo `origin`; solo se dice el nuevo. Si ese ya sonaba, Eurus corta su audio y sigue con el nuevo. |
@@ -26,11 +26,29 @@ Respuestas:
 - `{"ok": true}`: encolado.
 - `{"ok": true, "duplicate": true}`: ese `key` ya esperaba; no se encola otra vez.
 - `{"ok": true, "silenced": true}`: la sesión puenteada trabaja en `project`; no se encola.
-- `{"ok": false, "error": "..."}`: payload inválido, falta un campo, prioridad distinta de
-  `report` u origen reservado. No se encola nada.
+- `{"ok": false, "error": "..."}`: payload inválido, falta un campo, prioridad desconocida
+  u origen reservado. No se encola nada.
 
 Si Eurus no está en la sala, la llamada falla y el cliente decide si reintenta: la cola vive en
 memoria y no guarda nada en disco.
+
+## Niveles
+
+| Nivel | Cuándo sale | Cómo |
+|---|---|---|
+| `question` | Delante de todo; solo fuentes internas (permisos, preguntas de agentes). | Eurus la pregunta y espera. |
+| `urgent` | En el siguiente momento seguro, delante de los informes y aunque haya una pregunta abierta. Nunca corta a nadie. | Eurus no lo cuenta: dice de qué trata y pregunta si verlo ahora o después. Queda en el resumen; con «ahora» lo lee de ahí. |
+| `report` | En el siguiente momento seguro (por defecto). | Una o dos frases. |
+| `digest` | Nunca por sí solo: espera al resumen. | Parte `notices` de la tool `state`. Una línea `[Estado]` le dice a Eurus cuántos esperan, y él decide por el contexto de la charla cuándo contarlos (se cerró un tema, el usuario pregunta qué hay, se despide). Leer la parte por su nombre los entrega; una lectura general solo los cuenta. |
+
+El nivel de un aviso es el de su entrada; si no lo trae, el de `mailbox.sources.<fuente>` o
+`….kinds.<tipo>.priority` en `config.yaml`. Por defecto todo es `report`.
+
+**Espera tras una pregunta de Eurus.** Si lo último que dijo Eurus acaba en pregunta, la cola
+no dice nada durante `conversation.answer_wait_seconds` (10 s; Ajustes → Conversación; 0 lo
+apaga). La espera termina en cuanto el usuario habla. Si se agota sin respuesta, el aviso sale y
+Eurus recuerda la pregunta al final. Lo urgente y lo que continúa lo que ya se estaba diciendo
+no esperan.
 
 ## Cómo se dice
 

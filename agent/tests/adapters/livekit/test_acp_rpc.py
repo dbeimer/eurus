@@ -2941,3 +2941,28 @@ async def test_session_list_complete_with_total_and_without_empty_fields():
     }  # fmt: skip
     assert [s["session"] for s in listing["sessions"]] == [p["session"] for p in panels]
     assert all(s["title"] == "título " * 60 and "plan" not in s for s in listing["sessions"])
+
+
+@pytest.mark.asyncio
+async def test_a_send_to_a_session_paused_on_its_question_goes_in_as_the_answer():
+    from livekit.agents.llm import ToolContext
+
+    runtime, _ = make_runtime()
+    core = SimpleNamespace(
+        call=AsyncMock(return_value={"ok": True, "session": "acp-2", "turnId": "t9"}),
+        listeners=[], on_connect=[], voice=False,
+    )  # fmt: skip
+    voice = AcpVoice(client(), runtime, core=core)
+    asked = SimpleNamespace(session="acp-2", request_id="q-1")
+    voice.questions.open = SimpleNamespace(waiting=lambda: [asked])
+    schema = {"name": "acp_send", "description": "d", "parameters": {"type": "object"}}
+
+    async def raw_send(raw_arguments: dict) -> str:
+        return json.dumps({"success": False, "error": "waiting_answer"})
+
+    tools = voice.wrap_tools([function_tool(raw_send, raw_schema=schema)])
+    send = ToolContext(tools).function_tools["acp_send"]
+    reply = json.loads(await send(raw_arguments={"message": "usa pytest", "session": "acp-2"}))
+    assert reply == {"success": True, "session": "acp-2", "answered": True, "turnId": "t9"}
+    core.call.assert_awaited_with("respond", request="q-1", by="user", text="usa pytest")
+    assert not voice.outbox  # never queued behind the question

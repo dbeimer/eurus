@@ -368,6 +368,7 @@ def test_conversation_options_defaults():
         "context_max_bytes": 8192,
         "context_keep": 30,
         "context_window": 20,
+        "answer_wait_seconds": 10,
     }
 
 
