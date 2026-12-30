@@ -9,11 +9,15 @@ Cada mensaje es un JSON:
 
 ```json
 {"kind": "tool_call", "toolKind": "other", "toolCallId": "call_1", "title": "mcp_x_generate",
- "status": "in_progress | completed | failed", "rawInput": {}, "content": "<salida de la tool>"}
+ "status": "in_progress | completed | failed | needs_approval | rejected | cancelled", "rawInput": {}, "content": "<salida de la tool>"}
 ```
 
 - Al empezar llega `in_progress` (sin `content`); al terminar, `completed` o `failed` con `content`.
   Los dos comparten `toolCallId`: el cliente reemplaza la tarjeta.
+- Una llamada retenida hasta que el usuario la apruebe ([mcp.md](mcp.md)) llega como
+  `needs_approval`, y su desenlace con el mismo `toolCallId`: `in_progress` y luego `completed` o
+  `failed` si la aprueba, `rejected` si no, `cancelled` si caduca o se retira. El chat muestra
+  «Esperando aprobación» en la misma tarjeta (`ToolStatus.tsx`, también en los paneles ACP).
 - No se envía nada mientras la conversación descarta eventos (reinicio).
 - Cada llamada terminada se guarda además en la conversación (`context_files.tool`, rol `tool` en
   `storage/conversations/<id>.jsonl`, salida recortada a 20 000 caracteres), así que al volver a

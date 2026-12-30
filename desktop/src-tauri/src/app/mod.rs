@@ -16,6 +16,7 @@ pub mod ipc;
 pub mod menu;
 pub mod notice;
 pub mod sessions;
+pub mod shortcut;
 pub mod update;
 pub mod windows;
 
@@ -365,6 +366,22 @@ pub fn detect_content_type(text: &str) -> &'static str {
     "text"
 }
 
+const CLIPS_KEPT: usize = 50;
+/// They travel whole to the windows.
+const CLIP_IMAGES_KEPT: usize = 10;
+
+/// The newest first and once. In memory only: what is copied is never written to disk.
+fn keep_clip(clips: &mut Vec<Value>, item: Value) {
+    clips.retain(|i| i["content"] != item["content"]);
+    clips.insert(0, item);
+    clips.truncate(CLIPS_KEPT);
+    let mut images = 0;
+    clips.retain(|i| {
+        images += usize::from(i["type"] == "image");
+        i["type"] != "image" || images <= CLIP_IMAGES_KEPT
+    });
+}
+
 pub fn on_clipboard(app: &AppHandle, text: String, png: Option<Vec<u8>>) {
     let item = if !text.is_empty() {
         json!({ "type": detect_content_type(&text), "content": text })
@@ -374,9 +391,7 @@ pub fn on_clipboard(app: &AppHandle, text: String, png: Option<Vec<u8>>) {
         return;
     };
     on_main(app, move |app, st| {
-        st.clipboard.retain(|i| i["content"] != item["content"]);
-        st.clipboard.insert(0, item);
-        st.clipboard.truncate(10);
+        keep_clip(&mut st.clipboard, item);
         broadcast_state(app, st);
     });
 }
@@ -479,39 +494,22 @@ fn watch_store(app: AppHandle) {
     });
 }
 
-fn bind_shortcut(app: &AppHandle, accel: &str, f: fn(&AppHandle, &mut State)) {
+fn bind_shortcut(app: &AppHandle, accel: &str, f: fn(&AppHandle, &mut State)) -> bool {
     use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
     let res = app.global_shortcut().on_shortcut(accel, move |app, _sc, event| {
         if event.state() == ShortcutState::Pressed {
             on_main(app, f);
         }
     });
-    if let Err(e) = res {
+    if let Err(e) = &res {
         eprintln!("[eurus] atajo {accel}: {e}");
     }
-}
-
-fn bind_bar_shortcut(app: &AppHandle) {
-    let accel = store::bar_shortcut();
-    if !accel.is_empty() {
-        bind_shortcut(app, &accel, windows::call_bar);
-    }
-}
-
-pub fn change_bar_shortcut(app: &AppHandle, before: &str) {
-    use tauri_plugin_global_shortcut::GlobalShortcutExt;
-    if !before.is_empty() {
-        let _ = app.global_shortcut().unregister(before);
-    }
-    bind_bar_shortcut(app);
-    if let Ok(menu) = menu::build(app) {
-        let _ = app.set_menu(menu);
-    }
+    res.is_ok()
 }
 
 fn register_shortcuts(app: &AppHandle) {
-    let bind = |accel: &str, f: fn(&AppHandle, &mut State)| bind_shortcut(app, accel, f);
-    bind_bar_shortcut(app);
+    let bind = |accel: &str, f: fn(&AppHandle, &mut State)| { bind_shortcut(app, accel, f); };
+    shortcut::bind_all(app);
     bind("CommandOrControl+Shift+Space", |app, st| {
         if !visible(app, "input") {
             windows::show_input(app, st);
@@ -639,6 +637,21 @@ mod tests {
         assert_eq!(caller_label(&st, "agents", None), "agents");
         assert_eq!(caller_label(&st, "input", Some("view-p2")), "view-p2"); // the main window's view
         assert_eq!(caller_label(&st, "agents", Some("view-p1")), "agents");
+    }
+
+    #[test]
+    fn clips_are_kept_newest_first_and_once() {
+        let mut clips = Vec::new();
+        for i in 0..20 {
+            keep_clip(&mut clips, json!({ "type": "image", "content": format!("i{i}") }));
+        }
+        assert_eq!(clips.len(), CLIP_IMAGES_KEPT);
+        for i in 0..60 {
+            keep_clip(&mut clips, json!({ "type": "text", "content": format!("t{i}") }));
+        }
+        assert_eq!(clips.len(), CLIPS_KEPT);
+        keep_clip(&mut clips, json!({ "type": "text", "content": "t30" }));
+        assert_eq!((clips.len(), &clips[0]["content"], &clips[1]["content"]), (CLIPS_KEPT, &json!("t30"), &json!("t59")));
     }
 
     #[test]

@@ -424,7 +424,9 @@ class TaskEngine:
                 out[str(path)] = T.parts(_read(path))
         if change := self.change_dir(project, task_id):
             for path in sorted(change.rglob("*.md")):
-                out[str(path)] = T.parts(_read(path), spec=path.name == "spec.md")
+                out[str(path)] = T.parts(
+                    _read(path), *(T.REQUIREMENTS if path.name == "spec.md" else ())
+                )
         return out
 
     def approved(self, project: str, task_id: str) -> bool:

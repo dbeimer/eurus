@@ -146,7 +146,7 @@ tool_scripts:
 tool_search:
   enabled: false
   top_k: 8 # Firmas por turno (~25 tokens cada una).
-  # core: [memory, recall, …] # Directas; el resto, por búsqueda. Se elige por tool en «Contexto en vivo».
+  # core: [memory, memory_search, recall, …] # Directas; el resto, por búsqueda. Se elige por tool en «Contexto en vivo».
   locked: [admin] # Contextos cuyas tools solo se descubren con el contexto activo.
   skills: true # Las skills entran al índice y salen del system prompt.
   learn_examples: true # Pide al modelo de voz frases de ejemplo para tools nuevas (una vez).
@@ -166,7 +166,7 @@ conversation:
   # Cada conversación: sus mensajes completos (.jsonl) y su ficha (.md: título, resumen, eventos).
   context_dir: storage/conversations
   context_max_bytes: 8192 # Al pasarse se borran los eventos más antiguos; el resumen queda.
-  context_keep: 30 # Conversaciones conservadas; 0 desactiva los archivos.
+  context_keep: 30 # En el historial; las más antiguas van a archive/ (docs/memory.md). 0: no se guarda nada.
   context_window: 20 # Últimos mensajes que lee el resumen de una conversación larga.
 
 # Avisos y entradas pendientes de Eurus (docs/architecture.md, «Voz proactiva»). Por fuente, y
@@ -203,9 +203,15 @@ files:
 
 # Fichas de proyectos y metas (docs/projects.md): una carpeta por ficha (`<nombre>/PROJECT.md`
 # y sus recursos) más `general.md`, siempre cargada. Relativa a la raíz del repositorio; se
-# cambia también desde Ajustes («Eurus»).
+# cambia también desde Ajustes («Eurus»). Se recomienda tenerla dentro de la bóveda.
 projects:
   dir: eurus/memory/projects
+
+# Notas de Obsidian (docs/notes.md): si Eurus las usa y qué bóveda; vacío, la que contiene los
+# proyectos. Se cambian también desde Ajustes («Memoria»).
+notes:
+  enabled: true
+  vault: ""
 
 # Seguimiento de tareas (docs/tasks.md): sesiones de tarea trabajando a la vez (0: sin límite) y
 # «proveedor/modelo» del juez; vacío usa el modelo de la voz.
@@ -253,6 +259,13 @@ mcp:
       transport: stdio
       command: npx
       args: ["-y", "@modelcontextprotocol/server-filesystem", "/ruta/a/tu/carpeta"]
+      connect_timeout_seconds: 60
+    calendar:
+      enabled: false
+      transport: stdio
+      command: npx
+      args: ["-y", "mcp-server-apple-events@1.6.2"]
+      disabled_tools: [reminders_tasks, reminders_lists, reminders_subtasks]
       connect_timeout_seconds: 60
     local_example:
       enabled: false

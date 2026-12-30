@@ -10,6 +10,24 @@ const NOT_TO_OPEN = /^\/|\n|(?:^|\s)@\S*$/
 const FILE_QUERY_MIN = 3
 const TYPING_PAUSE_MS = 120
 
+const icons = new Map<string, string>()
+
+/** The app's own icon, in its colours; the generic one until it comes, or if it has none. */
+function AppIcon({ path }: { path: string }) {
+  const [src, setSrc] = useState(icons.get(path))
+  useEffect(() => {
+    if (icons.has(path)) return
+    let shown = true
+    window.eurus?.appIcon(path).then((url) => {
+      if (!url) return
+      icons.set(path, url)
+      if (shown) setSrc(url)
+    }).catch(() => {})
+    return () => { shown = false }
+  }, [path])
+  return src ? <img src={src} alt="" /> : <AppWindow size={14} strokeWidth={1.5} aria-hidden />
+}
+
 export function useOpenMenu(value: string, enabled: boolean, ask: () => void, onOpened: () => void) {
   const [apps, setApps] = useState<InstalledApp[]>([])
   const [files, setFiles] = useState<Hit[]>([])
@@ -37,7 +55,7 @@ export function useOpenMenu(value: string, enabled: boolean, ask: () => void, on
   }, [target])
 
   const appItems: SlashCommand[] = matchApps(apps, query, readRecents<string>(RECENT_KEY))
-    .map((app) => ({ id: app.path, name: app.name, hint: 'app', icon: <AppWindow size={14} strokeWidth={1.5} aria-hidden /> }))
+    .map((app) => ({ id: app.path, name: app.name, hint: 'app', icon: <AppIcon key={app.path} path={app.path} /> }))
   const fileItems: SlashCommand[] = files.map(({ path, marks }) => {
     const chars = Array.from(path.replace(/\/$/, ''))
     const cut = chars.lastIndexOf('/') + 1

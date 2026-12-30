@@ -41,6 +41,7 @@ fn defaults() -> Value {
         "appearance": default_appearance(),
         "presentation": "orb",
         "barShortcut": "Alt+Space",
+        "voiceShortcut": "Alt+Shift+Space",
         "worktrees": [],
     })
 }
@@ -171,8 +172,9 @@ pub fn presentation() -> String {
     read()["presentation"].as_str().unwrap_or("orb").to_string()
 }
 
-pub fn bar_shortcut() -> String {
-    read()["barShortcut"].as_str().unwrap_or("").to_string()
+/// A setting that is a text; empty without one.
+pub fn text(key: &str) -> String {
+    read()[key].as_str().unwrap_or("").to_string()
 }
 
 pub fn set_presentation(mode: &str) -> Notify {

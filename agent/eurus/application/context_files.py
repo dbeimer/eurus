@@ -25,6 +25,7 @@ from eurus.config.paths import project_path
 DIR = project_path("storage/conversations")
 MAX_BYTES = 8192
 KEEP = 30
+ARCHIVE = "archive"
 WINDOW = 20
 TITLE_MAX = 80
 
@@ -62,6 +63,10 @@ def start(conversation_id: str | None = None) -> str:
 
 def current() -> str:
     return _current or start()
+
+
+def active() -> str | None:
+    return _current
 
 
 def hold() -> None:
@@ -118,7 +123,7 @@ def messages(conversation_id: str) -> list[dict]:
     """The whole conversation, oldest first; a line cut by a crash is skipped."""
     out = []
     try:
-        lines = _log(conversation_id).read_text(encoding="utf-8").splitlines()
+        lines = _saved(f"{conversation_id}.jsonl").read_text(encoding="utf-8").splitlines()
     except OSError:
         return out
     for line in lines:
@@ -151,9 +156,13 @@ def set_summary(text: str) -> None:
 
 def read(conversation_id: str) -> str:
     try:
-        return (DIR / f"{conversation_id}.md").read_text(encoding="utf-8")
+        return _saved(f"{conversation_id}.md").read_text(encoding="utf-8")
     except OSError:
         return ""
+
+
+def title(conversation_id: str) -> str:
+    return _stored_title(read(conversation_id))
 
 
 def summary(conversation_id: str) -> str:
@@ -168,7 +177,7 @@ def listing() -> list[dict]:
     """Every saved conversation, newest first: `{id, at, title, summary, events, current}`. The
     summary is cut so the whole list fits one RPC reply."""
     out = []
-    for path in DIR.glob("*.md"):
+    for path in saved(archived=False).values():
         try:
             at = path.stat().st_mtime
         except OSError:
@@ -188,6 +197,11 @@ def listing() -> list[dict]:
     return sorted(out, key=lambda c: c["at"], reverse=True)
 
 
+def saved(*, archived: bool = True) -> dict[str, Path]:
+    folders = (DIR / ARCHIVE, DIR) if archived else (DIR,)
+    return {path.stem: path for folder in folders for path in folder.glob("*.md")}
+
+
 def last() -> tuple[str, float] | None:
     """The last conversation written and its modification time, if its file still exists."""
     if KEEP <= 0:
@@ -201,15 +215,22 @@ def last() -> tuple[str, float] | None:
 
 def forget(conversation_id: str) -> None:
     """Deletes a saved conversation: its summary and its messages."""
-    (DIR / f"{conversation_id}.md").unlink(missing_ok=True)
-    _log(conversation_id).unlink(missing_ok=True)
+    _saved(f"{conversation_id}.md").unlink(missing_ok=True)
+    _saved(f"{conversation_id}.jsonl").unlink(missing_ok=True)
 
 
 def prune() -> None:
-    files = sorted(DIR.glob("*.md"), key=lambda p: p.stat().st_mtime)
+    files = sorted(saved(archived=False).values(), key=lambda p: p.stat().st_mtime)
     for path in files[: max(len(files) - KEEP, 0)]:
-        path.unlink(missing_ok=True)
-        _log(path.stem).unlink(missing_ok=True)
+        (DIR / ARCHIVE).mkdir(exist_ok=True)
+        for file in (_log(path.stem), path):
+            if file.exists():
+                os.replace(file, DIR / ARCHIVE / file.name)
+
+
+def _saved(name: str) -> Path:
+    path, archived = DIR / name, DIR / ARCHIVE / name
+    return archived if archived.exists() and not path.exists() else path
 
 
 def _log(conversation_id: str) -> Path:

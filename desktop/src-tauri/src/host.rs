@@ -1065,6 +1065,14 @@ mod pasteboard {
     pub fn read() -> (String, Option<Vec<u8>>) {
         objc::rc::autoreleasepool(|| unsafe {
             let pb: *mut Object = msg_send![class!(NSPasteboard), generalPasteboard];
+            // Passwords and passing copies, as their apps mark them (nspasteboard.org).
+            let types: *mut Object = msg_send![pb, types];
+            for private in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"] {
+                let has: objc::runtime::BOOL = msg_send![types, containsObject: ns_string(private)];
+                if has != objc::runtime::NO {
+                    return (String::new(), None);
+                }
+            }
             let s: *mut Object = msg_send![pb, stringForType: ns_string("public.utf8-plain-text")];
             if let Some(text) = text(s).filter(|t| !t.is_empty()) {
                 return (text, None);
@@ -1077,14 +1085,39 @@ mod pasteboard {
             if tiff.is_null() {
                 return (String::new(), None);
             }
-            let rep: *mut Object = msg_send![class!(NSBitmapImageRep), imageRepWithData: tiff];
-            if rep.is_null() {
-                return (String::new(), None);
+            (String::new(), png_of(msg_send![class!(NSBitmapImageRep), imageRepWithData: tiff]))
+        })
+    }
+
+    unsafe fn png_of(rep: *mut Object) -> Option<Vec<u8>> {
+        if rep.is_null() {
+            return None;
+        }
+        let props: *mut Object = msg_send![class!(NSDictionary), dictionary];
+        // NSBitmapImageFileTypePNG = 4
+        let png: *mut Object = msg_send![rep, representationUsingType: 4usize properties: props];
+        (!png.is_null()).then(|| bytes(png))
+    }
+
+    /// The icon Finder shows for `path`, drawn for a side of `px`.
+    pub fn file_icon(path: &str, px: f64) -> Option<Vec<u8>> {
+        objc::rc::autoreleasepool(|| unsafe {
+            let workspace: *mut Object = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let icon: *mut Object = msg_send![workspace, iconForFile: ns_string(path)];
+            if icon.is_null() {
+                return None;
             }
-            let props: *mut Object = msg_send![class!(NSDictionary), dictionary];
-            // NSBitmapImageFileTypePNG = 4
-            let png: *mut Object = msg_send![rep, representationUsingType: 4usize properties: props];
-            (String::new(), if png.is_null() { None } else { Some(bytes(png)) })
+            let mut rect = [0.0, 0.0, px, px]; // an NSRect; picks the image nearest to that size
+            let none: *mut Object = std::ptr::null_mut();
+            let image: *mut std::ffi::c_void = msg_send![icon, CGImageForProposedRect: rect.as_mut_ptr() context: none hints: none];
+            if image.is_null() {
+                return None;
+            }
+            let rep: *mut Object = msg_send![class!(NSBitmapImageRep), alloc];
+            let rep: *mut Object = msg_send![rep, initWithCGImage: image];
+            let png = png_of(rep);
+            let _: () = msg_send![rep, release];
+            png
         })
     }
 }
@@ -1094,6 +1127,13 @@ pub fn display_name(path: &str) -> Option<String> {
     return pasteboard::display_name(path);
     #[cfg(not(target_os = "macos"))]
     return std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned());
+}
+
+pub fn file_icon(path: &str, px: f64) -> Option<Vec<u8>> {
+    #[cfg(target_os = "macos")]
+    return pasteboard::file_icon(path, px);
+    #[cfg(not(target_os = "macos"))]
+    return { let _ = (path, px); None };
 }
 
 /// Calls `on_change(text, png)` whenever the pasteboard changes (polled every 500 ms).

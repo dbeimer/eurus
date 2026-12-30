@@ -73,9 +73,12 @@ export function createApi(asLabel?: string) {
     inputCollapse: () => send('input:collapse'),
     captureDone: () => send('capture:done'),
     inputFit: (height) => send('input:fit', height),
+    barTalk: () => send('bar:talk'),
     barDone: (how) => send('bar:done', how),
     onBarCalled: (cb) => on('bar:called', cb),
+    setShortcut: (key, accel, free) => invoke('shortcut:set', key, accel, free),
     appsList: () => invoke('apps:list'),
+    appIcon: (path) => invoke('apps:icon', path),
     openPath: (path) => send('path:open', path),
     onInputSendToVoice: (cb) => on('input:send-to-voice', cb),
 

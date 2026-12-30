@@ -4,6 +4,7 @@ One parser, one name rule and one folder scan (add-active-project-context D0): a
 whose frontmatter is broken is kept with fallback metadata and a warning, never dropped.
 """
 
+import os
 import re
 from pathlib import Path
 
@@ -49,6 +50,13 @@ def load_metadata(path: Path, required: tuple[str, ...], kind: str = "Document")
         logger.warning("{} missing required frontmatter | path={} need={}", kind, path, missing)
         meta["_missing"] = missing
     return meta
+
+
+def write_document(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".md.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def validate_name(name: str, kind: str = "Document") -> str | None:

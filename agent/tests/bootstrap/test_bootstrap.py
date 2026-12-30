@@ -24,6 +24,7 @@ async def test_worker_uses_shared_lifecycle_and_retains_host_greeting(monkeypatc
         bus=Mock(emit=AsyncMock()),
         state=SimpleNamespace(session_id="worker"),
         wake=None,
+        mcp=Mock(),
         _spawn=lambda coro: coro.close(),
     )
 
@@ -116,6 +117,12 @@ async def test_worker_uses_shared_lifecycle_and_retains_host_greeting(monkeypatc
         "conversationResume",
         "conversationCompact",
         "conversationDelete",
+        # Ajustes → «Memoria» (adapters/livekit/memory_rpc.py).
+        "memoryStatus",
+        "memorySources",
+        "memoryPieces",
+        "memorySearch",
+        "memoryBuild",
         # Clients watch Eurus's terminals (adapters/livekit/terminal_relay.py).
         "terminalList",
         "terminalOpen",
@@ -178,6 +185,7 @@ async def test_worker_resumes_only_on_request_with_a_saved_transcript(
         bus=Mock(emit=AsyncMock()),
         state=ConversationState(),
         wake=None,
+        mcp=Mock(),
         _spawn=lambda coro: coro.close(),
     )
 

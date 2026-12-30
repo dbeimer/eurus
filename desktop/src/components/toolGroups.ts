@@ -23,9 +23,16 @@ export function diffsOf(part: ToolCallPart): { path: string; oldText?: string; n
   return typeof path === 'string' && typeof oldText === 'string' && typeof newText === 'string' ? [{ path, oldText, newText }] : []
 }
 
+/** A call that waits for the user's approval, or did not get it: never inside a group. */
+export const HELD_LABEL: Record<string, string> = {
+  needs_approval: 'Esperando aprobación',
+  rejected: 'Rechazada',
+  cancelled: 'Sin aprobar',
+}
+
 /** The file a call edited, when it can join the edits next to it. */
 function editedFile(p: Part): string | undefined {
-  if (p.type !== 'tool_call' || p.status === 'failed' || p.status === 'error') return
+  if (p.type !== 'tool_call' || p.status === 'failed' || p.status === 'error' || p.status in HELD_LABEL) return
   const diffs = diffsOf(p)
   return diffs.every((d) => d.path === diffs[0]?.path) ? diffs[0]?.path : undefined
 }
@@ -35,6 +42,7 @@ function isGroupable(p: Part): p is ToolCallPart & Part {
     p.type === 'tool_call' &&
     (GROUPABLE_KINDS as readonly string[]).includes(p.kind ?? '') &&
     p.status !== 'failed' &&
+    !(p.status in HELD_LABEL) &&
     !p.subagent &&
     p.meta?.toolName !== 'Agent'
   )
@@ -42,6 +50,10 @@ function isGroupable(p: Part): p is ToolCallPart & Part {
 
 const isRunning = (status: string) =>
   status === 'pending' || status === 'in_progress' || status === 'running'
+
+/** One name per state for the chat's calls and ACP's (`in_progress`, `failed`). */
+export const toolState = (status: string): string =>
+  isRunning(status) ? 'running' : status === 'failed' ? 'error' : status
 
 export function groupToolRuns(parts: Part[]): ToolRunSegment[] {
   const out: ToolRunSegment[] = []
