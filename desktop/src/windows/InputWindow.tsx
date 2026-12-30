@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import { Mic, Plus, AudioLines, ArrowUp, Check, MicOff, Square, Power, Keyboard, Moon, Sun, PanelLeft, PanelRight, ArrowLeft, LayoutGrid, X, Maximize2, Minimize2 } from 'lucide-react'
 import type { ClipboardData, LauncherStatus } from '../types/api'
 import { RoomContext, type AgentState, useLocalParticipant, useTrackTranscription, useRoomContext, useTrackVolume, useVoiceAssistant } from '@livekit/components-react'
@@ -7,6 +8,7 @@ import { fileToAttachment } from '../utils/files'
 import type { Attachment } from '../types/acp'
 import { useFileDrop } from '../hooks/useFileDrop'
 import { useSlashMenu, useMentions, withMentions, type SlashCommand } from '../components/SlashMenu'
+import { useOpenMenu } from '../components/OpenMenu'
 import AttachmentTray from '../components/AttachmentTray'
 import { useNativeDrag } from '../hooks/useNativeDrag'
 import { useSharedState } from '../hooks/useSharedState'
@@ -17,7 +19,7 @@ import { useTheme } from '../hooks/useTheme'
 import { openUpdates } from '../hooks/useUpdate'
 import { closeMic, useLiveKit } from '../hooks/useLiveKit'
 import { useRejoin } from '../hooks/useRejoin'
-import ContextBadges from '../components/ContextBadges'
+import { imageBlob, useClipMenu } from '../components/ClipMenu'
 import ClipboardSuggestions from '../components/ClipboardSuggestions'
 import { keyImpulseRef, voiceDataRef } from '../components/CubeCanvas'
 import { contextFill } from '../lib/contextFill'
@@ -421,23 +423,27 @@ const CompactView: React.FC<{
   dragHandlers: ReturnType<typeof useNativeDrag>
   onExpand: () => void; onText: () => void; onEnd: () => void
   /** The text box, as in the normal window (EurusComposer compact): out of a call, you can write. */
-  composer: React.ReactNode
+  composer: (menus: HTMLElement | null) => React.ReactNode
   capture: React.ReactNode
 }> = ({ micOn, inCall, voiceStatus, dragHandlers, onExpand, onText, onEnd, composer, capture }) => {
   const capturing = !!capture
   const boxRef = useRef<HTMLDivElement>(null)
+  const [menus, setMenus] = useState<HTMLDivElement | null>(null)
   useEffect(() => {
     const pill = boxRef.current?.firstElementChild
-    if (!pill) return
-    const fit = new ResizeObserver(() => window.eurus?.inputFit(pill.clientHeight + 4 * 9)) // --eu-gap, twice above and below
+    if (!pill || !menus) return
+    const gap = 9 // --eu-gap: twice above and below the pill, once over the menus' box
+    const fit = new ResizeObserver(() => window.eurus?.inputFit(pill.clientHeight + 4 * gap + (menus.offsetHeight && menus.offsetHeight + gap)))
     fit.observe(pill)
+    fit.observe(menus)
     return () => fit.disconnect()
-  }, [inCall, capturing])
+  }, [inCall, capturing, menus])
   return (
     <div className="eu-compact" {...dragHandlers}>
       <Framed />
+      <div ref={setMenus} className="eu-box eu-compact-menus" />
       <div ref={boxRef} className="eu-box eu-dock">
-        {capture || (inCall ? <VoiceBar micOn={micOn} voiceStatus={voiceStatus} onText={onText} onEnd={onEnd} onExpand={onExpand} /> : composer)}
+        {capture || (inCall ? <VoiceBar micOn={micOn} voiceStatus={voiceStatus} onText={onText} onEnd={onEnd} onExpand={onExpand} /> : composer(menus))}
       </div>
     </div>
   )
@@ -483,24 +489,44 @@ const EurusComposer: React.FC<{
   dictating: boolean; interim: string; micOn: boolean; isConnected: boolean; voiceAvailable: boolean
   launch: LauncherStatus | null; voiceStatus: string
   attachments: Attachment[]; setAttachments: React.Dispatch<React.SetStateAction<Attachment[]>>
-  attachPaths: (paths?: string[]) => void; pasteFiles: (files: FileList) => void; dictationControls: React.ReactNode
+  attachPaths: (paths?: string[]) => void; pasteFiles: (files: FileList | File[]) => void; dictationControls: React.ReactNode
   startDictation: () => void; startCall: () => void; cancelDictation: () => void
   commands: Record<string, () => void>; slashItems: SlashCommand[]; pickSlash: (name: string) => void; onSlash: () => void
   /** In the compact view: a button to open the normal window, and typing keeps it compact. */
   compact?: boolean
+  /** The compact view's box for the menus, over the text box's own. */
+  menuBox?: HTMLElement | null
+  called?: boolean; connect?: () => Promise<boolean>; onSent?: () => void
 }> = ({ inputRef, clipboardHistory, beforeSend, dictating, interim, micOn, isConnected, voiceAvailable, launch, voiceStatus,
   attachments, setAttachments, attachPaths, pasteFiles, dictationControls, startDictation, startCall, cancelDictation,
-  commands, slashItems, pickSlash, onSlash, compact }) => {
+  commands, slashItems, pickSlash, onSlash, compact, menuBox, called, connect, onSent }) => {
   const textBoxRef = useRef<HTMLDivElement>(null)
   // The compact view writes from the right. While dictating the mirror draws the text: the textarea
   // has no grey guess, so right-aligned its words would sit on top of it.
   const mirrored = compact && dictating
-  const { value, setValue, attachedContext, handleSend, handleKeyDown, toggleContext, availableItems, hasContext } =
-    useMessageComposer(clipboardHistory, { inputRef, canSend: voiceAvailable, onEscape: () => window.eurus?.inputCollapse(), beforeSend })
+  const { value, setValue, handleSend, handleKeyDown, waiting } =
+    useMessageComposer({
+      inputRef, canSend: voiceAvailable, beforeSend, connect, onSent,
+      onEscape: () => called ? window.eurus?.barDone('back') : window.eurus?.inputCollapse(),
+    })
+  const canSend = voiceAvailable || !!connect
+  const connection = waiting ? 'Conectando…' : called && voiceStatus === 'error' ? 'Sin conexión' : null
   const slash = useSlashMenu(value, slashItems, (c) => pickSlash(c.name))
   const mention = useMentions(value, setValue, {
     attached: attachments, attach: attachPaths, detach: (path) => setAttachments((p) => p.filter((a) => a.path !== path)),
   })
+  const takeClip = (clip: ClipboardData) => {
+    if (clip.type === 'image') pasteFiles([new File([imageBlob(clip.content)], 'Imagen copiada.png', { type: 'image/png' })])
+    setValue(clip.type === 'image' ? '' : clip.content)
+    inputRef.current?.focus()
+  }
+  const clips = useClipMenu(value, !!compact && !dictating, clipboardHistory, () => { setValue(''); window.eurus?.barDone('back') }, takeClip)
+  const open = useOpenMenu(value, !!compact && !dictating && !attachments.length && !clips.open, handleSend, () => setValue(''))
+  useEffect(() => {
+    if (!called) return
+    inputRef.current?.focus()
+    inputRef.current?.select()
+  }, [called, inputRef])
   useEffect(() => { if (value === '/') onSlash() }, [value === '/']) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -525,7 +551,20 @@ const EurusComposer: React.FC<{
       fixed()
       return
     }
-    if (slash.onKeyDown(e) || mention.onKeyDown(e)) return
+    if (called && e.key === 'Escape' && clips.menu) window.eurus?.barDone('back')
+    if (clips.onKeyDown(e)) return
+    if (e.key === 'Enter' && e.metaKey) {
+      e.preventDefault()
+      handleSend()
+      return
+    }
+    if (called && e.key === 'Enter' && !value.trim()) {
+      e.preventDefault()
+      startCall()
+      return
+    }
+    if (called && e.key === 'Escape' && open.menu) window.eurus?.barDone('back')
+    if (slash.onKeyDown(e) || mention.onKeyDown(e) || open.onKeyDown(e)) return
     // Fire orb impulse on printable keys & backspace
     if (e.key.length === 1 || e.key === 'Backspace') {
       const code = e.key === 'Backspace' ? 8 : e.key.charCodeAt(0)
@@ -537,13 +576,12 @@ const EurusComposer: React.FC<{
     handleKeyDown(e)
   }
 
+  const menus = <>{slash.menu}{mention.menu}{clips.menu}{open.menu}</>
   return (
     <div className="eu-well eu-pill">
-      {hasContext && <ContextBadges items={attachedContext} onRemove={toggleContext} />}
       <AttachmentTray items={attachments} onRemove={(i) => setAttachments((p) => p.filter((_, j) => j !== i))} onClear={() => setAttachments([])} />
 
-      {slash.menu}
-      {mention.menu}
+      {menuBox ? createPortal(menus, menuBox) : menus}
       <div className="eu-pill-row" data-dictating={dictating}>
         {compact && !dictating && (
           <button className="eu-ghost" onClick={() => window.eurus?.inputExpand()} title="Abrir la conversación">
@@ -579,7 +617,7 @@ const EurusComposer: React.FC<{
             onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); pasteFiles(e.clipboardData.files) } }}
             // Clicking the orb doesn't activate Eurus: without the keyboard, ask for it.
             onPointerDown={() => { if (!document.hasFocus()) { if (compact) window.eurus?.inputFocus(); else window.eurus?.inputExpand() } }}
-            placeholder={interim ? '' : 'Pregúntame lo que quieras…'}
+            placeholder={interim ? '' : called ? 'Abre algo o pregúntame…' : 'Pregúntame lo que quieras…'}
             className="eu-input"
             style={{
               gridArea: '1 / 1', height: '100%', overflow: 'hidden', overflowWrap: 'anywhere',
@@ -593,13 +631,14 @@ const EurusComposer: React.FC<{
         ) : (
           <>
             {/* Latest clipboard item only, and only while there is nothing written. */}
-            {!value && <ClipboardSuggestions items={availableItems.slice(0, 1)} onAttach={toggleContext} maxTruncate={14} size="sm" />}
+            {!value && <ClipboardSuggestions items={clipboardHistory.slice(0, 1)} onAttach={takeClip} maxTruncate={14} size="sm" />}
             <button className="eu-ghost" disabled={!isConnected} onClick={startDictation} title="Dictar">
               <Mic size={16} strokeWidth={1.5} />
             </button>
+            {connection && <span className="eu-hint" role="status">{connection}</span>}
             {/* One round button: send what is written, or talk. */}
             {value.trim() ? (
-              <button className="eu-send" onClick={handleSend} disabled={!voiceAvailable} title={voiceAvailable ? 'Enviar' : 'Eurus no está conectado'}>
+              <button className="eu-send" onClick={handleSend} disabled={!canSend || waiting} title={canSend ? 'Enviar' : 'Eurus no está conectado'}>
                 <ArrowUp size={16} strokeWidth={2} />
               </button>
             ) : (
@@ -968,9 +1007,10 @@ const InputWindow: React.FC = () => {
   }
 
   // Mic and text mode from outside the orb (global shortcuts, entering immersive mode).
-  const micControl = useRef({ on: () => {}, toggle: () => {}, text: () => {}, mute: () => {}, unmute: () => {} })
+  const micControl = useRef({ on: () => {}, talk: () => {}, toggle: () => {}, text: () => {}, mute: () => {}, unmute: () => {} })
   micControl.current = {
     on: () => { if (!micOn) startCall() },
+    talk: () => { setCapturing(false); void talk() },
     toggle: () => { micOn ? stopMic() : startCall() },
     // Cmd+Shift+T: into the text box of the view in use (ending a call); from the normal
     // window's, to the compact view.
@@ -1037,6 +1077,22 @@ const InputWindow: React.FC = () => {
     if (!callWanted.current) return
     await openMic()
   }
+
+  const [called, setCalled] = useState(false)
+  useEffect(() => window.eurus?.onBarCalled(setCalled), [])
+  useEffect(() => { if (called) setCapturing(false) }, [called])
+  // The bar the voice shortcut brought goes back when the call ends; if it could not connect,
+  // after leaving time to read why.
+  useEffect(() => {
+    if (inCall) return
+    const timer = setTimeout(() => window.eurus?.barDone('hungup'), callWanted.current ? 4000 : 0)
+    return () => clearTimeout(timer)
+  }, [inCall])
+  const talk = async () => {
+    await startCall()
+    if (inCall) void setAwake(true)
+  }
+  const sentFromBar = () => window.eurus?.barDone(inCall ? 'back' : 'answer')
 
   // Hang up: mic off and out of the room (Eurus ends its session).
   const endCall = async () => {
@@ -1110,7 +1166,7 @@ const InputWindow: React.FC = () => {
     window.eurus?.transcriptSet([])
   }
 
-  const pasteFiles = async (files: FileList) => {
+  const pasteFiles = async (files: FileList | File[]) => {
     const items = (await Promise.all(Array.from(files).map(fileToAttachment))).filter((a): a is Attachment => a !== null)
     if (items.length) addAttachments(items)
   }
@@ -1169,16 +1225,17 @@ const InputWindow: React.FC = () => {
         </div>
       )}
       {!expanded && (
-        <CompactView capture={capture} micOn={micOn} inCall={inCall} voiceStatus={voiceStatus} dragHandlers={dragHandlers}
+        <CompactView capture={capture} micOn={micOn} inCall={inCall && !called} voiceStatus={voiceStatus} dragHandlers={dragHandlers}
           onExpand={() => window.eurus?.inputExpand()} onText={openText} onEnd={endCall}
-          composer={
-            <EurusComposer compact inputRef={inputRef} clipboardHistory={clipboardHistory} beforeSend={beforeSend}
-              dictating={dictating} interim={interim} micOn={micOn} isConnected={isConnected} voiceAvailable={voiceAvailable}
+          composer={(menus) => (
+            <EurusComposer compact menuBox={menus} called={called} connect={called ? voiceConnect : undefined} onSent={sentFromBar}
+              inputRef={inputRef} clipboardHistory={clipboardHistory} beforeSend={beforeSend}
+              dictating={dictating} interim={interim} micOn={micOn} isConnected={isConnected && !inCall} voiceAvailable={voiceAvailable}
               launch={launch} voiceStatus={voiceStatus} attachments={attachments} setAttachments={setAttachments}
               attachPaths={attachPaths} pasteFiles={pasteFiles} dictationControls={dictationControls}
-              startDictation={startDictation} startCall={() => startCall()} cancelDictation={cancelDictation}
+              startDictation={startDictation} startCall={() => { if (called) window.eurus?.barTalk(); else void startCall() }} cancelDictation={cancelDictation}
               commands={commands} slashItems={slashItems} pickSlash={pickSlash} onSlash={() => { loadFlows(); loadSkills() }} />
-          } />
+          )} />
       )}
 
       {/* Normal window: the conversation always in view; only the bottom changes between the
