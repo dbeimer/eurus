@@ -42,8 +42,8 @@ programa que el usuario tiene delante. El core recibe siempre ese formato, venga
 otro cliente.
 
 - **En el Mac:** la app pregunta a `NSWorkspace` cada segundo (`watch_place`,
-  `host::frontmost_name`): solo el nombre, sin permisos y sin modelo. Con Eurus delante se
-  queda el último programa ajeno.
+  `host::frontmost_name`): solo el nombre, sin permisos y sin modelo. Con Eurus delante dice
+  «Eurus».
 - **En el core:** `agent.place` (`bootstrap/worker.py`). Es la parte `place` de `state`, va en
   el estado de una sesión limpia y, cuando cambia, el turno lleva la línea entera en vez del
   nombre de la parte: «[Estado] Ahora: the user has Terminal in front.» Cuesta lo mismo
