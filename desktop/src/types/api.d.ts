@@ -711,7 +711,7 @@ export interface EurusAPI {
   transcriptGet: () => Promise<SavedMessage[]>
   transcriptSet: (messages: SavedMessage[]) => void
   onWindowsSnapshot: (cb: (snapshot: WindowSnapshot) => void) => () => void
-  /** Where the user is: the other app they last had in front, published as `eurus.state.place`. */
+  /** Where the user is: the app they have in front, published as `eurus.state.place`. */
   placeGet: () => Promise<{ app: string } | null>
   onPlace: (cb: (place: { app: string } | null) => void) => () => void
   windowAction: (id: string, action: string, args?: Record<string, unknown>) => Promise<{ ok: boolean; code: string }>

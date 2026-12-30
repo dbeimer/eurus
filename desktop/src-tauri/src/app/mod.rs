@@ -158,7 +158,7 @@ pub struct State {
     pub git_subs: HashMap<String, String>,
     pub layer: Layer,
     pub last_snapshot: Option<Value>,
-    /// The other app the user last had in front, told to Eurus as `eurus.state.place`.
+    /// The app the user has in front, told to Eurus as `eurus.state.place`.
     pub place: Option<String>,
     /// Panels shown as boxes in the `agents` window instead of their own native window.
     pub hosted: HashSet<String>,
@@ -483,7 +483,7 @@ fn watch_displays(app: AppHandle) {
 }
 
 /// The app in front, for Eurus to know where the user is (eurus-agent/docs/live-state.md): only
-/// its name, no permission and no model. With Eurus itself in front the last one stays.
+/// its name, no permission and no model.
 // ponytail: polls every second; NSWorkspaceDidActivateApplicationNotification if it lags.
 fn watch_place(app: AppHandle) {
     std::thread::spawn(move || loop {
