@@ -158,6 +158,8 @@ pub struct State {
     pub git_subs: HashMap<String, String>,
     pub layer: Layer,
     pub last_snapshot: Option<Value>,
+    /// The other app the user last had in front, told to Eurus as `eurus.state.place`.
+    pub place: Option<String>,
     /// Panels shown as boxes in the `agents` window instead of their own native window.
     pub hosted: HashSet<String>,
     /// The session shown in the main window's conversation: one more viewer (`view-<id>`) of it.
@@ -417,6 +419,7 @@ pub fn setup(app: &AppHandle) {
     host::watch_pasteboard(move |text, png| on_clipboard(&app2, text, png));
     watch_store(app.clone());
     watch_displays(app.clone());
+    watch_place(app.clone());
     register_shortcuts(app);
     airpods::observe(app);
     #[cfg(target_os = "macos")]
@@ -477,6 +480,26 @@ fn watch_displays(app: AppHandle) {
             }
         }
     });
+}
+
+/// The app in front, for Eurus to know where the user is (eurus-agent/docs/live-state.md): only
+/// its name, no permission and no model. With Eurus itself in front the last one stays.
+// ponytail: polls every second; NSWorkspaceDidActivateApplicationNotification if it lags.
+fn watch_place(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        on_main(&app, |app, st| {
+            let now = host::frontmost_name();
+            if now.is_some() && now != st.place {
+                st.place = now;
+                emit(app, "input", "place:changed", vec![place_json(st)]);
+            }
+        });
+    });
+}
+
+pub fn place_json(st: &State) -> Value {
+    st.place.as_ref().map_or(Value::Null, |app| json!({ "app": app }))
 }
 
 /// Polls the settings file: an external edit re-broadcasts `config:changed`.

@@ -113,7 +113,7 @@ El cliente informa el estado de su aplicación con atributos de participante
 - **Valor no entero:** no cambia nada y avisa una vez.
 - **Lectura:** Eurus lee los atributos al conectar y en cada `participant_attributes_changed`.
 - **Republicación:** el cliente debe volver a publicarlos al reconectar.
-- **Excepciones:** `eurus.state.windows` y `eurus.state.specs` son documentos JSON con
+- **Excepciones:** `eurus.state.windows`, `eurus.state.specs` y `eurus.state.place` son documentos JSON con
   esquema propio, no contadores.
 - **Claves de Eurus:**
   - `acp_sessions` (`code`): no la publica ningún cliente; Eurus la toma del host ACP (dueño

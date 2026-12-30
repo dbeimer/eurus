@@ -740,6 +740,27 @@ pub fn frontmost_app() -> Option<i32> {
     None
 }
 
+/// Name of the app in front, when it is not this one. Main thread only (autoreleased objects).
+pub fn frontmost_name() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use objc::{class, msg_send, runtime::Object, sel, sel_impl};
+        let workspace: *mut Object = msg_send![class!(NSWorkspace), sharedWorkspace];
+        let front: *mut Object = msg_send![workspace, frontmostApplication];
+        if !front.is_null() {
+            let pid: i32 = msg_send![front, processIdentifier];
+            let name: *mut Object = msg_send![front, localizedName];
+            if pid != std::process::id() as i32 && !name.is_null() {
+                let c: *const std::os::raw::c_char = msg_send![name, UTF8String];
+                if !c.is_null() {
+                    return Some(std::ffi::CStr::from_ptr(c).to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
 pub fn activate_app(pid: i32) {
     #[cfg(target_os = "macos")]
     unsafe {

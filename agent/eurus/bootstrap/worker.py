@@ -580,8 +580,24 @@ def _noise_cancellation():
 
 SPECS_ATTRIBUTE = "eurus.state.specs"
 STATE_PREFIX = "eurus.state."
-JSON_STATE = {"specs", "windows", "viewer"}  # documents with their own schema, not counters
+JSON_STATE = {
+    "specs",
+    "windows",
+    "viewer",
+    "place",
+}  # documents with their own schema, not counters
 WINDOWS_ATTRIBUTE = "eurus.state.windows"
+# Where the user is: `{"app": "Terminal"}` (live-state.md).
+PLACE_ATTRIBUTE = "eurus.state.place"
+
+
+def _place(raw) -> dict | None:
+    """The client's place document, or None when it tells none."""
+    try:
+        value = json.loads(raw) if raw else None
+    except ValueError:
+        value = None
+    return value if isinstance(value, dict) and value.get("app") else None
 
 
 def _state_value(raw: str):
@@ -754,6 +770,8 @@ async def _attach_client_tools(room, runtime, identity: str, voice=None, agent_m
             state_changed |= await on_windows(participant.identity, diff)
         if state_changed:
             await agent.rebuild()
+        if PLACE_ATTRIBUTE in changed:
+            agent.place = _place(changed[PLACE_ATTRIBUTE])
         if SPECS_ATTRIBUTE not in changed:
             return
         focus = read_focus(participant.identity)
@@ -771,6 +789,9 @@ async def _attach_client_tools(room, runtime, identity: str, voice=None, agent_m
     async def attach(who: str) -> None:
         nonlocal focus_owner
         focus = read_focus(who)  # a reconnecting agent inherits the focus already published
+        joined = (getattr(room, "remote_participants", None) or {}).get(who)
+        if place := _place((getattr(joined, "attributes", None) or {}).get(PLACE_ATTRIBUTE)):
+            agent.place = place
         if focus is not None:
             agent.spec_focus, focus_owner = focus, who
         try:
