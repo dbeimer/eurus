@@ -1,6 +1,6 @@
 """The live state: the one place Eurus asks how things are right now.
 
-Each kind of thing that changes often (sessions, tasks, flows, windows) registers a reader in
+Each kind of thing that changes often (sessions, tasks, flows, windows, place) registers a reader in
 `Agent.live`: a callable that returns short lines built from what is already in memory. The
 `state` tool reads them all, or one `part`; its answer is a live list (`tool_search.LISTS`),
 so an older one stays in the history as one line. Nothing here keeps a copy: a reader always
@@ -55,6 +55,16 @@ def changed(parts: Mapping[str, Reader], seen: dict[str, int]) -> list[str]:
             out.append(name)
         seen[name] = now
     return out
+
+
+PLACE = "[Estado] Ahora: {}."
+
+
+def place_lines(place: dict | None) -> list[str]:
+    """Where the user is, in one line: the app in front, as the client tells it
+    (`eurus.state.place`). Short enough to be told whole instead of asked for."""
+    app = " ".join(str((place or {}).get("app") or "").split())[:80]
+    return [f"the user has {app} in front"] if app else []
 
 
 def window_lines(windows: WindowState) -> list[str]:

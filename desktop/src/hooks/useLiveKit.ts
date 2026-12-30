@@ -763,6 +763,32 @@ export function useLiveKit() {
     };
   }, [room]);
 
+  // Where the user is, as `eurus.state.place` (eurus-agent/docs/live-state.md): the app in front,
+  // published when it changes and again on (re)connect.
+  const placeRef = useRef<string>("");
+  useEffect(() => {
+    const publish = () => {
+      if (room.state !== "connected" || !placeRef.current) return;
+      room.localParticipant
+        .setAttributes({ "eurus.state.place": placeRef.current })
+        .catch((err) => console.warn("[LiveKit] place attribute failed:", err));
+    };
+    const set = (place: { app: string } | null) => {
+      if (!place) return;
+      placeRef.current = JSON.stringify(place);
+      publish();
+    };
+    window.eurus?.placeGet().then(set).catch(() => {});
+    const off = window.eurus?.onPlace(set);
+    room.on(RoomEvent.Connected, publish);
+    room.on(RoomEvent.Reconnected, publish);
+    return () => {
+      off?.();
+      room.off(RoomEvent.Connected, publish);
+      room.off(RoomEvent.Reconnected, publish);
+    };
+  }, [room]);
+
   // Shared tools (add-shared-client-tools, eurus-agent/docs/client-contexts.md): Eurus publishes
   // what every client offers as `eurus.shared_tools`; this client publishes what it uses as
   // `eurus.shared_enabled`, kept in localStorage and republished on every (re)connect. Settings

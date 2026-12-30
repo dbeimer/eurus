@@ -248,6 +248,7 @@ class EurusVoiceAgent(Agent):
             "windows": False,  # a client that declared window types (WINDOWS_GUIDANCE)
             "native_tools": native_tools,
         }
+        self.place = None  # dict from the client's `eurus.state.place`, set by the worker
         self.spec_focus = None  # dict from the client's `eurus.state.specs`, set by the worker
         self.client = None  # the manifest's `client` block, set by the worker
         self.windows = WindowState()  # the client's open windows (add-window-layer)
@@ -795,7 +796,8 @@ class EurusVoiceAgent(Agent):
 
     def live_state(self) -> str:
         """How things are now: one block per request, never kept in the history."""
-        return self.acp.live_state() if self.acp is not None else ""
+        sessions = self.acp.live_state() if self.acp is not None else ""
+        return "\n".join(filter(None, [sessions, *live.place_lines(self.place)]))
 
     def _renews(self):
         """The voice model's `renew`: only a brain that keeps its own history (ACP) has it."""
@@ -1058,12 +1060,13 @@ class EurusVoiceAgent(Agent):
     async def state(self, context: RunContext, part: str = "") -> str:
         """
         How things are right now, in a few lines: open code-agent sessions and what waits for
-        the user's answer, open tasks, running flows and open windows. Call it before saying
+        the user's answer, open tasks, running flows, open windows and the app the user has in
+        front. Call it before saying
         how something is or whether it exists, and before creating something that may already
         be there; never answer that from memory. An earlier answer is out of date.
 
         Args:
-            part: Only one part: "sessions", "tasks", "flows" or "windows". Empty: all.
+            part: Only one part: "sessions", "tasks", "flows", "windows" or "place". Empty: all.
         """
         parts = self._live_parts()
         out = live.read(parts, part)
@@ -1074,8 +1077,15 @@ class EurusVoiceAgent(Agent):
     def live_changes(self) -> str:
         """A few words when a part of the live state changed since the brain last knew it,
         never the state itself: "" when nothing did. Asking marks them as known."""
-        names = live.changed(self._live_parts(), self._live_seen)
-        return live.CHANGED.format(", ".join(names)) if names else ""
+        parts = self._live_parts()
+        names = live.changed(parts, self._live_seen)
+        notes = []
+        if "place" in names:  # one line: cheaper told than asked for
+            names.remove("place")
+            notes += [live.PLACE.format(line) for line in parts["place"]()]
+        if names:
+            notes.append(live.CHANGED.format(", ".join(names)))
+        return "\n".join(notes)
 
     def _live_parts(self) -> dict:
         """The readers of the live state, from what this session has."""
@@ -1088,6 +1098,8 @@ class EurusVoiceAgent(Agent):
         if flows is not None:
             parts["flows"] = flows.live
         parts["windows"] = lambda: live.window_lines(self.windows)
+        if live.place_lines(self.place):
+            parts["place"] = lambda: live.place_lines(self.place)
         return {**parts, **self.live}
 
     @function_tool()
