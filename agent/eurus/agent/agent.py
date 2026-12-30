@@ -252,6 +252,7 @@ class EurusVoiceAgent(Agent):
         self.client = None  # the manifest's `client` block, set by the worker
         self.windows = WindowState()  # the client's open windows (add-window-layer)
         self.live = {}  # more parts of the live state, by name (eurus.agent.live)
+        self._live_seen: dict[str, int] = {}  # each part as the brain last knew it
         tools = list(tools or [])
         self.mcp_tools = list(tools)  # published after every other origin (D8)
         if reader is not None:
@@ -1064,7 +1065,17 @@ class EurusVoiceAgent(Agent):
         Args:
             part: Only one part: "sessions", "tasks", "flows" or "windows". Empty: all.
         """
-        return json.dumps(live.read(self._live_parts(), part), ensure_ascii=False)
+        parts = self._live_parts()
+        out = live.read(parts, part)
+        if out["ok"]:  # what it just read is no longer a change to tell
+            live.changed({k: v for k, v in parts.items() if k in out}, self._live_seen)
+        return json.dumps(out, ensure_ascii=False)
+
+    def live_changes(self) -> str:
+        """A few words when a part of the live state changed since the brain last knew it,
+        never the state itself: "" when nothing did. Asking marks them as known."""
+        names = live.changed(self._live_parts(), self._live_seen)
+        return live.CHANGED.format(", ".join(names)) if names else ""
 
     def _live_parts(self) -> dict:
         """The readers of the live state, from what this session has."""

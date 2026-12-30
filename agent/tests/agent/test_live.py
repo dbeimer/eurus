@@ -101,3 +101,41 @@ def test_the_tasks_guidance_asks_the_state_before_the_list():
     assert (
         'call `state` (part "tasks")' in rule and "never to find out which one needs them" in rule
     )
+
+
+def test_a_change_is_told_once_and_the_first_reading_is_not_one():
+    now = {"sessions": ["a"], "windows": ["w"]}
+    parts = {name: (lambda name=name: list(now[name])) for name in now}
+    seen: dict = {}
+    assert live.changed(parts, seen) == []  # the first reading
+    now["sessions"] = ["a", "b"]
+    assert live.changed(parts, seen) == ["sessions"]
+    assert live.changed(parts, seen) == []  # told once
+    now["windows"] = []
+    assert live.changed({"windows": parts["windows"]}, seen) == ["windows"]
+
+
+@pytest.mark.asyncio
+async def test_the_agent_tells_what_changed_in_a_few_words_never_the_state():
+    agent = EurusVoiceAgent()
+    lines = ["- eurus · Claude · «PR 33»: working"]
+    agent.live["sessions"] = lambda: list(lines)
+    assert agent.live_changes() == ""
+    lines.append("- eurus · Codex · «un secreto»: idle")
+    note = agent.live_changes()
+    assert "sessions" in note and "`state`" in note and "secreto" not in note and len(note) < 200
+    assert agent.live_changes() == ""
+    lines.pop()
+    await agent.state(None, part="sessions")  # it read it itself: nothing left to tell
+    assert agent.live_changes() == ""
+
+
+def test_the_focus_moving_is_not_a_change():
+    seen: dict = {}
+    lines = ["«Ajustes» (settings)", "«eurus» (acp), active"]
+    parts = {"windows": lambda: list(lines)}
+    assert live.changed(parts, seen) == []
+    lines[:] = ["«Ajustes» (settings), active", "«eurus» (acp)"]
+    assert live.changed(parts, seen) == []
+    lines.pop()
+    assert live.changed(parts, seen) == ["windows"]
