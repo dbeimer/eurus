@@ -28,6 +28,8 @@ node scripts/check-mcp-registry.ts         # assert-based check for the MCP stor
 
 Rust-only build: `cd src-tauri && cargo build`.
 
+En macOS, Cargo pasa el binario por `src-tauri/scripts/dev-run.sh` (runner en `src-tauri/.cargo/config.toml`), que firma `eurus-tauri` con el certificado Developer ID y el identificador de la app instalada antes de arrancarlo: así el Llavero lo reconoce tras recompilar y no vuelve a pedir acceso. Sin certificado arranca sin firmar.
+
 ## How it fits together
 
 ```
