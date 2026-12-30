@@ -28,6 +28,7 @@ from eurus.adapters.observability.logging import logger
 from eurus.application import event_types as ET
 from eurus.application import tasks as task_lines
 from eurus.application.events import emit
+from eurus.application.vault import card_file, card_names
 from eurus.config import paths
 from eurus.tools.markdown_docs import parse_frontmatter, validate_name, write_document
 from eurus.tools.recall_tool import offload
@@ -39,7 +40,6 @@ GENERAL = "general"
 REQUIRED = ("name", "tipo", "estado", "description")
 OPTIONAL = ("aliases", "padre", "ruta")
 MAX_CONTENT_CHARS = 20_000
-CARD_FILE = "PROJECT.md"
 
 
 class Card(NamedTuple):
@@ -57,8 +57,8 @@ def _dir(projects_dir: Path | None) -> Path:
 
 
 def card_path(folder: Path, name: str) -> Path:
-    """`general.md` at the top; any other card is `<name>/PROJECT.md`."""
-    return folder / f"{GENERAL}.md" if name == GENERAL else folder / name / CARD_FILE
+    """`general.md` at the top; any other card is in its own folder."""
+    return folder / f"{GENERAL}.md" if name == GENERAL else card_file(folder, name)
 
 
 def split_sections(body: str) -> dict[str, str]:
@@ -96,8 +96,6 @@ def validate_meta(meta: dict, name: str) -> str | None:
     missing = [k for k in REQUIRED if k not in meta]
     if missing:
         return f"missing {', '.join(missing)}"
-    if meta.keys() - set(REQUIRED) - set(OPTIONAL):
-        return f"unknown fields {sorted(meta.keys() - set(REQUIRED) - set(OPTIONAL))}"
     if meta["name"] != name:
         return f"name {meta['name']!r} does not match the folder {name!r}"
     if meta["tipo"] not in TYPES:
@@ -106,7 +104,7 @@ def validate_meta(meta: dict, name: str) -> str | None:
         return f"estado must be one of {', '.join(STATES)}"
     if "ruta" in meta and meta["tipo"] != "proyecto":
         return "ruta is only allowed in tipo: proyecto"
-    aliases = meta.get("aliases", [])
+    aliases = meta.get("aliases") or []
     if not isinstance(aliases, list) or any(not isinstance(a, str) for a in aliases):
         return "aliases must be a list of strings"
     return None
@@ -127,14 +125,8 @@ def load_card(path: Path) -> Card | None:
 
 def iter_cards(projects_dir: Path | None = None) -> list[Card]:
     folder = _dir(projects_dir)
-    if not folder.exists():
-        return []
-    cards = []
-    for path in sorted(folder.glob(f"*/{CARD_FILE}")):
-        card = load_card(path)
-        if card is not None:
-            cards.append(card)
-    return cards
+    cards = (load_card(card_file(folder, name)) for name in card_names(folder))
+    return [card for card in cards if card is not None]
 
 
 def load_general(projects_dir: Path | None = None) -> dict[str, str]:
@@ -159,7 +151,7 @@ def find_card(name: str, projects_dir: Path | None = None) -> tuple[str, Card | 
     exact = [c for c in cards if _fold(c.name) == wanted]
     if len(exact) == 1:
         return "ok", exact[0]
-    by_alias = [c for c in cards if any(_fold(a) == wanted for a in c.meta.get("aliases", []))]
+    by_alias = [c for c in cards if any(_fold(a) == wanted for a in c.meta.get("aliases") or [])]
     if len(by_alias) == 1:
         return "ok", by_alias[0]
     if by_alias:

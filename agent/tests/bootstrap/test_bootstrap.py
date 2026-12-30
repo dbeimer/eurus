@@ -117,6 +117,12 @@ async def test_worker_uses_shared_lifecycle_and_retains_host_greeting(monkeypatc
         "conversationResume",
         "conversationCompact",
         "conversationDelete",
+        # Ajustes → «Memoria» (adapters/livekit/memory_rpc.py).
+        "memoryStatus",
+        "memorySources",
+        "memoryPieces",
+        "memorySearch",
+        "memoryBuild",
         # Clients watch Eurus's terminals (adapters/livekit/terminal_relay.py).
         "terminalList",
         "terminalOpen",

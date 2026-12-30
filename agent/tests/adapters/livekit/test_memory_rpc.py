@@ -24,7 +24,10 @@ def rpc(tmp_path, notes):
     )
     participant = SimpleNamespace(register_rpc_method=methods.__setitem__)
     runtime = SimpleNamespace(
-        agent=SimpleNamespace(memory_index=index),
+        agent=SimpleNamespace(
+            memory_index=index,
+            notes=SimpleNamespace(status=lambda: {"enabled": True, "vault": ""}),
+        ),
         _spawn=lambda work: tasks.append(asyncio.ensure_future(work)),
     )
     memory_rpc.register(participant, runtime)
@@ -47,6 +50,7 @@ async def built(rpc, **how):
 @pytest.mark.asyncio
 async def test_status_and_build(rpc):
     before = await rpc("memoryStatus")
+    assert before["notes"] == {"enabled": True, "vault": ""}
     assert before["ok"] and before["state"] == "none" and not rpc.index.path.exists()
     await built(rpc)
     after = await rpc("memoryStatus")

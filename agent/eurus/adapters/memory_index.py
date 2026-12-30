@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
+import os
 import re
 import sqlite3
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -21,9 +23,10 @@ from eurus.tools.reading_tool import sentences
 PIECE_CHARS = 450
 EMBED_BATCH = 32
 VECTORS_WAIT_SECONDS = 2.0
+WORTH_WAITING_PIECES = 8 * EMBED_BATCH
 RANKING_DEPTH = 50
 CENTRE_FROM = 50  # with fewer pieces their mean says little
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 LOG_LINES, LOG_CHARS = 30, 300
 
 DatedText = tuple[float, str]
@@ -31,11 +34,29 @@ Stamp = str
 Sources = Mapping[str, tuple[Stamp, Callable[[], Iterable[DatedText]]]]
 
 
+def stamp_of(stat: os.stat_result) -> Stamp:
+    return f"{stat.st_mtime_ns} {stat.st_size}"
+
+
 @dataclass(frozen=True)
 class Hit:
     source: str
     at: float
     text: str
+
+
+class _Scope:
+    def __init__(
+        self, since: float | None, until: float | None, only: Collection[str] | None = None
+    ) -> None:
+        self.where = "at >= ? AND at < ?"
+        self.values: tuple[float | str, ...] = (
+            float("-inf") if since is None else since,
+            float("inf") if until is None else until,
+        )
+        if only is not None:
+            self.where += " AND source IN (SELECT value FROM json_each(?))"
+            self.values += (json.dumps(list(only)),)
 
 
 def pieces(text: str, size: int = PIECE_CHARS) -> list[str]:
@@ -54,8 +75,10 @@ class MemoryIndex:
         sources: Callable[[], Sources],
         embedder_factory: Callable[[], object] | None = None,
         model: str = "",
+        rest_per_batch: float = 0.0,
     ) -> None:
         self.path, self._sources, self._model = path, sources, model
+        self._rest_per_batch = rest_per_batch
         self._embedder_factory = embedder_factory
         self._embedder = None
         self._embedding: asyncio.Task | None = None
@@ -71,21 +94,37 @@ class MemoryIndex:
     async def search(
         self, query: str, since: float | None = None, until: float | None = None, k: int = 6
     ) -> tuple[list[Hit], bool]:
+        embedding = await self.prepare()
+        if await self.pending() <= WORTH_WAITING_PIECES:
+            await asyncio.wait({embedding}, timeout=VECTORS_WAIT_SECONDS)
+        return await self.search_indexed(query, since, until, k)
+
+    async def search_indexed(
+        self,
+        query: str,
+        since: float | None = None,
+        until: float | None = None,
+        k: int = 6,
+        only: Collection[str] | None = None,
+    ) -> tuple[list[Hit], bool]:
+        return await asyncio.to_thread(self._rank, query, _Scope(since, until, only), k)
+
+    async def prepare(self) -> asyncio.Task:
         await asyncio.to_thread(self._sync)
-        await asyncio.wait({self._start_embedding()}, timeout=VECTORS_WAIT_SECONDS)
-        return await asyncio.to_thread(self._rank, query, _span(since, until), k)
+        return self._start_embedding()
 
     async def unsaid(
         self, query: str, since: float | None = None, until: float | None = None
     ) -> list[str]:
         """The words of the query that no text of the period has, in any of their endings."""
+        scope = _Scope(since, until)
 
         def absent() -> list[str]:
             with self._db() as db:
                 return [
                     word
                     for word in dict.fromkeys(re.findall(r"\w+", query))
-                    if tokens(word) and not self._by_words(db, word, _span(since, until))
+                    if tokens(word) and not self._by_words(db, word, scope)
                 ]
 
         return await asyncio.to_thread(absent)
@@ -94,6 +133,13 @@ class MemoryIndex:
         if self._embedding is None or self._embedding.done():
             self._embedding = asyncio.create_task(self._embed_missing())
         return self._embedding
+
+    async def pending(self) -> int:
+        def without_vector() -> int:
+            with self._db() as db:
+                return db.execute("SELECT COUNT(*) FROM pieces WHERE vector IS NULL").fetchone()[0]
+
+        return await asyncio.to_thread(without_vector)
 
     async def build(self, rebuild: bool = False) -> None:
         """Creates the index without waiting for a search, or makes it again from nothing."""
@@ -179,13 +225,15 @@ class MemoryIndex:
     async def sources_between(
         self, since: float | None, until: float | None
     ) -> list[tuple[str, float]]:
+        scope = _Scope(since, until)
+
         def newest_first() -> list[tuple[str, float]]:
             self._sync()
             with self._db() as db:
                 return db.execute(
-                    "SELECT source, MAX(at) FROM pieces WHERE at >= ? AND at < ?"
+                    f"SELECT source, MAX(at) FROM pieces WHERE {scope.where}"
                     " GROUP BY source ORDER BY MAX(at) DESC",
-                    _span(since, until),
+                    scope.values,
                 ).fetchall()
 
         return await asyncio.to_thread(newest_first)
@@ -271,6 +319,8 @@ class MemoryIndex:
             );
             CREATE INDEX pieces_source ON pieces (source);
             CREATE INDEX pieces_at ON pieces (at);
+            CREATE INDEX pieces_text ON pieces (text);
+            CREATE INDEX pieces_pending ON pieces (at) WHERE vector IS NULL;
             CREATE VIRTUAL TABLE words USING fts5 (stems);
             INSERT INTO words (words, rank) VALUES ('secure-delete', 1);
             CREATE TABLE model (name TEXT);
@@ -312,9 +362,12 @@ class MemoryIndex:
         if self._embedder is None:
             return
         done, started = 0, time.monotonic()
+        batch_started = started
         try:
             while batch := await asyncio.to_thread(self._embed_batch):
                 done += batch
+                await asyncio.sleep(self._rest_per_batch * (time.monotonic() - batch_started))
+                batch_started = time.monotonic()
         except Exception as exc:
             self._note("WARNING", f"No se pudieron guardar los vectores: {exc}")
         if done:
@@ -327,8 +380,8 @@ class MemoryIndex:
             texts = [
                 text
                 for (text,) in db.execute(
-                    "SELECT text FROM pieces WHERE vector IS NULL"
-                    " GROUP BY text ORDER BY MAX(at) DESC LIMIT ?",
+                    "SELECT DISTINCT text FROM (SELECT text FROM pieces WHERE vector IS NULL"
+                    " ORDER BY at DESC LIMIT ?)",
                     (EMBED_BATCH,),
                 )
             ]
@@ -349,10 +402,11 @@ class MemoryIndex:
             db.executemany("UPDATE pieces SET vector = ? WHERE id = ? AND text = ?", missing)
         return len(missing)
 
-    def _rank(self, query: str, span: tuple[float, float], k: int) -> tuple[list[Hit], bool]:
+    def _rank(self, query: str, scope: _Scope, k: int) -> tuple[list[Hit], bool]:
         with self._db() as db:
-            by_words = self._by_words(db, query, span)
-            by_meaning = self._by_meaning(db, query, span)
+            db.execute("BEGIN")  # one snapshot: a sync meanwhile may delete what was found
+            by_words = self._by_words(db, query, scope)
+            by_meaning = self._by_meaning(db, query, scope)
             scores = dict(fuse([by_words, by_meaning]))
             # A piece still without its vector is in one list only, and any piece in both would
             # go before it: its place by words counts for the two.
@@ -374,21 +428,22 @@ class MemoryIndex:
         return list(found.values()), bool(by_meaning)
 
     @staticmethod
-    def _by_words(db, query: str, span: tuple[float, float]) -> list[tuple[int, float]]:
+    def _by_words(db, query: str, scope: _Scope) -> list[tuple[int, float]]:
         terms = " OR ".join(f'"{term}"' for term in dict.fromkeys(tokens(query)))
         if not terms:
             return []
         return db.execute(
             "SELECT p.id, -bm25(words) FROM words JOIN pieces p ON p.id = words.rowid"
-            " WHERE words MATCH ? AND p.at >= ? AND p.at < ? ORDER BY bm25(words) LIMIT ?",
-            (terms, *span, RANKING_DEPTH),
+            f" WHERE words MATCH ? AND {scope.where} ORDER BY bm25(words) LIMIT ?",
+            (terms, *scope.values, RANKING_DEPTH),
         ).fetchall()
 
-    def _by_meaning(self, db, query: str, span: tuple[float, float]) -> list[tuple[int, float]]:
+    def _by_meaning(self, db, query: str, scope: _Scope) -> list[tuple[int, float]]:
         if self._embedder is None:
             return []
         rows = db.execute(
-            "SELECT id, vector FROM pieces WHERE vector IS NOT NULL AND at >= ? AND at < ?", span
+            f"SELECT id, vector FROM pieces WHERE vector IS NOT NULL AND {scope.where}",
+            scope.values,
         ).fetchall()
         if not rows:
             return []
@@ -409,7 +464,3 @@ def _centred(query: np.ndarray, vectors: np.ndarray) -> tuple[np.ndarray, np.nda
     query, vectors = query - mean, vectors - mean
     lengths = np.linalg.norm(vectors, axis=1, keepdims=True)
     return query / (np.linalg.norm(query) or 1.0), vectors / np.where(lengths > 0, lengths, 1.0)
-
-
-def _span(since: float | None, until: float | None) -> tuple[float, float]:
-    return (float("-inf") if since is None else since, float("inf") if until is None else until)

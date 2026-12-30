@@ -10,6 +10,7 @@ espacio.
 | Siempre cargada | `eurus/memory/MEMORY.md` | Las pocas notas útiles en cualquier conversación: entorno, convenciones | 2200 caracteres: la nota nueva que no cabe va al archivo |
 | Se busca | `eurus/memory/ARCHIVE.md` | Todo lo demás que siga siendo cierto: personas, fechas, decisiones, detalles | Sin límite |
 | Se busca | `storage/conversations/` | Las conversaciones pasadas, enteras ([conversation-resume.md](conversation-resume.md)) | Sin límite |
+| Se busca | Tu bóveda de Obsidian (si la usas) y `projects.dir` | Tus notas: lo que quieres saber o consultar después ([notes.md](notes.md)) | Sin límite |
 
 La memoria a corto plazo es la conversación en curso. Los archivos son Markdown, una entrada por
 línea (`- …`), y se pueden editar a mano. Las entradas del archivo llevan delante su día
@@ -42,6 +43,8 @@ sesión y entra en las instrucciones de la próxima.
 | `query` | Lo que se busca. Vacío: las conversaciones del periodo, con su título y resumen |
 | `since`, `until` | Primer y último día: fecha (`2026-12-18`) o días atrás (`14`) |
 | `conversation` | Id de una conversación, para leerla entera; lo largo va por `recall` |
+| `where` | `memory` o `notes`; vacío, las dos: 3 fragmentos de memoria y hasta 4 de notas |
+| `note` | Nombre de una nota, para leerla entera, o `Nombre#Encabezado` |
 
 Devuelve 6 fragmentos con su fecha y su origen, y el día de hoy, para que «la semana pasada» se
 pueda situar. La usa el modelo cuando la necesita (`MEMORY_SEARCH_GUIDANCE`): no se añade nada a
@@ -76,7 +79,8 @@ vez y sale una sola vez en los resultados.
 Guardar una entrada con `memory` calcula su vector en segundo plano, sin esperar a la búsqueda.
 
 El modelo (~130 MB) se descarga la primera vez que se busca, no al arrancar. Una búsqueda espera
-los vectores 2 s como mucho: mientras faltan, responde solo por palabras, lo dice, y el resto se
+los vectores 2 s como mucho, y nada si faltan muchos: mientras faltan, responde solo por palabras, lo
+dice, y el resto se
 calcula en segundo plano para la siguiente. Sin conexión ni modelo sigue buscando por palabras.
 Nada sale del equipo, salvo lo que el modelo de voz lee en la respuesta.
 
@@ -95,9 +99,14 @@ Ajustes → «Memoria» muestra cómo se hace el índice. Mirarlo nunca lo crea.
 | Parte | Qué muestra |
 |---|---|
 | Índice | El estado (sin crear, indexando, listo, solo por palabras), la barra y los recuentos de fuentes, fragmentos y vectores. «Crear índice» no espera a la primera búsqueda; «Rehacer» lo borra y lo vuelve a sacar de los archivos |
+| Notas de Obsidian | La bóveda en uso o que no hay ninguna, cuántas notas hay indexadas, el botón para elegirla y el interruptor «Usar mis notas de Obsidian» ([notes.md](notes.md)). Vale al momento, sin reiniciar |
+| Proyectos | La carpeta de proyectos y el botón para elegir otra, dentro o fuera de la bóveda (`projects.dir`). Pide confirmar y cuenta al reiniciar Eurus |
 | Probar búsqueda | Los 6 fragmentos que encontraría Eurus, con su origen y fecha, y si se buscó por significado. Sin índice, lo crea |
-| Indexado | Cada conversación y el archivo de memoria, con sus fragmentos. Lo borrado desaparece |
+| Indexado | (Sin las notas, que tienen su propio índice.) Cada conversación y el archivo de memoria, con sus fragmentos. Lo borrado desaparece |
 | Registro | Las últimas 30 líneas desde que se inició Eurus: lecturas, vectores y fallos del modelo. Lo anterior, en el log del agente |
+
+«Probar búsqueda» mira la memoria, no las notas. Los ajustes de las notas se guardan con
+`setAgentConfig` (`notes.enabled`, `notes.vault`).
 
 Si el modelo no carga, se vuelve a intentar al reiniciar Eurus, no al rehacer.
 
@@ -107,7 +116,7 @@ RPC en `eurus/adapters/livekit/memory_rpc.py`; con un error de la base responden
 
 | RPC | Pide | Responde |
 |---|---|---|
-| `memoryStatus` | | `state` (`none`, `indexing`, `words`, `ready`), `read`, `total`, `sources`, `pieces`, `vectors`, `model`, `log` |
+| `memoryStatus` | | `state` (`none`, `indexing`, `words`, `ready`), `read`, `total`, `sources`, `pieces`, `vectors`, `model`, `log`, `notes` (`enabled`, `vault`, `chosen`, `projects`, `projects_inside`, `indexing`, `indexed`) |
 | `memorySources` | `offset` | `sources` (`name`, `title`, `pieces`, `vectors`, `at`), hasta 100, y `next` |
 | `memoryPieces` | `source`, `offset` | `pieces` (`at`, `text`, `vector`), hasta 20, y `next` |
 | `memorySearch` | `query` | `hits` (`source`, `title`, `at`, `text`), `by_meaning` |

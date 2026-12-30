@@ -529,6 +529,7 @@ def _agent_config(runtime, voice, screen, base: dict | None = None):
         "bridge": voice.cfg.update,
         "pipeline.endpointing": lambda o: runtime.session.update_options(endpointing_opts=o),
         "files": runtime.agent.files.update,
+        "notes": lambda o: runtime._spawn(runtime.agent.notes.configure(o)),
         "screen": lambda o: setattr(screen, "width", o["width"]),
         "conversation": _configure_conversation,
         # A new index and a rebuild: the published tools and the prompt change in this turn.
