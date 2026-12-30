@@ -92,3 +92,12 @@ async def test_the_agent_answers_state_and_always_publishes_it():
     }
     assert json.loads(await agent.state(None, part="windows")).keys() == {"ok", "windows"}
     assert "state" in agent.search.published({"state", "web_search"}, {}, set())
+
+
+def test_the_tasks_guidance_asks_the_state_before_the_list():
+    from eurus.agent.guidance import TASKS_GUIDANCE
+
+    rule = " ".join(TASKS_GUIDANCE.split())
+    assert (
+        'call `state` (part "tasks")' in rule and "never to find out which one needs them" in rule
+    )
