@@ -537,6 +537,8 @@ class SessionRuntime:
             llm = getattr(self.session, "llm", None)
             if hasattr(llm, "live_state") and hasattr(agent, "live_state"):
                 llm.live_state = agent.live_state  # an ACP brain: only with a clean session
+            if hasattr(llm, "live_changes") and hasattr(agent, "live_changes"):
+                llm.live_changes = agent.live_changes  # a few words with the turn, if any
             if hasattr(llm, "eager_tools") and hasattr(agent, "eager_tools"):
                 llm.eager_tools = agent.eager_tools
             if hasattr(agent, "event_context"):
