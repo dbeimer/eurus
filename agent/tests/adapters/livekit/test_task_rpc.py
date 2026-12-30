@@ -1299,5 +1299,5 @@ async def test_live_lines_are_a_fraction_of_the_list(engine):
     for n in range(5):
         await add(engine, f"Tarea número {n}")
     lines = engine.live([])
-    assert len(lines) == 5 and lines[0].startswith("demo/") and "«Tarea número 0»" in lines[0]
-    assert len("\n".join(lines)) < len(await engine._task_tool({"action": "list"})) / 2
+    assert lines[:2] == ["demo/tarea-numero-0", "demo/tarea-numero-1"] and len(lines) == 5
+    assert len("\n".join(lines)) * 4 < len(await engine._task_tool({"action": "list"}))
