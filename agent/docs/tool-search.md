@@ -71,7 +71,7 @@ del prompt del proveedor se conserva.
 
 | Grupo | Cuáles | Cómo llegan al modelo |
 |---|---|---|
-| Directas | `tool_search.core`, por defecto solo las que tus palabras no piden: `memory` (guardar sin que lo pidas), `memory_search` (acordarse antes de decir que no lo sabe), `recall` (leer un resultado largo por su `ref`), `resume_last_conversation` (el «sí» a la oferta), `sleep`, `stay_silent` y `script_run` (modo código) | publicadas siempre |
+| Directas | `tool_search.core`, por defecto solo las que tus palabras no piden: `memory` (guardar sin que lo pidas), `memory_search` (acordarse antes de decir que no lo sabe), `recall` (leer un resultado largo por su `ref`), `resume_last_conversation` (el «sí» a la oferta), `sleep`, `stay_silent`, `goals_review` (el cierre al despedirte) y `script_run` (modo código) | publicadas siempre |
 | Contextos activos | las de `code`, `permission`, `pdf`, `canvas`… mientras están activos (ver [tool-contexts](tool-contexts.md)) | publicadas mientras dure el contexto |
 | Cargadas | las que el modelo cargó con `tool_load` (contexto `loaded`) y las de una skill cargada (`skill:<nombre>`, su `tools:`; ver [skills](skills.md)) | el modelo carga las de una tarea de varios pasos (un uso puntual va por `tool_call`, regla en `TOOL_SEARCH_GUIDANCE`); publicadas hasta que las descarga (`tool_load` con `unload`) o se reinicia la conversación; al cargar, la respuesta sigue en un turno encadenado que ya las ve |
 | Meta | `tool_call`, `tool_find` (`count`: cuántas pide el modelo; mínimo 5, máximo `top_k`), `tool_load` | publicadas |

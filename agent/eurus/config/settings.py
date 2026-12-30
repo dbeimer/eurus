@@ -214,6 +214,7 @@ def conversation_options(value: Any) -> dict:
         "context_keep": 30,
         "context_window": 20,
         "answer_wait_seconds": 10,
+        "break_after_hours": 3,
     }
     supplied = dict(_mapping(value, "conversation"))
     if supplied.keys() - options.keys():
@@ -233,6 +234,24 @@ def conversation_options(value: Any) -> dict:
     wait = options["answer_wait_seconds"]
     if isinstance(wait, bool) or not isinstance(wait, int | float) or wait < 0:
         raise ConfigurationError("conversation.answer_wait_seconds: usa segundos, 0 o más")
+    hours = options["break_after_hours"]
+    if isinstance(hours, bool) or not isinstance(hours, int | float) or hours < 0:
+        raise ConfigurationError("conversation.break_after_hours: usa horas, 0 o más")
+    return options
+
+
+def dataset_options(value: Any) -> dict:
+    """Validate `dataset`: the record of LLM calls kept for training (docs/dataset.md)."""
+    options = {"enabled": False, "keep_days": 0, "max_mb": 500}
+    supplied = _mapping(value, "dataset")
+    if supplied.keys() - options.keys():
+        raise ConfigurationError("dataset: clave desconocida")
+    options.update(supplied)
+    if type(options["enabled"]) is not bool:
+        raise ConfigurationError("dataset.enabled: usa true o false")
+    for key, low in (("keep_days", 0), ("max_mb", 1)):
+        if type(options[key]) is not int or options[key] < low:
+            raise ConfigurationError(f"dataset.{key}: usa un entero mayor o igual a {low}")
     return options
 
 
@@ -381,6 +400,40 @@ def tasks_options(value: Any) -> dict:
     return options
 
 
+def routines_options(value: Any) -> dict:
+    options = {"model": "", **_mapping(value, "routines")}
+    if options.keys() != {"model"}:
+        raise ConfigurationError("routines: clave desconocida")
+    model = options["model"] = options["model"] or ""
+    if not isinstance(model, str) or (model and not all(model.partition("/"))):
+        raise ConfigurationError("routines.model: usa un texto «proveedor/modelo»")
+    return options
+
+
+def reviews_options(value: Any) -> dict:
+    from eurus.application.reviews import NO_WEEK, QUESTIONS, WEEKDAYS
+
+    options = {
+        "day_at": "",
+        "week_day": NO_WEEK,
+        "day_questions": QUESTIONS["day"],
+        "week_questions": QUESTIONS["week"],
+        **_mapping(value, "reviews"),
+    }
+    if len(options) != 4:
+        raise ConfigurationError("reviews: clave desconocida")
+    at = options["day_at"] = options["day_at"] or ""
+    if not isinstance(at, str) or (at and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at)):
+        raise ConfigurationError("reviews.day_at: usa una hora HH:MM, o déjala vacía")
+    _choice(options["week_day"], "reviews.week_day", (NO_WEEK, *WEEKDAYS))
+    for key in ("day_questions", "week_questions"):
+        asked = options[key]
+        if not isinstance(asked, list) or not all(isinstance(q, str) for q in asked):
+            raise ConfigurationError(f"reviews.{key}: usa una lista de preguntas")
+        options[key] = [" ".join(q.split()) for q in asked if q.strip()]
+    return options
+
+
 def tool_context_options(value: Any) -> dict:
     """`tool_contexts.exclude`: per context, the tools the user handles in the window. A list
     present replaces the default; an empty one re-enables everything (docs/tool-contexts.md)."""
@@ -408,6 +461,23 @@ def screen_options(value: Any) -> dict:
     options.update(supplied)
     if type(options["width"]) is not int or options["width"] <= 0:
         raise ConfigurationError("screen.width: usa un entero positivo")
+    return options
+
+
+def place_options(value: Any) -> dict:
+    """Validate `place` (docs/live-state.md): how much Eurus may know of where the user is
+    (`off`: nothing, `app`: app and window, `content`: may also look) and the private apps."""
+    options = {"level": "app", "exclude": []}
+    supplied = _mapping(value, "place")
+    if supplied.keys() - options.keys():
+        raise ConfigurationError("place: clave desconocida")
+    options.update(supplied)
+    if options["level"] not in ("off", "app", "content"):
+        raise ConfigurationError("place.level: usa off, app o content")
+    exclude = options["exclude"]
+    if not isinstance(exclude, list) or any(not isinstance(n, str) for n in exclude):
+        raise ConfigurationError("place.exclude: usa una lista de nombres de app")
+    options["exclude"] = [n.strip() for n in exclude if n.strip()]
     return options
 
 
@@ -586,11 +656,11 @@ class _UniqueLoader(yaml.SafeLoader):
 
 # Direct by default only the tools the user's words do not ask for, so a search on them would
 # miss: saving to memory unasked and looking back in it, reading an offloaded result
-# (`recall ref`), the "yes" to the offer of the last conversation, going quiet, and code mode's
-# chains. Everything else is found.
+# (`recall ref`), the "yes" to the offer of the last conversation, going quiet, the review when
+# they say goodbye for the day, and code mode's chains. Everything else is found.
 TOOL_SEARCH_CORE = [
     "memory", "memory_search", "recall", "resume_last_conversation", "sleep", "stay_silent",
-    "script_run",
+    "goals_review", "script_run",
 ]  # fmt: skip
 # evals/tool_search/sweep.py with embeddings, chosen on half the queries.
 TOOL_SEARCH_RANKING = {
@@ -666,6 +736,37 @@ def tool_search_options(value: Any) -> dict:
     return options
 
 
+GUEST_PROVIDERS = (*LLM_PROVIDERS, "realtime")
+
+
+def guests_options(value: Any) -> dict:
+    """Validate `guests`: agents Eurus can hand the conversation to (docs/guests.md)."""
+    guests = {}
+    for name, spec in _mapping(value, "guests").items():
+        key = f"guests.{name}"
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", name):
+            raise ConfigurationError(f"{key}: usa minúsculas, cifras, guion o guion bajo")
+        options = {"description": "", "instructions": "", "llm": {}, "share_turns": 6}
+        supplied = _mapping(spec, key)
+        if supplied.keys() - options.keys():
+            raise ConfigurationError(f"{key}: clave desconocida")
+        options.update(supplied)
+        for field in ("description", "instructions"):
+            if not isinstance(options[field], str) or not options[field].strip():
+                raise ConfigurationError(f"{key}.{field}: se requiere un texto")
+        model = dict(_mapping(options["llm"], f"{key}.llm"))
+        if model.keys() - {"provider", "model", "voice"}:
+            raise ConfigurationError(f"{key}.llm: clave desconocida")
+        _choice(model.get("provider"), f"{key}.llm.provider", GUEST_PROVIDERS)
+        for field in ("model", "voice"):
+            if field in model and (not isinstance(model[field], str) or not model[field].strip()):
+                raise ConfigurationError(f"{key}.llm.{field}: se requiere un texto")
+        if type(options["share_turns"]) is not int or options["share_turns"] < 0:
+            raise ConfigurationError(f"{key}.share_turns: usa un entero, 0 o más")
+        guests[name] = {**options, "llm": model}
+    return guests
+
+
 def _mapping(value: Any, key: str) -> dict:
     if not isinstance(value, dict):
         raise ConfigurationError(f"{key}: se requiere un objeto YAML")
@@ -697,12 +798,24 @@ class Settings:
         return tool_scripts_options(self.data.get("tool_scripts", {}))
 
     @property
+    def dataset(self) -> dict:
+        return dataset_options(self.data.get("dataset", {}))
+
+    @property
     def tool_search(self) -> dict:
         return tool_search_options(self.data.get("tool_search", {}))
 
     @property
     def tasks(self) -> dict:
         return tasks_options(self.data.get("tasks", {}))
+
+    @property
+    def routines(self) -> dict:
+        return routines_options(self.data.get("routines", {}))
+
+    @property
+    def reviews(self) -> dict:
+        return reviews_options(self.data.get("reviews", {}))
 
     @property
     def projects_dir(self) -> Path:
@@ -806,6 +919,9 @@ def settings_from_dict(
     _choice(
         pipeline.get("turn_detection", "model"), "pipeline.turn_detection", TURN_DETECTION_MODES
     )
+    threshold = pipeline.get("turn_threshold", 0.6)
+    if type(threshold) not in (int, float) or not 0 <= threshold <= 1:
+        raise ConfigurationError("pipeline.turn_threshold: usa un número entre 0 y 1")
     if "macos_stt" in pipeline:
         macos_stt_options(pipeline["macos_stt"])
     if "macos_tts" in pipeline:
@@ -826,6 +942,8 @@ def settings_from_dict(
         tool_search_options(data["tool_search"])
     if "screen" in data:
         screen_options(data["screen"])
+    if "place" in data:
+        place_options(data["place"])
     if "files" in data:
         files_options(data["files"])
     if "projects" in data:
@@ -834,10 +952,18 @@ def settings_from_dict(
         notes_options(data["notes"])
     if "tasks" in data:
         tasks_options(data["tasks"])
+    if "routines" in data:
+        routines_options(data["routines"])
+    if "reviews" in data:
+        reviews_options(data["reviews"])
     if "reading" in data:
         reading_options(data["reading"])
     if "conversation" in data:
         conversation_options(data["conversation"])
+    if "dataset" in data:
+        dataset_options(data["dataset"])
+    if "guests" in data:
+        guests_options(data["guests"])
     if "mailbox" in data:
         mailbox_options(data["mailbox"])
     if "tool_contexts" in data:

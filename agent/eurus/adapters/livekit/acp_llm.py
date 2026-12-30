@@ -664,7 +664,20 @@ class AcpLLM(llm.LLM):
         return sid
 
     async def _reattach(self) -> None:
+        """The host connection is new. A turn in progress died with the old host (Eurus itself
+        may have restarted it, `acp_restart_host`): nobody will end it, so it ends here and the
+        next step sends what the agent has not seen, the tool's result included, to the
+        reopened session."""
         self._attached = False
+        if self._turn is None:
+            return
+        # ponytail: a dropped socket with the host alive lands here too; its turn is cancelled
+        # by the `busy` path of the next prompt. Tell them apart if that ever repeats a reply.
+        logger.info("ACP LLM | turno {} cerrado: el host se reinició", self._turn)
+        self._turn = None
+        self._fail_pending()
+        self._delivered.clear()  # what went in through MCP died with it
+        self._push({"ev": "closed", "message": "el host ACP se reinició"})
 
     def _cancel(self) -> None:
         self._turn = None

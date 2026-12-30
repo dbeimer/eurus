@@ -2,6 +2,7 @@
 
 import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from livekit.agents import llm
@@ -147,14 +148,58 @@ async def test_the_app_in_front_is_told_whole_when_it_changes_and_read_with_stat
     assert agent.live_changes() == "" and "place" not in agent._live_parts()
     agent.place = {"app": "Terminal"}
     assert agent.live_changes() == ""  # first reading: the clean session already carries it
-    assert agent.live_state() == "the user has Terminal in front"
+    assert agent.live_state() == "the user has Terminal in front; looking allowed: no"
     agent.place = {"app": "DaVinci\nResolve " + "x" * 200}
     note = agent.live_changes()
     assert note.startswith("[Estado] Ahora: the user has DaVinci Resolve x")
     assert "`state`" not in note
-    assert "\n" not in note and len(note) < 130
+    assert "\n" not in note and len(note) < 140
     assert agent.live_changes() == ""
     assert json.loads(await agent.state(None, part="place"))["place"][0].startswith("the user has")
+
+
+def test_the_place_line_carries_the_window_title_cut_to_fit():
+    place = {"app": "Code", "window": "live.py\n— eurus"}
+    assert live.place_lines(place) == [
+        "the user has Code in front, window «live.py — eurus»; looking allowed: no"
+    ]
+    content = {"level": "content", "exclude": []}
+    assert live.place_lines(place, content)[0].endswith("; looking allowed: yes")
+    (long,) = live.place_lines({"app": "x" * 200, "window": "t" * 300}, content)
+    assert len(long) == live.PLACE_MAX and long.endswith("…»; looking allowed: yes")
+
+
+def test_level_off_tells_nothing_and_a_private_app_is_told_without_name_or_title():
+    place = {"app": "Signal", "window": "Chat con Ana"}
+    assert live.place_lines(place, {"level": "off", "exclude": []}) == []
+    (line,) = live.place_lines(place, {"level": "content", "exclude": ["signal"]})
+    assert line == "the user is in a private app; looking allowed: no"
+    agent = EurusVoiceAgent()
+    agent.place = {"app": "Terminal"}
+    assert agent.live_changes() == ""
+    agent.place_options["exclude"] = ["SIGNAL"]
+    agent.place = place  # the brain is told it left Terminal, never where to
+    assert agent.live_changes() == f"[Estado] Ahora: {line}."
+    agent.place_options["level"] = "off"
+    assert agent.live_state() == "" and "place" not in agent._live_parts()
+
+
+@pytest.mark.asyncio
+async def test_look_at_screen_refuses_by_level_and_over_a_private_app(monkeypatch):
+    from eurus.agent import agent as agent_module
+
+    monkeypatch.setattr(agent_module, "emit", AsyncMock())
+    agent = EurusVoiceAgent()
+    agent.place = {"app": "Signal"}
+    assert "looking is off" in await agent.look_at_screen(None)  # level `app`, nothing shared
+    agent.place_options["level"] = "content"
+    assert (await agent.look_at_screen(None)).startswith("screen not shared")
+    agent.screen = SimpleNamespace(frame="data:image/png;base64,AAAA", width=1280)
+    agent.place_options.update(level="app", exclude=["signal"])
+    assert (await agent.look_at_screen(None)).startswith("private app in front")
+    agent.place_options["exclude"] = []
+    agent._attach = AsyncMock()  # a screen the user shared themselves: allowed at any level
+    assert (await agent.look_at_screen(None)).startswith("frame attached")
 
 
 @pytest.mark.asyncio

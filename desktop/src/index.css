@@ -828,6 +828,13 @@ html.eu-framed #root > .eu-card { background: none; }
    apart, and the window grows upward (inputFit). */
 .eu-compact > .eu-compact-menus { flex: none; }
 .eu-compact-menus:empty { display: none; }
+/* Eurus' `info` card in voice mode: a box of its own over the pill, scrolling past its height. */
+.eu-compact > .eu-compact-card { flex: none; cursor: auto; }
+.eu-compact-card > div { max-height: 400px; overflow-y: auto; padding: var(--eu-gap) 34px var(--eu-gap) var(--eu-gap); }
+.eu-compact-card > .eu-ghost { position: absolute; top: 6px; right: 6px; z-index: 1; }
+/* Eurus took the turn as heard (useHeardSignal): the voice bar lights up for a moment. */
+:root[data-heard] .eu-voice-bar { animation: eu-heard 250ms ease-out; }
+@keyframes eu-heard { from { background-color: rgb(var(--ink) / 0.22); } }
 .eu-compact-menus :is(.eu-slash-wrap, .eu-slash-preview) { position: static; }
 .eu-compact-menus .eu-slash { border: 0; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 .eu-compact-menus .eu-slash-preview { width: fit-content; margin: 6px 6px 0; }
@@ -1139,7 +1146,7 @@ html.eu-framed #root > .eu-card { background: none; }
 .eu-header .eu-winctl[aria-pressed="false"]:not(:hover) { color: rgb(var(--ink) / 0.4); }
 .eu-header .eu-winctl[aria-pressed="true"] { color: rgb(var(--ink)); }
 /* A box's bin (agents): always in view; armed by the first click it turns red. */
-.eu-header .eu-del[data-armed] { color: var(--color-danger); background: rgb(var(--ink) / 0.06); }
+.eu-del[data-armed] { color: var(--color-danger); background: rgb(var(--ink) / 0.06); }
 /* Agents window: the line between two boxes, visible on hover or while dragged. */
 .eu-grid-line { border-radius: 4px; transition: background 0.12s; touch-action: none; }
 .eu-grid-line:hover, .eu-grid-line:active { background: rgb(var(--ink) / 0.14); }
@@ -1327,9 +1334,10 @@ html.eu-framed #root > .eu-card { background: none; }
 .eu-ctx-group .eu-pane-label > .eu-ctx-mode { margin-left: 8px; }
 .eu-ctx-tool > .eu-pane-name { flex: 0 1 auto; }
 .eu-ctx-tool > .eu-pane-note { flex: 1 1 0; }
-.eu-ctx-chip { flex-shrink: 0; margin-left: auto; height: 18px; padding: 0 8px; border: 0; border-radius: 9px; background: transparent; color: var(--color-fg-secondary); font-size: 10.5px; cursor: pointer; }
-.eu-ctx-chip:hover { background: rgb(var(--ink) / 0.07); color: rgb(var(--ink) / 0.9); }
-.eu-ctx-chip[data-direct="true"] { background: rgb(var(--ink) / 0.14); color: rgb(var(--ink)); }
+.eu-ctx-tool > .eu-chip { margin-left: auto; }
+.eu-chip { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; height: 18px; padding: 0 8px; border: 0; border-radius: 9px; background: transparent; color: var(--color-fg-secondary); font-size: 10.5px; cursor: pointer; }
+.eu-chip:hover { background: rgb(var(--ink) / 0.07); color: rgb(var(--ink) / 0.9); }
+.eu-chip[aria-pressed="true"] { background: rgb(var(--ink) / 0.14); color: rgb(var(--ink)); }
 /* Each group a faint panel (fill, no border: not a field), its title over a hairline. */
 .eu-ctx-group { margin-bottom: 12px; padding: 4px 12px 8px; border-radius: 10px; background: rgb(var(--ink) / 0.03); outline: 1px dashed transparent; outline-offset: 2px; transition: outline-color 0.15s; }
 .eu-ctx-group > .eu-pane-label { margin: 6px 0 4px; padding-bottom: 6px; border-bottom: 1px solid transparent; border-image: var(--eu-line); }

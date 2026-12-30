@@ -158,6 +158,8 @@ class Core:
         # `prompt` callers waiting for the end of their turn, by turnId.
         self.waiters: dict[str, asyncio.Future] = {}
         self.persisting = True
+        # Saved sessions a restart has not loaded yet, by id: `persist` keeps writing them.
+        self.restoring: dict[str, dict] = {}
 
     def send(self, client: int, msg: dict) -> None:
         if c := self.clients.get(client):
@@ -238,6 +240,8 @@ class Core:
             for s in (self.sessions.get(i) for i in self.order)
             if s is not None and (not s.starting or s.session_id is not None)
         ]
+        have = {e["id"] for e in listed}
+        listed += [p for i, p in self.restoring.items() if i not in have]
         path = state_file()
         tmp = path.with_suffix(".json.tmp")
         try:

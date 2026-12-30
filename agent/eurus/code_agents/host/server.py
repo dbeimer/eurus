@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import glob
 import json
 import os
 import subprocess
@@ -195,6 +196,7 @@ async def handle(cid: int, op: str, m: dict):
         c.changed()
         return {"ok": True}
     if op == "end":
+        CORE.restoring.pop(_required(m, "id"), None)  # closed on purpose: not for the next start
         S.end(_required(m, "id"))
         return {"ok": True}
     raise HostError(f"unknown op: {op}")
@@ -235,17 +237,20 @@ def adopt_shell_path() -> None:
             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10,
         ).stdout  # fmt: skip
         parts = out.split(mark)
-        shell = parts[1].strip() if len(parts) > 2 else ""
-    except (OSError, subprocess.SubprocessError):
-        shell = ""
+        shell, why = (parts[1].strip() if len(parts) > 2 else ""), "no PATH in its output"
+    except (OSError, subprocess.SubprocessError) as exc:
+        shell, why = "", repr(exc)
     if "/" in shell:
         dirs = shell.split(":")
         dirs += [d for d in current.split(":") if d and d not in dirs]
     else:
         # Shell failed or was too slow: at least the usual install dirs.
         h = os.environ.get("HOME", "")
+        S.log(f"login shell PATH failed ({why}): using the usual install dirs")
+        # ponytail: every installed node, by name (v9 before v22); nvm's default if it matters.
+        nvm = sorted(glob.glob(f"{h}/.nvm/versions/node/*/bin"), reverse=True)
         dirs = ["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", f"{h}/.local/bin",
-                f"{h}/.cargo/bin", f"{h}/.orbstack/bin", current]  # fmt: skip
+                f"{h}/.cargo/bin", f"{h}/.orbstack/bin", *nvm, current]  # fmt: skip
     os.environ["PATH"] = ":".join(dirs)
 
 

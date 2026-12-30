@@ -7,6 +7,7 @@ import { hintStyle, Section, Tab, Toggle } from './SettingsSection'
 const CASES: [SoundCase, string, string][] = [
   ['thinking', 'Pensar', 'Eurus prepara una respuesta y tarda más de un segundo.'],
   ['mic', 'Micrófono', 'El micrófono se activa.'],
+  ['heard', 'Te escuché', 'Eurus da por oído lo que acabas de decir, antes de responder.'],
   ['tools', 'Herramientas', 'Eurus usa una herramienta que tarda en responder, o trabaja un agente externo en la llamada.'],
 ]
 

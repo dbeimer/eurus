@@ -132,3 +132,30 @@ async def test_a_command_that_outlives_the_wait_broadcasts_done_with_its_output(
     ]
     quick = await client.call("run", id="eurus:w", command="echo hola", wait=5)
     assert "command_id" not in quick and len(done) == 1  # finished inside the wait: no event
+
+
+@pytest.mark.asyncio
+async def test_open_terminals_come_back_with_the_next_host(tmp_path):
+    state, work = tmp_path / "terminals.json", tmp_path / "work"
+    work.mkdir()
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    first = H.Host(state)
+    first.open("eurus:a", str(work), "Obra")
+    first.open("eurus:b", str(gone))
+    first.open("eurus:c", str(work))
+    await first.handle(0, {"op": "close", "id": "eurus:c"})  # closed on purpose: forgotten
+    for t in list(first.terminals.values()):  # the host dies: its shells with it
+        t.kill()
+        first._exited(t)
+    gone.rmdir()
+
+    second = H.Host(state)
+    second.reopen()
+    try:
+        assert sorted(second.terminals) == ["eurus:a", "eurus:b"]
+        a, b = second.terminals["eurus:a"], second.terminals["eurus:b"]
+        assert (a.cwd, a.title, b.cwd) == (str(work), "Obra", str(Path.home()))
+    finally:
+        for t in list(second.terminals.values()):
+            t.kill()

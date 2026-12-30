@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { useVoiceAssistant } from '@livekit/components-react'
+import { agentRpc, type Reply } from '../lib/agentRpc'
 import type { Criterion, ModelOffer } from '../lib/eurusCard'
+import { recall, remember } from '../lib/lastSeen'
 
 /** A task as Eurus gives it (eurus-agent docs/tasks.md). */
 export interface Task {
@@ -36,8 +38,6 @@ export interface TaskDetail extends Task {
   contextFiles?: string[]
 }
 
-type Reply = { ok?: boolean; code?: string; rpcError?: string }
-
 const WHY: Record<string, string> = {
   stale_review: 'El documento cambió: revísalo otra vez',
   model_unavailable: 'Ese modelo ya no está disponible: elige otro',
@@ -48,10 +48,7 @@ const WHY: Record<string, string> = {
 /** What went wrong with an action, in words; null when nothing did. */
 export const whyNot = (r: Reply | null) => (!r ? 'Sin conexión con Eurus' : r.ok ? null : WHY[r.code ?? ''] ?? r.code ?? 'error')
 
-export async function taskRpc<T>(method: 'taskList' | 'taskGet' | 'taskAction', payload: object): Promise<(T & Reply) | null> {
-  const reply = (await window.eurus?.agentRpc(method, payload).catch(() => null)) as (T & Reply) | null
-  return !reply || reply.rpcError ? null : reply
-}
+export const taskRpc = <T,>(method: 'taskList' | 'taskGet' | 'taskAction', payload: object) => agentRpc<T>(method, payload)
 
 /** Eurus' `eurus.tasks` attribute: the revision to read again at, and how many wait. */
 export function useTasksState(): { connected: boolean; rev: number; waiting: number } {
@@ -61,19 +58,22 @@ export function useTasksState(): { connected: boolean; rev: number; waiting: num
   return { connected: !!useVoiceAssistant().agent, rev: state.rev ?? 0, waiting: state.waiting ?? 0 }
 }
 
-/** `null` until Eurus answers: not the same as no tasks. */
+type TaskList = { tasks: Task[]; projects?: string[]; active?: string | null }
+
+/** `null` until Eurus answers for the first time ever: not the same as no tasks. Before it answers
+ *  (or without the call) the list is the last one seen, so the window is never empty while waiting. */
 export function useTasks(done: boolean): { tasks: Task[] | null; projects: string[]; active: string | null; reload: () => void } {
   const { connected, rev } = useTasksState()
-  const [tasks, setTasks] = useState<Task[] | null>(null)
-  const [projects, setProjects] = useState<string[]>([])
-  const [active, setActive] = useState<string | null>(null)
+  const name = `tasks.${done}`
+  const [list, setList] = useState<TaskList | null>(() => recall<TaskList>(name))
   const reload = useCallback(() => {
-    void taskRpc<{ tasks: Task[]; projects?: string[]; active?: string | null }>('taskList', { done }).then((r) => {
-      setTasks(r?.tasks ?? null); setProjects(r?.projects ?? []); setActive(r?.active ?? null)
+    void taskRpc<TaskList>('taskList', { done }).then((r) => {
+      if (r?.tasks) remember(name, { tasks: r.tasks, projects: r.projects, active: r.active })
+      setList(r?.tasks ? r : recall<TaskList>(name))
     })
-  }, [done])
-  useEffect(() => { if (connected) reload(); else setTasks(null) }, [connected, rev, reload])
-  return { tasks, projects, active, reload }
+  }, [done, name])
+  useEffect(() => { if (connected) reload(); else setList(recall<TaskList>(name)) }, [connected, rev, reload, name])
+  return { tasks: list?.tasks ?? null, projects: list?.projects ?? [], active: list?.active ?? null, reload }
 }
 
 export function useNewTask(project: string, onAdded: () => void) {

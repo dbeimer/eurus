@@ -217,7 +217,8 @@ LISTS = {
     ("acp_session", "list"): "Lista de sesiones consultada",
     ("state", ""): "Estado consultado",  # eurus.agent.live: no action, its `part` is the ref
 }
-ALWAYS = META_TOOLS | {"state"}  # published whatever the core list says
+# Published whatever the core list says. `hand_over` changes the agent: not through `tool_call`.
+ALWAYS = META_TOOLS | {"state", "hand_over"}
 STALE_LIMIT = 20_000  # characters already told before a batch goes: each one costs the cache
 STALE_NOTE = "ya no vale: vuelve a consultarla"
 TOLD = "ya dicho"

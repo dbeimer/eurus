@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import fcntl
 import json
 import os
 import re
@@ -23,19 +22,19 @@ from eurus.adapters.livekit import judging
 from eurus.adapters.livekit.factory import build_llm
 from eurus.adapters.livekit.llm_text import complete as llm_complete
 from eurus.adapters.livekit.proactive import TextSource
-from eurus.adapters.task_file import GENERAL, TaskError, TaskFiles
+from eurus.adapters.task_file import GENERAL, PROGRESS, TaskError, TaskFiles
 from eurus.agent.tool_search import live_list, user_spoke, without_empty
 from eurus.application import flows as F
 from eurus.application import questions as Q
 from eurus.application import tasks as T
 from eurus.application.capability_index import alike
+from eurus.application.files import locked, write_atomic
 from eurus.application.mailbox import Drop, Entry, Keep
 from eurus.code_agents import ops
 from eurus.code_agents.host import confine
 from eurus.tools.projects_tool import iter_cards
 
 RESUME = "resumen.md"
-PROGRESS = "avance.md"
 CONTEXT = "contexto.md"
 PROGRESS_CAP = 600
 STATE = "estado.json"
@@ -409,10 +408,7 @@ class TaskEngine:
             yield state
             if json.dumps(state, sort_keys=True) != before:
                 path = self.files.folder(project, task_id) / STATE
-                path.parent.mkdir(parents=True, exist_ok=True)
-                tmp = path.with_suffix(".tmp")
-                tmp.write_text(json.dumps(state, indent=2, ensure_ascii=False))
-                os.replace(tmp, path)
+                write_atomic(path, json.dumps(state, indent=2, ensure_ascii=False))
 
     def documents(self, project: str, task_id: str) -> list[Path]:
         folder = self.files.folder(project, task_id)
@@ -1125,9 +1121,7 @@ class TaskEngine:
         sessions = await self._sessions()
         busy = sum(1 for s in sessions if s.get("kind") == "task" and s.get("busy"))
         limit = self.options["max_active"]
-        self.files.root.mkdir(parents=True, exist_ok=True)
-        with open(self.files.root / ".turnos.lock", "w") as lock:  # across calls
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with locked(self.files.root / ".turnos.lock"):  # across calls
             queued, starting = [], 0
             for project, task in self._all():
                 state = self.state(project, task.id)

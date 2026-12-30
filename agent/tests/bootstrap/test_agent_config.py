@@ -22,6 +22,7 @@ def _build():
         _spawn=Mock(side_effect=lambda coro: coro.close()),
         agent=SimpleNamespace(
             files={"roots": ["~"], "max_file_mb": 20, "max_image_side": 1568},
+            place_options={"level": "app", "exclude": []},
             configure_tool_search=Mock(side_effect=_configure_tool_search),
         ),
         reader=SimpleNamespace(opts={"auto_resume": True, "lead_seconds": 1.0}),
@@ -48,6 +49,8 @@ def test_live_sections_update_in_place_and_session_ones_wait(monkeypatch):
     assert runtime.reader.opts["auto_resume"] is False
     assert config.set({"screen.width": 640})["ok"]
     assert screen.width == 640
+    assert config.set({"place.level": "content", "place.exclude": ["Signal"]})["ok"]
+    assert runtime.agent.place_options == {"level": "content", "exclude": ["Signal"]}
     assert config.set({"conversation.resume_limit": 10})["ok"]
     assert transcript.LIMIT == 10
     # A change of engine swaps the voice in the background; nothing waits for a restart.

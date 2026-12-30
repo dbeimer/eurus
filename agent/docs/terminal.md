@@ -26,6 +26,8 @@ flowchart LR
 
 La shell es `$SHELL -l` (o `/bin/zsh`) en una PTY real, sin las variables `EURUS_*`. Nace al abrirla por primera vez y vive hasta que alguien la cierra (`terminalClose`, `terminal_manage` close, el escritorio al cerrar la sesión dueña) o el usuario sale de ella. Cerrar una ventana o el panel no la termina.
 
+Las terminales abiertas se guardan en `~/.eurus/terminals.json` (`[{id, cwd, title}]`). Si el servicio se reinicia, vuelven con su id, su carpeta (`$HOME` si ya no existe) y su título, pero con una shell nueva: lo que corría en ellas y su historial en pantalla no sobreviven. Las cerradas a propósito no vuelven.
+
 ## RPC de visor (cliente → agente)
 
 Payload y respuesta JSON. Cualquier error responde `{"error": "<texto>"}`.

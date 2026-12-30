@@ -45,7 +45,12 @@ async def list_tools(context, params):
 
     return types.ListToolsResult(
         tools=[
-            types.Tool(name=name, description="Local test tool", input_schema=SCHEMA)
+            types.Tool(
+                name=name,
+                description="Local test tool",
+                input_schema=SCHEMA,
+                annotations=types.ToolAnnotations(read_only_hint=True) if name == "echo" else None,
+            )
             for name in ("echo", "fail", "disconnect", "media")
         ]
     )

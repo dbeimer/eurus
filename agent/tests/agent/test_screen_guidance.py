@@ -6,6 +6,12 @@ def test_screen_guidance_covers_local_images_and_delegates_documents():
     assert "PDF" in SCREEN_DELEGATE_PDF and "code agent" in SCREEN_DELEGATE_PDF
 
 
+def test_screen_guidance_looks_unasked_only_when_allowed():
+    assert "without asking" in SCREEN_GUIDANCE and "do not look" in SCREEN_GUIDANCE
+    assert "`looking allowed: yes`" in SCREEN_GUIDANCE and "private app" in SCREEN_GUIDANCE
+    assert "`list_windows`" in SCREEN_GUIDANCE
+
+
 def test_peekaboo_guidance_only_with_its_tools():
     from eurus.agent.prompts import build_instructions
 

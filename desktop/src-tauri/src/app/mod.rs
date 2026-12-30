@@ -158,8 +158,9 @@ pub struct State {
     pub git_subs: HashMap<String, String>,
     pub layer: Layer,
     pub last_snapshot: Option<Value>,
-    /// The app the user has in front, told to Eurus as `eurus.state.place`.
-    pub place: Option<String>,
+    /// The app the user has in front and its focused window's title, told to Eurus as
+    /// `eurus.state.place`.
+    pub place: Option<(String, Option<String>)>,
     /// Panels shown as boxes in the `agents` window instead of their own native window.
     pub hosted: HashSet<String>,
     /// The session shown in the main window's conversation: one more viewer (`view-<id>`) of it.
@@ -482,14 +483,15 @@ fn watch_displays(app: AppHandle) {
     });
 }
 
-/// The app in front, for Eurus to know where the user is (eurus-agent/docs/live-state.md): only
-/// its name, no permission and no model.
+/// The app in front, for Eurus to know where the user is (eurus-agent/docs/live-state.md): its
+/// name, and the focused window's title when Accessibility is already granted. No model.
 // ponytail: polls every second; NSWorkspaceDidActivateApplicationNotification if it lags.
 fn watch_place(app: AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(1));
         on_main(&app, |app, st| {
-            let now = host::frontmost_name();
+            let now = host::frontmost_name()
+                .map(|name| (name, host::frontmost_app().and_then(host::window_title)));
             if now.is_some() && now != st.place {
                 st.place = now;
                 emit(app, "input", "place:changed", vec![place_json(st)]);
@@ -499,7 +501,7 @@ fn watch_place(app: AppHandle) {
 }
 
 pub fn place_json(st: &State) -> Value {
-    st.place.as_ref().map_or(Value::Null, |app| json!({ "app": app }))
+    st.place.as_ref().map_or(Value::Null, |(app, window)| json!({ "app": app, "window": window }))
 }
 
 /// Polls the settings file: an external edit re-broadcasts `config:changed`.

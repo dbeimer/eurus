@@ -49,7 +49,9 @@ import OpenQuestions from '../components/OpenQuestions'
 import TasksBar, { TasksToggle } from '../components/TasksBar'
 import TaskView from '../components/TaskView'
 import CaptureBar from '../components/CaptureBar'
-import { isSpeaking, useMicOnSound } from '../hooks/useSounds'
+import { isSpeaking, useHeardSignal, useMicOnSound } from '../hooks/useSounds'
+import QuestionCard from '../components/QuestionCard'
+import { lastInfoCard } from '../lib/eurusCard'
 import { EuCard, EuHeader, EuSplit, Framed } from '../components/EuWindow'
 
 const AgentView = lazy(() => import('../components/AgentView')) // brings the editor for the diffs
@@ -143,6 +145,7 @@ const SystemMuteRelay: React.FC<{ micOn: boolean }> = ({ micOn }) => {
   const { isMicrophoneEnabled } = useLocalParticipant()
   const { state, agentAttributes } = useVoiceAssistant()
   useMicOnSound(isMicrophoneEnabled, isSpeaking(state, agentAttributes))
+  useHeardSignal(agentAttributes?.['eurus.turn'], isSpeaking(state, agentAttributes))
   useEffect(() => {
     window.eurus?.setInputMuted(!isMicrophoneEnabled)
   }, [isMicrophoneEnabled])
@@ -422,7 +425,8 @@ const CallControls: React.FC<{ micOn: boolean; voiceStatus: string; onOpen: () =
 
 // Compact view: just the normal window's bottom pill. In a call the voice bar; otherwise the text
 // box, to write or dictate to Eurus without opening the conversation (⤢ opens it). The window
-// grows with it (more lines, dictation, attachments, the `/` menu).
+// grows with it (more lines, dictation, attachments, the `/` menu). Eurus' latest `info` card sits
+// in a box of its own over it: screen cards show in voice mode too.
 const CompactView: React.FC<{
   micOn: boolean; inCall: boolean; voiceStatus: string
   dragHandlers: ReturnType<typeof useNativeDrag>
@@ -430,22 +434,28 @@ const CompactView: React.FC<{
   /** The text box, as in the normal window (EurusComposer compact): out of a call, you can write. */
   composer: (menus: HTMLElement | null) => React.ReactNode
   capture: React.ReactNode
-}> = ({ micOn, inCall, voiceStatus, dragHandlers, onExpand, onText, onEnd, composer, capture }) => {
+  card: React.ReactNode
+}> = ({ micOn, inCall, voiceStatus, dragHandlers, onExpand, onText, onEnd, composer, capture, card }) => {
   const capturing = !!capture
+  const carded = !!card
+  const cardRef = useRef<HTMLDivElement>(null)
   const boxRef = useRef<HTMLDivElement>(null)
   const [menus, setMenus] = useState<HTMLDivElement | null>(null)
   useEffect(() => {
     const pill = boxRef.current?.firstElementChild
     if (!pill || !menus) return
     const gap = 9 // --eu-gap: twice above and below the pill, once over the menus' box
-    const fit = new ResizeObserver(() => window.eurus?.inputFit(pill.clientHeight + 4 * gap + (menus.offsetHeight && menus.offsetHeight + gap)))
+    const shown = cardRef.current
+    const fit = new ResizeObserver(() => window.eurus?.inputFit(pill.clientHeight + 4 * gap + (menus.offsetHeight && menus.offsetHeight + gap) + (shown ? shown.offsetHeight + gap : 0)))
     fit.observe(pill)
+    if (shown) fit.observe(shown)
     fit.observe(menus)
     return () => fit.disconnect()
-  }, [inCall, capturing, menus])
+  }, [inCall, capturing, carded, menus])
   return (
     <div className="eu-compact" {...dragHandlers}>
       <Framed />
+      {card && <div ref={cardRef} className="eu-box eu-compact-card">{card}</div>}
       <div ref={setMenus} className="eu-box eu-compact-menus" />
       <div ref={boxRef} className="eu-box eu-dock">
         {capture || (inCall ? <VoiceBar micOn={micOn} voiceStatus={voiceStatus} onText={onText} onEnd={onEnd} onExpand={onExpand} /> : composer(menus))}
@@ -787,6 +797,21 @@ const InputWindow: React.FC = () => {
   }, [spoken, restoredAgent, clearedAt])
   const allBrainEvents = useMemo(() => [...restoredTools, ...brainEvents], [restoredTools, brainEvents])
   const eurusMessages = useEurusMessages(voiceUserMessages, spokenAll.user, spokenAll.agent, allBrainEvents)
+  // Voice mode (compact view): the last `info` card of Eurus' latest reply, until it is closed or
+  // a reply without one comes. Only replies begun after mounting, not a restored conversation's.
+  // ponytail: told apart by the reply's start time; a live card added to a restored reply (no user
+  // turn in between) is not shown. Mark live parts if that ever matters.
+  const mountedAt = useRef(Date.now())
+  const [closedCard, setClosedCard] = useState<string | null>(null)
+  const voiceCard = useMemo(() => {
+    const last = [...eurusMessages].reverse().find((m) => m.role === 'agent')
+    if (!last || (last.ts ?? 0) < mountedAt.current) return null
+    for (const p of [...last.parts].reverse()) {
+      const card = p.type === 'text' ? lastInfoCard(p.text) : null
+      if (card) return { id: `${last.id}:${card.title}`, card }
+    }
+    return null
+  }, [eurusMessages])
   useEffect(() => {
     if (!hydrated) return
     const t = setTimeout(() => {
@@ -1230,7 +1255,14 @@ const InputWindow: React.FC = () => {
         </div>
       )}
       {!expanded && (
-        <CompactView capture={capture} micOn={micOn} inCall={inCall && !called} voiceStatus={voiceStatus} dragHandlers={dragHandlers}
+        <CompactView capture={capture}
+          card={voiceCard && voiceCard.id !== closedCard ? (
+            <>
+              <button className="eu-ghost" aria-label="Cerrar la tarjeta" title="Cerrar la tarjeta" onClick={() => setClosedCard(voiceCard.id)}><X size={13} strokeWidth={1.5} /></button>
+              <div><QuestionCard title={voiceCard.card.title} detail={voiceCard.card.detail} options={[]} parts={voiceCard.card.parts} info /></div>
+            </>
+          ) : null}
+          micOn={micOn} inCall={inCall && !called} voiceStatus={voiceStatus} dragHandlers={dragHandlers}
           onExpand={() => window.eurus?.inputExpand()} onText={openText} onEnd={endCall}
           composer={(menus) => (
             <EurusComposer compact menuBox={menus} called={called} connect={called ? voiceConnect : undefined} onSent={sentFromBar}

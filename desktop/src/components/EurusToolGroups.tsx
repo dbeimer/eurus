@@ -66,7 +66,7 @@ function Mode({ direct, mixed, label, onChange }: { direct: boolean; mixed?: boo
 /** A row's mode: one small chip, one click switches it (a segmented pair took the name's room). */
 function Chip({ direct, name, onChange }: { direct: boolean; name: string; onChange: (direct: boolean) => void }) {
   return (
-    <button className="eu-ctx-chip" data-direct={direct} aria-pressed={direct}
+    <button className="eu-chip" aria-pressed={direct}
       title={direct ? `${name}: siempre publicada. Clic: que la encuentre la búsqueda` : `${name}: la encuentra la búsqueda. Clic: publicarla siempre`}
       onClick={() => onChange(!direct)}>{direct ? 'directa' : 'búsqueda'}</button>
   )

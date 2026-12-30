@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect } from 'react'
 import { useVoiceAssistant, useTrackVolume, useLocalParticipant, RoomAudioRenderer } from '@livekit/components-react'
 import { voiceDataRef } from './CubeCanvas'
 import type { LiveKitStatus } from '../hooks/useLiveKit'
-import { isSpeaking, useWaitingSound } from '../hooks/useSounds'
+import { isSpeaking, useThinkingLevel, useWaitingSound } from '../hooks/useSounds'
 import { PhoneOff, Mic, MicOff } from 'lucide-react'
 
 const AGENT_LABELS: Record<string, string> = {
@@ -40,6 +40,9 @@ function VoiceCubeInner({ onDisconnect }: { onDisconnect: () => void }) {
   const working = !!agentAttributes?.['eurus.tool'] || agentAttributes?.['eurus.external.state'] === 'working'
   const quiet = isSpeaking(agentState, agentAttributes) || agentAttributes?.['eurus.floor'] === 'elsewhere'
   useWaitingSound(quiet ? null : working ? 'tools' : agentState === 'thinking' ? 'thinking' : null)
+
+  // What the wave and the halo draw while Eurus thinks follows the thinking sound's peaks.
+  useThinkingLevel(agentState === 'thinking' && !working && !quiet)
 
   // Write voice data to the shared ref so CubeCanvas picks it up without remounting
   useLayoutEffect(() => {

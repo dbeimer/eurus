@@ -19,6 +19,7 @@ from eurus.agent.contexts import (
     ContextRegistry,
     default_contexts,
 )
+from eurus.agent.guest import GuestAgent
 from eurus.agent.prompts import (
     GUIDANCE_BY_TOOL,
     PROJECTS_LIST_NOTE,
@@ -117,6 +118,34 @@ def _reading_tool(agent):
     return reading
 
 
+def _hand_over_tool(agent):
+    """`hand_over`: it exists only with `guests` configured (docs/guests.md)."""
+
+    @function_tool()
+    async def hand_over(context: RunContext, guest: str, reason: str):
+        """
+        Hand the conversation to a guest agent: it answers from the next turn on, until it
+        hands back. Say one short sentence before calling it.
+
+        Args:
+            guest: Name of the guest, as the guests guidance lists it.
+            reason: What the user wants from it, in one sentence.
+        """
+        options = agent.guests.get(guest)
+        if options is None:
+            return f"error unknown-guest: valid: {', '.join(agent.guests)}"
+        try:
+            if guest not in agent.guest_llms and agent.guest_llm is not None:
+                agent.guest_llms[guest] = await agent.guest_llm(guest, options["llm"])
+        except Exception as exc:  # no key, no host: Eurus stays and says so
+            logger.warning("Guest model not built | {} | {!r}", guest, exc)
+            return f"error guest-unavailable: {exc}"
+        model = agent.guest_llms.get(guest)
+        return GuestAgent(guest, options, agent, model, reason), f"handed over to {guest}"
+
+    return hand_over
+
+
 def _wake_tools(agent):
     """`sleep` and `stay_silent`: they exist only while the asleep state applies."""
 
@@ -210,8 +239,12 @@ class EurusVoiceAgent(Agent):
         tool_search=None,
         embedder_factory=None,
         native_tools=False,
+        guests: dict | None = None,
     ):
         self.event_context = event_context
+        self.guests = guests or {}  # the `guests` setting (docs/guests.md)
+        self.guest_llm = None  # async (name, llm options) -> LLM, set by bootstrap
+        self.guest_llms: dict = {}  # built at the first hand-over; SessionRuntime closes them
         self.native_tools = native_tools
         tool_search = tool_search or tool_search_options({})
         self.search = self._new_search(tool_search, embedder_factory)
@@ -249,6 +282,7 @@ class EurusVoiceAgent(Agent):
             "native_tools": native_tools,
         }
         self.place = None  # dict from the client's `eurus.state.place`, set by the worker
+        self.place_options = {**live.PLACE_OPTIONS}  # the `place` setting, set by the worker
         self.spec_focus = None  # dict from the client's `eurus.state.specs`, set by the worker
         self.client = None  # the manifest's `client` block, set by the worker
         self.windows = WindowState()  # the client's open windows (add-window-layer)
@@ -259,6 +293,8 @@ class EurusVoiceAgent(Agent):
         self.mcp_tools = list(tools)  # published after every other origin (D8)
         if reader is not None:
             tools.append(_reading_tool(self))
+        if self.guests:
+            tools.append(_hand_over_tool(self))
         tools.extend(acp_tools())  # code agents live in the core: Eurus's own (docs/acp.md)
         super().__init__(instructions="", tools=tools)
         self.base_tools = list(self.tools)
@@ -294,6 +330,7 @@ class EurusVoiceAgent(Agent):
             tool_scripts=self.tool_scripts["enabled"],
             tool_search=self.search.ready,
             projects_dir=self.projects_dir,
+            guests=self.guests,
             **self.prompt_flags,
         )
         self._project_stamp = self._stamp()
@@ -528,6 +565,7 @@ class EurusVoiceAgent(Agent):
                 tool_scripts=self.tool_scripts["enabled"],
                 tool_search=self.search.ready,
                 projects_dir=self.projects_dir,
+                guests=self.guests,
                 active_project=self.active_project,
                 contexts=active,
                 excluded=excluded & set(candidates),
@@ -798,7 +836,7 @@ class EurusVoiceAgent(Agent):
     def live_state(self) -> str:
         """How things are now: one block per request, never kept in the history."""
         sessions = self.acp.live_state() if self.acp is not None else ""
-        return "\n".join(filter(None, [sessions, *live.place_lines(self.place)]))
+        return "\n".join(filter(None, [sessions, *self._place_lines()]))
 
     def _renews(self):
         """The voice model's `renew`: only a brain that keeps its own history (ACP) has it."""
@@ -911,6 +949,13 @@ class EurusVoiceAgent(Agent):
         with self.event_context().bind() if self.event_context else contextlib.nullcontext():
             await emit(ET.CONTEXT_ATTACHED, payload)
 
+    async def note(self, line: str) -> None:
+        """A silent line in the history, not a user turn: the brain reads it with the next one."""
+        async with self._attaching():
+            ctx = self.chat_ctx.copy()
+            ctx.add_message(role="user", content=[line], extra={ATTACHED: True})
+            await self.update_chat_ctx(ctx)
+
     async def attach_names(self, names: list[str]) -> None:
         """Note the files attached to the next typed message, apart from its text."""
         async with self._attaching():
@@ -926,7 +971,9 @@ class EurusVoiceAgent(Agent):
     async def look_at_screen(self, context: RunContext, path: str | None = None) -> str:
         """
         Look at the user's shared screen, or at a local image file when `path` is given.
-        Use without `path` only when the user asks about something visible on their screen.
+        Use without `path` when the answer depends on what the user has in front, without
+        waiting to be told to look; it refuses over a private app, and when the screen is not
+        shared and the place line does not say `looking allowed: yes`.
         Use with `path` for an image on the computer (PNG, JPEG, WebP, GIF), whether the user
         names it or you found it with another tool. Documents such as PDF are not images:
         use the client PDF viewer if there is one, otherwise a code agent. Attaches the
@@ -941,8 +988,15 @@ class EurusVoiceAgent(Agent):
                 result = await self._look_at_file(path)
             else:
                 frame = self.screen.frame if self.screen is not None else None
-                if frame is None:
-                    result = "screen not shared: tell the user you cannot see their screen"
+                refusal = live.look_refusal(self.place, self.place_options, frame is not None)
+                if refusal:
+                    result = refusal
+                elif frame is None:
+                    result = (
+                        "screen not shared: look with the Mac control tools if you have them "
+                        "(`list_windows`, then the front window's state or a capture); "
+                        "otherwise tell the user you cannot see their screen"
+                    )
                 else:
                     await self._attach(frame, inference_width=self.screen.width)
                     result = "frame attached: answer from the screenshot in one or two sentences"
@@ -1109,9 +1163,12 @@ class EurusVoiceAgent(Agent):
         if flows is not None:
             parts["flows"] = flows.live
         parts["windows"] = lambda: live.window_lines(self.windows)
-        if live.place_lines(self.place):
-            parts["place"] = lambda: live.place_lines(self.place)
+        if self._place_lines():
+            parts["place"] = self._place_lines
         return {**parts, **self.live}
+
+    def _place_lines(self) -> list[str]:
+        return live.place_lines(self.place, self.place_options)
 
     @function_tool()
     async def specs_focus(self, context: RunContext) -> str:
@@ -1328,26 +1385,28 @@ class EurusVoiceAgent(Agent):
     async def memory(
         self,
         context: RunContext,
-        action: Literal["add", "replace", "remove", "move"],
-        target: Literal["user", "memory", "archive", "vocabulary", "note"],
+        action: Literal["add", "replace", "remove", "move", "review"],
+        target: Literal["user", "memory", "archive", "vocabulary", "note"] = "archive",
         content: str = "",
-        old_text: str = "",
+        old_text: str | list[str] = "",
         to: Literal["user", "memory", "archive"] = "archive",
         title: str = "",
     ) -> str:
         """
         Save, update, remove or move a durable fact in persistent memory (rules: Memory guidance).
-        Targets: 'user' (who the user is; always loaded), 'memory' (the few notes needed in any
-        conversation; always loaded, limited), 'archive' (every other fact; found with
-        memory_search), 'vocabulary' (one proper noun or jargon term, spelled exactly; speech
-        recognition uses it from the next utterance), 'note' (a Markdown note of the user's, with
-        `title`; only 'add'). Call with action+target only to list the entries.
+        Targets: 'archive' (the default: every fact; found with memory_search), 'user' and
+        'memory' (always loaded and limited: only what almost any conversation needs, merged
+        into the entry on the same subject with 'replace'), 'vocabulary' (one proper noun or
+        jargon term, spelled exactly; speech recognition uses it from the next utterance), 'note'
+        (a Markdown note of the user's, with `title`; only 'add'). Call with action+target only
+        to list the entries; 'review' lists what could leave 'user' and 'memory'.
 
         Args:
-            action: 'add', 'replace', 'remove' or 'move'.
-            target: 'user', 'memory', 'archive', 'vocabulary' or 'note'.
-            content: New entry text. Required for 'add' and 'replace'.
-            old_text: Substring identifying an existing entry. Required except for 'add'.
+            action: 'add', 'replace', 'remove', 'move' or 'review'.
+            target: 'archive', 'user', 'memory', 'vocabulary' or 'note'.
+            content: New text of the whole entry. Required for 'add' and 'replace'.
+            old_text: Substring identifying an existing entry; 'move' and 'remove' also take a
+                list of them. Required except for 'add' and 'review'.
             to: Where 'move' takes the entry.
             title: Name of the new note, a few words to find it by.
         """
@@ -1394,20 +1453,64 @@ class EurusVoiceAgent(Agent):
     async def settings(
         self,
         context: RunContext,
-        action: Literal["list", "get", "set"],
+        action: Literal["list", "get", "set", "reset"],
         key: str = "",
         value: str = "",
+        confirmed: bool = False,
     ) -> str:
         """
-        List, read or change Eurus's switches (modes and options) by voice. The change applies
-        at once and is kept for the next sessions.
+        Find, read or change any of Eurus's own settings by voice. The change is kept for the
+        next sessions; the answer says whether it applied at once or needs a restart.
 
         Args:
-            action: 'list' (keys, description, type, value), 'get' (one value) or 'set'.
-            key: The switch key, e.g. 'tool_scripts.enabled'. Required for get and set.
-            value: The new value for 'set' ('true', 'false', a number or a listed choice).
+            action: 'list' (no key: the sections; with a word in key: the settings that match,
+                with their value), 'get' (value, type, limits), 'set', or 'reset' (back to the
+                file's value).
+            key: The setting's key, e.g. 'code_agents.auto_reply'; for 'list', a word to search.
+            value: The new value for 'set': 'true'/'false', a number, a listed choice, text, or
+                a comma-separated list (it replaces the whole list).
+            confirmed: True only after the user said yes to a `needs_confirmation` answer.
         """
-        return await _settings_action(context, action, key, value)
+        config = getattr(self, "config", None)  # set by the worker; without one, the switches
+        return await _settings_action(context, action, key, value, confirmed, config)
+
+    @function_tool()
+    async def routines(
+        self,
+        action: Literal["list", "save", "delete", "run"],
+        name: str = "",
+        instruction: str | None = None,
+        servers: list[str] | None = None,
+        at: list[str] | None = None,
+        on_start: bool | None = None,
+        enabled: bool | None = None,
+    ) -> str:
+        """
+        See, create, change, pause, delete or run now the user's routines: checks Eurus makes by
+        itself on a schedule, reading MCP servers, and tells aloud only when something is new.
+
+        Args:
+            action: 'list' (the routines, with their next run, and the servers that can be
+                read), 'save' (create, or change the one with that name: only the fields
+                given), 'delete' or 'run' (check now).
+            name: The routine's name, as 'list' gives it; for a new one, a short name.
+            instruction: What to check and what deserves telling, in the user's words.
+            servers: Ids of the MCP servers it reads, from 'list'.
+            at: Times of day as 'HH:MM', 24 hours.
+            on_start: Also check when the day starts.
+            enabled: False pauses it without deleting it.
+        """
+        engine = getattr(self, "routine_engine", None)  # set by the worker
+        if engine is None:
+            return "error unavailable: routines are not running in this session"
+        fields = {
+            "instruction": instruction,
+            "servers": servers,
+            "at": at,
+            "on_start": on_start,
+            "enabled": enabled,
+        }
+        return json.dumps(await engine.by_voice(action, name, **fields), ensure_ascii=False)
 
     @function_tool()
     async def script_run(
