@@ -250,7 +250,7 @@ agente solo recibe el resultado:
 
 ### Eventos de sesión (a cada visor `attach`)
 
-Llevan `id` y `sub`. `update` (`update`: el JSON de `session/update` sin tipar, más los sintéticos `fs_read`, `fs_write`, `session_loading`, `user_message_chunk` de los turnos que mandó otro; durante un turno lleva además su `turnId`), `turn_ended` (`turnId`, `stopReason`, `error?`), `error` (`message`; «Agent process exited (…)» si murió el agente), `closed`.
+Llevan `id` y `sub`. `update` (`update`: el JSON de `session/update` sin tipar, más los sintéticos `fs_read`, `fs_write`, `session_loading`, `user_message_chunk` de los turnos que mandó otro; durante un turno lleva además su `turnId`), `turn_ended` (`turnId`, `stopReason`, `error?`, `tokens?`: `{input, output, cacheRead, cacheWrite}` de ese turno, si el agente los informa), `error` (`message`; «Agent process exited (…)» si murió el agente), `closed`.
 
 ## Clientes
 

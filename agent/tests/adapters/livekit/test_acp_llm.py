@@ -860,3 +860,22 @@ async def test_a_failed_renewal_leaves_it_to_the_next_turn(tmp_path):
     sent = host.ops("prompt")[-1]["content"]
     assert len(host.ops("reset")) == 1 and "Tienes una." in sent and "PRIMERA" not in sent
     await provider.aclose()
+
+
+@pytest.mark.asyncio
+async def test_the_tokens_of_a_turn_reach_the_log(tmp_path):
+    from loguru import logger
+
+    async def turn(host, _content):
+        host.chunk("hola")
+        host.end(tokens={"input": 3, "output": 5, "cacheRead": 90, "cacheWrite": 2})
+
+    lines = []
+    sink = logger.add(lines.append, format="{message}")
+    try:
+        await collect(make(tmp_path, FakeHost(turn)), ctx("hola"))
+    finally:
+        logger.remove(sink)
+    usage = [str(line) for line in lines if "ACP usage" in line]
+    assert len(usage) == 1
+    assert "input=3 output=5 cache_read=90 cache_write=2" in usage[0]

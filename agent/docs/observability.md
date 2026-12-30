@@ -16,3 +16,17 @@ En `.env`: `EURUS_OTEL_ENDPOINT=http://127.0.0.1:6006/v1/traces`. Al conectarse,
 Sin `EURUS_OTEL_ENDPOINT` no se instala nada. Para usar otro colector (Langfuse, LangSmith), basta con cambiar la dirección: el código habla OTLP. La base de Phoenix (`storage/phoenix/`) no entra a git.
 
 Código: `eurus/adapters/observability/tracing.py`, llamado desde `bootstrap/worker.py`.
+
+## Línea base de la voz
+
+Sin colector, Eurus ya anota cada turno en `eurus/storage/logs/eurus*.log`: `Turn latency`
+(escuchar, pensar, hablar), `Reply latency` (fin de la voz → primer audio), `LLM call` (tokens y
+caché con un modelo directo) y `ACP usage` (tokens y caché del turno con el cerebro por ACP).
+
+```bash
+uv run python scripts/baseline.py [carpeta_de_logs] [--llm acp] [--since 2026-12-27] [--brain] [--json]
+```
+
+Da n, p50 y p90 de cada medida y el p50 de cada día, para comparar una mejora con lo anterior.
+Solo lee cifras: lo dicho en la conversación no se toca. Los logs duran siete días. Con `--brain` suma los tokens y la caché de cada llamada del cerebro ACP, del uso
+que Claude Code anota en sus transcripts (`~/.claude/projects/*--eurus-llm`).
