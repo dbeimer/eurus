@@ -879,3 +879,19 @@ async def test_the_tokens_of_a_turn_reach_the_log(tmp_path):
     usage = [str(line) for line in lines if "ACP usage" in line]
     assert len(usage) == 1
     assert "input=3 output=5 cache_read=90 cache_write=2" in usage[0]
+
+
+@pytest.mark.asyncio
+async def test_only_the_eager_tools_are_always_loaded(tmp_path):
+    provider = make(tmp_path, FakeHost(say("ok")))
+    bridge = provider._bridge
+    bridge.tools = acp_llm._by_name([get_time])
+    assert bridge._list()[0]["_meta"] == {"anthropic/alwaysLoad": True}
+    changes = asyncio.Queue()
+    bridge._streams.add(changes)
+    provider.eager_tools = lambda names: set()
+    bridge.tools = acp_llm._by_name([get_time])  # same tools, another list: the agent is told
+    assert "_meta" not in bridge._list()[0]
+    assert changes.get_nowait()["method"] == "notifications/tools/list_changed"
+    provider.eager_tools = lambda names: names
+    assert bridge._list()[0]["_meta"] == {"anthropic/alwaysLoad": True}

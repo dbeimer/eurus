@@ -30,6 +30,21 @@ async def test_an_acp_brain_gets_only_what_it_lacks():
     assert not searching.search.enabled
 
 
+@pytest.mark.asyncio
+async def test_with_tool_search_an_acp_brain_keeps_loaded_only_the_direct_tools():
+    names = {"memory", "acp_send", "mcp_cua_driver_click_1"}
+    off = EurusVoiceAgent(native_tools=True)
+    assert off.eager_tools(names) is None  # switch off: every tool, as before
+    options = tool_search_options({"enabled": True, "core": ["memory"]})
+    on = EurusVoiceAgent(native_tools=True, tool_search=options)
+    assert on.eager_tools(names) == {"memory"}
+    on.registry.activate({"code"}, "test")  # a live context's tools stay loaded too
+    assert on.eager_tools(names) == {"memory", "acp_send"}
+    await on.configure_tool_search(tool_search_options({}))
+    assert on.eager_tools(names) is None
+    assert EurusVoiceAgent(tool_search=options).eager_tools(names) is None  # not an ACP brain
+
+
 def test_the_skills_folder_follows_the_ones_switched_on(tmp_path, monkeypatch):
     source = tmp_path / "skills"
     for name in ("uno", "grupo/dos"):
