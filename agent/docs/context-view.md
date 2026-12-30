@@ -23,7 +23,7 @@ que ocurren:
 | `CONTEXT_ATTACHED` | `{kind: "image" \| "file", source, bytes?}`, sin contenido. |
 | `TOOL_CONTEXT` | `{active, search, tools, added, removed, tools_added, tools_removed, cause}`; `search`: la búsqueda de tools está encendida. `tools` son todas las herramientas de la sesión, `[{name, on, off, direct, server, contexts}]`: `on` publicada ahora, `off` apagada por el usuario, `direct` publicada siempre con la búsqueda (`tool_search.core`; si no, la encuentra la búsqueda), `server` el servidor MCP del que viene (null si no es de MCP; la app agrupa por él), `contexts` los contextos que la publican (vacío: general). Se emite cuando cambian los contextos activos, las herramientas publicadas, las apagadas o las directas. `toolSet` con `{names, direct}` (en vez de `enabled`) pone o quita herramientas de `tool_search.core` y lo guarda en los overrides, como Ajustes. |
 | `SKILLS` | `{skills, change, skill}`; `skills` son todas, `[{name, category, description, loaded, off}]`: `loaded` leída con `skill_view` en esta conversación, `off` apagada por el usuario. `change` dice qué pasó con `skill` (`SKILL_LOADED`, `SKILL_CREATED`, `SKILL_EDITED`, `SKILL_DELETED`, `SKILL_ON`, `SKILL_OFF`; vacío al reiniciar la conversación y en el snapshot). |
-| `MEMORY_UPDATED` | `{target, action, content?}`. |
+| `MEMORY_UPDATED` | `{target, action, content?}`; `target`: `user`, `memory`, `archive`, `vocabulary` o `note` ([memory.md](memory.md)). |
 | `CONVERSATION_RESET` | `{}`; el cliente vacía los adjuntos y conserva el registro. |
 
 ## Partes

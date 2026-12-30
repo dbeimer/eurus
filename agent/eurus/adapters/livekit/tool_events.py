@@ -6,6 +6,7 @@ returns (images, audio, video). Each finished call is also saved in the conversa
 from __future__ import annotations
 
 import json
+import re
 
 from loguru import logger
 
@@ -13,6 +14,10 @@ from eurus.application import context_files
 
 TOPIC = "eurus/tool"
 MAX_OUTPUT = 4_000_000  # chars: a few base64 images; beyond that the chat gets the head only
+
+
+# What the model reads of a call held for the user's approval (`action_approval.NEEDS_APPROVAL`).
+HELD = re.compile(r"needs_approval \(request_id (\w+)\)")
 
 
 def register(room, runtime) -> None:
@@ -37,6 +42,35 @@ def register(room, runtime) -> None:
         except ValueError:
             return raw
 
+    held: dict[str, list] = {}  # approval's request id → the calls that wait for it
+    latest: dict[
+        str, tuple[str, str]
+    ] = {}  # and what happened to it: it may be before the call ends
+
+    def show(call, status: str, text: str) -> None:
+        args = arguments(call.arguments)
+        send(
+            {
+                "toolCallId": call.call_id,
+                "title": call.name,
+                "status": status,
+                "rawInput": args,
+                "content": text[:MAX_OUTPUT],
+            }
+        )
+        # Reopened, a call left waiting is already shown as not approved.
+        if not state.discard_events and status not in ("in_progress", "cancelled"):
+            context_files.tool(call.call_id, call.name, args, status, text)
+
+    def on_approval(request_id: str, status: str, text: str) -> None:
+        latest[request_id] = status, text
+        for call in held.get(request_id, ()):
+            show(call, status, text)
+
+    approvals = getattr(getattr(runtime, "mcp", None), "approvals", None)
+    if approvals is not None:
+        approvals.on_status = on_approval
+
     def on_update(event) -> None:
         update = event.update
         if update.type == "tool_call_started":
@@ -55,18 +89,11 @@ def register(room, runtime) -> None:
             if output is None:
                 continue
             status = "failed" if output.is_error else "completed"
-            args, text = arguments(call.arguments), output.output or ""
-            send(
-                {
-                    "toolCallId": call.call_id,
-                    "title": call.name,
-                    "status": status,
-                    "rawInput": args,
-                    "content": text[:MAX_OUTPUT],
-                }
-            )
-            if not state.discard_events:
-                context_files.tool(call.call_id, call.name, args, status, text)
+            text = output.output or ""
+            if output.is_error and (waits := HELD.match(text)):
+                held.setdefault(waits[1], []).append(call)
+                status, text = latest.get(waits[1], ("needs_approval", ""))
+            show(call, status, text)
 
     session.on("tool_execution_updated")(on_update)
     session.on("function_tools_executed")(on_executed)

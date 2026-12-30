@@ -81,6 +81,8 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
                 let _ = w.set_focus();
             }
         }
+        // Typing instead of talking, in the bar the voice shortcut brought.
+        "input:focus" if st.called_bar.is_some() && !windows::bar_typing(st) => windows::call_bar(app, st),
         "input:focus" => {
             // Typing in the compact view: the keyboard, without growing to the normal window.
             if let Some(w) = win(app, "input") {
@@ -88,7 +90,7 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
             }
         }
         "input:collapse" => windows::collapse_input(app, st),
-        "capture:done" if st.called_bar.is_some() => windows::end_bar(app, st, "back"),
+        "capture:done" if windows::bar_typing(st) => windows::end_bar(app, st, "back"),
         "capture:done" => {
             if let Some(pid) = st.capture_from.take().filter(|_| focused(app, "input")) {
                 host::activate_app(pid);
@@ -101,6 +103,7 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
         }
         "input:muted" => super::airpods::set_muted(a(0).as_bool().unwrap_or(false)),
         "input:capture" => super::airpods::set_capture(a(0).as_bool().unwrap_or(false)),
+        "bar:talk" => windows::talk(app, st),
         "bar:done" => windows::end_bar(app, st, a(0).as_str().unwrap_or("")),
         "path:open" => {
             super::apps::open(&crate::content::expand_home(a(0).as_str().unwrap_or("")));
@@ -458,6 +461,12 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
         "apps:list" => later(async move {
             tauri::async_runtime::spawn_blocking(super::apps::list).await.map_err(|e| e.to_string())
         }),
+        "apps:icon" => {
+            let path = a(0).as_str().unwrap_or("").to_string();
+            later(async move {
+                tauri::async_runtime::spawn_blocking(move || super::apps::icon(&path)).await.map_err(|e| e.to_string())
+            })
+        }
         "acp:listDir" => {
             let path = crate::content::expand_home(a(0).as_str().unwrap_or(""));
             later(async move {
@@ -593,7 +602,6 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
         "settings:save" => {
             let before = windows::current_vibrancy();
             let grain_before = windows::current_grain();
-            let shortcut_before = store::bar_shortcut();
             store_changed(app, store::save_settings(&a(0)));
             let launch = app.clone();
             tauri::async_runtime::spawn_blocking(move || crate::launcher::sync(launch));
@@ -604,12 +612,10 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
             } else if windows::current_grain() != grain_before {
                 windows::apply_grain_to_all(app);
             }
-            if store::bar_shortcut() != shortcut_before {
-                super::change_bar_shortcut(app, &shortcut_before);
-            }
             broadcast(app, "settings:changed", vec![store::read()]);
             ok(Value::Null)
         }
+        "shortcut:set" => ok(super::shortcut::set(app, a(0).as_str().unwrap_or(""), a(1).as_str().unwrap_or(""), a(2) == true)),
         "settings:get-brain-config" => ok(store::brain_config()),
         "settings:set-brain-config" => {
             let value = a(0);

@@ -31,6 +31,7 @@ return offload(
 | Comentarios de un PDF (`pdf_comments list`) | `eurus/tools/pdf_comments_tool.py` | 1200 |
 | Respuestas de tools del cliente (`client_*`, p. ej. `client_specs_view`) | `eurus/adapters/livekit/client_tools.py` `_wrap` | `TOOL_LIMIT` (4000) |
 | Salida de un script (`script_run`, y `skill_run`) | `eurus/tools/skills_tool.py` `run_script` | por defecto (`LIMIT`), con `tail=True`; la API de tools devuelve al script la salida completa (`restore`) |
+| Memoria encontrada, una conversación pasada o la lista de entradas (`memory_search`, `memory`) | `eurus/tools/memory_search_tool.py`, `memory_tool.py` | `TOOL_LIMIT` (4000), preview de 1500: lo mejor va primero |
 | Lista de flujos con su guía (`flow` con `list`) | `eurus/adapters/livekit/flow_rpc.py` `_tool_list` | por defecto (`LIMIT`) |
 | Texto de un aviso del RPC `notify` | `eurus/adapters/livekit/notify_rpc.py` | 1000 |
 | Resultado de una tool descubierta (`tool_call`, docs/tool-search.md) | `eurus/agent/tool_search.py` `ToolSearch.call` | `TOOL_LIMIT` (4000), salvo que la tool ya haya aplicado el suyo; `skill_view` nunca (su cuerpo son las instrucciones) |

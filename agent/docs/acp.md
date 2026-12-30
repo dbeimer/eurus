@@ -65,9 +65,11 @@ Una línea JSON por mensaje. Petición `{"req": n, "op": "...", ...}` → respue
 
 **MCP y skills del cerebro.** Solo para la sesión LLM; las demás reciben los MCP con «Agentes de código» activado, como siempre.
 
-- **MCP directos:** los servidores de Eurus van en `mcpServers`, con su nombre y sus tools sin renombrar, y los conecta el agente (`MCPManager(direct=True)`; aquí solo tienen estado). Un cambio en plena llamada vuelve a cargar la sesión en el turno siguiente. El agente tiene que anunciar `mcpCapabilities.http`.
+- **MCP directos:** los servidores de Eurus que no actúan por el usuario van en `mcpServers`, con su nombre y sus tools sin renombrar, y los conecta el agente (`MCPManager(direct=True)`; aquí solo tienen estado). Un cambio en plena llamada vuelve a cargar la sesión en el turno siguiente. El agente tiene que anunciar `mcpCapabilities.http`.
 - **OAuth:** el agente recibe `/relay/<id>` del servidor local del proveedor, que reenvía tal cual y añade el token vigente de la app; el agente nunca lo ve.
-- **Siguen por Eurus** los que ACP no puede expresar: `sse`, `cwd`, `disabled_tools` o `context`. En los directos se pierden `init_calls` y `default_arguments` (Cua Driver va sin el cursor de Eurus).
+- **Siguen por Eurus** los que ACP no puede expresar (`sse`, `cwd`, `disabled_tools` o `context`) y
+  los que pueden actuar por el usuario, para que esperen su aprobación ([mcp.md](mcp.md)): Eurus
+  conecta cada servidor, mira sus tools y solo le pasa al agente los demás. En los directos se pierden `init_calls` y `default_arguments` (Cua Driver va sin el cursor de Eurus).
 - **Skills:** `open{skills: <carpeta>}`. Eurus enlaza en `storage/acp_skills` las skills activas (`skills_tool.link_skills`): Claude Code la carga como plugin (`eurus:<skill>`) y Codex lee su `.agents/skills` como directorio adicional. Las del usuario en esos agentes no se cargan. Un cambio se ve en la conversación siguiente.
 - **Imágenes:** lo que una tool de Eurus adjunta (`look_at_screen`) vuelve en su resultado MCP, en el mismo turno; lo que adjunta el usuario va como bloque `image` del prompt, en su sitio de la conversación. A un agente sin `promptCapabilities.image` se le dice que hay una imagen que no puede ver.
 
@@ -93,6 +95,8 @@ sequenceDiagram
 **Turnos de otro cliente**: el host sigue el historial de Claude Code de cada sesión. Si otro cliente (Warp, una terminal) trabaja en la misma sesión del agente, la sesión sale `working` con `external: true` y `busy: true`, su progreso llega a los visores como actualizaciones normales y `prompt` responde `{error: "busy", external: true}`. Al terminar ese turno (o tras 60 s sin escrituras) el host vuelve a cargar la sesión (`session/load`) para que el siguiente prompt parta de ese historial.
 
 **Petición** (permiso o escritura pendiente): `{id, session, kind: "permission", task, toolCall, options}` o `{id, session, kind: "write", path, oldText, newText, isNew}`.
+
+Mientras un permiso espera, el host marca su llamada en los eventos de la sesión con un `tool_call_update` de `status: "needs_approval"`; al responderse, `in_progress`, `rejected` o `cancelled` (turno cancelado). El `failed` que el agente envía tras un no sigue siendo `rejected`.
 
 ### Sesión de tarea (`kind: "task"`)
 

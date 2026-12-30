@@ -64,7 +64,7 @@ def test_invalid_card_is_skipped_with_a_warning_and_the_rest_survive(folder, mon
     warning = Mock()
     monkeypatch.setattr(pt.logger, "warning", warning)
     (folder / "rota").mkdir()
-    (folder / "rota" / pt.CARD_FILE).write_text(text, encoding="utf-8")
+    pt.card_path(folder, "rota").write_text(text, encoding="utf-8")
     card(folder, "sana")
     assert [c.name for c in pt.iter_cards(folder)] == ["sana"]
     assert warning.called

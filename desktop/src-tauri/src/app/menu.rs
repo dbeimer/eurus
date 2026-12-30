@@ -61,15 +61,17 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .build()?;
     // ⌘⇧M, ⌘⇧T, ⌘⇧I and ⌘⇧Space are global shortcuts (mod.rs): the menu shows them and does
     // the same thing.
+    let voice_shortcut = crate::store::text(super::shortcut::VOICE.key);
     let conversation = SubmenuBuilder::new(app, "Conversación")
         .item(&item("call", "Iniciar o terminar llamada", Some("CmdOrCtrl+Shift+L"))?)
+        .item(&item("talk", "Hablar con Eurus", Some(voice_shortcut.as_str()).filter(|k| !k.is_empty()))?)
         .item(&item("mic", "Activar o silenciar micrófono", Some("CmdOrCtrl+Shift+M"))?)
         .item(&item("text", "Modo texto", Some("CmdOrCtrl+Shift+T"))?)
         .separator()
         .item(&item("history", "Historial", Some("CmdOrCtrl+Y"))?)
         .item(&item("map", "Mapa de la conversación", None)?)
         .build()?;
-    let bar_shortcut = crate::store::bar_shortcut();
+    let bar_shortcut = crate::store::text(super::shortcut::BAR.key);
     let view = SubmenuBuilder::new(app, "Visualización")
         .item(&item("sidebar", "Mostrar u ocultar barra lateral", Some("Ctrl+CmdOrCtrl+S"))?)
         .item(&item("details", "Mostrar u ocultar detalles", Some("Alt+CmdOrCtrl+I"))?)
@@ -128,6 +130,7 @@ pub fn run(app: &AppHandle, st: &mut State, id: &str) {
                 windows::expand_input(app, st)
             }
         }
+        "talk" => windows::talk(app, st),
         "mic" => windows::send_mic(app, st, "toggle"),
         "text" => {
             windows::show_input(app, st);

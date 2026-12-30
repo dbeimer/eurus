@@ -1,4 +1,4 @@
-import type { InstalledApp } from '../types/api'
+import type { ClipboardData, InstalledApp } from '../types/api'
 
 const APPS_SHOWN = 4
 const FILES_SHOWN = 5
@@ -33,4 +33,21 @@ export function matchFiles<T extends { path: string }>(hits: T[], text: string):
       return words.every((w) => name.includes(w))
     })
     .slice(0, FILES_SHOWN)
+}
+
+/** What `clp …` looks for among the copied things ('' = all of them), or null without it. */
+export const clipQuery = (text: string): string | null => {
+  const m = /^clp(?:\s+([\s\S]*))?$/i.exec(text.trimStart())
+  return m && (m[1] ?? '').trim()
+}
+
+// ponytail: only the start of a very long copy is searched, so typing stays quick
+const CLIP_SEARCHED = 10_000
+
+export function matchClips(clips: ClipboardData[], query: string): ClipboardData[] {
+  const words = plain(query).split(/\s+/)
+  return clips.filter(({ type, content }) => {
+    const text = type === 'image' ? 'imagen' : plain(content.slice(0, CLIP_SEARCHED))
+    return words.every((w) => text.includes(w))
+  })
 }

@@ -12,6 +12,7 @@ const FOLDERS: [&str; 5] = [
 ];
 const FINDER: &str = "/System/Library/CoreServices/Finder.app";
 const DEPTH: usize = 2;
+const ICON_PX: f64 = 64.0;
 
 pub fn list() -> Value {
     let mut seen = HashSet::new();
@@ -46,6 +47,16 @@ fn without_extension(name: &str) -> String {
     name.strip_suffix(".app").unwrap_or(name).to_string()
 }
 
+/// Its icon as a data URL, sharp at the size the list draws it.
+pub fn icon(path: &str) -> Value {
+    use base64::Engine;
+    if !Path::new(path).is_absolute() {
+        return Value::Null;
+    }
+    crate::host::file_icon(path, ICON_PX)
+        .map_or(Value::Null, |png| json!(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))))
+}
+
 pub fn open(path: &str) {
     if Path::new(path).is_absolute() {
         let _ = Command::new("open").arg(path).spawn();
@@ -55,6 +66,15 @@ pub fn open(path: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_app_has_a_small_icon() {
+        let icon = icon(FINDER);
+        let url = icon.as_str().unwrap();
+        assert!(url.starts_with("data:image/png;base64,") && url.len() < 60_000, "{}", url.len());
+        assert_eq!(super::icon("Finder.app"), Value::Null);
+    }
 
     #[test]
     fn finds_apps_in_subfolders_but_not_inside_other_apps() {

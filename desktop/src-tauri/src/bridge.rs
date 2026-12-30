@@ -181,7 +181,7 @@ async fn route(app: &AppHandle, method: &str, path: &str, b: Value) -> (u16, Val
             (200, json!({ "confirmed": app::confirm::ask(app, q).await }))
         }
         ("GET", "/editor/context") => (200, app::main(app, |app, st| sessions::editor_get_context(app, st)).await),
-        ("GET", "/clipboard/read") => (200, json!({ "items": app::main(app, |_, st| st.clipboard.clone()).await })),
+        ("GET", "/clipboard/read") => (200, json!({ "items": app::main(app, |_, st| st.clipboard.iter().take(10).cloned().collect::<Vec<_>>()).await })),
         ("GET", "/sessions/list") => (200, json!({ "sessions": app::main(app, |app, st| sessions::sessions_list(app, st, false)).await })),
         // Eurus' MCP session tools go to the core, which owns the sessions.
         ("POST", "/sessions/create") => {

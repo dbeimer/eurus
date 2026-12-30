@@ -45,7 +45,11 @@ from eurus.tools import projects_tool
 from eurus.tools import terminal_tool as terminal_tools
 from eurus.tools.acp_tool import RUNNING, acp_tools
 from eurus.tools.files_tool import FileError, load_image, resolve_allowed
+from eurus.tools.memory_search_tool import memory_search as _memory_search
+from eurus.tools.memory_search_tool import open_index
+from eurus.tools.memory_tool import add_note
 from eurus.tools.memory_tool import memory as _memory_action
+from eurus.tools.notes import Notes
 from eurus.tools.pdf_comments_tool import (
     add_comment,
     delete_comment,
@@ -201,6 +205,7 @@ class EurusVoiceAgent(Agent):
         exclude=None,
         tool_scripts=None,
         projects_dir=None,
+        notes: dict | None = None,
         only_tools=None,
         tool_search=None,
         embedder_factory=None,
@@ -208,7 +213,11 @@ class EurusVoiceAgent(Agent):
     ):
         self.event_context = event_context
         self.native_tools = native_tools
-        self.search = self._new_search(tool_search or tool_search_options({}), embedder_factory)
+        tool_search = tool_search or tool_search_options({})
+        self.search = self._new_search(tool_search, embedder_factory)
+        self.memory_index = open_index(embedder_factory, tool_search["embeddings_id"])
+        self._indexing_notes: asyncio.Task | None = None
+        self.notes = Notes(projects_dir, embedder_factory, tool_search["embeddings_id"], notes)
         self.search.on_ready = self._search_ready
         self._ready_task = None
         # Only these tools, whatever the contexts say (`pipeline.<llm_provider>.tools`): a small
@@ -294,6 +303,14 @@ class EurusVoiceAgent(Agent):
         self.flows = None  # FlowEngine, set by the worker: the flow tools
         self.screen = None  # ScreenWatch, set by the worker; holds the last shared frame
         self.conversation = None  # ConversationState, set by SessionRuntime.start
+
+    async def on_enter(self) -> None:
+        if "memory_search" not in self.tools_off:
+            self._indexing_notes = asyncio.create_task(self.notes.index_vault())
+
+    async def on_exit(self) -> None:
+        if self._indexing_notes is not None:
+            self._indexing_notes.cancel()
 
     def _new_search(self, options: dict, embedder_factory) -> ToolSearch:
         if self.native_tools:
@@ -1239,25 +1256,67 @@ class EurusVoiceAgent(Agent):
     async def memory(
         self,
         context: RunContext,
-        action: Literal["add", "replace", "remove"],
-        target: Literal["user", "memory", "vocabulary"],
+        action: Literal["add", "replace", "remove", "move"],
+        target: Literal["user", "memory", "archive", "vocabulary", "note"],
         content: str = "",
         old_text: str = "",
+        to: Literal["user", "memory", "archive"] = "archive",
+        title: str = "",
     ) -> str:
         """
-        Save, update or remove a durable fact in persistent memory (rules: Memory guidance).
-        Targets: 'user' (who the user is), 'memory' (your notes: environment, conventions),
-        'vocabulary' (one proper noun or jargon term, spelled exactly; speech recognition
-        uses it from the next utterance). Call with action+target only to list the entries.
+        Save, update, remove or move a durable fact in persistent memory (rules: Memory guidance).
+        Targets: 'user' (who the user is; always loaded), 'memory' (the few notes needed in any
+        conversation; always loaded, limited), 'archive' (every other fact; found with
+        memory_search), 'vocabulary' (one proper noun or jargon term, spelled exactly; speech
+        recognition uses it from the next utterance), 'note' (a Markdown note of the user's, with
+        `title`; only 'add'). Call with action+target only to list the entries.
 
         Args:
-            action: 'add', 'replace', or 'remove'.
-            target: 'user', 'memory' or 'vocabulary'.
+            action: 'add', 'replace', 'remove' or 'move'.
+            target: 'user', 'memory', 'archive', 'vocabulary' or 'note'.
             content: New entry text. Required for 'add' and 'replace'.
-            old_text: Substring identifying an existing entry. Required for 'replace' and 'remove'.
+            old_text: Substring identifying an existing entry. Required except for 'add'.
+            to: Where 'move' takes the entry.
+            title: Name of the new note, a few words to find it by.
         """
         with self.event_context().bind() if self.event_context else contextlib.nullcontext():
-            return await _memory_action(context, action, target, content, old_text)
+            if target != "note":
+                out = await _memory_action(context, action, target, content, old_text, to)
+            elif action == "add":
+                out = await add_note(self.notes.files, self.active_project, title, content)
+            else:
+                return "Notes are the user's: they change them. Only 'add' creates new ones."
+        await self.memory_index.refresh()
+        await self.rebuild()
+        return out
+
+    @function_tool()
+    async def memory_search(
+        self,
+        context: RunContext,
+        query: str = "",
+        since: str = "",
+        until: str = "",
+        conversation: str = "",
+        where: Literal["", "memory", "notes"] = "",
+        note: str = "",
+    ) -> str:
+        """
+        Look back: search by meaning in the memory archive, in every past conversation and in the
+        user's notes, following the links between them. Without `query`, the conversations (or the
+        notes, with `where`) of a period.
+
+        Args:
+            query: What to look for, in a few words, e.g. 'el dominio de la peluquería'.
+            since: First day: a date (2026-12-18) or how many days ago (14). Empty: any.
+            until: Last day, the same way. Empty: today.
+            conversation: Id of one conversation, to read it whole. The rest is ignored.
+            where: 'memory' (archive and conversations) or 'notes'. Empty: both.
+            note: Name of a note, to read it whole, or 'Name#Heading'. The rest is ignored.
+        """
+        return await _memory_search(
+            self.memory_index, query, since, until, conversation, self.notes, where, note
+        )
 
     @function_tool()
     async def settings(

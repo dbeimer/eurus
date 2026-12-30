@@ -98,6 +98,9 @@ class Session:
     origin: tuple | None = None
     # Subagents seen per toolCallId: [name, report announced].
     subagents: dict = field(default_factory=dict)
+    # Calls the user did not approve, toolCallId → "rejected" | "cancelled": the agent ends them
+    # as failed.
+    refused: dict = field(default_factory=dict)
     llm: bool = False
     llm_mcp: list = field(default_factory=list)
     llm_skills: str | None = None
