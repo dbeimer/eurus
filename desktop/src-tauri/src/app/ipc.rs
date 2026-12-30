@@ -653,6 +653,7 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
         }
         "transcript:get" => ok(Value::Array(st.messages.clone())),
         "windows:get" => ok(st.last_snapshot.clone().unwrap_or_else(|| windows::layer_snapshot(st))),
+        "place:get" => ok(super::place_json(st)),
         "window:action" => ok(windows::window_action(app, st, a(0).as_str().unwrap_or(""), a(1).as_str().unwrap_or(""), &a(2))),
         "confirmation:request-from-brain" => {
             let p = a(0);

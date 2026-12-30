@@ -2,7 +2,7 @@
 
 Una sola consulta para lo que cambia seguido: la tool `state` (manifiesto de mejora, 4.7).
 
-- **Qué devuelve:** `{"ok": true, "sessions": [...], "tasks": [...], "flows": [...], "windows": [...]}`,
+- **Qué devuelve:** `{"ok": true, "sessions": [...], "tasks": [...], "flows": [...], "windows": [...], "place": [...]}`,
   con una línea corta por cosa y solo las partes que tienen algo. `part` pide una sola.
 - **De dónde sale:** de lo que ya está en memoria, sin copia propia: las sesiones y lo que
   espera respuesta (`AcpVoice.live_state`), las tareas abiertas (`TaskEngine.live`), los flujos
@@ -34,5 +34,21 @@ No pasa por el historial de Eurus ni provoca una respuesta hablada (`live.change
 `Agent.live_changes`, `AcpLLM.live_changes`). Con un modelo directo no hace falta: el estado
 ya va al final de cada petición.
 
-Falta (pasos siguientes): el programa en primer plano. El índice de lo que el cerebro hace con
-sus tools propias está en [acp.md](acp.md).
+## Dónde está el usuario
+
+La primera capa de la conciencia de espacio (manifiesto, 4.6, «sentir»): el cliente publica el
+atributo de participante `eurus.state.place`, un documento JSON `{"app": "Terminal"}` con el
+programa que el usuario tiene delante. El core recibe siempre ese formato, venga del Mac o de
+otro cliente.
+
+- **En el Mac:** la app pregunta a `NSWorkspace` cada segundo (`watch_place`,
+  `host::frontmost_name`): solo el nombre, sin permisos y sin modelo. Con Eurus delante se
+  queda el último programa ajeno.
+- **En el core:** `agent.place` (`bootstrap/worker.py`). Es la parte `place` de `state`, va en
+  el estado de una sesión limpia y, cuando cambia, el turno lleva la línea entera en vez del
+  nombre de la parte: «[Estado] Ahora: the user has Terminal in front.» Cuesta lo mismo
+  decirlo que avisar de que cambió.
+
+Falta: el título de la ventana y el archivo por accesibilidad («ubicarse»), mirar el contenido
+solo cuando la pregunta lo pida, y el ajuste para excluir programas o apagarlo. El índice de lo
+que el cerebro hace con sus tools propias está en [acp.md](acp.md).

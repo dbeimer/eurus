@@ -315,6 +315,8 @@ export function createApi(asLabel?: string) {
     transcriptGet: () => invoke('transcript:get'),
     transcriptSet: (messages) => send('transcript:set', messages),
     onWindowsSnapshot: (cb) => on('windows:snapshot', cb),
+    placeGet: () => invoke('place:get'),
+    onPlace: (cb) => on('place:changed', cb),
     windowAction: (id, action, args) => invoke('window:action', id, action, args),
     onWindowPinned: (cb) => on('window:pinned', cb),
     agentsList: () => invoke('agents:list'),
