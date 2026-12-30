@@ -28,7 +28,8 @@ Con un cerebro por ACP, el estado solo viaja al abrir una sesión limpia. Si des
 parte (se cerró una sesión con un clic, se abrió una ventana, entró una tarea), el siguiente
 turno del usuario lleva al final una sola línea: «[Estado] Desde tu última lectura cambió:
 sessions, windows…». Nunca el contenido: el cerebro llama `state` si lo que le piden depende de
-ello. Cada cambio se avisa una vez, y lo que el cerebro acaba de leer con `state` no se avisa.
+ello. Cada cambio se avisa una vez, y lo que el cerebro acaba de leer con `state` no se avisa;
+tampoco que el foco pase de una ventana a otra.
 No pasa por el historial de Eurus ni provoca una respuesta hablada (`live.changed`,
 `Agent.live_changes`, `AcpLLM.live_changes`). Con un modelo directo no hace falta: el estado
 ya va al final de cada petición.
