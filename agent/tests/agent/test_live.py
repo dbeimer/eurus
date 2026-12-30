@@ -128,3 +128,14 @@ async def test_the_agent_tells_what_changed_in_a_few_words_never_the_state():
     lines.pop()
     await agent.state(None, part="sessions")  # it read it itself: nothing left to tell
     assert agent.live_changes() == ""
+
+
+def test_the_focus_moving_is_not_a_change():
+    seen: dict = {}
+    lines = ["«Ajustes» (settings)", "«eurus» (acp), active"]
+    parts = {"windows": lambda: list(lines)}
+    assert live.changed(parts, seen) == []
+    lines[:] = ["«Ajustes» (settings), active", "«eurus» (acp)"]
+    assert live.changed(parts, seen) == []
+    lines.pop()
+    assert live.changed(parts, seen) == ["windows"]

@@ -44,11 +44,11 @@ CHANGED = (
 
 def changed(parts: Mapping[str, Reader], seen: dict[str, int]) -> list[str]:
     """The parts that are not as `seen` has them; `seen` becomes the present. A part read for
-    the first time is not a change."""
+    the first time is not a change, and neither is the focus moving to another window."""
     out = []
     for name, reader in parts.items():
         try:
-            now = hash(tuple(reader()))
+            now = hash(tuple(line.removesuffix(", active") for line in reader()))
         except Exception:  # told by `read` when it is asked for
             continue
         if seen.get(name, now) != now:
