@@ -88,7 +88,7 @@ function writtenPart(p: any, i: number): CardPart {
   if (p.type === 'list' || p.type === 'table') {
     const columns: CardColumn[] = p.type === 'list' ? [{ id: 'text', label: '' }]
       : (Array.isArray(p.columns) ? p.columns : []).slice(0, 6).map((c: any) => ({ id: String(c?.id || name(c)), label: name(c), ...(Array.isArray(c?.options) ? { options: c.options.map(name) } : {}) }))
-    const rows = p.rows ?? p.value
+    const rows = p.rows ?? p.value ?? (p.type === 'list' ? p.items : undefined)
     part.columns = columns
     part.value = (Array.isArray(rows) ? rows : []).slice(0, 50).map((r: any, n: number) => {
       const cells = columns.map((c, k) => [c.id, String((Array.isArray(r) ? r[k] : typeof r === 'object' && r ? r[c.id] : k ? '' : r) ?? '')])
@@ -98,21 +98,28 @@ function writtenPart(p: any, i: number): CardPart {
   return part
 }
 
-/** The parts of an `info` card, as an agent wrote them: only what can be shown, lists and tables
- *  with their rows in `value`. */
+/** What is drawn in the place of a part that cannot be read: it is never left out in silence. */
+const unread = (p: any, i: number, text = 'No se pudo leer esta parte.'): CardPart =>
+  ({ id: String(i), label: String(p?.label || ''), type: 'note', text, span: p?.span, column: p?.column })
+
+/** The parts of an `info` card, as an agent wrote them, lists and tables with their rows in
+ *  `value`. */
 export function infoParts(raw: unknown): CardPart[] {
-  if (!Array.isArray(raw)) return []
-  return raw.slice(0, 12).flatMap((p, i): CardPart[] => {
-    if (!p || !(isShown(p) || p.type === 'list' || p.type === 'table')) return []
+  if (!Array.isArray(raw)) return raw ? [unread(null, 0)] : []
+  const parts = raw.slice(0, 12).map((p, i): CardPart => {
+    if (!p || !(isShown(p) || p.type === 'list' || p.type === 'table')) return unread(p, i)
     const part = writtenPart({ ...p, id: p.id || String(i) }, i)
     if (p.type === 'flashcards') {
       const cards = (Array.isArray(p.cards) ? p.cards : []).slice(0, 50).filter((c: any) => c?.front && c?.back)
         .map((c: any) => ({ front: String(c.front), back: String(c.back) }))
-      return cards.length ? [{ ...part, cards }] : []
+      return cards.length ? { ...part, cards } : unread(p, i)
     }
-    if (isShown(p)) return [part]
-    return part.columns?.length && (part.value as CardRow[]).length ? [part] : []
+    if (p.type === 'note') return typeof p.text === 'string' && p.text.trim() ? part : unread(p, i)
+    if (isShown(p)) return part
+    const written = (part.value as CardRow[]).some((r) => part.columns!.some((c) => r[c.id]))
+    return written ? part : unread(p, i)
   })
+  return raw.length > 12 ? [...parts, unread(null, 12, `Partes sin mostrar: ${raw.length - 12}.`)] : parts
 }
 
 const BLOCK = /^```eurus-card[ \t]*\n([\s\S]*?)^```[ \t]*$/m
