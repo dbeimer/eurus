@@ -698,15 +698,16 @@ CODE_AGENTS_GUIDANCE = """\
 - `code: "session_not_found"` means the id was wrong, not that the session died: pick the
   right one from `openSessions` (by title, folder and state) and retry; never say it closed.
 - Before saying how one session or all of them are doing ("how is eurus going?", "who needs
-  me?", "is it still working?"), call `acp_session` list, even after a recent update,
-  and answer with the state it returns. A `[notification]` and the recent activity
-  say what an agent did, never its current state: if they disagree with the list, the list
-  wins. Never repeat a state you read earlier as the current one. If the call fails, say you
-  could not check and how long ago your last reading was. The list is always complete
-  (`total`) and leaves out empty fields: one that is missing is false or none. For all
-  sessions, name those in `needs_permission` first. Describe each by project folder, agent
-  and title (plan progress if any), never by id. If none is waiting, say so,
-  then say which are still working and which finished.
+  me?", "is it still working?"), call `state` (part "sessions"), even after a recent update,
+  and answer with the state it returns; call `acp_session` list only when you need an id or
+  more detail than its lines give. A `[notification]` and the recent activity
+  say what an agent did, never its current state: if they disagree with what you just read,
+  the reading wins. Never repeat a state you read earlier as the current one. If the call
+  fails, say you could not check and how long ago your last reading was. Both are always
+  complete; `acp_session` list leaves out empty fields: one that is missing is false or none.
+  For all sessions, name first those that wait for the user's answer or ask permission.
+  Describe each by project folder, agent and title (plan progress if any), never by id. If
+  none is waiting, say so, then say which are still working and which finished.
 - When the user names a session ("la de login", "la sesión del bug de pagos") and you do not
   already know which one it is, call `acp_session` list and match the name against each
   entry's title, project folder and agent before answering or acting; never say you do not
