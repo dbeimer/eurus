@@ -139,3 +139,19 @@ def test_the_focus_moving_is_not_a_change():
     assert live.changed(parts, seen) == []
     lines.pop()
     assert live.changed(parts, seen) == ["windows"]
+
+
+@pytest.mark.asyncio
+async def test_the_app_in_front_is_told_whole_when_it_changes_and_read_with_state():
+    agent = EurusVoiceAgent()
+    assert agent.live_changes() == "" and "place" not in agent._live_parts()
+    agent.place = {"app": "Terminal"}
+    assert agent.live_changes() == ""  # first reading: the clean session already carries it
+    assert agent.live_state() == "the user has Terminal in front"
+    agent.place = {"app": "DaVinci\nResolve " + "x" * 200}
+    note = agent.live_changes()
+    assert note.startswith("[Estado] Ahora: the user has DaVinci Resolve x")
+    assert "`state`" not in note
+    assert "\n" not in note and len(note) < 130
+    assert agent.live_changes() == ""
+    assert json.loads(await agent.state(None, part="place"))["place"][0].startswith("the user has")
