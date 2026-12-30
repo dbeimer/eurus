@@ -322,9 +322,14 @@ DONE_NOTE = (
 
 
 def done_line(update: dict, now: float | None = None) -> str | None:
-    """`HH:MM title` for a tool call of the agent that changed something, else None."""
-    title = " ".join(str(update.get("title") or "").split())
-    if update.get("kind") not in ACTS or not title or title.split()[0].strip("`") in LOOKS:
+    """`HH:MM title` for a tool call of the agent that changed something, else None. `update`
+    is the call with its later `tool_call_update`s merged: a command starts as a placeholder
+    title and gets the real one, and its `rawInput`, once the agent has written it."""
+    command = (update.get("rawInput") or {}).get("command")
+    title = " ".join(str(command or update.get("title") or "").split())
+    if update.get("kind") not in ACTS or title in ("", "Terminal"):
+        return None
+    if title.split()[0].strip("`") in LOOKS:
         return None
     at = time.strftime("%H:%M", time.localtime(now))
     return f"{at} {title[:DONE_CHARS]}"
@@ -418,6 +423,7 @@ class AcpLLM(llm.LLM):
         self._seen: set[str] = set()
         self._indexed: set[str] = set()  # told items the agent session has only as a line
         self._done: deque[str] = deque(maxlen=DONE_MAX)  # what its own tools changed
+        self._own: dict[str, dict] = {}  # this turn's own tool calls, by id, as last updated
         self._epoch = 0  # conversation; `forget` starts another
         self._sent_epoch = 0  # the one the agent session holds
         self._turn: str | None = None  # ACP turn in progress
@@ -779,6 +785,9 @@ class AcpLLMStream(llm.LLMStream):
         try:
             await self._read_loop(stats, start)
         finally:
+            acp = self._acp  # also when the turn is cut: what ran is done all the same
+            acp._done.extend(filter(None, map(done_line, acp._own.values())))
+            acp._own.clear()
             ft = stats["first_text"]
             logger.info(
                 "ACP LLM | turno {} | perfil {} | thought chunks {} | primer texto {}",
@@ -811,9 +820,9 @@ class AcpLLMStream(llm.LLMStream):
                     stats["thoughts"] += 1
                 elif update.get("sessionUpdate") == "tool_call":
                     gap = stats["first_text"] is not None
-                    line = done_line(update)
-                    if line and line not in acp._done:
-                        acp._done.append(line)
+                if update.get("sessionUpdate") in ("tool_call", "tool_call_update"):
+                    call = acp._own.setdefault(str(update.get("toolCallId")), {})
+                    call.update({k: v for k, v in update.items() if v})
                 if (
                     update.get("sessionUpdate") == "agent_message_chunk"
                     and content.get("type") == "text"
