@@ -46,12 +46,6 @@
   --color-status-done: var(--color-status-done);
   --color-status-error: var(--color-status-error);
   --color-status-default: var(--color-status-default);
-  --color-clip-text: var(--color-clip-text);
-  --color-clip-url: var(--color-clip-url);
-  --color-clip-path: var(--color-clip-path);
-  --color-clip-code: var(--color-clip-code);
-  --color-clip-color: var(--color-clip-color);
-  --color-clip-image: var(--color-clip-image);
   --color-url: var(--color-url);
   --color-highlight: var(--color-highlight);
   --color-highlight-fg: var(--color-highlight-fg);
@@ -130,12 +124,6 @@
   --color-status-done: rgb(var(--ink) / 0.2);
   --color-status-error: rgba(248, 113, 113, 0.7);
   --color-status-default: rgb(var(--ink) / 0.2);
-  --color-clip-text: rgb(var(--ink) / 0.15);
-  --color-clip-url: rgb(var(--ink) / 0.35);
-  --color-clip-path: rgb(var(--ink) / 0.3);
-  --color-clip-code: rgb(var(--ink) / 0.25);
-  --color-clip-color: rgb(var(--ink) / 0.4);
-  --color-clip-image: rgb(var(--ink) / 0.2);
   --color-url: rgb(var(--ink) / 0.75);
   /* Markdown ==resaltado== (exception to the grey rule: a highlighter is yellow) and <u>. */
   --color-highlight: rgba(250, 220, 110, 0.85);
@@ -794,10 +782,13 @@ html.eu-framed #root > .eu-card { background: none; }
 }
 .eu-slash > div[aria-selected="true"] { background: rgb(var(--ink) / 0.1); }
 .eu-slash b { flex-shrink: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; font-weight: 500; color: rgb(var(--ink) / 0.92); }
+.eu-slash b:last-child { flex-shrink: 1; max-width: none; }
 .eu-slash i { flex-shrink: 0; max-width: 30%; overflow: hidden; text-overflow: ellipsis; font-style: normal; font-size: 12px; color: rgb(var(--ink) / 0.35); }
 .eu-slash span { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: rgb(var(--ink) / 0.5); }
 /* `@` menu: the letters the search matched, brighter than the rest of their line. */
 .eu-slash > div > svg { flex-shrink: 0; margin-right: -2px; color: rgb(var(--ink) / 0.45); }
+/* An app's icon: larger than the drawn ones, its name in the same column as theirs. */
+.eu-slash > div > img { flex-shrink: 0; width: 20px; height: 20px; margin: 0 -5px 0 -3px; }
 .eu-slash > div[aria-selected="true"] > svg { color: rgb(var(--ink) / 0.8); }
 .eu-slash-preview {
   position: absolute; right: 0; bottom: calc(100% + 6px); padding: 4px; border-radius: 12px;
@@ -830,9 +821,13 @@ html.eu-framed #root > .eu-card { background: none; }
 .eu-compact { display: flex; flex-direction: column; height: 100%; cursor: grab; }
 .eu-compact > .eu-box { flex: 1; min-height: 0; justify-content: flex-end; }
 .eu-compact > .eu-dock > .eu-pill { flex-shrink: 0; margin: 0 var(--eu-gap) var(--eu-gap); }
-/* No room over the box for the `/` and `@` menus: they take their own, and the window grows (inputFit). */
-.eu-compact :is(.eu-slash-wrap, .eu-slash-preview) { position: static; }
-.eu-compact .eu-slash-preview { width: fit-content; margin-bottom: 6px; }
+/* The menus (`/`, `@`, apps and files) go in a box of their own over the text box's, --eu-gap
+   apart, and the window grows upward (inputFit). */
+.eu-compact > .eu-compact-menus { flex: none; }
+.eu-compact-menus:empty { display: none; }
+.eu-compact-menus :is(.eu-slash-wrap, .eu-slash-preview) { position: static; }
+.eu-compact-menus .eu-slash { border: 0; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.eu-compact-menus .eu-slash-preview { width: fit-content; margin: 6px 6px 0; }
 /* The main window's sidebar: shortcuts, two scrolling lists and the settings at the bottom. */
 .eu-side-row {
   width: 100%; height: 30px; flex-shrink: 0; padding: 0 8px;

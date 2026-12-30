@@ -375,6 +375,8 @@ export interface AppSettings {
   eurusTools?: boolean
   brainConfig?: BrainConfig
   appearance?: AppearanceConfig
+  barShortcut?: string
+  voiceShortcut?: string
 }
 
 export interface SetupCheck {
@@ -400,6 +402,8 @@ export interface SetupConfig {
   choices: Record<string, string[]>
 }
 
+export interface InstalledApp { name: string; file: string; path: string }
+
 export interface EurusAPI {
   getState: () => Promise<SharedState>
   onStateUpdated: (callback: (state: SharedState) => void) => () => void
@@ -423,20 +427,29 @@ export interface EurusAPI {
   captureDone: () => void
   /** The height the compact view's content needs; ignored in the normal window. */
   inputFit: (height: number) => void
+  barTalk: () => void
+  barDone: (how: 'back' | 'answer' | 'hungup') => void
+  onBarCalled: (callback: (called: boolean) => void) => () => void
+  /** `free`: also take it from Spotlight, which the user accepted. */
+  setShortcut: (key: 'barShortcut' | 'voiceShortcut', accel: string, free: boolean) => Promise<{ error?: 'spotlight' | 'taken' | 'denied' | 'invalid' }>
+  appsList: () => Promise<InstalledApp[]>
+  /** A data URL; null when it has none. */
+  appIcon: (path: string) => Promise<string | null>
+  openPath: (path: string) => void
   onInputSendToVoice: (callback: (text: string) => void) => () => void
   // Whether Eurus can take the orb's typed text (the orb sends it nowhere else).
   routingGet: () => Promise<{ voiceAvailable: boolean }>
   onRoutingChanged: (callback: (info: { voiceAvailable: boolean }) => void) => () => void
   brainEvent?: (payload: { kind: string; path?: string; [k: string]: unknown }) => void
   onInputFocus: (callback: (focused: boolean) => void) => () => void
-  onInputMic: (callback: (action: 'on' | 'toggle' | 'text' | 'mute' | 'unmute') => void) => () => void
+  onInputMic: (callback: (action: 'on' | 'talk' | 'toggle' | 'text' | 'mute' | 'unmute') => void) => () => void
   /** The system mic mute (AirPods follow it); macOS only. */
   setInputMuted: (muted: boolean) => void
   /** During a call the app records the mic too, so macOS sends it the AirPods press. */
   setCallCapture: (on: boolean) => void
   onActiveWindowUpdated: (callback: (bounds: { x: number; y: number; w: number; h: number } | null) => void) => () => void
   onActivePanelChanged: (callback: (info: ActivePanelInfo | null) => void) => () => void
-  sendMessage: (message: string, opts?: { fromVoice?: boolean; waitForResponse?: boolean; context?: ClipboardData[] }) => void
+  sendMessage: (message: string, opts?: { fromVoice?: boolean; waitForResponse?: boolean }) => void
   /** A new code-agent session; `cwd`: its project (the default one otherwise). */
   chatNew: (cwd?: string) => void
 

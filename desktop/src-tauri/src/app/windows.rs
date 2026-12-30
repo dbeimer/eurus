@@ -87,8 +87,7 @@ pub fn create_input(app: &AppHandle, st: &mut State) {
     host::set_lights(&w, false);
     let _ = w.set_minimizable(false); // the compact view is how it minimizes
     if IS_MAC && store::read()["pinnedWindows"]["input"] == true {
-        host::set_pinned(&w, true, true);
-        host::set_always_on_top(&w, true, "floating");
+        float_input(&w, true);
         st.pinned.insert("input".into());
     }
     // It opens in the view it was left in (the normal one the first time): grown before its
@@ -96,6 +95,11 @@ pub fn create_input(app: &AppHandle, st: &mut State) {
     if store::window_position("input").map_or(true, |p| p["compact"] != true) {
         expand_input(app, st);
     }
+}
+
+fn float_input(w: &tauri::WebviewWindow, on: bool) {
+    host::set_pinned(w, on, true);
+    host::set_always_on_top(w, on, "floating");
 }
 
 /// The view the window is in, for the next start.
@@ -136,8 +140,9 @@ fn anchored(b: &Rect, area: &Rect, width: f64, height: f64) -> (f64, f64) {
 /// Native lights, resizable; it comes back with the size the user left it at.
 pub fn expand_input(app: &AppHandle, st: &mut State) {
     let Some(w) = win(app, "input") else { return };
+    let moved_from = release_bar(app, st).and_then(|called| called.moved_from);
     if !input_is_normal(st) {
-        st.compact_bounds = host::bounds(&w);
+        st.compact_bounds = moved_from.or_else(|| host::bounds(&w));
         let (width, height) = input_size();
         resize_input_anchored(app, width, height);
         let _ = w.set_min_size(Some(tauri::LogicalSize::new(INPUT_MIN.0, INPUT_MIN.1)));
@@ -193,6 +198,171 @@ pub fn show_input(app: &AppHandle, st: &mut State) {
     } else {
         show_here(app, st, "input", true);
     }
+}
+
+#[derive(Clone)]
+pub struct CalledBar {
+    /// Brought by the voice shortcut: it stays until the call ends.
+    call: bool,
+    /// The text box, with the keyboard.
+    typing: bool,
+    keyboard_from: Option<i32>,
+    was_hidden: bool,
+    normal_bounds: Option<Rect>,
+    moved_from: Option<Rect>,
+}
+
+pub fn call_bar(app: &AppHandle, st: &mut State) {
+    let on_it = focused(app, "input");
+    if on_it && bar_typing(st) {
+        return end_bar(app, st, "back");
+    }
+    let Some(w) = win(app, "input") else { return show_input(app, st) };
+    let keyboard_from = host::frontmost_app().or(st.capture_from.take());
+    bring_bar(app, st, &w, keyboard_from);
+    if let Some(called) = &mut st.called_bar {
+        called.typing = true;
+        if !on_it {
+            called.keyboard_from = keyboard_from;
+        }
+    }
+    host::show(&w, true);
+    emit(app, "input", "bar:called", vec![json!(true)]);
+}
+
+/// The compact view over every app, on the display with the cursor. Not shown yet.
+fn bring_bar(app: &AppHandle, st: &mut State, w: &tauri::WebviewWindow, keyboard_from: Option<i32>) {
+    let was_hidden = !visible(app, "input");
+    let normal_bounds = host::bounds(w).filter(|_| input_is_normal(st));
+    let bar = st.compact_bounds.clone().filter(|_| normal_bounds.is_some()).or_else(|| host::bounds(w));
+    if normal_bounds.is_some() {
+        collapse_input(app, st);
+    }
+    let elsewhere = bar.as_ref().zip(host::display_with_cursor(app)).and_then(|(bar, display)| bar_on(&display, bar));
+    if let Some(place) = &elsewhere {
+        host::set_bounds(w, place);
+    }
+    let moved_from = bar.filter(|_| elsewhere.is_some());
+    match &mut st.called_bar {
+        Some(called) => called.moved_from = called.moved_from.take().or(moved_from),
+        None => st.called_bar = Some(CalledBar { call: false, typing: false, keyboard_from, was_hidden, normal_bounds, moved_from }),
+    }
+    if !st.pinned.contains("input") {
+        float_input(w, true);
+    }
+}
+
+fn bar_on(display: &host::Display, bar: &Rect) -> Option<Rect> {
+    if display.bounds.contains(bar.x + bar.width / 2.0, bar.y + bar.height / 2.0) {
+        return None;
+    }
+    let area = &display.work_area;
+    Some(Rect {
+        x: (area.x + (area.width - INPUT_COMPACT.0) / 2.0).round(),
+        y: (area.y + area.height * 0.6).round(),
+        width: INPUT_COMPACT.0,
+        height: INPUT_COMPACT.1,
+    })
+}
+
+#[derive(Debug, PartialEq)]
+enum Ending {
+    Stay,
+    /// From the text box back to the voice bar.
+    Voice,
+    Close,
+}
+
+fn ending(call: bool, typing: bool, how: &str) -> Ending {
+    match (call, typing, how) {
+        (_, _, "answer") => Ending::Close,
+        (true, false, "hungup") => Ending::Close,
+        (_, _, "hungup") => Ending::Stay,
+        (true, true, _) => Ending::Voice,
+        (true, false, _) => Ending::Stay,
+        (false, _, _) => Ending::Close,
+    }
+}
+
+/// `how`: "back" (the keyboard returns to its app), "answer" (to the normal window), "left",
+/// "opened" (another app has the keyboard) or "hungup".
+pub fn end_bar(app: &AppHandle, st: &mut State, how: &str) {
+    let (Some(called), Some(w)) = (st.called_bar.clone(), win(app, "input")) else { return };
+    match ending(called.call, called.typing, how) {
+        Ending::Stay => {
+            if let Some(bar) = st.called_bar.as_mut().filter(|_| how == "hungup") {
+                bar.call = false;
+            }
+            return;
+        }
+        Ending::Voice => return to_voice(app, st, how == "back"),
+        Ending::Close => {}
+    }
+    let give_back = how == "back" || (how == "hungup" && focused(app, "input"));
+    if how == "answer" {
+        expand_input(app, st);
+        let _ = w.set_focus();
+        return;
+    }
+    if let Some(bounds) = &called.normal_bounds {
+        expand_input(app, st);
+        host::set_bounds(&w, bounds);
+    } else {
+        release_bar(app, st);
+        if let Some(bounds) = &called.moved_from {
+            host::set_bounds(&w, bounds);
+        }
+    }
+    if called.was_hidden {
+        let _ = w.hide();
+    }
+    if let Some(pid) = called.keyboard_from.filter(|_| give_back) {
+        host::activate_app(pid);
+    }
+}
+
+pub fn bar_typing(st: &State) -> bool {
+    st.called_bar.as_ref().is_some_and(|called| called.typing)
+}
+
+fn release_bar(app: &AppHandle, st: &mut State) -> Option<CalledBar> {
+    let called = st.called_bar.take()?;
+    if let Some(w) = win(app, "input").filter(|_| !st.pinned.contains("input")) {
+        float_input(&w, false);
+    }
+    emit(app, "input", "bar:called", vec![json!(false)]);
+    Some(called)
+}
+
+/// The called text box becomes the voice bar, in the same place.
+fn to_voice(app: &AppHandle, st: &mut State, give_back: bool) {
+    let Some(called) = &mut st.called_bar else { return };
+    called.call = true;
+    called.typing = false;
+    let keyboard_from = called.keyboard_from.filter(|_| give_back);
+    emit(app, "input", "bar:called", vec![json!(false)]);
+    if let Some(pid) = keyboard_from {
+        host::activate_app(pid);
+    }
+}
+
+/// To talk right now, from any app and without taking its keyboard: brings the voice bar and opens
+/// the call, or in it turns the mic on and wakes Eurus. From the window itself, it stays as it is.
+pub fn talk(app: &AppHandle, st: &mut State) {
+    match win(app, "input") {
+        None => create_input(app, st),
+        Some(_) if bar_typing(st) => to_voice(app, st, true),
+        Some(_) if focused(app, "input") => {}
+        Some(_) if !visible(app, "input") && store::presentation() == "immersive" => {}
+        Some(w) => {
+            bring_bar(app, st, &w, host::frontmost_app());
+            if let Some(called) = &mut st.called_bar {
+                called.call = true;
+            }
+            host::show_inactive(&w);
+        }
+    }
+    send_mic(app, st, "talk");
 }
 
 /// Mic control while the orb may be hidden: "on" | "toggle". Kept until the orb has loaded.
@@ -443,6 +613,9 @@ pub fn on_focus(app: &AppHandle, st: &mut State, label: &str, focused: bool) {
         notice::clear(st);
     }
     if label == "input" {
+        if !focused && !super::focused(app, "input") {
+            end_bar(app, st, "left");
+        }
         emit(app, "input", "input:focus", vec![json!(focused)]);
         return;
     }
@@ -774,7 +947,7 @@ pub fn window_action(app: &AppHandle, st: &mut State, id: &str, action: &str, ar
 
 #[cfg(test)]
 mod tests {
-    use super::{anchored, keep_agents, Rect};
+    use super::{ending, Ending, anchored, bar_on, host, keep_agents, Rect};
 
     #[test]
     fn input_grows_upward_and_stays_on_screen() {
@@ -782,6 +955,26 @@ mod tests {
         let compact = |x, y| Rect { x, y, width: 640.0, height: 170.0 };
         assert_eq!(anchored(&compact(100.0, 700.0), &area, 760.0, 600.0), (100.0, 270.0)); // same bottom
         assert_eq!(anchored(&compact(780.0, 100.0), &area, 760.0, 600.0), (680.0, 25.0)); // slides in
+    }
+
+    #[test]
+    fn the_voice_bar_stays_until_the_call_ends() {
+        assert_eq!(ending(true, false, "left"), Ending::Stay);
+        assert_eq!(ending(true, false, "hungup"), Ending::Close);
+        assert_eq!(ending(true, true, "back"), Ending::Voice);
+        assert_eq!(ending(true, true, "hungup"), Ending::Stay);
+        assert_eq!(ending(false, true, "left"), Ending::Close);
+        assert_eq!(ending(false, true, "hungup"), Ending::Stay);
+    }
+
+    #[test]
+    fn called_bar_moves_only_to_another_display() {
+        let area = Rect { x: 1440.0, y: 25.0, width: 1920.0, height: 1000.0 };
+        let display = host::Display { bounds: Rect { y: 0.0, height: 1080.0, ..area.clone() }, work_area: area, primary: false };
+        let bar = |x| Rect { x, y: 600.0, width: 560.0, height: 72.0 };
+        assert!(bar_on(&display, &bar(1500.0)).is_none());
+        let moved = bar_on(&display, &bar(60.0)).unwrap();
+        assert_eq!((moved.x, moved.y, moved.width, moved.height), (2120.0, 625.0, 560.0, 72.0));
     }
 
     #[test]

@@ -68,6 +68,10 @@ pub struct Rect {
 }
 
 impl Rect {
+    pub fn contains(&self, x: f64, y: f64) -> bool {
+        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
+    }
+
     pub fn json(&self) -> Value {
         json!({ "x": self.x.round(), "y": self.y.round(), "width": self.width.round(), "height": self.height.round() })
     }
@@ -854,10 +858,7 @@ mod press {
     /// Where the window goes: as far as the mouse went, its top never under the menu bar.
     pub fn follow(origin: &Rect, from: Point, at: Point, displays: &[Display]) -> (f64, f64) {
         let (x, y) = (origin.x + at.x - from.x, origin.y + at.y - from.y);
-        let top = displays.iter().find(|d| {
-            let b = &d.bounds;
-            at.x >= b.x && at.x < b.x + b.width && at.y >= b.y && at.y < b.y + b.height
-        }).map_or(f64::MIN, |d| d.work_area.y);
+        let top = displays.iter().find(|d| d.bounds.contains(at.x, at.y)).map_or(f64::MIN, |d| d.work_area.y);
         (x, y.max(top))
     }
 }
@@ -949,6 +950,12 @@ pub fn display_matching(app: &AppHandle, r: &Rect) -> Display {
     best
 }
 
+pub fn display_with_cursor(app: &AppHandle) -> Option<Display> {
+    let scale = app.primary_monitor().ok()??.scale_factor();
+    let cursor = app.cursor_position().ok()?.to_logical::<f64>(scale);
+    displays(app).into_iter().find(|d| d.bounds.contains(cursor.x, cursor.y))
+}
+
 /// Saved positions can point at a monitor that is gone: pull new windows into the display they
 /// overlap most so they never open off-screen.
 pub fn on_screen(app: &AppHandle, r: Rect) -> Rect {
@@ -1025,6 +1032,22 @@ mod pasteboard {
         msg_send![class!(NSString), stringWithUTF8String: c.as_ptr()]
     }
 
+    pub fn display_name(path: &str) -> Option<String> {
+        objc::rc::autoreleasepool(|| unsafe {
+            let manager: *mut Object = msg_send![class!(NSFileManager), defaultManager];
+            let name: *mut Object = msg_send![manager, displayNameAtPath: ns_string(path)];
+            text(name)
+        })
+    }
+
+    unsafe fn text(s: *mut Object) -> Option<String> {
+        if s.is_null() {
+            return None;
+        }
+        let c: *const std::os::raw::c_char = msg_send![s, UTF8String];
+        (!c.is_null()).then(|| CStr::from_ptr(c).to_string_lossy().into_owned())
+    }
+
     unsafe fn bytes(data: *mut Object) -> Vec<u8> {
         let len: usize = msg_send![data, length];
         let ptr: *const u8 = msg_send![data, bytes];
@@ -1042,15 +1065,17 @@ mod pasteboard {
     pub fn read() -> (String, Option<Vec<u8>>) {
         objc::rc::autoreleasepool(|| unsafe {
             let pb: *mut Object = msg_send![class!(NSPasteboard), generalPasteboard];
-            let s: *mut Object = msg_send![pb, stringForType: ns_string("public.utf8-plain-text")];
-            if !s.is_null() {
-                let c: *const std::os::raw::c_char = msg_send![s, UTF8String];
-                if !c.is_null() {
-                    let text = CStr::from_ptr(c).to_string_lossy().into_owned();
-                    if !text.is_empty() {
-                        return (text, None);
-                    }
+            // Passwords and passing copies, as their apps mark them (nspasteboard.org).
+            let types: *mut Object = msg_send![pb, types];
+            for private in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"] {
+                let has: objc::runtime::BOOL = msg_send![types, containsObject: ns_string(private)];
+                if has != objc::runtime::NO {
+                    return (String::new(), None);
                 }
+            }
+            let s: *mut Object = msg_send![pb, stringForType: ns_string("public.utf8-plain-text")];
+            if let Some(text) = text(s).filter(|t| !t.is_empty()) {
+                return (text, None);
             }
             let png: *mut Object = msg_send![pb, dataForType: ns_string("public.png")];
             if !png.is_null() {
@@ -1060,16 +1085,55 @@ mod pasteboard {
             if tiff.is_null() {
                 return (String::new(), None);
             }
-            let rep: *mut Object = msg_send![class!(NSBitmapImageRep), imageRepWithData: tiff];
-            if rep.is_null() {
-                return (String::new(), None);
-            }
-            let props: *mut Object = msg_send![class!(NSDictionary), dictionary];
-            // NSBitmapImageFileTypePNG = 4
-            let png: *mut Object = msg_send![rep, representationUsingType: 4usize properties: props];
-            (String::new(), if png.is_null() { None } else { Some(bytes(png)) })
+            (String::new(), png_of(msg_send![class!(NSBitmapImageRep), imageRepWithData: tiff]))
         })
     }
+
+    unsafe fn png_of(rep: *mut Object) -> Option<Vec<u8>> {
+        if rep.is_null() {
+            return None;
+        }
+        let props: *mut Object = msg_send![class!(NSDictionary), dictionary];
+        // NSBitmapImageFileTypePNG = 4
+        let png: *mut Object = msg_send![rep, representationUsingType: 4usize properties: props];
+        (!png.is_null()).then(|| bytes(png))
+    }
+
+    /// The icon Finder shows for `path`, drawn for a side of `px`.
+    pub fn file_icon(path: &str, px: f64) -> Option<Vec<u8>> {
+        objc::rc::autoreleasepool(|| unsafe {
+            let workspace: *mut Object = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let icon: *mut Object = msg_send![workspace, iconForFile: ns_string(path)];
+            if icon.is_null() {
+                return None;
+            }
+            let mut rect = [0.0, 0.0, px, px]; // an NSRect; picks the image nearest to that size
+            let none: *mut Object = std::ptr::null_mut();
+            let image: *mut std::ffi::c_void = msg_send![icon, CGImageForProposedRect: rect.as_mut_ptr() context: none hints: none];
+            if image.is_null() {
+                return None;
+            }
+            let rep: *mut Object = msg_send![class!(NSBitmapImageRep), alloc];
+            let rep: *mut Object = msg_send![rep, initWithCGImage: image];
+            let png = png_of(rep);
+            let _: () = msg_send![rep, release];
+            png
+        })
+    }
+}
+
+pub fn display_name(path: &str) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    return pasteboard::display_name(path);
+    #[cfg(not(target_os = "macos"))]
+    return std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned());
+}
+
+pub fn file_icon(path: &str, px: f64) -> Option<Vec<u8>> {
+    #[cfg(target_os = "macos")]
+    return pasteboard::file_icon(path, px);
+    #[cfg(not(target_os = "macos"))]
+    return { let _ = (path, px); None };
 }
 
 /// Calls `on_change(text, png)` whenever the pasteboard changes (polled every 500 ms).

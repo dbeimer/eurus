@@ -16,6 +16,7 @@ import { EuHeader, EuSplit } from './EuWindow'
 import Field from './Field'
 import { Action, hintStyle, Section, Tab, Toggle } from './SettingsSection'
 import SoundsTab from './SoundsTab'
+import Shortcuts from './Shortcuts'
 import type { AgentProfile, AppearanceConfig, AppSettings, LauncherStatus, LiveKitConfig, LiveKitState, McpServerEntry, McpServerHttp, OAuthStatus, VoiceAgent } from '../types/api'
 
 interface SettingsDialogProps {
@@ -1190,6 +1191,7 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
         {/* ── Tab: Eurus: stays mounted, so its draft survives switching tabs ── */}
         {!profilesOnly && (
           <div style={{ display: activeTab === 'eurus' ? 'contents' : 'none' }}>
+            <Shortcuts bar={settings.barShortcut ?? ''} voice={settings.voiceShortcut ?? ''} onChange={(key, accel) => setSettings({ ...settings, [key]: accel })} />
             {/* What Eurus also changes by voice, then the whole config (applied on the next session). */}
             <AgentSwitches inputStyle={inputStyle} />
             <AgentConfigEditor

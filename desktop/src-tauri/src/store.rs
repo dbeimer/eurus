@@ -40,6 +40,8 @@ fn defaults() -> Value {
         "brainConfig": default_brain(),
         "appearance": default_appearance(),
         "presentation": "orb",
+        "barShortcut": "Alt+Space",
+        "voiceShortcut": "Alt+Shift+Space",
         "worktrees": [],
     })
 }
@@ -168,6 +170,11 @@ pub fn save_input_pinned(pinned: bool) -> Notify {
 
 pub fn presentation() -> String {
     read()["presentation"].as_str().unwrap_or("orb").to_string()
+}
+
+/// A setting that is a text; empty without one.
+pub fn text(key: &str) -> String {
+    read()[key].as_str().unwrap_or("").to_string()
 }
 
 pub fn set_presentation(mode: &str) -> Notify {

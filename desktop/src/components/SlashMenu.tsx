@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { PanelInfo } from '../types/api'
+import { readRecents, keepRecent } from '../lib/recents'
 import { Box, File, FileAudio, FileBraces, FileCode, FileImage, FileSpreadsheet, FileText, FileVideo, Folder, MessagesSquare, Shapes } from 'lucide-react'
 
 export interface SlashCommand {
@@ -18,7 +19,10 @@ const MENTION_END = /(?:^|\s)@(?:"([^"]*)|(\S*))$/
 /** `@path` as written in the text: in quotes when it has spaces (`open`: no closing quote yet). */
 const at = (path: string, open = false) => /\s/.test(path) ? `@"${path}${open ? '' : '"'}` : `@${path}`
 
-export function useSlashMenu(value: string, commands: SlashCommand[], onPick: (command: SlashCommand) => void, prefix: '/' | '@' = '/',
+const TRIGGERS = { '/': /^\/(\S*)$/, '@': MENTION_END, '': /^([\s\S]+)$/ }
+const MENU_LABELS = { '/': 'Comandos', '@': 'Archivos', '': 'Abrir o preguntar' }
+
+export function useSlashMenu(value: string, commands: SlashCommand[], onPick: (command: SlashCommand) => void, prefix: keyof typeof TRIGGERS = '/',
   preview?: (command: SlashCommand) => ReactNode): {
   menu: ReactNode
   onKeyDown: (e: KeyboardEvent) => boolean
@@ -27,11 +31,11 @@ export function useSlashMenu(value: string, commands: SlashCommand[], onPick: (c
   const [selected, setSelected] = useState(0)
   const [dismissed, setDismissed] = useState<string | null>(null)
   // `/` is the whole text; `@` is the word being written at the end.
-  const m = (prefix === '/' ? /^\/(\S*)$/ : MENTION_END).exec(value)
+  const m = TRIGGERS[prefix].exec(value)
   const query = (m?.[1] ?? m?.[2])?.toLowerCase()
   const starts = (c: SlashCommand) => Number(c.name.toLowerCase().startsWith(query ?? ''))
   // `@` lists come already ranked (useMentions); `/` ones are filtered here.
-  const matches = query === undefined || value === dismissed ? [] : prefix === '@' ? commands : commands
+  const matches = query === undefined || value === dismissed ? [] : prefix !== '/' ? commands : commands
     .filter((c) => c.name.toLowerCase().includes(query))
     .sort((a, b) => starts(b) - starts(a))
   const active = Math.min(selected, matches.length - 1)
@@ -54,7 +58,7 @@ export function useSlashMenu(value: string, commands: SlashCommand[], onPick: (c
   const menu = matches.length > 0 && (
     <div className="eu-slash-wrap">
     {preview?.(matches[active])}
-    <div ref={listRef} className="eu-slash" role="listbox" aria-label={prefix === '/' ? 'Comandos' : 'Archivos'}>
+    <div ref={listRef} className="eu-slash" role="listbox" aria-label={MENU_LABELS[prefix]}>
       {matches.map((c, i) => (
         <div key={c.id ?? c.name} role="option" aria-selected={i === active} title={c.description}
           onMouseEnter={() => setSelected(i)}
@@ -95,11 +99,11 @@ const sessionSlug = (title: string) =>
   Array.from(title.replace(/[^\p{L}\p{N} -]/gu, ' ')).slice(0, 48).join('').split(/\s+/).filter(Boolean).join('-')
 
 interface Mention extends SlashCommand { id: string; insert: string; attach?: string; open?: boolean; session?: string }
-type Hit = { path: string; dir: boolean; marks: number[] }
+export type Hit = { path: string; dir: boolean; marks: number[] }
 type Recent = { root: string; name: string; insert: string; attach: string }
 
 /** `text` with the letters at `marks` (char positions, from `offset`) in <mark>. */
-function marked(text: string, marks: number[], offset = 0): ReactNode {
+export function marked(text: string, marks: number[], offset = 0): ReactNode {
   if (!marks.length) return text
   const set = new Set(marks)
   return Array.from(text).map((ch, i) => set.has(i + offset) ? <mark key={i}>{ch}</mark> : ch)
@@ -108,11 +112,8 @@ function marked(text: string, marks: number[], offset = 0): ReactNode {
 // What was taken lately, first in the menu (per folder, the newest first).
 const RECENT_KEY = 'eu-mention-recent'
 const RECENT_MAX = 6
-const recents = (): Recent[] => { try { return JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]') } catch { return [] } }
-function remember(r: Recent) {
-  const rest = recents().filter((x) => !(x.root === r.root && x.attach === r.attach))
-  localStorage.setItem(RECENT_KEY, JSON.stringify([r, ...rest].slice(0, 40)))
-}
+const recents = () => readRecents<Recent>(RECENT_KEY)
+const remember = (r: Recent) => keepRecent(RECENT_KEY, r, (x) => x.root === r.root && x.attach === r.attach)
 
 // `~` written out, as attachments have their paths (files:attach expands it): compared with them.
 let home: string | null = null
