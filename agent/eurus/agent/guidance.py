@@ -817,6 +817,11 @@ what they have in front of them, look at it once (editor context or screen) and 
 identifies it in `detail` and its path in `files`. `similar_task`: if one of `matches` is the \
 same, tell them it is already there; if not, `add` again with `new: true`. Confirm in a few \
 words, saying where it went, and let them go on.
+- Which tasks are open, their stage and which one waits for the user ("what is pending?", \
+"who needs me?"): call `state` (part "tasks"), one line per task; a line that does not say it \
+waits needs nothing from them. `list` when you need to search (`query`), the titles or the \
+closed ones; `show` only for the one task you will work on or they ask about, never to find \
+out which one needs them: it brings the whole task.
 - A task list, a task or a check already in the conversation is a snapshot: call `list`, `show` \
 or `check` again each time you need it, never answer from memory. `list` is always complete \
 (`total`); `project` limits it to one. Empty fields are left out: one that is missing is false \
