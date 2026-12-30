@@ -27,8 +27,9 @@ class Entry:
     kind: str  # free text the source interprets
     key: Hashable  # unique per source; a repeated key is a duplicate
     text: str = ""
-    # ponytail: no `urgent`; the session failure speaks on its own. Add it with its first source.
-    priority: Literal["question", "report"] = "report"
+    # `digest` is never spoken on its own: it waits for the summary. `urgent` goes first and
+    # only asks whether to see it now. A source's default comes from `mailbox.sources`.
+    priority: Literal["question", "report", "digest", "urgent"] = "report"
     data: Any = None  # the source's own record
     received_at: float = field(default_factory=time.monotonic)
     stage: str = "received"  # received | spoken | stale | dropped
@@ -42,6 +43,7 @@ class Entry:
     playing: bool = False  # being spoken now: nothing merges into it, it is not due again
     continues: bool = False  # extends what is being said (same origin): no grace
     cut: bool = False  # its arrival cut the previous announcement: say so, no grace
+    overdue: bool = False  # said after a question of Eurus went unanswered: remind it
 
     def __post_init__(self) -> None:
         if self.subject is None:
@@ -117,6 +119,8 @@ class Mailbox:
             entry.hold = fallback.get("hold") or 0.0
         if entry.expires is None:
             entry.expires = fallback.get("expires")
+        if entry.priority == "report":
+            entry.priority = fallback.get("priority", "report")
         old = self._same_origin(entry)
         if old is None:
             self.entries.append(entry)
@@ -135,7 +139,7 @@ class Mailbox:
             e
             for e in self.entries
             if e.source == entry.source
-            and e.priority == "report"
+            and e.priority == entry.priority != "question"
             and (not self.by_subject or e.subject == entry.subject)
         ]
         for extra in same[: max(0, len(same) - self.limit)]:
@@ -143,7 +147,7 @@ class Mailbox:
         return True
 
     def _same_origin(self, entry: Entry) -> Entry | None:
-        if entry.priority != "report":
+        if entry.priority == "question":
             return None
         return next(
             (
@@ -151,7 +155,7 @@ class Mailbox:
                 for e in self.entries
                 if e.source == entry.source
                 and e.origin == entry.origin
-                and e.priority == "report"
+                and e.priority == entry.priority
                 and e.stage == "received"
                 and not e.playing
             ),
@@ -180,12 +184,13 @@ class Mailbox:
                 await self.notify(entry, "dropped", reason)
 
     def ready(self, now: float | None = None) -> list[Entry]:
-        """Reports that may leave: waiting, past their `hold`, and their owner agrees."""
+        """Reports that may leave: waiting, past their `hold`, and their owner agrees. The
+        urgent ones first."""
         now = time.monotonic() if now is None else now
         return [
             e
-            for e in self.entries
-            if e.priority == "report"
+            for e in sorted(self.entries, key=lambda e: e.priority != "urgent")
+            if e.priority in ("report", "urgent")
             and e.stage == "received"
             and not e.playing
             and now - e.received_at >= (e.hold or 0.0)

@@ -166,6 +166,10 @@ origen `acp_outbox`.
   `{"session", "label", "queued": [{"id", "text", "age", "flow"}]}`. Errores: `not_found`,
   `already_sent` (con `turnId`), `no_session`, `text_required`, `unknown_action`.
   `acp_session` list añade `queued` (cuántos esperan) a cada sesión.
+- **Sesión parada en una pregunta.** Un `acp_send` del turno del usuario a una sesión que
+  espera respuesta no se rechaza ni se encola: entra como la respuesta del usuario (`respond`
+  con `by: "user"`) y devuelve `{"success": true, "answered": true, "session"}`. Un envío
+  autónomo sigue recibiendo `waiting_answer`.
 - **Puente.** Los turnos del usuario en puente se encolan igual, pero sin `replaces`: para
   corregir o retirar, el usuario habla a Eurus por su nombre y Eurus usa `acp_outbox`.
 

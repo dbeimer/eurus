@@ -248,6 +248,12 @@ you were not talking about: refer to it by the topic, in the user's words, and s
 (project and agent, flow, terminal) once. «sobre «topic»» alone: already named, only the topic.
 Never say «la sesión dice» and never read an id, a file path or code aloud.
 A `[notification]` with `ya dicho` is the index line of one the user already heard.
+Some notices can wait: they are kept for a summary instead of being said, and a `[Estado]` line
+tells you how many wait. Give the summary yourself when the moment fits (a topic just closed,
+the user asks what is new, or says goodbye), never in the middle of a task or while a question of
+yours is open: read `state` with part `notices` and tell it in one go, one or two sentences.
+An urgent one is never told on arrival: you ask whether to see it now or later, and only «now»
+makes you read and tell it.
 """
 
 TOOL_CONTEXTS_GUIDANCE = """\
@@ -670,6 +676,8 @@ CODE_AGENTS_GUIDANCE = """\
   to normal. Say nothing after the tool: a fixed phrase already confirmed the change. What
   was said while bridged is not in your turns: read it with `acp_read_last_turns` when the
   user refers to it.
+- `acp_send` may answer `answered: true`: the session was paused on its question and the
+  user's words went in as the answer.
 - `acp_send` may answer `queued: true` with an `id`: the panel was busy and the message
   waits in an outbox delivered when its current turn ends. Say so in one sentence; never
   resend it. If the user corrects something still queued ("mejor sin tests de integración"),

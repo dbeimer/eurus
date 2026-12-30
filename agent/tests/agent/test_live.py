@@ -155,3 +155,23 @@ async def test_the_app_in_front_is_told_whole_when_it_changes_and_read_with_stat
     assert "\n" not in note and len(note) < 130
     assert agent.live_changes() == ""
     assert json.loads(await agent.state(None, part="place"))["place"][0].startswith("the user has")
+
+
+@pytest.mark.asyncio
+async def test_the_summary_is_counted_until_it_is_read_by_name():
+    agent = EurusVoiceAgent()
+    waiting = ["terminó la copia", "llegó el informe"]
+
+    async def take():
+        waiting.clear()
+
+    agent.live["notices"], agent.live_take["notices"] = lambda: list(waiting), take
+    assert agent.live_changes() == ""
+    waiting.append("otro")
+    assert "3 aviso(s) esperan para el resumen" in agent.live_changes()
+    assert json.loads(await agent.state(None))["notices"] == [
+        "3 waiting; read part notices when the moment fits"
+    ]
+    assert waiting  # a general reading does not hand them over
+    assert len(json.loads(await agent.state(None, part="notices"))["notices"]) == 3
+    assert not waiting and agent.live_changes() == ""
