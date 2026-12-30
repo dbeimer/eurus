@@ -22,6 +22,7 @@ from eurus.agent.guidance import (
     CONTEXT_VIEW_GUIDANCE,
     EXCLUDED_GUIDANCE,
     FLOWS_GUIDANCE,
+    GUESTS_GUIDANCE,
     MAC_USE_GUIDANCE,
     MCP_MANAGE_GUIDANCE,
     MEMORY_GUIDANCE,
@@ -36,6 +37,8 @@ from eurus.agent.guidance import (
     RECALL_GUIDANCE,
     RESET_GUIDANCE,
     RESUME_OFFER_GUIDANCE,
+    REVIEW_GUIDANCE,
+    ROUTINES_GUIDANCE,
     SCREEN_DELEGATE_PDF,
     SCREEN_GUIDANCE,
     SCREEN_SHARE_GUIDANCE,
@@ -69,6 +72,7 @@ ACTIVE_PROJECT_CAP = 3000  # the active card, `Tareas` first (D6)
 
 # Una línea por contexto del cliente en el prompt (client-context-protocol D5)
 CLIENT_DESCRIPTION_CAP = 200
+TRACES_KEEP = 20  # system prompt snapshots kept in storage/traces (debugging)
 
 # Identity por defecto si no existe SOUL.md
 _DEFAULT_IDENTITY = "# Eurus\n\nYou are Eurus, a voice AI assistant.\nBe warm, direct, and concise."
@@ -162,6 +166,7 @@ def _build_stable_tier(
     client_contexts: list[tuple[str, str]] = (),
     projects_dir: Path | None = None,
     active_project: str | None = None,
+    guests: dict | None = None,
 ) -> list["Block"]:
     """
     Stable tier: identity + guidance + skills index.
@@ -198,6 +203,9 @@ def _build_stable_tier(
         add("CLIENT", f"Client: {client['id']} ({client['form']}, {client['os']})", "manifest")
         if client["form"] in CLIENT_GUIDANCE:
             add("CLIENT_GUIDANCE", CLIENT_GUIDANCE[client["form"]])
+    if guests and "hand_over" in available_tools:
+        lines = [f"- `{name}`: {' '.join(g['description'].split())}" for name, g in guests.items()]
+        add("GUESTS_GUIDANCE", GUESTS_GUIDANCE.format(lines="\n".join(lines)), "config.yaml")
     if windows:  # the client declared window types: the model lists them on demand
         add("WINDOWS_GUIDANCE", WINDOWS_GUIDANCE)
     if excluded:
@@ -268,6 +276,7 @@ GUIDANCE_BY_TOOL: dict[str, tuple[str, str]] = {
     "memory_search": ("MEMORY_SEARCH_GUIDANCE", MEMORY_SEARCH_GUIDANCE),
     "skill_view": ("SKILLS_GUIDANCE", SKILLS_GUIDANCE),
     "settings": ("SETTINGS_GUIDANCE", SETTINGS_GUIDANCE),
+    "routines": ("ROUTINES_GUIDANCE", ROUTINES_GUIDANCE),
     "terminal": ("TERMINAL_GUIDANCE", TERMINAL_GUIDANCE),
     "web_search": ("WEB_SEARCH_GUIDANCE", WEB_SEARCH_GUIDANCE),
     "client_mcp_add": ("MCP_MANAGE_GUIDANCE", MCP_MANAGE_GUIDANCE),
@@ -276,6 +285,7 @@ GUIDANCE_BY_TOOL: dict[str, tuple[str, str]] = {
     "project": ("PROJECTS_GUIDANCE", PROJECTS_GUIDANCE),
     "task": ("TASKS_GUIDANCE", TASKS_GUIDANCE),
     "client_window": ("CONTEXT_VIEW_GUIDANCE", CONTEXT_VIEW_GUIDANCE),
+    "goals_review": ("REVIEW_GUIDANCE", REVIEW_GUIDANCE),
 }
 PROJECTS_LIST_NOTE = (
     "\nThere is no `<available_projects>` index here: call `project` `list` to see the cards "
@@ -385,6 +395,7 @@ def build_prompt(
     client_contexts: list[tuple[str, str]] = (),
     projects_dir: Path | None = None,
     active_project: str | None = None,
+    guests: dict | None = None,
     compact: bool = False,
 ) -> tuple[str, list[Block]]:
     """
@@ -419,6 +430,7 @@ def build_prompt(
         client_contexts=list(client_contexts),
         projects_dir=projects_dir,
         active_project=active_project,
+        guests=guests,
     )
     stable_chars = sum(len(b.text) for b in blocks)
     blocks += _build_volatile_tier(projects_dir, active_project)
@@ -445,7 +457,16 @@ arguments, citations, or URLs.""",
     # Snapshot para debugging — útil para ver qué vio realmente el modelo
     TRACES_DIR.mkdir(parents=True, exist_ok=True)
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    (TRACES_DIR / f"prompt_{ts}.txt").write_text(instructions, encoding="utf-8")
+    trace = TRACES_DIR / f"prompt_{ts}.txt"
+    trace.write_text(instructions, encoding="utf-8")
+    trace.chmod(0o600)
+    # Nothing already stored is deleted until the user picks a cleanup period (`dataset.keep_days`
+    # in Ajustes); from then on only the latest snapshots stay (the names sort by time).
+    from eurus.agent import dataset
+
+    if dataset.OPTIONS.get("keep_days"):
+        for old in sorted(TRACES_DIR.glob("prompt_*.txt"))[:-TRACES_KEEP]:
+            old.unlink(missing_ok=True)
 
     logger.debug(
         "Instructions built | stable_chars={} volatile_chars={} total={}",

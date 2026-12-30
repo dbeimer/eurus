@@ -39,12 +39,85 @@ async def test_a_note_that_does_not_fit_goes_to_the_archive(folder):
 
 
 @pytest.mark.asyncio
-async def test_the_user_block_is_never_refused_only_warned(folder):
+async def test_a_full_user_block_sends_the_new_fact_to_the_archive(folder):
     (folder / "USER.md").write_text("- " + "x" * mt.USER_MEMORY_CAP + "\n")
+    before = (folder / "USER.md").read_text()
     out = await run("add", "user", "Alérgico al maní")
-    assert "always travels whole" in out
-    assert "- Alérgico al maní\n" in (folder / "USER.md").read_text()
-    assert not (folder / "ARCHIVE.md").exists()
+    assert "USER is full" in out and "replace" in out
+    assert (folder / "USER.md").read_text() == before
+    assert mt.archived()[0][1] == "Alérgico al maní"
+
+
+@pytest.mark.asyncio
+async def test_the_archive_is_the_default_target(folder):
+    await mt.memory(None, "add", content="El taller abre a las 9")
+    assert mt.archived()[0][1] == "El taller abre a las 9"
+    assert not (folder / "USER.md").exists() and not (folder / "MEMORY.md").exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["user", "memory"])
+async def test_long_use_never_grows_what_is_always_loaded(target):
+    texts = [f"Dato {i} de uso prolongado, con algo de detalle" for i in range(300)]
+    for text in texts:
+        await run("add", target, text)
+        assert mt._chars(mt._entries(target)) <= mt.CAPS[target]
+    kept = {*mt._entries(target), *(entry for _, entry in mt.archived())}
+    assert mt._entries(target) and set(texts) <= kept
+
+
+@pytest.mark.asyncio
+async def test_replace_keeps_the_limit_but_lets_an_overgrown_block_shrink(folder):
+    (folder / "USER.md").write_text(f"- Vive en Lima\n- {'x' * mt.USER_MEMORY_CAP * 8}\n")
+    before = (folder / "USER.md").read_text()
+    assert "USER is full" in await run("replace", "user", "Vive en Lima, cerca del mar", "Lima")
+    assert (folder / "USER.md").read_text() == before
+    assert "Updated" in await run("replace", "user", "En Lima", "Lima")
+    assert "Updated" in await run("replace", "user", "corto", "xxx")
+    assert mt._entries("user") == ["En Lima", "corto"]
+    assert "Updated" in await run("replace", "user", "Vive en Lima,\n cerca del mar", "En Lima")
+    assert mt._entries("user") == ["Vive en Lima, cerca del mar", "corto"]
+
+
+@pytest.mark.asyncio
+async def test_replace_changes_the_whole_entry_and_only_one(folder):
+    for content in ("Le gusta el té verde", "Le gusta el té negro"):
+        await run("add", "user", content)
+    assert "2 entries" in await run("replace", "user", "Toma café", "té")
+    await run("replace", "user", "Toma café", "té negro")
+    assert mt._entries("user") == ["Le gusta el té verde", "Toma café"]
+    await run("add", "archive", "2026-03-01: Vendió el auto")
+    await run("replace", "archive", "Vendió la moto", "auto")
+    assert mt._entries("archive") == ["2026-03-01: Vendió la moto"]
+
+
+@pytest.mark.asyncio
+async def test_move_and_remove_take_several_at_once(folder):
+    for content in ("Usa pnpm", "El servidor es alfa", "Prefiere tablas"):
+        await run("add", "memory", content)
+    out = await run("move", "memory", old_text=["pnpm", "alfa", "no está"])
+    assert "Moved 2 entries to ARCHIVE" in out and "Couldn't find 'no está'" in out
+    assert mt._entries("memory") == ["Prefiere tablas"]
+    assert [entry for _, entry in mt.archived()] == ["Usa pnpm", "El servidor es alfa"]
+    assert await run("remove", "archive", old_text=["pnpm", "alfa"]) == "Removed 2."
+    assert mt._entries("archive") == []
+
+
+@pytest.mark.asyncio
+async def test_review_lists_what_could_leave_and_changes_nothing(folder):
+    long = [f"Detalle {i} " + "muy largo " * 40 for i in range(6)]
+    (folder / "USER.md").write_text("".join(f"- {e}\n" for e in ["Se llama Ana", *long]))
+    await run("add", "memory", "Usa pnpm")
+    before = {f.name: f.read_text() for f in folder.iterdir()}
+    out = await run("review", "archive")
+    assert f"USER: {mt._chars(mt._entries('user'))} of {mt.USER_MEMORY_CAP}" in out
+    assert "MEMORY: 8 of 2200 characters. Nothing to move." in out
+    assert "Se llama Ana" not in out and ("muy largo " * 40).strip() not in out
+    ids = [line.split('"')[1] for line in out.splitlines() if line.startswith("  - id")]
+    assert len(ids) == 3
+    assert {f.name: f.read_text() for f in folder.iterdir()} == before
+    assert "Moved 3 entries" in await run("move", "user", old_text=ids)
+    assert mt._chars(mt._entries("user")) <= mt.USER_MEMORY_CAP
 
 
 @pytest.mark.asyncio

@@ -4,7 +4,7 @@ const APPS_SHOWN = 4
 const FILES_SHOWN = 5
 
 export const withoutVerb = (text: string) => text.trim().replace(/^(abre|abrir|open)\s+/i, '')
-const plain = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
+export const plain = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
 
 function closeness(name: string, query: string): number {
   const words = name.split(/[\s.\-_]+/)

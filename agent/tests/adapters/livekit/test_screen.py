@@ -66,6 +66,8 @@ async def test_look_at_screen_attaches_one_image_only_when_shared():
     agent = EurusVoiceAgent()
     agent.update_chat_ctx = AsyncMock()
     context = Mock()
+    assert "looking is off" in await agent.look_at_screen(context)  # the factory level is `app`
+    agent.place_options["level"] = "content"
     assert "not shared" in await agent.look_at_screen(context)
     agent.update_chat_ctx.assert_not_awaited()
 

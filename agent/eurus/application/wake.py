@@ -16,6 +16,7 @@ from eurus.application.ports import ListeningPublisher
 ASLEEP = "asleep"
 AWAKE = "awake"
 CANDIDATE_SECONDS = 3.0  # covers the VAD end-of-speech wait plus Whisper on the phrase
+HOLD_SECONDS = 5.0  # after the user's voice stops: the end-of-turn wait plus the transcript
 
 
 class WakeState:
@@ -44,6 +45,8 @@ class WakeState:
         self._previous_last = self._last
         self._reply_until: float | None = None
         self._window_woke = False  # the reply window woke Eurus: close it back to sleep
+        self._hold_until = 0.0  # the user is speaking, or just was: no sleep meanwhile
+        self._ignored = False  # the last turn was not for Eurus: its thinking keeps nothing awake
 
     @property
     def awake(self) -> bool:
@@ -91,11 +94,11 @@ class WakeState:
     def user_turn(self) -> None:
         """An attended turn: restart the silence timer and settle an open reply window."""
         self._previous_last, self._last = self._last, self.clock()
-        self._reply_until, self._window_woke = None, False
+        self._reply_until, self._window_woke, self._ignored = None, False, False
 
     def turn_ignored(self) -> None:
         """The model chose silence (`stay_silent`): that turn does not keep Eurus awake."""
-        self._last = self._previous_last
+        self._last, self._ignored = self._previous_last, True
 
     def sleep_requested(self) -> None:
         """The `sleep` tool's turn finished playing: go to sleep without speaking."""
@@ -115,12 +118,18 @@ class WakeState:
         """Manual toggle from the client: like hearing the word without an order."""
         self._set(AWAKE if awake else ASLEEP)
 
-    def tick(self, agent_state: str = "listening") -> None:
-        """Once a second: sleep after the reply window or the silence timer runs out."""
+    def tick(self, agent_state: str = "listening", user_speaking: bool = False) -> None:
+        """Once a second: sleep after the reply window or the silence timer runs out.
+
+        Real inactivity only: Eurus speaking, thinking or working restarts the timer, and the
+        user's voice holds it (it does not restart it: a voice that turns out not to be for
+        Eurus, `turn_ignored`, must not keep it awake)."""
         now = self.clock()
-        if agent_state == "speaking":
+        if agent_state == "speaking" or (agent_state == "thinking" and not self._ignored):
             self._last = now
-        if not self.awake or agent_state in ("thinking", "speaking"):
+        if user_speaking:
+            self._hold_until = now + HOLD_SECONDS
+        if not self.awake or agent_state in ("thinking", "speaking") or now < self._hold_until:
             return
         if self._reply_until is not None:
             if now < self._reply_until:

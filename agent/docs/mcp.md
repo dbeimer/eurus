@@ -64,6 +64,11 @@ no vuelve a la app, se pega la dirección de vuelta en el mismo panel. Sin regis
 en el servidor, se indica un `client_id`, y su secreto si lo tiene, en «Cliente registrado a
 mano» (ver [Gmail, Calendar y Drive](#gmail-calendar-y-drive)).
 
+OAuth se deduce, no se pregunta: si un servidor HTTP sin cabecera `Authorization` responde que
+hay que iniciar sesión, queda con OAuth él solo, al añadirlo (tienda, a mano con «Probar», o por
+voz) y al probarlo o activarlo por voz (`withDeducedAuth` en `desktop/src/lib/mcpManage.ts`).
+Solo falta pulsar «Conectar»; el navegador nunca se abre solo.
+
 - **Eurus no guarda tokens:** pide uno vigente a la app por RPC cada vez que lo necesita y lo
   mantiene solo en memoria. Contrato en [oauth.md](oauth.md).
 - **Estado `needs_auth`:** sin sesión iniciada, el servidor queda en `needs_auth` en

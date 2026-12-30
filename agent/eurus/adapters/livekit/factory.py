@@ -153,6 +153,35 @@ def _anthropic_effort(model: str, effort: str | None) -> dict:
     return {"output_config": {"effort": effort or "low"}}
 
 
+def build_realtime(voice: str | None, interaction: str = "voice", model: str | None = None):
+    return openai.realtime.RealtimeModel(
+        api_key=os.environ.get("EURUS_OPENAI_API_KEY"),
+        voice=voice or "cedar",
+        modalities=["text"] if interaction == "text" else ["audio"],
+        **({"model": model} if model else {}),
+    )
+
+
+async def build_guest_llm(name: str, options: dict, pipeline: dict, interaction: str = "voice"):
+    """The model of one `guests` entry (docs/guests.md), built like the voice brain's. An ACP
+    guest gets a host session of its own: the main brain's keeps its conversation and its turn."""
+    provider, model = options["provider"], options.get("model")
+    if provider == "realtime":
+        return build_realtime(options.get("voice"), interaction, model)
+    if provider != "acp":
+        return await build_llm(provider, model)
+    from eurus.adapters.livekit.acp_llm import AcpLLM
+    from eurus.config.paths import ACP_LLM_PATH
+    from eurus.config.settings import acp_llm_options
+
+    return AcpLLM(
+        model=model,
+        session=f"eurus-guest-{name}",
+        mark_path=ACP_LLM_PATH.with_name(f"acp_guest-{name}.json"),
+        **acp_llm_options(pipeline.get("acp") or {}),
+    )
+
+
 async def create_session(
     config: dict, mode: str | None = None, *, interaction: str = "voice"
 ) -> AgentSession:
@@ -160,11 +189,7 @@ async def create_session(
         raise ValueError("interaction: usa voice o text")
     mode = mode or config.get("voice", {}).get("mode", "realtime")
     if mode == "realtime":
-        brain = openai.realtime.RealtimeModel(
-            api_key=os.environ.get("EURUS_OPENAI_API_KEY"),
-            voice=config.get("llm", {}).get("voice", "cedar"),
-            modalities=["text"] if interaction == "text" else ["audio"],
-        )
+        brain = build_realtime(config.get("llm", {}).get("voice"), interaction)
         try:
             session = AgentSession(llm=brain, vad=None, max_tool_steps=MAX_TOOL_STEPS)
         except BaseException:
@@ -209,7 +234,9 @@ async def create_session(
         elif mode == "smart_turn":
             from eurus.adapters.audio.smart_turn import SmartTurnDetector
 
-            turn_detection = await asyncio.to_thread(SmartTurnDetector)  # may download ~8 MB
+            turn_detection = await asyncio.to_thread(  # may download ~8 MB
+                SmartTurnDetector, pipeline.get("turn_threshold", 0.6)
+            )
         else:
             turn_detection = inference.TurnDetector(version="v1-mini")
         whisper = await _backlog(whisper, detector, pipeline)

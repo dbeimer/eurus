@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
+import { recall, remember } from '../lib/lastSeen'
+import { agentRpc as rpc } from '../lib/agentRpc'
 
 // Eurus's saved conversations, for the main window's sidebar. Data over agentRpc; contract:
 // eurus-agent/docs/conversations.md.
@@ -28,14 +30,12 @@ export function nameOf(c: Item): string {
   return plain(line ?? '').split(/(?<=[.!?])\s/)[0] || `Sin título · ${hour(c.at)}`
 }
 
-const rpc = (method: string, payload: object = {}) => window.eurus?.agentRpc(method, payload).catch(() => null) as Promise<any>
-
 /** A whole conversation: `conversationRead` sends it in parts (an RPC reply stops at 15 KiB). */
 export async function readConversation(id: string): Promise<Saved[] | null> {
   let doc = ''
   let offset: number | null = 0
   while (offset !== null) {
-    const r = await rpc('conversationRead', { id, offset })
+    const r: { ok?: boolean; part: string; next?: number } | null = await rpc('conversationRead', { id, offset })
     if (!r?.ok) return null
     doc += r.part
     offset = r.next ?? null
@@ -47,11 +47,14 @@ export async function readConversation(id: string): Promise<Saved[] | null> {
 export const deleteConversation = (id: string) => rpc('conversationDelete', { id }).then((r) => !!r?.ok)
 
 export function useConversations() {
-  const [items, setItems] = useState<Item[] | null>(null) // null: Eurus has not answered yet
+  const [items, setItems] = useState<Item[] | null>(() => recall<Item[]>('conversations')) // the last list seen; null: never answered
 
   // A conversation where the user said nothing (only a greeting or events) is left out.
+  const [fresh, setFresh] = useState(false)
   const load = useCallback(() => rpc('conversationList').then((r) => {
-    if (r?.conversations) setItems(r.conversations.filter((c: Item) => c.title || c.summary || c.current))
+    if (!r?.conversations) return
+    const list = r.conversations.filter((c: Item) => c.title || c.summary || c.current)
+    setFresh(true); setItems(list); remember('conversations', list)
   }), [])
 
   // No events for this list: read it on open, when the window gets the focus, and (while Eurus
@@ -62,10 +65,10 @@ export function useConversations() {
     return () => window.removeEventListener('focus', load)
   }, [load])
   useEffect(() => {
-    if (items) return
+    if (fresh) return
     const timer = setInterval(load, 3000)
     return () => clearInterval(timer)
-  }, [items, load])
+  }, [fresh, load])
 
   return { items, load }
 }

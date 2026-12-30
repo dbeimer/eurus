@@ -28,9 +28,9 @@ if TYPE_CHECKING:
 
 LIMIT_NOTICE = (
     "No puedo responder: el modelo de lenguaje alcanzó su límite de uso. "
-    "Espera a que se restablezca o configura una API key."
+    "Espere a que se restablezca o configure una API key."
 )
-FAILURE_NOTICE = "No pude responder: el modelo de lenguaje falló. Dímelo otra vez."
+FAILURE_NOTICE = "No pude responder: el modelo de lenguaje falló. Dígamelo otra vez."
 CONTINUE_INSTRUCTIONS = (
     "The tools you just enabled or loaded are available now. Complete the user's pending "
     "request with them; if nothing is left to do, say nothing."
@@ -190,7 +190,8 @@ class SessionRuntime:
     async def _tick_wake(self) -> None:
         while True:
             await asyncio.sleep(1)
-            self.wake.tick(self.state.state)
+            speaking = getattr(self.session, "user_state", "") == "speaking"
+            self.wake.tick(self.state.state, speaking or bool(self.agent.dictation))
 
     def _reset_after_reply(self) -> None:
         """The model asked to start over and its reply ended: same path as the RPC."""
@@ -589,7 +590,13 @@ class SessionRuntime:
                     finally:
                         try:
                             await close_components(
-                                self.session.__dict__.get("_eurus_components", ())
+                                (
+                                    *self.session.__dict__.get("_eurus_components", ()),
+                                    # The guests' models (docs/guests.md), built on demand.
+                                    *getattr(self.agent, "__dict__", {})
+                                    .get("guest_llms", {})
+                                    .values(),
+                                )
                             )
                         finally:
                             await self.bus.aclose()

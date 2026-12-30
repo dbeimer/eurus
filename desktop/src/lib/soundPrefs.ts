@@ -4,7 +4,7 @@
 export const TYPING = 'Teclado'
 export const SYSTEM_SOUNDS = ['Basso', 'Blow', 'Bottle', 'Frog', 'Funk', 'Glass', 'Hero', 'Morse', 'Ping', 'Pop', 'Purr', 'Sosumi', 'Submarine', 'Tink']
 
-export type SoundCase = 'thinking' | 'mic' | 'tools'
+export type SoundCase = 'thinking' | 'mic' | 'tools' | 'heard'
 export type SoundPrefs = { on: boolean } & Record<SoundCase, { on: boolean; sound: string }>
 
 export const DEFAULT_SOUNDS: SoundPrefs = {
@@ -12,10 +12,11 @@ export const DEFAULT_SOUNDS: SoundPrefs = {
   thinking: { on: true, sound: 'Pop' },
   mic: { on: true, sound: 'Submarine' },
   tools: { on: true, sound: TYPING },
+  heard: { on: true, sound: 'Tink' }, // the shortest one (0.56 s)
 }
 
-/** The mic's plays once: the long typing is only for the waits, which loop. */
-export const soundsFor = (c: SoundCase) => (c === 'mic' ? SYSTEM_SOUNDS : [TYPING, ...SYSTEM_SOUNDS])
+/** The mic's and the heard one play once: the long typing is only for the waits, which loop. */
+export const soundsFor = (c: SoundCase) => (c === 'mic' || c === 'heard' ? SYSTEM_SOUNDS : [TYPING, ...SYSTEM_SOUNDS])
 
 /** Stored text as preferences; whatever is missing or unknown takes its default. */
 export function parseSounds(raw: string | null): SoundPrefs {
@@ -25,7 +26,7 @@ export function parseSounds(raw: string | null): SoundPrefs {
     on: saved?.[c]?.on !== false,
     sound: soundsFor(c).includes(saved?.[c]?.sound) ? saved[c].sound : DEFAULT_SOUNDS[c].sound,
   })
-  return { on: saved?.on !== false, thinking: one('thinking'), mic: one('mic'), tools: one('tools') }
+  return { on: saved?.on !== false, thinking: one('thinking'), mic: one('mic'), tools: one('tools'), heard: one('heard') }
 }
 
 /** The sound to play in that case; null if it is off. */

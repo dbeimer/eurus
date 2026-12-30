@@ -501,7 +501,9 @@ def session_params(params: dict, capabilities: dict) -> dict:
 def capabilities(init: dict) -> dict:
     a = dig(init, "agentCapabilities")
     listing = dig(a, "sessionCapabilities", "list")
+    close = dig(a, "sessionCapabilities", "close")
     return {
+        "closeSession": close is not None and close is not False,
         "loadSession": dig(a, "loadSession") is True,
         "listSessions": listing is not None and listing is not False,
         "image": dig(a, "promptCapabilities", "image") is True,

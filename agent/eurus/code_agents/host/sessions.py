@@ -94,6 +94,20 @@ def _spawn(coro) -> None:
 _tasks: set[asyncio.Task] = set()
 
 
+def close_left_behind(conn: Conn, caps: dict, old: str | None, new: str | None) -> None:
+    """Ends the agent process of the conversation a session moved away from; its history stays."""
+    if not old or old == new or caps.get("closeSession") is not True:
+        return
+
+    async def close() -> None:
+        try:
+            await conn.request("session/close", {"sessionId": old})
+        except AcpError as exc:
+            log(f"session/close {old}: {exc}")
+
+    _spawn(close())
+
+
 # ── Listing ─────────────────────────────────────────────────────────────────
 
 
@@ -1284,7 +1298,8 @@ def end(sid: str) -> None:
     c.to_viewers(s, {"ev": "closed"})
     c.broadcast({"ev": "closed", "id": sid})
     c.changed()
-    if s.worktree:
+    # A session that failed to come back at start keeps its worktree for the next try.
+    if s.worktree and sid not in c.restoring:
         _spawn(release_worktree(s.worktree))
 
 
@@ -1512,7 +1527,9 @@ async def load_into(sid: str, session_id: str) -> dict:
     finally:
         s.loading = False
     if s := live(sid, gen):
-        s.session_id = session_id
+        # Read here, not before the await: an overlapping change may have moved it.
+        old, s.session_id = s.session_id, session_id
+        close_left_behind(conn, caps, old, session_id)
         s.instructed = True
         await ask_host(sid, s.profile)
     await publish_title(sid, session_id)
@@ -1631,7 +1648,9 @@ async def reset(sid: str) -> dict:
     x = live(sid, gen)
     if x is None:
         raise HostError("Session closed")
-    x.session_id = fresh["sessionId"] if isinstance(fresh.get("sessionId"), str) else None
+    new = fresh["sessionId"] if isinstance(fresh.get("sessionId"), str) else None
+    old, x.session_id = x.session_id, new  # read after the await: overlapping resets
+    close_left_behind(conn, x.capabilities, old, new)
     x.instructed = x.llm or x.capabilities.get("systemPrompt") is True
     x.plan = None
     x.replay.clear()
@@ -1788,50 +1807,78 @@ def _saved_sessions() -> list[dict] | None:
     return [p for p in listed if isinstance(p, dict)] if isinstance(listed, list) else []
 
 
+# One saved session may take this long to open at start; then the next one goes.
+RESTORE_TIMEOUT = 60.0
+# Sessions that failed are tried once more this long after the rest.
+RESTORE_RETRY_AFTER = 5.0
+
+
 async def restore() -> None:
     """At start: each saved session comes back with `session/load`. A turn cut by the restart
-    or a session that cannot come back becomes a notice for Eurus."""
+    or a session that cannot come back becomes a notice for Eurus. One that fails stays saved
+    (`CORE.restoring`) and keeps its worktree: tried again once here, then at the next start."""
     CORE.recall_mcp()
     await prune_worktree_registry()
     saved = _saved_sessions()
-    for p in saved if saved is not None else legacy_sessions():
-        o = restore_opts(p)
-        if o.id is None:
-            continue
-        # The voice brain's turns are LiveKit's: a cut one is retried there, not announced.
-        busy, title, llm, sid = p.get("busy") is True, o.title, o.llm, o.id
-        try:
-            await open_session(o)
-        except Exception as exc:
-            log(f"session {sid} not restored: {exc}")
-            if not llm:
-                CORE.post_notice(
-                    {
-                        "session": sid,
-                        "turnId": new_turn_id(),
-                        "stopReason": "closed",
-                        "response": "La sesión se cerró con el reinicio del host ACP.",
-                    }
-                )
-            continue
-        if o.resume is None and title and not llm and (s := CORE.sessions.get(sid)):
-            # Saved without its agent's id: back to its conversation instead of a blank one.
-            if found := lost_id(await agent_sessions(sid, None), s):
-                try:
-                    await load_into(sid, found)
-                except LoadError as exc:
-                    log(f"session {sid}: {exc.code} {exc.detail}")
-        if busy and not llm:
+    todo = [p for p in (saved if saved is not None else legacy_sessions()) if text(p.get("id"))]
+    CORE.restoring = {p["id"]: p for p in todo}
+    failed = [p for p in todo if not await restore_one(p, False)]
+    if failed:
+        await asyncio.sleep(RESTORE_RETRY_AFTER)
+        failed = [p for p in failed if not await restore_one(p, True)]
+    log(f"restored {len(todo) - len(failed)}/{len(todo)}")
+
+
+async def restore_one(p: dict, last: bool) -> bool:
+    o = restore_opts(p)
+    # The voice brain's turns are LiveKit's: a cut one is retried there, not announced.
+    busy, title, llm, sid = p.get("busy") is True, o.title, o.llm, o.id
+    if sid not in CORE.restoring:
+        return True  # ended by a client while it waited
+    try:
+        await asyncio.wait_for(open_session(o), RESTORE_TIMEOUT)
+    except Exception as exc:
+        log(f"session {sid} not restored{'' if last else ' (will retry)'}: {exc!r}")
+        if (s := CORE.sessions.get(sid)) and s.starting:
+            end(sid)  # the timeout cancelled its opening: nothing else removes it
+        if "Resource not found" in str(exc) and not title and not busy:
+            # The agent has no such conversation and nothing was said in it: let it go.
+            CORE.restoring.pop(sid, None)
+            CORE.persist()
+            if o.worktree:
+                _spawn(release_worktree(o.worktree))
+            return True
+        if last and not llm:
             CORE.post_notice(
                 {
                     "session": sid,
                     "turnId": new_turn_id(),
-                    "stopReason": "interrupted",
-                    "response": "El turno se interrumpió por el reinicio del host ACP.",
+                    "stopReason": "closed",
+                    "response": "La sesión no volvió tras el reinicio del host ACP; "
+                    "se intentará de nuevo en el próximo arranque.",
                 }
             )
-        elif not busy and title and (s := CORE.sessions.get(sid)) and s.title is None:
-            s.title = title
+        return False
+    CORE.restoring.pop(sid, None)
+    if o.resume is None and title and not llm and (s := CORE.sessions.get(sid)):
+        # Saved without its agent's id: back to its conversation instead of a blank one.
+        if found := lost_id(await agent_sessions(sid, None), s):
+            try:
+                await load_into(sid, found)
+            except LoadError as exc:
+                log(f"session {sid}: {exc.code} {exc.detail}")
+    if busy and not llm:
+        CORE.post_notice(
+            {
+                "session": sid,
+                "turnId": new_turn_id(),
+                "stopReason": "interrupted",
+                "response": "El turno se interrumpió por el reinicio del host ACP.",
+            }
+        )
+    elif not busy and title and (s := CORE.sessions.get(sid)) and s.title is None:
+        s.title = title
+    return True
 
 
 # ── Turns of other clients ──────────────────────────────────────────────────

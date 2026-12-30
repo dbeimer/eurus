@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 
 from loguru import logger
 
@@ -26,7 +27,9 @@ def register(room, runtime) -> None:
     def send(event: dict) -> None:
         if state.discard_events:
             return
-        text = json.dumps({"kind": "tool_call", "toolKind": "other", **event}, ensure_ascii=False)
+        # `sentAt`: the client reports back how long each event took to arrive (`clientTiming`).
+        stamped = {"kind": "tool_call", "toolKind": "other", **event, "sentAt": time.time() * 1000}
+        text = json.dumps(stamped, ensure_ascii=False)
 
         async def go() -> None:
             try:

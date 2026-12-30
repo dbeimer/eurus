@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react'
-import { ChevronRight, LayoutGrid, Plus, Settings, SquarePen, Trash2, Workflow } from 'lucide-react'
+import { ChevronRight, LayoutGrid, Plus, Settings, SquarePen, Workflow } from 'lucide-react'
 import { getVersion } from '@tauri-apps/api/app'
 import { openUpdates, useUpdate } from '../hooks/useUpdate'
 import type { PanelInfo } from '../types/api'
 import { dayOf, deleteConversation, hour, nameOf, type Item } from '../hooks/useConversations'
 import { STATE_LABEL, sessionName } from '../hooks/useAgents'
 import { projectGroups } from '../lib/agentsLayout'
+import DeleteButton from './DeleteButton'
 import { CompleteButton } from './TasksBar'
 
 const FOLDED = 'eurus.agents.folded'
@@ -25,15 +26,6 @@ const EurusSidebar: React.FC<{
   call?: React.ReactNode
 }> = ({ agents, open: opened, conversations, opening, onOpen, onConversation, onNew, onNewAgent, onDeleted, call }) => {
   const [update] = useUpdate()
-  // Deleting takes two clicks on the bin: the first arms it (red), the second deletes.
-  const [armed, setArmed] = useState<string | null>(null)
-  const bin = (id: string, what: string, remove: () => void) => (
-    <button className="eu-side-del" data-armed={armed === id || undefined} title={armed === id ? `Pulsa otra vez para borrar ${what}` : `Borrar ${what}`}
-      onClick={(e) => { e.stopPropagation(); if (armed === id) { setArmed(null); remove() } else setArmed(id) }}
-      onBlur={() => setArmed((a) => (a === id ? null : a))}>
-      <Trash2 size={13} strokeWidth={1.5} />
-    </button>
-  )
   const [version, setVersion] = useState('')
   useEffect(() => { getVersion().then(setVersion, () => {}) }, [])
   const [home, setHome] = useState<string | null>(null)
@@ -80,7 +72,7 @@ const EurusSidebar: React.FC<{
               <i className="eu-side-state" data-state={a.state} role="img" aria-label={STATE_LABEL[a.state]} />
             </button>
             {a.task && <CompleteButton task={{ ref: a.task, title: 'su tarea' }} />}
-            {bin(a.session, 'la sesión', () => { if (a.session === opened) onOpen(null); window.eurus?.endSession(a.session) })}
+            <DeleteButton className="eu-side-del" size={13} what="la sesión" onDelete={() => { if (a.session === opened) onOpen(null); window.eurus?.endSession(a.session) }} />
           </div>
         ))}
             </div></div>
@@ -103,7 +95,7 @@ const EurusSidebar: React.FC<{
                   <span>{nameOf(c)}</span>
                 </button>
                 {/* The current conversation is not deleted: start a new one first. */}
-                {!c.current && bin(c.id, 'la conversación', () => void deleteConversation(c.id).then(onDeleted))}
+                {!c.current && <DeleteButton className="eu-side-del" size={13} what="la conversación" onDelete={() => void deleteConversation(c.id).then(onDeleted)} />}
               </div>
             </React.Fragment>
           )

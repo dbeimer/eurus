@@ -969,3 +969,37 @@ async def test_a_change_of_the_live_state_rides_with_the_users_turn(tmp_path):
     await collect(provider, c)
     assert host.ops("prompt")[-1]["content"] == "vale"  # nothing changed: nothing added
     await provider.aclose()
+
+
+async def test_a_host_restart_from_its_own_turn_ends_it_and_the_reply_goes_on(tmp_path):
+    prompts = []
+
+    async def turn(host, content):
+        prompts.append(content)
+        if len(prompts) == 1:
+            entry = host.ops("open")[0]["mcpServers"][0]
+            await mcp(entry, "tools/call", {"name": "get_time", "arguments": {"city": "Lima"}})
+            return  # the host died with the call open: this turn never ends
+        host.chunk("Reiniciado.")
+        host.end()
+
+    host = FakeHost(turn)
+    provider = make(tmp_path, host)
+    c = ctx("reinicia el host")
+    _, calls = await collect(provider, c, [get_time])
+    host.exists = False  # the new host does not have the session
+    for reconnected in list(host.on_connect):
+        await reconnected()
+    c.items.append(
+        llm.FunctionCall(call_id=calls[0].call_id, name="get_time", arguments=calls[0].arguments)
+    )
+    c.items.append(
+        llm.FunctionCallOutput(
+            call_id=calls[0].call_id, name="get_time", output="las 10", is_error=False
+        )
+    )
+    text, again = await asyncio.wait_for(collect(provider, c, [get_time]), 5)
+    assert text == "Reiniciado." and not again  # it goes on by itself, the tool is not repeated
+    assert len(prompts) == 2 and "las 10" in json.dumps(prompts[1], ensure_ascii=False)
+    assert host.ops("open")[1]["resume"] == "s1"
+    await provider.aclose()

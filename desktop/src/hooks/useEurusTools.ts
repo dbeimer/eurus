@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { agentRpc as rpc } from '../lib/agentRpc'
 
 // Eurus' tools and the user's groups of them, shared by «Contexto en vivo» and the main window's
 // right bar so both switch the same way. Eurus pushes `TOOL_CONTEXT` / `TOOL_GROUPS` on each
@@ -14,8 +15,6 @@ export type GroupChange =
   | { op: 'delete'; group: string }
   | { op: 'move'; tool: string; group?: string; index?: number }
 export type GroupRecord = GroupChange & { at: string }
-
-const rpc = (method: string, payload: object) => window.eurus?.agentRpc(method, payload).catch(() => null) as Promise<any>
 
 export function useEurusTools() {
   const [tools, setTools] = useState<Tool[] | null>(null)

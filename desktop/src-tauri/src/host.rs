@@ -765,6 +765,64 @@ pub fn frontmost_name() -> Option<String> {
     None
 }
 
+/// Title of the focused window of app `pid`, by Accessibility. None without the permission (it
+/// never asks for it), without a window or without a title. Main thread only.
+// ponytail: asks on the main thread, each call capped at 0.2 s for a hung app; a worker thread
+// if the interface ever stutters.
+pub fn window_title(pid: i32) -> Option<String> {
+    let mut title: Option<String> = None;
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use objc::{class, msg_send, runtime::{Object, BOOL, YES}, sel, sel_impl};
+        use std::ffi::c_void;
+        #[link(name = "ApplicationServices", kind = "framework")]
+        extern "C" {
+            fn AXIsProcessTrusted() -> u8;
+            fn AXUIElementCreateApplication(pid: i32) -> *const c_void;
+            fn AXUIElementSetMessagingTimeout(element: *const c_void, seconds: f32) -> i32;
+            fn AXUIElementCopyAttributeValue(element: *const c_void, attribute: *const c_void, value: *mut *const c_void) -> i32;
+        }
+        #[link(name = "CoreFoundation", kind = "framework")]
+        extern "C" {
+            fn CFRelease(cf: *const c_void);
+        }
+        if AXIsProcessTrusted() == 0 {
+            return None;
+        }
+        // Attribute names are CFStrings; an NSString is one (toll-free bridged, autoreleased).
+        let key = |name: &[u8]| -> *const c_void {
+            let s: *mut Object = msg_send![class!(NSString), stringWithUTF8String: name.as_ptr() as *const std::os::raw::c_char];
+            s as *const c_void
+        };
+        let app = AXUIElementCreateApplication(pid);
+        if app.is_null() {
+            return None;
+        }
+        AXUIElementSetMessagingTimeout(app, 0.2);
+        let mut window: *const c_void = std::ptr::null();
+        if AXUIElementCopyAttributeValue(app, key(b"AXFocusedWindow\0"), &mut window) == 0 && !window.is_null() {
+            AXUIElementSetMessagingTimeout(window, 0.2);
+            let mut value: *const c_void = std::ptr::null();
+            if AXUIElementCopyAttributeValue(window, key(b"AXTitle\0"), &mut value) == 0 && !value.is_null() {
+                let text = value as *mut Object;
+                let is_string: BOOL = msg_send![text, isKindOfClass: class!(NSString)];
+                if is_string == YES {
+                    let c: *const std::os::raw::c_char = msg_send![text, UTF8String];
+                    if !c.is_null() {
+                        title = Some(std::ffi::CStr::from_ptr(c).to_string_lossy().into_owned()).filter(|t| !t.trim().is_empty());
+                    }
+                }
+                CFRelease(value);
+            }
+            CFRelease(window);
+        }
+        CFRelease(app);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (pid, &mut title);
+    title
+}
+
 pub fn activate_app(pid: i32) {
     #[cfg(target_os = "macos")]
     unsafe {

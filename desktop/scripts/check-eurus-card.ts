@@ -1,6 +1,6 @@
 // Check for splitCard/answerOf (src/lib/eurusCard.ts). Run: node scripts/check-eurus-card.ts
 import assert from 'node:assert/strict'
-import { answerOf, missingParts, modelOffer, shownValues, splitCard, moveItem, isRight, sentOf, partialCard, infoParts, onlyAnswer } from '../src/lib/eurusCard.ts'
+import { answerOf, missingParts, modelOffer, shownValues, splitCard, moveItem, isRight, sentOf, partialCard, infoParts, onlyAnswer, lastInfoCard } from '../src/lib/eurusCard.ts'
 
 const card = '```eurus-card\n{"kind":"choice","title":"¿Cómo?","options":[{"id":"a","label":"A"}]}\n```'
 const split = splitCard(`Miré las dos.\n${card}\nSigo al responder.`)!
@@ -17,6 +17,10 @@ assert.equal(modelOffer({ models, model: 'a' })!.current, 'a') // nobody propose
 assert.equal(modelOffer({ models: [models[0]], model: 'a' }), undefined) // nothing to choose
 
 assert.equal(splitCard('sin tarjeta'), null)
+const infoBlock = (t: string) => '```eurus-card\n{"kind":"info","title":"' + t + '","parts":[{"type":"note","text":"x"}]}\n```'
+assert.equal(lastInfoCard(`a\n${infoBlock('Uno')}\nb\n${infoBlock('Dos')}\n${card}`)!.title, 'Dos') // the last info one, not the choice after it
+assert.equal(lastInfoCard(card), null)
+assert.equal(lastInfoCard('```eurus-card\n{"kind":"info","title":"A med'), null) // still streaming
 assert.equal(splitCard('```eurus-card\n{"kind":'), null) // still streaming
 assert.equal(splitCard('```eurus-card\nnada legible\n```')!.card.detail, 'nada legible')
 

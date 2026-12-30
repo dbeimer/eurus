@@ -9,6 +9,7 @@ or `env`) so the client can show them but not change them.
 from dataclasses import dataclass
 from typing import Any
 
+from eurus.application.reviews import NO_WEEK, WEEKDAYS
 from eurus.config.reasoning import EFFORTS, VERBOSITIES
 from eurus.config.settings import (
     ENDPOINTING_MODES,
@@ -23,7 +24,7 @@ from eurus.config.settings import (
     VOICE_MODES,
 )
 
-# text | number | integer | boolean | choice | list (of text)
+# text | number | integer | boolean | choice | list (of text) | lines (a list, one per line)
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,7 @@ class Field:
     readonly: bool = False
     # Only used when every (path, value) holds: the engine it configures, the mode it needs.
     when: tuple[tuple[str, Any], ...] = ()
+    advanced: bool = False  # niche or technical: the client folds it under «Avanzado»
 
     def to_json(self) -> dict:
         data = {
@@ -57,6 +59,8 @@ class Field:
             data["max"] = self.max
         if self.when:
             data["when"] = dict(self.when)
+        if self.advanced:  # only when true: the pages must fit an RPC payload
+            data["advanced"] = True
         return data
 
 
@@ -77,12 +81,59 @@ _PATH = "Ruta local; se cambia en config.yaml."
 _VOICE = "Archivo de la voz; sigue a la voz elegida."
 
 
+# What someone new would not touch: thresholds, buffer sizes, timeouts, helper models. One
+# list instead of a flag per field, so the choice reads (and is reviewed) in one place.
+ADVANCED = frozenset(
+    (
+        "pipeline.llm_max_tokens",
+        "pipeline.acp.timeout",
+        "pipeline.turn_threshold",
+        "pipeline.endpointing.min_delay",
+        "pipeline.endpointing.max_delay",
+        "pipeline.vad.activation_threshold",
+        "pipeline.vad.min_speech_duration",
+        "pipeline.vad.min_silence_duration",
+        "pipeline.vad.prefix_padding_duration",
+        "pipeline.interruption.min_duration",
+        "pipeline.interruption.min_words",
+        "pipeline.wake_word.threshold",
+        "pipeline.mlx_whisper.prompt",
+        "pipeline.phonon.segment_chars",
+        "pipeline.phonon.segment_timeout_ms",
+        "pipeline.macos_stt.startup_timeout_seconds",
+        "pipeline.macos_tts.segment_chars",
+        "pipeline.macos_tts.segment_timeout_ms",
+        "bridge.fuzzy_threshold",
+        "bridge.spoken_cap",
+        "code_agents.card_model",
+        "tasks.judge",
+        "conversation.resume_limit",
+        "conversation.context_max_bytes",
+        "conversation.context_window",
+        "screen.width",
+        "files.max_file_mb",
+        "files.max_image_side",
+        "web_search.model",
+        "web_search.max_uses",
+        "web_search.effort",
+        "reading.max_file_mb",
+        "reading.lead_seconds",
+        "reading.resume_delay_seconds",
+        "tool_search.top_k",
+        "tool_search.learn_examples",
+        "tool_search.core",
+        "tool_search.locked",
+    )
+)
+
+
 def _f(path, type_, section, description, **kw) -> Field:
-    return Field(path, type_, section, description, **kw)
+    return Field(path, type_, section, description, advanced=path in ADVANCED, **kw)
 
 
 def _ro(path, section, description, type_="text", **kw) -> Field:
-    return Field(path, type_, section, description, readonly=True, **kw)
+    # Read-only paths (model files, caches) are config.yaml's business: always advanced.
+    return Field(path, type_, section, description, readonly=True, advanced=True, **kw)
 
 
 PIPELINE = (("voice.mode", "pipeline"),)
@@ -181,6 +232,15 @@ FIELDS: tuple[Field, ...] = (
         "Turnos",
         "Fin de turno: modelo de audio de LiveKit (model), Smart Turn v3 o solo silencio (vad).",
         choices=TURN_DETECTION_MODES,
+    ),
+    _f(
+        "pipeline.turn_threshold",
+        "number",
+        "Turnos",
+        "Cuánto debe sonar a frase terminada para responder ya (Smart Turn). Súbelo si te corta "
+        "cuando haces una pausa para pensar.",
+        min=0,
+        max=1,
     ),
     _f(
         "pipeline.endpointing.mode",
@@ -528,6 +588,44 @@ FIELDS: tuple[Field, ...] = (
         "Modelo «proveedor/modelo» del juez de las tareas.",
         apply="live",
     ),
+    _f(
+        "routines.model",
+        "text",
+        "Rutinas",
+        "Modelo «proveedor/modelo» que hace las rutinas; vacío, el de la voz. Con un agente ACP "
+        "como modelo hay que elegir otro.",
+        apply="live",
+    ),
+    # Cierre del día y de la semana
+    _f(
+        "reviews.day_at",
+        "text",
+        "Cierre del día",
+        "Hora (HH:MM) a la que Eurus te lo ofrece; vacío, solo cuando lo pides o te despides.",
+        apply="live",
+    ),
+    _f(
+        "reviews.week_day",
+        "choice",
+        "Cierre del día",
+        "Día en que esa oferta incluye el cierre de la semana.",
+        choices=(NO_WEEK, *WEEKDAYS),
+        apply="live",
+    ),
+    _f(
+        "reviews.day_questions",
+        "lines",
+        "Cierre del día",
+        "Preguntas del día, una por línea.",
+        apply="live",
+    ),
+    _f(
+        "reviews.week_questions",
+        "lines",
+        "Cierre del día",
+        "Preguntas de la semana, una por línea.",
+        apply="live",
+    ),
     # Conversación
     _f(
         "conversation.resume_limit",
@@ -558,6 +656,32 @@ FIELDS: tuple[Field, ...] = (
         max=1000,
     ),
     _f(
+        "dataset.enabled",
+        "boolean",
+        "Registro para entrenar",
+        "Guardar las conversaciones para entrenar. Se quedan en este equipo, sin las claves "
+        "que Eurus reconoce.",
+        apply="live",
+    ),
+    _f(
+        "dataset.keep_days",
+        "integer",
+        "Registro para entrenar",
+        "Borrar lo guardado pasados (días). Se revisa al arrancar; 0 no borra nada.",
+        apply="live",
+        min=0,
+        max=3650,
+    ),
+    _f(
+        "dataset.max_mb",
+        "integer",
+        "Registro para entrenar",
+        "Tamaño máximo (MB). Al llegar, Eurus deja de guardar; no borra nada.",
+        apply="live",
+        min=1,
+        max=100_000,
+    ),
+    _f(
         "conversation.context_window",
         "integer",
         "Conversación",
@@ -575,6 +699,15 @@ FIELDS: tuple[Field, ...] = (
         min=0,
         max=300,
     ),
+    _f(
+        "conversation.break_after_hours",
+        "number",
+        "Conversación",
+        "Horas seguidas trabajando antes de que Eurus te sugiera, una sola vez, una pausa. "
+        "0 no lo sugiere nunca.",
+        min=0,
+        max=24,
+    ),
     _ro("conversation.transcript", "Conversación", _PATH),
     _ro("conversation.context_dir", "Conversación", _PATH),
     # Pantalla y archivos
@@ -586,6 +719,22 @@ FIELDS: tuple[Field, ...] = (
         apply="live",
         min=320,
         max=4096,
+    ),
+    _f(
+        "place.level",
+        "choice",
+        "Pantalla",
+        "Qué puede saber Eurus de dónde estás: «off» nada, «app» la app y la ventana, "
+        "«content» también lo que hay en pantalla.",
+        apply="live",
+        choices=("off", "app", "content"),
+    ),
+    _f(
+        "place.exclude",
+        "list",
+        "Pantalla",
+        "Apps privadas (no decir cuál es ni mirarlas).",
+        apply="live",
     ),
     _f(
         "files.roots",

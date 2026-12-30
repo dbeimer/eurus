@@ -119,7 +119,7 @@ export default function TasksBar({ onOpen, current }: { onOpen: (task: Task) => 
             onClick={() => setTab(id)}>{id === 'active' ? 'Activas' : 'Hechas'}</button>
         ))}
       </div>
-      {!connected ? <p>Las tareas aparecerán al conectar con Eurus.</p> : !tasks && <p>Leyendo las tareas…</p>}
+      {!connected ? <p>{tasks ? 'Lo último que se vio: se actualiza al conectar con Eurus.' : 'Las tareas aparecerán al conectar con Eurus.'}</p> : !tasks && <p>Leyendo las tareas…</p>}
       {groups && (
         <>
           {(groups.running.length > 0 || runs.length > 0) && (

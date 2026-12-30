@@ -19,6 +19,7 @@ from eurus.config.settings import (
     bridge_options,
     code_agents_options,
     conversation_options,
+    dataset_options,
     endpointing_options,
     files_options,
     macos_stt_options,
@@ -26,7 +27,10 @@ from eurus.config.settings import (
     mlx_whisper_options,
     notes_options,
     phonon_options,
+    place_options,
     reading_options,
+    reviews_options,
+    routines_options,
     screen_options,
     settings_from_dict,
     tasks_options,
@@ -39,9 +43,13 @@ NORMALIZERS: dict[str, Callable[[Any], dict]] = {
     "bridge": bridge_options,
     "code_agents": code_agents_options,
     "conversation": conversation_options,
+    "dataset": dataset_options,
     "files": files_options,
     "notes": notes_options,
+    "place": place_options,
     "reading": reading_options,
+    "reviews": reviews_options,
+    "routines": routines_options,
     "screen": screen_options,
     "tasks": tasks_options,
     "tool_search": tool_search_options,
@@ -134,7 +142,7 @@ def _check_type(field: schema.Field, value: Any) -> str | None:
         if field.max is not None and value > field.max:
             return f"usa un valor menor o igual a {field.max}"
         return None
-    if kind == "list":
+    if kind in ("list", "lines"):
         ok = isinstance(value, list) and all(isinstance(v, str) for v in value)
         return None if ok else "usa una lista de textos"
     return None if isinstance(value, str) else "usa un texto"
