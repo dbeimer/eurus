@@ -16,6 +16,9 @@ Una sola consulta para lo que cambia seguido: la tool `state` (manifiesto de mej
 Las tools de cada tipo (`acp_session`, `task`, `flow`, `client_window_list`) siguen para actuar
 y para el detalle o los ids; `state` es para saber cómo están las cosas antes de afirmarlo.
 
+Las tareas van solo con su referencia (`proyecto/id`, que ya se lee como el título), la etapa y
+el vencimiento: con el título al lado, 22 tareas reales ocupaban más que la lista de antes.
+
 Medido el 30 de diciembre de 2026 en las sesiones reales del cerebro: la lista de tareas ocupa
 2 561 caracteres de mediana y la de sesiones 1 501, y se piden unas 44 veces cada 40 charlas.
 
