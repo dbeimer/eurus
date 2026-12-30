@@ -58,6 +58,7 @@ async def test_every_tool_until_the_index_is_ready_then_only_the_core(tmp_path, 
     await agent._ready_task  # the index asks the agent to republish
     assert agent.search.ready and _names(agent) == {
         "get_time",
+        "state",
         "tool_call",
         "tool_find",
         "tool_load",

@@ -23,9 +23,9 @@ def test_resume_guidance_only_with_acp_client():
 
 def test_panel_status_guidance_only_with_acp_client():
     with_acp = build_instructions(contexts={"code"})
-    assert "needs_permission" in with_acp
+    assert '`state` (part "sessions")' in with_acp
     assert "`acp_session` list" in with_acp
-    assert "needs_permission" not in build_instructions()
+    assert '`state` (part "sessions")' not in build_instructions()
 
 
 def test_bridge_and_outbox_guidance_only_with_acp_client():
@@ -65,10 +65,11 @@ def test_last_turns_guidance_only_with_acp_client():
     assert "acp_read_last_turns" not in build_instructions()
 
 
-def test_status_comes_from_the_session_list_not_the_history():
+def test_status_comes_from_the_live_state_not_the_history():
     with_acp = build_instructions(contexts={"code"})
     rule = with_acp[with_acp.index("Before saying how one session or all") :]
-    assert "`acp_session` list" in rule and "the list" in rule and "wins" in rule
+    assert "`state`" in rule and "`acp_session` list only when" in rule
+    assert "the reading wins" in " ".join(rule.split())
     assert "could not check" in rule and "last reading" in rule
     assert "Never repeat a state you read earlier" in rule
     assert "Before saying how one session" not in build_instructions()
