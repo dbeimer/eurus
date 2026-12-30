@@ -307,8 +307,34 @@ def _content(parts: list, sep: str, sees: bool = True) -> str | list[dict]:
     return blocks or ""
 
 
-def full_prompt(items: list, sees: bool = True, state: str = "") -> str | list[dict]:
-    """Clean start: the instructions, the whole conversation and how things are now."""
+# The agent's own tools (Bash, edits) never pass through Eurus's history: what it did with them
+# is kept apart, one line each, and handed back on a clean start. Reading leaves no line.
+ACTS = frozenset({"execute", "edit", "delete", "move"})  # ACP tool kinds that change something
+# ponytail: every Bash command comes as `execute`; the plain lookups are told by their first word.
+# A lookup inside a longer command still leaves a line: a model that classifies, if this is noise.
+LOOKS = frozenset("ls cat date grep rg find head tail pwd wc which stat file tree echo".split())
+DONE_MAX = 20  # ponytail: the last ones, kept across conversations; they say what is already done
+DONE_CHARS = 200
+DONE_NOTE = (
+    "Lo que ya hiciste con tus herramientas propias (no está en la conversación). "
+    "Ya está hecho: no lo repitas."
+)
+
+
+def done_line(update: dict, now: float | None = None) -> str | None:
+    """`HH:MM title` for a tool call of the agent that changed something, else None."""
+    title = " ".join(str(update.get("title") or "").split())
+    if update.get("kind") not in ACTS or not title or title.split()[0].strip("`") in LOOKS:
+        return None
+    at = time.strftime("%H:%M", time.localtime(now))
+    return f"{at} {title[:DONE_CHARS]}"
+
+
+def full_prompt(
+    items: list, sees: bool = True, state: str = "", done: list[str] | None = None
+) -> str | list[dict]:
+    """Clean start: the instructions, the whole conversation, what the agent already did with
+    its own tools and how things are now."""
     head = [i for i in items if i.type == "message" and i.role in ("system", "developer")]
     rest = []
     for i in items:
@@ -320,6 +346,8 @@ def full_prompt(items: list, sees: bool = True, state: str = "") -> str | list[d
         parts += ["<instrucciones>", "\n\n".join(_text(i) for i in head), "</instrucciones>\n"]
     if rest:
         parts += ["<conversacion>", *rest, "</conversacion>\n"]
+    if done:
+        parts += ["<ya_hecho>", DONE_NOTE, *done, "</ya_hecho>\n"]
     if state:
         parts += ["<estado_actual>", state, "</estado_actual>\n"]
     return _content([*parts, "Responde al último mensaje del usuario."], "\n", sees)
@@ -389,6 +417,7 @@ class AcpLLM(llm.LLM):
         # ponytail: grows with the conversation; trim if a call ever lasts thousands of items.
         self._seen: set[str] = set()
         self._indexed: set[str] = set()  # told items the agent session has only as a line
+        self._done: deque[str] = deque(maxlen=DONE_MAX)  # what its own tools changed
         self._epoch = 0  # conversation; `forget` starts another
         self._sent_epoch = 0  # the one the agent session holds
         self._turn: str | None = None  # ACP turn in progress
@@ -720,7 +749,7 @@ class AcpLLMStream(llm.LLMStream):
             if not fresh:
                 sid = await acp._reset() or sid
             state = acp.live_state() if acp.live_state else ""
-            content = full_prompt(items, acp._sees, state)
+            content = full_prompt(items, acp._sees, state, list(acp._done))
             acp._seen, acp._delivered, acp._indexed = set(), set(), told
             acp._sent_epoch = self._epoch
         else:
@@ -782,6 +811,9 @@ class AcpLLMStream(llm.LLMStream):
                     stats["thoughts"] += 1
                 elif update.get("sessionUpdate") == "tool_call":
                     gap = stats["first_text"] is not None
+                    line = done_line(update)
+                    if line and line not in acp._done:
+                        acp._done.append(line)
                 if (
                     update.get("sessionUpdate") == "agent_message_chunk"
                     and content.get("type") == "text"
