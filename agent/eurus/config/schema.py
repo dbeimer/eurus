@@ -608,7 +608,24 @@ FIELDS: tuple[Field, ...] = (
         "projects.dir",
         "text",
         "Proyectos",
-        "Carpeta de las fichas de proyectos y metas (Markdown; relativa al repositorio).",
+        "Carpeta de las fichas de proyectos y metas (Markdown; relativa al repositorio). Se "
+        "recomienda tenerla dentro de tu bóveda de Obsidian, pero no hace falta.",
+    ),
+    # Notas
+    _f(
+        "notes.enabled",
+        "boolean",
+        "Notas",
+        "Usar mis notas de Obsidian: buscar en ellas y guardar ahí las nuevas. Apagado, Eurus "
+        "solo usa las de los proyectos.",
+        apply="live",
+    ),
+    _f(
+        "notes.vault",
+        "text",
+        "Notas",
+        "Bóveda de Obsidian (la carpeta que abre Obsidian); vacío, la que contiene los proyectos.",
+        apply="live",
     ),
     # Búsqueda web
     _f(

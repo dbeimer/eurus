@@ -129,7 +129,7 @@ def test_review_by_parts_resumes_and_reopens_only_what_changed():
 def test_a_spec_is_reviewed_by_requirement():
     spec = "## ADDED Requirements\n\n"
     spec += "### Requirement: A\nx\n#### Scenario: s\ny\n### Requirement: B\nz\n"
-    assert list(T.parts(spec, spec=True)) == [T.START, "Requirement: A", "Requirement: B"]
+    assert list(T.parts(spec, *T.REQUIREMENTS)) == [T.START, "Requirement: A", "Requirement: B"]
 
 
 def test_the_examples_of_the_docs_are_read():

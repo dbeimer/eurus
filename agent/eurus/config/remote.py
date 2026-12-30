@@ -8,6 +8,7 @@ from typing import Any
 
 import yaml
 
+from eurus.application.vault import is_vault
 from eurus.config import schema
 from eurus.config.overrides import load_overrides, lookup, merge, set_override, write_overrides
 from eurus.config.paths import CONFIG_PATH, project_path
@@ -23,6 +24,7 @@ from eurus.config.settings import (
     macos_stt_options,
     macos_tts_options,
     mlx_whisper_options,
+    notes_options,
     phonon_options,
     reading_options,
     screen_options,
@@ -38,6 +40,7 @@ NORMALIZERS: dict[str, Callable[[Any], dict]] = {
     "code_agents": code_agents_options,
     "conversation": conversation_options,
     "files": files_options,
+    "notes": notes_options,
     "reading": reading_options,
     "screen": screen_options,
     "tasks": tasks_options,
@@ -205,6 +208,15 @@ class AgentConfig:
                 return {"ok": False, "error": "read_only", "setting": path}
             if value is not None and (message := _check_type(f, value)):
                 return {"ok": False, "error": "invalid", "setting": path, "message": message}
+        folder = (changes.get("notes.vault") or "").strip()
+        if folder and not is_vault(project_path(folder)):
+            message = "esa carpeta no es una bóveda de Obsidian: elige la que Obsidian abre"
+            return {
+                "ok": False,
+                "error": "invalid",
+                "setting": "notes.vault",
+                "message": message,
+            }
         changes = dict(changes)
         voices = phonon_voices()
         for path in [p for p in changes if p in VOICES]:

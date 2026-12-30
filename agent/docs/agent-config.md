@@ -114,6 +114,7 @@ actualiza en sitio lo que el componente ya lee en cada uso:
 | `bridge` | `name`, `aliases`, `fuzzy_threshold`, `spoken_cap`, `phrases.*` | `AcpVoice.cfg.update` |
 | `pipeline.endpointing` | `mode`, `min_delay`, `max_delay` | `AgentSession.update_options(endpointing_opts=…)` |
 | `files` | `roots`, `max_file_mb`, `max_image_side` | `agent.files.update` |
+| `notes` | `enabled`, `vault` | `agent.notes.configure`: lo que se deja de usar sale del índice (docs/notes.md) |
 | `screen` | `width` | `ScreenWatch.width` |
 | `reading` | `max_file_mb`, `lead_seconds`, `resume_delay_seconds`, `auto_resume` | `Reader.opts.update` (solo con TTS local) |
 | `conversation` | `resume_limit` | `transcript.configure` |
@@ -141,6 +142,7 @@ archivos `*.safetensors` de `storage/models/phonon-voices`; elegir una fija tamb
 
 La excepción es `projects.dir` (carpeta de las fichas de proyectos, docs/projects.md): es
 editable porque solo contiene Markdown que Eurus lee y escribe; se aplica en la siguiente sesión.
+`notes.vault` también, por lo mismo; solo acepta una carpeta con `.obsidian`.
 
 Motivo: la sala de LiveKit es de confianza para conversar, no para elegir qué programa ejecuta la
 máquina de Eurus ni qué archivo carga. Nada de lo editable lanza procesos ni lee credenciales.

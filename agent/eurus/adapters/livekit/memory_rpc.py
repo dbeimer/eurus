@@ -18,7 +18,9 @@ def register(participant, runtime) -> None:
     """RPC `memoryStatus`, `memorySources`, `memoryPieces`, `memorySearch`, `memoryBuild`."""
 
     async def status(asked: dict) -> dict:
-        return await asyncio.to_thread(runtime.agent.memory_index.status)
+        agent = runtime.agent
+        index = await asyncio.to_thread(agent.memory_index.status)
+        return {**index, "notes": await asyncio.to_thread(agent.notes.status)}
 
     async def sources(asked: dict) -> dict:
         offset = _offset(asked)

@@ -11,10 +11,9 @@ from datetime import date
 from pathlib import Path
 
 from eurus.application import tasks as T
+from eurus.application.vault import DONE_FILE, TASKS_DIR, card_file, card_names
 
 GENERAL = "general"
-CARD_FILE = "PROJECT.md"
-DONE_FILE = "hechas.md"
 
 
 class TaskError(Exception):
@@ -30,13 +29,15 @@ class TaskFiles:
         self.root = Path(projects_dir)
 
     def card(self, project: str) -> Path:
-        return self.root / f"{GENERAL}.md" if project == GENERAL else self._dir(project) / CARD_FILE
+        if project == GENERAL:
+            return self.root / f"{GENERAL}.md"
+        return card_file(self.root, self._dir(project).name)
 
     def done_file(self, project: str) -> Path:
         return self._dir(project) / DONE_FILE
 
     def folder(self, project: str, task_id: str) -> Path:
-        return self._dir(project) / "tareas" / task_id
+        return self._dir(project) / TASKS_DIR / task_id
 
     def _dir(self, project: str) -> Path:
         if project != Path(project).name or project in ("", ".", ".."):
@@ -44,7 +45,7 @@ class TaskFiles:
         return self.root / project
 
     def projects(self) -> list[str]:
-        return [GENERAL, *sorted(p.parent.name for p in self.root.glob(f"*/{CARD_FILE}"))]
+        return [GENERAL, *card_names(self.root)]
 
     # -- reading ------------------------------------------------------------------------------
 
@@ -86,6 +87,11 @@ class TaskFiles:
             path = self.card(project)
             _write(path, T.add_task(_read(path), task))
         return task
+
+    def add_material(self, project: str, link: str) -> None:
+        with self.locked(project):
+            path, line = self.card(project), T.Task(link, marker="- ")
+            _write(path, T.add_task(_read(path), line, section="Materiales"))
 
     def update(self, project: str, task_id: str, title: str | None = None, **meta: str) -> T.Task:
         """Changes one task; `""` removes a key. Its id is written the first time."""

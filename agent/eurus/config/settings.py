@@ -340,6 +340,22 @@ def projects_options(value: Any) -> dict:
     return options
 
 
+def notes_options(value: Any) -> dict:
+    """Validate `notes` (docs/notes.md): whether to use the Obsidian vault and which; empty: the
+    one that has the projects. One that is not there now (another disk) is no error."""
+    options = {"enabled": True, "vault": ""}
+    supplied = _mapping(value, "notes")
+    if supplied.keys() - options.keys():
+        raise ConfigurationError("notes: clave desconocida")
+    options.update(supplied)
+    if not isinstance(options["enabled"], bool):
+        raise ConfigurationError("notes.enabled: usa true o false")
+    if not isinstance(options["vault"], str):
+        raise ConfigurationError("notes.vault: usa una ruta")
+    options["vault"] = options["vault"].strip()
+    return options
+
+
 def tasks_options(value: Any) -> dict:
     """Validate `tasks` (seguimiento-de-tareas): how many task sessions work at once (0: no
     limit) and `provider/model` of the judge; empty: the default."""
@@ -687,6 +703,10 @@ class Settings:
         return project_path(projects_options(self.data.get("projects", {}))["dir"])
 
     @property
+    def notes(self) -> dict:
+        return notes_options(self.data.get("notes", {}))
+
+    @property
     def skill_builder(self) -> dict:
         return skills_options(self.data.get("skills", {}))["builder"]
 
@@ -802,6 +822,8 @@ def settings_from_dict(
         files_options(data["files"])
     if "projects" in data:
         projects_options(data["projects"])
+    if "notes" in data:
+        notes_options(data["notes"])
     if "tasks" in data:
         tasks_options(data["tasks"])
     if "reading" in data:
