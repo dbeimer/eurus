@@ -215,7 +215,9 @@ LISTS = {
     ("task", "show"): "Tarea consultada",
     ("task", "check"): "Comprobación de la tarea consultada",
     ("acp_session", "list"): "Lista de sesiones consultada",
+    ("state", ""): "Estado consultado",  # eurus.agent.live: no action, its `part` is the ref
 }
+ALWAYS = META_TOOLS | {"state"}  # published whatever the core list says
 STALE_LIMIT = 20_000  # characters already told before a batch goes: each one costs the cache
 STALE_NOTE = "ya no vale: vuelve a consultarla"
 TOLD = "ya dicho"
@@ -238,11 +240,11 @@ def live_list(name: str, arguments: Any) -> tuple[str, str, str] | None:
     if not isinstance(arguments, dict):
         return None
     name, args = unwrap(name, arguments)
-    action = args.get("action")
+    action = args.get("action") or ""
     if not isinstance(action, str) or (name, action) not in LISTS:
         return None
     # ponytail: the ref as written; the same task named in two ways keeps both answers.
-    return name, action, "" if action == "list" else str(args.get("ref") or "")
+    return name, action, "" if action == "list" else str(args.get("ref") or args.get("part") or "")
 
 
 def without_empty(value):
@@ -492,7 +494,7 @@ class ToolSearch:
         """What `rebuild()` publishes out of the context registry's choice: core tools, the
         tools of the active contexts and the meta tools."""
         live = set().union(*(contexts[c].tools for c in active if c in contexts))
-        return {n for n in names if n in self.core or n in live or n in META_TOOLS}
+        return {n for n in names if n in self.core or n in live or n in ALWAYS}
 
     def discoverable(
         self,

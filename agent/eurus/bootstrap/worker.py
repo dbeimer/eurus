@@ -508,6 +508,7 @@ def _register_tasks(room, runtime, voice, flows, settings):
     engine.register(room.local_participant)
     acp_tool.TRACKER = flows.tasks = voice.questions.tasks = engine
     runtime.agent.base_tools += engine.tools  # published by the `rebuild` that follows
+    runtime.agent.tasks = engine  # the live state reads the open tasks from it
     return engine
 
 

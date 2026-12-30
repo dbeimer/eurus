@@ -1292,3 +1292,12 @@ async def test_approving_every_part_answers_the_card_that_asks_it(engine, host, 
     host.sessions[0]["question"] = {"id": "q-9", "card": {"kind": kind}}
     assert (await act(engine, "approve_rest", ref=ref))["ok"]
     assert [a["request"] for a in host.of("respond")] == ["q-9"]
+
+
+@pytest.mark.asyncio
+async def test_live_lines_are_a_fraction_of_the_list(engine):
+    for n in range(5):
+        await add(engine, f"Tarea número {n}")
+    lines = engine.live([])
+    assert len(lines) == 5 and lines[0].startswith("demo/") and "«Tarea número 0»" in lines[0]
+    assert len("\n".join(lines)) < len(await engine._task_tool({"action": "list"})) / 2

@@ -289,8 +289,9 @@ The user talks to you from a terminal. There are no windows: answer in plain wor
 
 WINDOWS_GUIDANCE = """\
 ## Windows
-Turns do not say which windows are open. When you need it (which one is active, what is
-open, an id), call `client_window_list`; for code agent sessions, `acp_session` list.
+Turns do not say which windows are open. To know what is open or which one is active, call
+`state` (part "windows"); when you need an id or a window's actions, `client_window_list`;
+for code agent sessions, `acp_session` list.
 - Never name a window you have not seen in a `client_window_list` reply.
 - Without `windowId`, a window action goes to the active window: "close this" needs no list.
 """
