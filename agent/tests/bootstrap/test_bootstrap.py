@@ -496,6 +496,30 @@ FOCUS = {
 
 
 @pytest.mark.asyncio
+async def test_the_place_attribute_is_kept_in_memory_and_bad_values_clear_it():
+    import json
+
+    async def perform_rpc(**kw):
+        return json.dumps({"tools": []})
+
+    handlers = {}
+    place = {"eurus.state.place": json.dumps({"app": "Terminal"})}
+    desktop = SimpleNamespace(identity="desktop", attributes=place)
+    room = SimpleNamespace(
+        local_participant=SimpleNamespace(perform_rpc=AsyncMock(side_effect=perform_rpc)),
+        remote_participants={"desktop": desktop},
+        on=lambda name, cb: handlers.__setitem__(name, cb),
+    )
+    agent = _fake_agent()
+    await worker._attach_client_tools(room, SimpleNamespace(agent=agent), "desktop", voice=None)
+    assert agent.place == {"app": "Terminal"}  # inherited on attach
+    for raw, want in (('{"app": "Safari"}', {"app": "Safari"}), ("not json", None), ("[1]", None)):
+        await handlers["participant_attributes_changed"]({"eurus.state.place": raw}, desktop)
+        await asyncio.sleep(0)
+        assert agent.place == want
+
+
+@pytest.mark.asyncio
 async def test_specs_focus_attribute_is_kept_in_memory_never_in_the_prompt(monkeypatch):
     import json
 

@@ -409,6 +409,7 @@ class AcpLLM(llm.LLM):
         self.mcp = None
         self.state = None
         self.live_state = None  # () -> str: open sessions and questions, for a clean session
+        self.live_changes = None  # () -> str: which parts of the live state changed, if any
         self.eager_tools = None  # (names) -> the ones to keep loaded (`McpBridge.eager`)
         self._bridge.eager = lambda names: self.eager_tools(names) if self.eager_tools else None
         self._servers: list[dict] = []
@@ -758,8 +759,13 @@ class AcpLLMStream(llm.LLMStream):
             content = full_prompt(items, acp._sees, state, list(acp._done))
             acp._seen, acp._delivered, acp._indexed = set(), set(), told
             acp._sent_epoch = self._epoch
+            if acp.live_changes:
+                acp.live_changes()  # it starts from the present: nothing to tell as changed
         else:
-            content = _content(new_items(since, acp._delivered), "\n\n", acp._sees)
+            new = new_items(since, acp._delivered)
+            # With the user's turn, never between a tool's answer and the reply to it.
+            note = acp.live_changes() if new and not working and acp.live_changes else ""
+            content = _content([*new, *([note] if note else [])], "\n\n", acp._sees)
             if not content:
                 content = full_prompt(items, acp._sees)
         acp._save(sessionId=sid)
