@@ -551,6 +551,10 @@ class FlowEngine:
             logger.info("flow paused by user | run={} reason={}", run.id, reason)
             await self._event(run)
 
+    def live(self) -> list[str]:
+        """Las ejecuciones en curso o en pausa para el estado vivo, una línea cada una."""
+        return [F.note(r) for r in self.runs.values() if r.status in ("running", "paused")]
+
     async def closed(self, open_ids: set) -> None:
         """A closed session pauses its stage (if in flight) and is forgotten, on disk too: the
         next resume or goto opens a new one instead of sending to the dead one."""

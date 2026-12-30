@@ -358,6 +358,19 @@ class TaskEngine:
             out += [(project, t) for t in (finished if done else open_)]
         return out
 
+    def live(self, sessions: list[dict]) -> list[str]:
+        """The open tasks for the live state, one short line each: ref, title, stage, due.
+        `sessions` as the core last listed them (no call: this is read on every `state`)."""
+        # ponytail: every open task; cap or group by project if a user keeps hundreds open.
+        out = []
+        for project, task in self._all():
+            b = self.brief(project, task, sessions)
+            notes = [b["stage"], f"due {b['due']}" if b["due"] else None]
+            notes += ["overdue"] if b["overdue"] else []
+            notes += ["waits for the user's answer"] if b["waiting"] else []
+            out.append(" · ".join([b["ref"], f"«{b['title']}»", *filter(None, notes)]))
+        return out
+
     def resolve(self, ref: str, done: bool = False) -> tuple[str, T.Task]:
         """By `<project>/<id>`, id or words of the title."""
         ref = (ref or "").strip()

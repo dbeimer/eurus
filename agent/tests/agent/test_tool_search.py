@@ -78,7 +78,7 @@ async def test_off_changes_nothing():
 @pytest.mark.asyncio
 async def test_on_publishes_core_and_meta_tools_and_indexes_the_rest():
     agent = await _ready(_agent(core=["get_time", "memory"]))
-    assert _names(agent) == {"get_time", "memory", "tool_call", "tool_find", "tool_load"}
+    assert _names(agent) == {"get_time", "memory", "state", "tool_call", "tool_find", "tool_load"}
     reachable = agent.published()
     assert "skills_list" in reachable and "terminal" in reachable
     assert "skill_manage" not in reachable  # `admin` is locked until it is active
@@ -212,7 +212,7 @@ async def test_settings_switch_it_on_and_off_live_and_keep_the_loaded_model():
     await agent.configure_tool_search(on, FakeEmbedder)
     await agent.search._dense
     await agent._ready_task
-    assert _names(agent) == {"get_time", "tool_call", "tool_find", "tool_load"}
+    assert _names(agent) == {"get_time", "state", "tool_call", "tool_find", "tool_load"}
     model = agent.search._embedder
     await agent.configure_tool_search(tool_search_options({"enabled": True, "top_k": 3}))
     assert agent.search._embedder is model and agent.search.options["top_k"] == 3
