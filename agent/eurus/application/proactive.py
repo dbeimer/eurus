@@ -26,6 +26,8 @@ FOCUS_WINDOW = 120.0  # seconds a subject stays in focus after the user addresse
 GRACE = 1.5  # seconds of silence after "listening" before an entry may start
 TTL = 300.0  # older reports are marked `stale`; the source says them generically
 RETRIES = 2  # re-deliveries after the entry itself got interrupted
+ANSWER_WAIT = 10.0  # seconds nothing is said after Eurus asked the user something
+CARD = "```eurus-card"  # a reply may end with a card after its question
 
 
 class Source(Owner):
@@ -110,6 +112,8 @@ class ProactiveQueue:
         self.focus_window = FOCUS_WINDOW
         self.presented: set[Hashable] = set()  # subjects already named in this conversation
         self.user_turns = 0  # a change while an entry plays means the user moved on
+        self.answer_wait = ANSWER_WAIT
+        self._asked_at: float | None = None  # Eurus's last words were a question, still open
         self._spoke = asyncio.Event()  # cancels the grace wait
         self.task: asyncio.Task | None = None
 
@@ -137,7 +141,7 @@ class ProactiveQueue:
     def _meet_playing(self, entry: Entry) -> None:
         """Only an entry with the origin of what is being said touches it: it continues it, or
         (by the source's rule, outside a tool step) cuts it. Anything else waits its turn."""
-        if entry.priority != "report" or entry.playing:
+        if entry.priority in ("question", "digest") or entry.playing:
             return
         same = [p for p in self.playing if p.source == entry.source and p.origin == entry.origin]
         if not same:
@@ -231,11 +235,41 @@ class ProactiveQueue:
         self.poke()
 
     def on_user_speaking(self) -> None:
+        self._asked_at = None  # they are answering: the wait is over
         self._spoke.set()
 
     def on_user_turn(self) -> None:
         self.user_turns += 1
+        self._asked_at = None
         self._spoke.set()
+
+    def on_reply(self, text: str) -> None:
+        """Eurus finished saying `text`: a question holds the queue until the user speaks or
+        `answer_wait` runs out."""
+        # ponytail: a closing "?" is the sign; a judge if it misses real questions.
+        asked = text.split(CARD)[0].rstrip().endswith("?") and self.answer_wait > 0
+        self._asked_at = time.monotonic() if asked else None
+        if asked:
+            asyncio.get_running_loop().call_later(self.answer_wait + 0.01, self.poke)
+
+    def _awaiting(self) -> bool:
+        """Eurus asked and the user still has time to answer."""
+        return self._asked_at is not None and time.monotonic() - self._asked_at < self.answer_wait
+
+    # -- summary ------------------------------------------------------------------------------
+
+    def digest(self) -> list[Entry]:
+        """What waits for the summary: never spoken by the queue, told when the brain reads it."""
+        return [e for e in self.entries if e.priority == "digest" and e.stage == "received"]
+
+    def digest_lines(self) -> list[str]:
+        return [self.line(e).removeprefix(TAG).strip() for e in self.digest()]
+
+    async def take_digest(self) -> None:
+        """The brain read the summary to tell it: nothing of it waits any more."""
+        for entry in self.digest():
+            self.mailbox.remove(entry)
+            await self._stage(entry, "spoken")
 
     # -- delivery -----------------------------------------------------------------------------
 
@@ -249,7 +283,8 @@ class ProactiveQueue:
     def _batch(self) -> list[Entry]:
         """The waiting reports of the oldest one's source: sources speak separately."""
         waiting = self.waiting()
-        return [e for e in waiting if e.source == waiting[0].source] if waiting else []
+        first = waiting[0] if waiting else None
+        return [e for e in waiting if (e.source, e.priority) == (first.source, first.priority)]
 
     def _blocked(self) -> bool:
         """Reports wait while any question is open."""
@@ -280,6 +315,9 @@ class ProactiveQueue:
             return
         # What continues or cut what was playing goes straight after it, unless the user talks.
         quick = not self._question() and any(e.continues or e.cut for e in self._batch())
+        urgent = any(e.priority == "urgent" for e in self._batch())
+        if self._awaiting() and not quick and not urgent:
+            return  # Eurus asked: `on_reply` left a wake-up for when the wait runs out
         self._spoke.clear()
         try:
             await asyncio.wait_for(self._spoke.wait(), 0 if quick else GRACE)
@@ -287,18 +325,20 @@ class ProactiveQueue:
         except TimeoutError:
             pass
         question = self._question()
-        if question is not None:
+        if question is not None and not urgent:
             if self.voice.is_safe():
                 question.asked = await self.source(question.source).ask(question)
             return
         batch = self._batch()
-        if not batch or self._blocked() or not self.voice.is_safe():
+        if not batch or (self._blocked() and not urgent) or not self.voice.is_safe():
             return
         source = self.source(batch[0].source)
         batch = await source.prepare(batch)
         batch = [e for e in [await self.mailbox.verify(e) for e in batch] if e is not None]
-        if not batch or self._blocked() or not self.voice.is_safe():
+        if not batch or (self._blocked() and not urgent) or not self.voice.is_safe():
             return
+        for entry in batch:  # the wait ran out unanswered: the notice reminds the question
+            entry.overdue = self._asked_at is not None and time.monotonic() - self._asked_at < TTL
         now = time.monotonic()
         for entry in batch:
             if now - entry.received_at > TTL:
@@ -342,6 +382,9 @@ class ProactiveQueue:
                 await self._stage(entry, "dropped", "superseded" if result.obsolete else "merged")
             elif moved_on:
                 await self.drop(entry, "user")
+            elif not handle.interrupted and entry.priority == "urgent":
+                # Only announced: it waits in the summary for "now" or for later.
+                entry.priority, entry.overdue = "digest", False
             elif not handle.interrupted:
                 self.mailbox.remove(entry)
                 await self._stage(entry, "spoken")

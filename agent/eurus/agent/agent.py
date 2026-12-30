@@ -253,6 +253,7 @@ class EurusVoiceAgent(Agent):
         self.client = None  # the manifest's `client` block, set by the worker
         self.windows = WindowState()  # the client's open windows (add-window-layer)
         self.live = {}  # more parts of the live state, by name (eurus.agent.live)
+        self.live_take = {}  # parts handed over when asked for by name; else only counted
         self._live_seen: dict[str, int] = {}  # each part as the brain last knew it
         tools = list(tools or [])
         self.mcp_tools = list(tools)  # published after every other origin (D8)
@@ -1066,10 +1067,16 @@ class EurusVoiceAgent(Agent):
         be there; never answer that from memory. An earlier answer is out of date.
 
         Args:
-            part: Only one part: "sessions", "tasks", "flows", "windows" or "place". Empty: all.
+            part: Only one part: "sessions", "tasks", "flows", "windows", "place" or "notices"
+                (what waits for a summary; reading it by name hands it over). Empty: all.
         """
         parts = self._live_parts()
         out = live.read(parts, part)
+        for name, take in self.live_take.items():
+            if (part or "").strip().lower() == name and name in out:
+                await take()  # read to be told: it no longer waits
+            elif name in out:
+                out[name] = [f"{len(out[name])} waiting; read part {name} when the moment fits"]
         if out["ok"]:  # what it just read is no longer a change to tell
             live.changed({k: v for k, v in parts.items() if k in out}, self._live_seen)
         return json.dumps(out, ensure_ascii=False)
@@ -1083,6 +1090,10 @@ class EurusVoiceAgent(Agent):
         if "place" in names:  # one line: cheaper told than asked for
             names.remove("place")
             notes += [live.PLACE.format(line) for line in parts["place"]()]
+        if "notices" in names:
+            names.remove("notices")
+            if waiting := len(parts["notices"]()):
+                notes.append(live.NOTICES.format(waiting))
         if names:
             notes.append(live.CHANGED.format(", ".join(names)))
         return "\n".join(notes)

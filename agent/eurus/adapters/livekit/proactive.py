@@ -29,11 +29,26 @@ CUT_NOTE = (
 )
 
 
+URGENT_NOTE = (
+    "\n\nThis is urgent, but the user decides when. Do not tell it yet: say in one sentence what "
+    "it is about and ask whether to see it now or leave it for later. If they say now, read "
+    "`state` with part `notices` and tell it; if later, it stays there for the summary."
+)
+OVERDUE_NOTE = (
+    "\n\nThe user has not answered your last question yet: after this, remind them of it in a "
+    "few words."
+)
+
+
 def notice_notes(batch: list[Entry]) -> str:
-    """What the instruction adds when the batch continues or replaces what was being said."""
+    """What the instruction adds when the batch continues or replaces what was being said, is
+    urgent, or comes after a question of Eurus that went unanswered."""
+    if any(e.priority == "urgent" for e in batch):
+        return URGENT_NOTE
+    overdue = OVERDUE_NOTE if any(e.overdue for e in batch) else ""
     if any(e.cut for e in batch):
-        return CUT_NOTE
-    return CONTINUES_NOTE if any(e.continues for e in batch) else ""
+        return CUT_NOTE + overdue
+    return (CONTINUES_NOTE if any(e.continues for e in batch) else "") + overdue
 
 
 def notice_key(entry: Entry) -> str:
@@ -179,11 +194,21 @@ def _notifier(runtime, room):
     return on_spoken
 
 
+def _summary(runtime, queue: ProactiveQueue) -> None:
+    """What waits for the summary is a part of the live state: the brain reads it with `state`
+    and tells it when the moment fits."""
+    agent = getattr(runtime, "agent", None)
+    if isinstance(getattr(agent, "live_take", None), dict):
+        agent.live["notices"] = queue.digest_lines
+        agent.live_take["notices"] = queue.take_digest
+
+
 def queue_for(runtime, room=None) -> ProactiveQueue:
     """The runtime's queue, created on first use and fed by the session events. `room` (when
     given on creation) makes it tell the client about each delivered batch."""
     queue = getattr(runtime, "proactive", None)
     if queue is not None:
+        _summary(runtime, queue)
         if room is not None and queue.on_spoken is None:  # created earlier without the room
             queue.on_spoken = _notifier(runtime, room)
         return queue
@@ -199,8 +224,16 @@ def queue_for(runtime, room=None) -> ProactiveQueue:
         getattr(runtime, "mailbox_defaults", None),
     )
     queue.focus_window = getattr(runtime, "focus_window", queue.focus_window)
+    queue.answer_wait = float(getattr(runtime, "answer_wait", queue.answer_wait))
     runtime.proactive = queue
     session = runtime.session
+    _summary(runtime, queue)
+
+    @session.on("conversation_item_added")
+    def _item(event) -> None:
+        item = getattr(event, "item", None)
+        if getattr(item, "role", None) == "assistant":
+            queue.on_reply(getattr(item, "text_content", None) or "")
 
     @session.on("agent_state_changed")
     def _state(event) -> None:

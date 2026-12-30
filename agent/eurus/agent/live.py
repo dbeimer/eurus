@@ -57,6 +57,11 @@ def changed(parts: Mapping[str, Reader], seen: dict[str, int]) -> list[str]:
     return out
 
 
+NOTICES = (
+    "[Estado] {} aviso(s) esperan para el resumen. Cuando el momento encaje (se cerró un tema, "
+    "el usuario pregunta qué hay o se despide), léelos con `state` parte `notices` y cuéntalos "
+    "de una vez; en plena tarea, déjalos."
+)
 PLACE = "[Estado] Ahora: {}."
 
 

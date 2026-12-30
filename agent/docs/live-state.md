@@ -52,3 +52,10 @@ otro cliente.
 Falta: el título de la ventana y el archivo por accesibilidad («ubicarse»), mirar el contenido
 solo cuando la pregunta lo pida, y el ajuste para excluir programas o apagarlo. El índice de lo
 que el cerebro hace con sus tools propias está en [acp.md](acp.md).
+
+## Lo que espera para el resumen
+
+La parte `notices` son los avisos de nivel `digest` de la cola proactiva (ver «Niveles» en
+[notify.md](notify.md)). Una lectura general solo dice cuántos esperan; leer `state` con
+`part: "notices"` los entrega enteros y los saca de la cola. Cuando llegan, el siguiente turno
+lleva una línea `[Estado]` con la cuenta (`live.NOTICES`).
