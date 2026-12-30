@@ -292,6 +292,8 @@ class SessionRuntime:
             logger.debug("State | {}", event.new_state)
             if not state.discard_events:
                 state.state = event.new_state
+                if event.new_state in ("thinking", "speaking"):
+                    state.error = ""  # a new turn: the failure was the last one's
                 if event.new_state in ("listening", "idle"):
                     state.assistant_partial = ""
                 # Half duplex: the microphone closes while Eurus speaks so its own voice never

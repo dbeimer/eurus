@@ -64,7 +64,7 @@ export interface Position {
   y: number
 }
 
-export type VoiceState = 'disconnected' | 'idle' | 'asleep' | 'listening' | 'thinking' | 'speaking'
+export type VoiceState = 'disconnected' | 'idle' | 'asleep' | 'listening' | 'thinking' | 'working' | 'speaking' | 'failed'
 export type Presentation = 'orb' | 'immersive'
 /** A session shown in the multi-agent window (the shape of `listAcpSessions`). */
 export interface AgentBox {

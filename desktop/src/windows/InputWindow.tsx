@@ -65,9 +65,14 @@ const VoiceStateRelay: React.FC<{ connected: boolean }> = ({ connected }) => {
   })
   useEffect(() => {
     const asleep = agentAttributes?.['eurus.listening'] === 'asleep'
+    // A tool running, or the outside agent in the call working: it is doing, not only thinking.
+    const working = !!agentAttributes?.['eurus.tool'] || agentAttributes?.['eurus.external.state'] === 'working'
     const voice = !connected ? 'disconnected'
+      : state === 'speaking' ? state
+      : working ? 'working'
+      : state === 'listening' && agentAttributes?.['eurus.failed'] ? 'failed' // the last turn got no reply
       : state === 'listening' && asleep ? 'asleep' // it hears only its name
-      : state === 'listening' || state === 'thinking' || state === 'speaking' ? state
+      : state === 'listening' || state === 'thinking' ? state
       : 'idle'
     window.eurus?.voiceState(voice)
     document.documentElement.dataset.voice = voice // drives the rim-glow motion (index.css)
