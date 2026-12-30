@@ -558,6 +558,8 @@ async def _publish_context(participant, state, interval: float = 0.5) -> None:
             "eurus.context.tokens": str(state.context_tokens),
             # Empty deletes the attribute: no tool running.
             "eurus.tool": ",".join(sorted(set(state.running_tools.values()))),
+            # The last turn got no reply (the model failed); gone with the next turn.
+            "eurus.failed": "1" if state.error else "",
         }
         if attributes != sent:
             try:

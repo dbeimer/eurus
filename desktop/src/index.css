@@ -604,6 +604,9 @@ html.eu-framed #root > .eu-card { background: none; }
 .eu-voice-dock[data-voice="listening"] i { animation: eu-voice-bar 0.9s ease-in-out infinite; }
 .eu-voice-dock[data-voice="speaking"] i { animation: eu-voice-bar 0.6s ease-in-out infinite; --eu-bar: 20px; }
 .eu-voice-dock[data-voice="thinking"] i { animation: eu-breathe 1.2s ease-in-out infinite; }
+.eu-voice-dock[data-voice="working"] i { animation: eu-breathe 0.6s ease-in-out infinite; }
+.eu-voice-dock[data-voice="failed"] i { background: rgb(214 96 64); }
+.eu-talk-btn[data-voice="failed"] { box-shadow: 0 0 0 1.5px rgb(214 96 64 / 0.8); }
 .eu-voice-dock:is([data-voice="asleep"], [data-voice="disconnected"]) i { opacity: 0.35; }
 @keyframes eu-voice-bar { 50% { height: var(--eu-bar, 12px); } }
 @media (prefers-reduced-motion: reduce) { .eu-voice-dock i, .eu-talk-btn { animation: none !important; } }

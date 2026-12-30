@@ -65,7 +65,10 @@ function VoiceCubeInner({ onDisconnect }: { onDisconnect: () => void }) {
         pointerEvents: 'none',
         letterSpacing: '0.03em',
       }}>
-        {AGENT_LABELS[agentState] ?? agentState ?? '—'}
+        {agentState === 'speaking' ? AGENT_LABELS.speaking
+          : working ? 'trabajando...'
+          : agentState === 'listening' && agentAttributes?.['eurus.failed'] ? 'no pude responder'
+          : AGENT_LABELS[agentState] ?? agentState ?? '—'}
       </span>
       <button
         onClick={(e) => { e.stopPropagation(); toggleMic() }}
