@@ -145,7 +145,7 @@ Una sesión pregunta terminando su turno con un bloque (la regla va en `EURUS_IN
 
 ### Tarjetas informativas (`info`)
 
-`{"kind": "info", "title", "detail"?, "parts": [...]}` en cualquier punto del mensaje. Solo se muestra: no crea pregunta ni pausa la sesión, y no lleva envío ni «Deshacer». El escritorio la dibuja donde está el bloque; en el aviso y en `wait` va su contenido en palabras (`questions.told`). Partes: las que solo se muestran, `list` y `table` (de lectura). Un `checklist` necesita `task`.
+`{"kind": "info", "title", "detail"?, "parts": [...]}` en cualquier punto del mensaje. Solo se muestra: no crea pregunta ni pausa la sesión, y no lleva envío ni «Deshacer». El escritorio la dibuja donde está el bloque; en el aviso y en `wait` va su contenido en palabras (`questions.told`). Partes: las que solo se muestran, `list` y `table` (de lectura). Un `checklist` necesita `task`. Una parte que no se puede leer deja en su sitio el aviso «No se pudo leer esta parte.» (mientras llega, solo se miran las completas). El formato que leen Eurus y los agentes es uno solo: `PARTS_FORMAT`, en `application/cards.py`.
 
 Eurus la escribe igual, como bloque en su respuesta. No se guarda con la conversación al recargarla.
 
@@ -174,7 +174,7 @@ agente solo recibe el resultado:
 | `multi` | `options` | Lista de opciones |
 | `compare` | `options`: `{label, image?, facts: {dato: texto}}` | El texto de una opción. Se ven en columnas, con sus datos alineados |
 | `order` | `options` | Todas las opciones, en su orden. Lo que se ve al abrirla ya es una respuesta |
-| `list` | `rows`: textos | Filas `{id, text}` |
+| `list` | `rows`: textos (también se acepta `items`) | Filas `{id, text}` |
 | `table` | `columns` (hasta 6: texto, o `{id?, label, options?}` si la celda se elige), `rows`: listas de celdas | Filas `{id, <columna>: texto}` |
 | `slider` | `min`, `max`, `step` | Número |
 | `yesno` | | Verdadero o falso |

@@ -166,7 +166,8 @@ def told(block: str) -> str | None:
         for c in part.get("cards") if isinstance(part.get("cards"), list) else []:
             if isinstance(c, dict):
                 lines.append(f"- {c.get('front', '')} → {c.get('back', '')}")
-        for row in part.get("rows") if isinstance(part.get("rows"), list) else []:
+        rows = cards.written_rows(part)
+        for row in rows if isinstance(rows, list) else []:
             cells = row.values() if isinstance(row, dict) else row
             cells = cells if isinstance(row, dict | list) else [cells]  # a bare text or number
             lines.append("- " + " – ".join(str(c) for c in cells))
