@@ -1,6 +1,6 @@
 [package]
 name = "eurus-tauri"
-version = "0.2.13"
+version = "0.2.14"
 description = "Eurus Desktop: macOS overlay client for the Eurus voice agent"
 authors = ["dbeimer"]
 license = "MIT"
