@@ -786,6 +786,13 @@ class AcpLLMStream(llm.LLMStream):
                         )
                     )
             elif kind == "turn_ended" and ev.get("turnId") == acp._turn:
+                if t := ev.get("tokens"):
+                    # The baseline reads this line (scripts/baseline.py): input excludes cache.
+                    logger.info(
+                        "ACP usage | turn={} input={} output={} cache_read={} cache_write={}",
+                        acp._turn,
+                        *(t.get(k, 0) for k in ("input", "output", "cacheRead", "cacheWrite")),
+                    )
                 acp._turn = None
                 acp._fail_pending()
                 if ev.get("error"):
