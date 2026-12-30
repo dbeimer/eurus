@@ -30,7 +30,7 @@ LIMIT_NOTICE = (
     "No puedo responder: el modelo de lenguaje alcanzó su límite de uso. "
     "Espera a que se restablezca o configura una API key."
 )
-FAILURE_NOTICE = "No puedo responder: el modelo de lenguaje falló y la sesión se cerrará."
+FAILURE_NOTICE = "No pude responder: el modelo de lenguaje falló. Dímelo otra vez."
 CONTINUE_INSTRUCTIONS = (
     "The tools you just enabled or loaded are available now. Complete the user's pending "
     "request with them; if nothing is left to do, say nothing."
@@ -270,10 +270,12 @@ class SessionRuntime:
         self._spawn(self.bus.emit(kind, payload, conversation_id=self.state.conversation_id))
 
     async def _announce_failure(self, error) -> None:
-        """Fixed phrase via TTS so every client hears/reads why the session dies.
+        """Says why there was no reply. The session and its conversation stay: the user tries
+        again, and only LiveKit closes it, after several failures in a row (`on_close`).
 
-        ponytail: the transcript reaches the UI through lk.transcription for free; a dedicated
-        error channel only when clients need the raw cause.
+        ponytail: a fixed phrase, since the model that would word it is what failed; the orb
+        or a sound instead when clients show an error state. The transcript reaches the UI
+        through lk.transcription for free.
         """
         text = str(getattr(error, "error", error)).lower()
         notice = LIMIT_NOTICE if "limit" in text or "quota" in text else FAILURE_NOTICE
@@ -282,8 +284,6 @@ class SessionRuntime:
             await asyncio.wait_for(handle.wait_for_playout(), timeout=20)
         except Exception as exc:
             logger.warning("Failure notice not delivered | {}", exc)
-        finally:
-            self.stopped.set()
 
     def _bind_events(self) -> None:
         state = self.state
@@ -418,9 +418,8 @@ class SessionRuntime:
             if getattr(event.error, "recoverable", False):
                 return
             state.assistant_partial = ""
-            state.error = "Falló la sesión."
-            state.state = "error"
-            self.interaction.closed = True
+            state.error = "Falló el modelo; la conversación sigue."
+            state.state = "error"  # until the next state: the session is still open
             task = asyncio.create_task(self._announce_failure(event.error))
             self._event_tasks.add(task)
             task.add_done_callback(self._event_tasks.discard)
@@ -428,7 +427,9 @@ class SessionRuntime:
         def on_close(event):
             state.assistant_partial = ""
             logger.info("Session closed | {}", getattr(event, "reason", "unknown"))
-            if state.state != "error":
+            if getattr(event, "reason", None) == "error" or state.state == "error":
+                state.state, state.error = "error", "Falló la sesión."
+            else:
                 state.state = "closed"
             self.interaction.closed = True
             self.stopped.set()

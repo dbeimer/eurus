@@ -176,12 +176,14 @@ async def test_runtime_handles_errors_and_guards_late_events_during_reset():
                 error=SimpleNamespace(recoverable=False, error="Connection error. (usage limit)")
             )
         )
-        assert state.state == "error" and not runtime.stopped.is_set()
-        await asyncio.sleep(0)
-        assert runtime.stopped.is_set()
-        assert "límite" in session.say.call_args.args[0]
-        callbacks["close"](SimpleNamespace(reason="error"))
         assert state.state == "error"
+        await asyncio.sleep(0)
+        assert "límite" in session.say.call_args.args[0]
+        # One failure keeps the session and its conversation: the user just tries again.
+        assert not runtime.stopped.is_set() and not runtime.interaction.closed
+        callbacks["agent_state_changed"](SimpleNamespace(new_state="listening"))
+        callbacks["close"](SimpleNamespace(reason="error"))  # LiveKit gave up after several
+        assert state.state == "error" and runtime.stopped.is_set()
     finally:
         await runtime.aclose()
 
