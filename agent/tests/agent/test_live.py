@@ -1,0 +1,103 @@
+"""The live state: one query for what changes often, and its answers expire."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+from livekit.agents import llm
+
+from eurus.agent import live
+from eurus.agent.agent import EurusVoiceAgent
+from eurus.agent.tool_search import LISTS, STALE_LIMIT, STALE_NOTE, index_told, live_list
+from eurus.agent.windows import WindowState, WindowType
+
+SNAPSHOT = {"v": 1, "epoch": "e", "rev": 1, "active": "content-1"}
+PDF = {"id": "content-1", "type": "pdf", "title": "Manual", "actions": [], "pinned": False}
+
+
+def test_reads_every_part_or_only_the_one_asked_for():
+    parts = {"sessions": lambda: ["- eurus · Claude: working"], "tasks": lambda: []}
+    assert live.read(parts) == {"ok": True, "sessions": ["- eurus · Claude: working"]}
+    assert live.read(parts, "Tasks") == {"ok": True, "nothing": "nothing in tasks"}
+    assert live.read(parts, "mail") == {
+        "ok": False, "code": "unknown_part", "parts": ["sessions", "tasks"],
+    }  # fmt: skip
+    assert live.read({})["nothing"] == "nothing open or pending"
+
+
+def test_a_reader_always_tells_the_present_and_a_broken_one_hides_nothing():
+    now = ["a"]
+
+    def broken():
+        raise RuntimeError("core down")
+
+    parts = {"sessions": lambda: list(now), "flows": broken}
+    assert live.read(parts) == {"ok": True, "sessions": ["a"], "flows": ["unavailable"]}
+    now[:] = ["b"]
+    assert live.read(parts, "sessions")["sessions"] == ["b"]
+
+
+def test_window_lines_mark_the_active_one():
+    windows = WindowState()
+    windows.declare("d", {"pdf": WindowType("pdf", "PDF", "pdf")})
+    windows.apply("d", {**SNAPSHOT, "windows": [{**PDF, "maximized": False}]})
+    assert live.window_lines(windows) == ["«Manual» (pdf), active"]
+
+
+def test_a_state_answer_is_a_live_list_by_part():
+    assert ("state", "") in LISTS
+    assert live_list("state", "{}") == ("state", "", "")
+    assert live_list("state", {"part": "tasks"}) == ("state", "", "tasks")
+    assert live_list("task", {"action": "add"}) is None  # the lists of before, as before
+    assert live_list("task", {"action": "show", "ref": "a/b"}) == ("task", "show", "a/b")
+
+
+def test_an_older_state_answer_stays_as_one_line():
+    big = {"ok": True, "tasks": ["x" * STALE_LIMIT]}
+    ctx = llm.ChatContext.empty()
+    for call_id in ("a", "b"):
+        ctx.items.append(llm.FunctionCall(call_id=call_id, name="state", arguments="{}"))
+        ctx.items.append(
+            llm.FunctionCallOutput(
+                call_id=call_id, name="state", output=json.dumps(big), is_error=False
+            )
+        )
+    out = {i.call_id: i.output for i in index_told(ctx).items if i.type == "function_call_output"}
+    assert out["a"].startswith("Estado consultado a las ") and out["a"].endswith(STALE_NOTE)
+    assert json.loads(out["b"]) == big
+
+
+@pytest.mark.asyncio
+async def test_the_agent_answers_state_and_always_publishes_it():
+    agent = EurusVoiceAgent()
+    agent.windows.declare("d", {"pdf": WindowType("pdf", "PDF", "pdf")})
+    agent.windows.apply("d", {**SNAPSHOT, "windows": [{**PDF, "maximized": False}]})
+    agent.live["sessions"] = lambda: ["- eurus · Claude · «PR 33»: working"]
+    assert json.loads(await agent.state(None)) == {
+        "ok": True,
+        "windows": ["«Manual» (pdf), active"],
+        "sessions": ["- eurus · Claude · «PR 33»: working"],
+    }
+    agent.acp = SimpleNamespace(
+        live_state=lambda: "Open code-agent sessions:\n- a: idle", _listed=[]
+    )
+    agent.tasks = SimpleNamespace(live=lambda sessions: ["demo/x · «Probar» · analisis"])
+    agent.flows = SimpleNamespace(live=lambda: [])
+    del agent.live["sessions"]
+    assert json.loads(await agent.state(None)) == {
+        "ok": True,
+        "sessions": ["Open code-agent sessions:", "- a: idle"],
+        "tasks": ["demo/x · «Probar» · analisis"],
+        "windows": ["«Manual» (pdf), active"],
+    }
+    assert json.loads(await agent.state(None, part="windows")).keys() == {"ok", "windows"}
+    assert "state" in agent.search.published({"state", "web_search"}, {}, set())
+
+
+def test_the_tasks_guidance_asks_the_state_before_the_list():
+    from eurus.agent.guidance import TASKS_GUIDANCE
+
+    rule = " ".join(TASKS_GUIDANCE.split())
+    assert (
+        'call `state` (part "tasks")' in rule and "never to find out which one needs them" in rule
+    )

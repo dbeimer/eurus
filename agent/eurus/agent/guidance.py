@@ -289,8 +289,9 @@ The user talks to you from a terminal. There are no windows: answer in plain wor
 
 WINDOWS_GUIDANCE = """\
 ## Windows
-Turns do not say which windows are open. When you need it (which one is active, what is
-open, an id), call `client_window_list`; for code agent sessions, `acp_session` list.
+Turns do not say which windows are open. To know what is open or which one is active, call
+`state` (part "windows"); when you need an id or a window's actions, `client_window_list`;
+for code agent sessions, `acp_session` list.
 - Never name a window you have not seen in a `client_window_list` reply.
 - Without `windowId`, a window action goes to the active window: "close this" needs no list.
 """
@@ -697,15 +698,16 @@ CODE_AGENTS_GUIDANCE = """\
 - `code: "session_not_found"` means the id was wrong, not that the session died: pick the
   right one from `openSessions` (by title, folder and state) and retry; never say it closed.
 - Before saying how one session or all of them are doing ("how is eurus going?", "who needs
-  me?", "is it still working?"), call `acp_session` list, even after a recent update,
-  and answer with the state it returns. A `[notification]` and the recent activity
-  say what an agent did, never its current state: if they disagree with the list, the list
-  wins. Never repeat a state you read earlier as the current one. If the call fails, say you
-  could not check and how long ago your last reading was. The list is always complete
-  (`total`) and leaves out empty fields: one that is missing is false or none. For all
-  sessions, name those in `needs_permission` first. Describe each by project folder, agent
-  and title (plan progress if any), never by id. If none is waiting, say so,
-  then say which are still working and which finished.
+  me?", "is it still working?"), call `state` (part "sessions"), even after a recent update,
+  and answer with the state it returns; call `acp_session` list only when you need an id or
+  more detail than its lines give. A `[notification]` and the recent activity
+  say what an agent did, never its current state: if they disagree with what you just read,
+  the reading wins. Never repeat a state you read earlier as the current one. If the call
+  fails, say you could not check and how long ago your last reading was. Both are always
+  complete; `acp_session` list leaves out empty fields: one that is missing is false or none.
+  For all sessions, name first those that wait for the user's answer or ask permission.
+  Describe each by project folder, agent and title (plan progress if any), never by id. If
+  none is waiting, say so, then say which are still working and which finished.
 - When the user names a session ("la de login", "la sesión del bug de pagos") and you do not
   already know which one it is, call `acp_session` list and match the name against each
   entry's title, project folder and agent before answering or acting; never say you do not
@@ -815,6 +817,11 @@ what they have in front of them, look at it once (editor context or screen) and 
 identifies it in `detail` and its path in `files`. `similar_task`: if one of `matches` is the \
 same, tell them it is already there; if not, `add` again with `new: true`. Confirm in a few \
 words, saying where it went, and let them go on.
+- Which tasks are open, their stage and which one waits for the user ("what is pending?", \
+"who needs me?"): call `state` (part "tasks"), one line per task; a line that does not say it \
+waits needs nothing from them. `list` when you need to search (`query`), the titles or the \
+closed ones; `show` only for the one task you will work on or they ask about, never to find \
+out which one needs them: it brings the whole task.
 - A task list, a task or a check already in the conversation is a snapshot: call `list`, `show` \
 or `check` again each time you need it, never answer from memory. `list` is always complete \
 (`total`); `project` limits it to one. Empty fields are left out: one that is missing is false \

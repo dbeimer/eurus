@@ -1,0 +1,45 @@
+"""The live state: the one place Eurus asks how things are right now.
+
+Each kind of thing that changes often (sessions, tasks, flows, windows) registers a reader in
+`Agent.live`: a callable that returns short lines built from what is already in memory. The
+`state` tool reads them all, or one `part`; its answer is a live list (`tool_search.LISTS`),
+so an older one stays in the history as one line. Nothing here keeps a copy: a reader always
+tells the present.
+"""
+
+from collections.abc import Callable, Mapping
+
+from loguru import logger
+
+from eurus.agent.windows import WindowState
+
+Reader = Callable[[], list[str]]
+
+
+def read(parts: Mapping[str, Reader], part: str = "") -> dict:
+    """`{"ok": True, <part>: [lines]}` with only the parts that have something."""
+    part = (part or "").strip().lower()
+    if part and part not in parts:
+        return {"ok": False, "code": "unknown_part", "parts": list(parts)}
+    out: dict = {"ok": True}
+    for name, reader in parts.items():
+        if part in ("", name):
+            try:
+                lines = reader()
+            except Exception as exc:  # one broken reader does not hide the others
+                logger.warning("Live state | part={} not read | {!r}", name, exc)
+                lines = ["unavailable"]
+            if lines:
+                out[name] = lines
+    if len(out) == 1:
+        out["nothing"] = f"nothing in {part}" if part else "nothing open or pending"
+    return out
+
+
+def window_lines(windows: WindowState) -> list[str]:
+    """`«title» (type)`, the active one marked; every client's windows."""
+    return [
+        f"«{w.title}» ({w.type})" + (", active" if w.id == snapshot.active else "")
+        for snapshot in windows.snapshots.values()
+        for w in snapshot.windows
+    ]
