@@ -509,3 +509,14 @@ def test_a_call_that_asks_permission_shows_it_in_its_panel(core, answer, shown, 
         assert states()[1:] == [shown, end]
 
     asyncio.run(go())
+
+
+def test_turn_ended_carries_the_tokens_of_that_turn(core, monkeypatch):
+    add(core, ("eurus-llm", {"llm": True}))
+    sent = []
+    monkeypatch.setattr(core, "to_viewers", lambda s, msg, skip=None: sent.append(msg))
+    usage = {"inputTokens": 3, "outputTokens": 5, "cachedReadTokens": 90, "cachedWriteTokens": 2}
+    S.turn_ended("eurus-llm", 0, "llm-1-a", {"stopReason": "end_turn", "usage": usage}, None)
+    S.turn_ended("eurus-llm", 0, "llm-2-a", {"stopReason": "end_turn"}, None)
+    assert sent[0]["tokens"] == {"input": 3, "output": 5, "cacheRead": 90, "cacheWrite": 2}
+    assert "tokens" not in sent[1]  # unknown, never zero

@@ -52,6 +52,9 @@ class McpBridge:
         self._listed = "[]"  # the `tools/list` the agent was last told about
         self._streams: set[asyncio.Queue] = set()  # open GET streams (server → agent)
         self._on_call = on_call
+        # (names) -> the ones the agent keeps loaded; it finds the others with its own tool
+        # search (Claude Code's `ToolSearch`). None: all of them.
+        self.eager = None
         self.relays: dict[str, tuple] = {}
         self.token = secrets.token_urlsafe(32)
         self.url = ""
@@ -217,12 +220,17 @@ class McpBridge:
 
     def _list(self) -> list[dict]:
         schemas = [schema_of(t) for t in self._tools.values()]
+        keep = self.eager(set(self._tools)) if self.eager else None
         return [
             {
                 "name": s["name"],
                 "description": s["description"],
                 "inputSchema": s["parameters"],
-                "_meta": {"anthropic/alwaysLoad": True},
+                **(
+                    {"_meta": {"anthropic/alwaysLoad": True}}
+                    if keep is None or s["name"] in keep
+                    else {}
+                ),
             }
             for s in schemas
         ]
@@ -368,6 +376,8 @@ class AcpLLM(llm.LLM):
         self.mcp = None
         self.state = None
         self.live_state = None  # () -> str: open sessions and questions, for a clean session
+        self.eager_tools = None  # (names) -> the ones to keep loaded (`McpBridge.eager`)
+        self._bridge.eager = lambda names: self.eager_tools(names) if self.eager_tools else None
         self._servers: list[dict] = []
         self._inbox: deque[dict] = deque()
         self._wake = asyncio.Event()
@@ -786,6 +796,13 @@ class AcpLLMStream(llm.LLMStream):
                         )
                     )
             elif kind == "turn_ended" and ev.get("turnId") == acp._turn:
+                if t := ev.get("tokens"):
+                    # The baseline reads this line (scripts/baseline.py): input excludes cache.
+                    logger.info(
+                        "ACP usage | turn={} input={} output={} cache_read={} cache_write={}",
+                        acp._turn,
+                        *(t.get(k, 0) for k in ("input", "output", "cacheRead", "cacheWrite")),
+                    )
                 acp._turn = None
                 acp._fail_pending()
                 if ev.get("error"):

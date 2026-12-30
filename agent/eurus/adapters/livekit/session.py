@@ -537,6 +537,8 @@ class SessionRuntime:
             llm = getattr(self.session, "llm", None)
             if hasattr(llm, "live_state") and hasattr(agent, "live_state"):
                 llm.live_state = agent.live_state  # an ACP brain: only with a clean session
+            if hasattr(llm, "eager_tools") and hasattr(agent, "eager_tools"):
+                llm.eager_tools = agent.eager_tools
             if hasattr(agent, "event_context"):
                 agent.event_context = lambda: EventContext(self.bus, self.state.conversation_id)
             if self.state.interaction_mode == "text":

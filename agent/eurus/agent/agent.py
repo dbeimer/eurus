@@ -313,9 +313,19 @@ class EurusVoiceAgent(Agent):
             self._indexing_notes.cancel()
 
     def _new_search(self, options: dict, embedder_factory) -> ToolSearch:
+        # An ACP brain searches with its own tool search, not ours: the switch only says
+        # whether it keeps every tool loaded or just the direct ones (`eager_tools`).
+        self._defer = self.native_tools and bool(options.get("enabled"))
         if self.native_tools:
             options = {**options, "enabled": False}
         return ToolSearch(options, embedder_factory=embedder_factory)
+
+    def eager_tools(self, names: set[str]) -> set[str] | None:
+        """Of `names`, the tools an ACP brain keeps loaded with tool search on: the direct ones
+        (`tool_search.core`) and those of the live contexts. None: all of them."""
+        if not self._defer:
+            return None
+        return self.search.published(names, self.registry.contexts, self.registry.active)
 
     def _gated(self, tool) -> bool:
         if self.native_tools and tool.id in NATIVE_TOOLS:

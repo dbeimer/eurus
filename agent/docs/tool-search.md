@@ -24,6 +24,19 @@ El modelo de embeddings de la búsqueda híbrida (`tool_search.embeddings.*`) se
 solo se cambia en `config.yaml`: es un archivo que Eurus carga, y la sala no elige qué archivos
 se cargan (docs/agent-config.md). Al cambiar las otras opciones, un modelo ya cargado se reutiliza.
 
+## Con un agente ACP como cerebro
+
+El agente ya trae su propia búsqueda (en Claude Code, `ToolSearch`), así que el índice de Eurus,
+`tool_find` y `tool_call` no se publican. El interruptor decide qué deja cargado el agente: con
+él, solo las tools directas (`core`) y las de los contextos activos van marcadas
+`anthropic/alwaysLoad` en el MCP de Eurus; las demás las aplaza Claude Code y las busca cuando
+las necesita. Sin él, todas van cargadas. Codex no lee esa marca: las recibe todas.
+
+Medido con `scripts/brain_tools_probe.py` (cerebro real en un host aparte, 105 tools del puente,
+18 directas, tres pasadas): un saludo pasa de 77 353 a 20 865 tokens y tarda lo mismo; pedir una
+tool aplazada la encontró las tres veces, con cerca de 1 s más hasta la llamada (2,7 s frente
+a 1,7 s).
+
 ## Un turno
 
 1. **Conversación.** El usuario habla. Si basta con las tools base (o ninguna), el modelo

@@ -1232,7 +1232,10 @@ def turn_ended(sid: str, gen: int, turn: str, result: dict | None, error: str | 
     _deliver_held(sid)
     question = s.question
     response = reply if error is None else f"{reply}{chr(10) * 2 if reply else ''}Error: {error}"
-    c.to_viewers(s, {"ev": "turn_ended", "turnId": turn, "stopReason": stop, "error": error})
+    ended = {"ev": "turn_ended", "turnId": turn, "stopReason": stop, "error": error}
+    if tokens := acp.spent({}, result, 0, None).get("tokens"):
+        ended["tokens"] = tokens  # this turn alone; an agent that reports none leaves it out
+    c.to_viewers(s, ended)
     c.changed()
     if (fut := c.waiters.pop(turn, None)) is not None:
         _answer(fut, {"response": response, "question": question})
