@@ -1201,7 +1201,7 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
           </div>
         )}
 
-        {activeTab === 'memory' && !profilesOnly && <MemoryTab inputStyle={inputStyle} />}
+        {activeTab === 'memory' && !profilesOnly && <MemoryTab inputStyle={inputStyle} onProjectsMoved={() => needs('Proyectos')} />}
 
         {activeTab === 'sounds' && !profilesOnly && <SoundsTab inputStyle={inputStyle} />}
 

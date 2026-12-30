@@ -110,23 +110,34 @@ async def _answer(
             return f"{today} {await notes.changed(start, end)}"
         return f"{today} {await _period(index, start, end)}"
     if notes and where == "notes":
-        searched = [notes.index]
         in_notes, by_meaning = await notes.found(query, start, end)
         found = [in_notes or "Nothing found in the user's notes."]
     else:
-        searched, in_notes = [index], ""
+        in_notes = ""
         if notes and where != "memory":
-            searched.append(notes.index)
             in_notes, _ = await notes.found(query, start, end, sections=3, linked=1)
         hits, by_meaning = await index.search(query, start, end, k=3 if in_notes else 6)
         found = ["Best matches first:", *map(_hit_text, hits)] if hits else ["Nothing found."]
         found += [in_notes] if in_notes else []
-    unsaid = await searched[0].unsaid(query, start, end)
-    for other in searched[1:]:
-        unsaid = await other.unsaid(" ".join(unsaid), start, end)
-    if unsaid:
+    if unsaid := await _unsaid(index, query, start, end, notes, where):
         found.append(UNSAID_NOTE.format(words=", ".join(unsaid)))
     return "\n\n".join([today, *found, *([] if by_meaning else [WORDS_ONLY_NOTE])])
+
+
+async def _unsaid(
+    index: MemoryIndex,
+    query: str,
+    start: float | None,
+    end: float | None,
+    notes: Notes | None,
+    where: str,
+) -> list[str]:
+    """The words of the query in none of the places searched."""
+    searched = [] if notes and where == "notes" else [index]
+    if notes and where != "memory":
+        searched.append(notes.index)
+    first, *others = [await place.unsaid(query, start, end) for place in searched]
+    return [word for word in first if all(word in other for other in others)]
 
 
 async def _period(index: MemoryIndex, start: float | None, end: float | None) -> str:

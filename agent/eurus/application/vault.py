@@ -25,8 +25,12 @@ MACOS_NOT_DOWNLOADED = 0x40000000
 fold = lru_cache(maxsize=100_000)(capability_index.fold)
 
 
+def is_vault(folder: Path) -> bool:
+    return (folder / OBSIDIAN).is_dir()
+
+
 def vault_of(folder: Path) -> Path | None:
-    return next((p for p in (folder, *folder.parents) if (p / OBSIDIAN).is_dir()), None)
+    return next((p for p in (folder, *folder.parents) if is_vault(p)), None)
 
 
 def card_file(projects_dir: Path, name: str) -> Path:
@@ -72,9 +76,10 @@ def _excluded(root: Path) -> Callable[[str], bool]:
     return lambda rel: rel.startswith(tuple(prefixes)) or any(p.search(rel) for p in patterns)
 
 
-def scan(root: Path, projects_dir: Path) -> dict[str, os.stat_result]:
+def scan(root: Path, projects_dir: Path, within: Path | None = None) -> dict[str, os.stat_result]:
+    """The notes of `root`, by their path in it; with `within`, only those of that folder."""
     excluded, found = _excluded(root), {}
-    for folder, dirs, files in os.walk(root):
+    for folder, dirs, files in os.walk(within or root):
         here = Path(folder)
         of_card = here.parent == projects_dir
         dirs[:] = [d for d in dirs if d[0] != "." and not (of_card and d == TASKS_DIR)]
@@ -89,7 +94,7 @@ def scan(root: Path, projects_dir: Path) -> dict[str, os.stat_result]:
             online_only = getattr(stat, "st_flags", 0) & MACOS_NOT_DOWNLOADED
             if stat.st_size <= MAX_NOTE_BYTES and not online_only:
                 found[rel] = stat
-    return found
+    return dict(sorted(found.items()))
 
 
 def new_note_folder(root: Path) -> Path:

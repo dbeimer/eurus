@@ -235,7 +235,7 @@ async def test_what_was_just_saved_is_found_before_it_has_a_vector(tmp_path):
     await index.search("auto")
     notes["archive"] = [(100.0, "La fruta favorita de Beimer es el plátano")]
     index._sync()  # its vector is still to be made
-    hits, meaning = index._rank("fruta favorita de Beimer", mi._span(None, None), 6)
+    hits, meaning = index._rank("fruta favorita de Beimer", mi._Scope(None, None), 6)
     assert meaning and hits[0].source == "archive"
 
 

@@ -45,6 +45,20 @@ class Hit:
     text: str
 
 
+class _Scope:
+    def __init__(
+        self, since: float | None, until: float | None, only: Collection[str] | None = None
+    ) -> None:
+        self.where = "at >= ? AND at < ?"
+        self.values: tuple[float | str, ...] = (
+            float("-inf") if since is None else since,
+            float("inf") if until is None else until,
+        )
+        if only is not None:
+            self.where += " AND source IN (SELECT value FROM json_each(?))"
+            self.values += (json.dumps(list(only)),)
+
+
 def pieces(text: str, size: int = PIECE_CHARS) -> list[str]:
     out = [""]
     for _, sentence in sentences(text, limit=size):
@@ -80,8 +94,7 @@ class MemoryIndex:
     async def search(
         self, query: str, since: float | None = None, until: float | None = None, k: int = 6
     ) -> tuple[list[Hit], bool]:
-        await asyncio.to_thread(self._sync)
-        embedding = self._start_embedding()
+        embedding = await self.prepare()
         if await self.pending() <= WORTH_WAITING_PIECES:
             await asyncio.wait({embedding}, timeout=VECTORS_WAIT_SECONDS)
         return await self.search_indexed(query, since, until, k)
@@ -94,26 +107,24 @@ class MemoryIndex:
         k: int = 6,
         only: Collection[str] | None = None,
     ) -> tuple[list[Hit], bool]:
-        return await asyncio.to_thread(self._rank, query, _span(since, until), k, only)
+        return await asyncio.to_thread(self._rank, query, _Scope(since, until, only), k)
 
-    async def pending(self) -> int:
-        def without_vector() -> int:
-            with self._db() as db:
-                return db.execute("SELECT COUNT(*) FROM pieces WHERE vector IS NULL").fetchone()[0]
-
-        return await asyncio.to_thread(without_vector)
+    async def prepare(self) -> asyncio.Task:
+        await asyncio.to_thread(self._sync)
+        return self._start_embedding()
 
     async def unsaid(
         self, query: str, since: float | None = None, until: float | None = None
     ) -> list[str]:
         """The words of the query that no text of the period has, in any of their endings."""
+        scope = _Scope(since, until)
 
         def absent() -> list[str]:
             with self._db() as db:
                 return [
                     word
                     for word in dict.fromkeys(re.findall(r"\w+", query))
-                    if tokens(word) and not self._by_words(db, word, _span(since, until))
+                    if tokens(word) and not self._by_words(db, word, scope)
                 ]
 
         return await asyncio.to_thread(absent)
@@ -123,16 +134,23 @@ class MemoryIndex:
             self._embedding = asyncio.create_task(self._embed_missing())
         return self._embedding
 
-    async def build(self, rebuild: bool = False) -> asyncio.Task | None:
+    async def pending(self) -> int:
+        def without_vector() -> int:
+            with self._db() as db:
+                return db.execute("SELECT COUNT(*) FROM pieces WHERE vector IS NULL").fetchone()[0]
+
+        return await asyncio.to_thread(without_vector)
+
+    async def build(self, rebuild: bool = False) -> None:
         """Creates the index without waiting for a search, or makes it again from nothing."""
         try:
             await asyncio.to_thread(self._sync, rebuild)
         except (sqlite3.Error, OSError) as exc:
             self._note("WARNING", f"No se pudo crear el índice: {exc}")
-            return None
+            return
         if self._embedding is not None:  # one that was ending may not have seen the new pieces
             await asyncio.wait({self._embedding})
-        return self._start_embedding()
+        self._start_embedding()
 
     def status(self) -> dict:
         """What the index has and is doing. Never creates it."""
@@ -207,13 +225,15 @@ class MemoryIndex:
     async def sources_between(
         self, since: float | None, until: float | None
     ) -> list[tuple[str, float]]:
+        scope = _Scope(since, until)
+
         def newest_first() -> list[tuple[str, float]]:
             self._sync()
             with self._db() as db:
                 return db.execute(
-                    "SELECT source, MAX(at) FROM pieces WHERE at >= ? AND at < ?"
+                    f"SELECT source, MAX(at) FROM pieces WHERE {scope.where}"
                     " GROUP BY source ORDER BY MAX(at) DESC",
-                    _span(since, until),
+                    scope.values,
                 ).fetchall()
 
         return await asyncio.to_thread(newest_first)
@@ -342,8 +362,8 @@ class MemoryIndex:
         if self._embedder is None:
             return
         done, started = 0, time.monotonic()
+        batch_started = started
         try:
-            batch_started = started
             while batch := await asyncio.to_thread(self._embed_batch):
                 done += batch
                 await asyncio.sleep(self._rest_per_batch * (time.monotonic() - batch_started))
@@ -357,11 +377,14 @@ class MemoryIndex:
         """The vectors of the newest texts without one. A text said in several sources (a resumed
         conversation repeats its messages) is embedded once."""
         with self._db() as db:
-            newest = db.execute(
-                "SELECT text FROM pieces WHERE vector IS NULL ORDER BY at DESC LIMIT ?",
-                (EMBED_BATCH,),
-            )
-            texts = list(dict.fromkeys(text for (text,) in newest))
+            texts = [
+                text
+                for (text,) in db.execute(
+                    "SELECT DISTINCT text FROM (SELECT text FROM pieces WHERE vector IS NULL"
+                    " ORDER BY at DESC LIMIT ?)",
+                    (EMBED_BATCH,),
+                )
+            ]
             same = db.execute(
                 "SELECT id, text, vector FROM pieces"
                 f" WHERE text IN ({', '.join('?' * len(texts))})",
@@ -379,16 +402,11 @@ class MemoryIndex:
             db.executemany("UPDATE pieces SET vector = ? WHERE id = ? AND text = ?", missing)
         return len(missing)
 
-    def _rank(
-        self,
-        query: str,
-        span: tuple[float, float],
-        k: int,
-        only: Collection[str] | None = None,
-    ) -> tuple[list[Hit], bool]:
+    def _rank(self, query: str, scope: _Scope, k: int) -> tuple[list[Hit], bool]:
         with self._db() as db:
-            by_words = self._by_words(db, query, span, only)
-            by_meaning = self._by_meaning(db, query, span, only)
+            db.execute("BEGIN")  # one snapshot: a sync meanwhile may delete what was found
+            by_words = self._by_words(db, query, scope)
+            by_meaning = self._by_meaning(db, query, scope)
             scores = dict(fuse([by_words, by_meaning]))
             # A piece still without its vector is in one list only, and any piece in both would
             # go before it: its place by words counts for the two.
@@ -410,28 +428,22 @@ class MemoryIndex:
         return list(found.values()), bool(by_meaning)
 
     @staticmethod
-    def _by_words(
-        db, query: str, span: tuple[float, float], only: Collection[str] | None = None
-    ) -> list[tuple[int, float]]:
+    def _by_words(db, query: str, scope: _Scope) -> list[tuple[int, float]]:
         terms = " OR ".join(f'"{term}"' for term in dict.fromkeys(tokens(query)))
         if not terms:
             return []
-        among, names = _among(only)
         return db.execute(
             "SELECT p.id, -bm25(words) FROM words JOIN pieces p ON p.id = words.rowid"
-            f" WHERE words MATCH ? AND p.at >= ? AND p.at < ?{among} ORDER BY bm25(words) LIMIT ?",
-            (terms, *span, *names, RANKING_DEPTH),
+            f" WHERE words MATCH ? AND {scope.where} ORDER BY bm25(words) LIMIT ?",
+            (terms, *scope.values, RANKING_DEPTH),
         ).fetchall()
 
-    def _by_meaning(
-        self, db, query: str, span: tuple[float, float], only: Collection[str] | None = None
-    ) -> list[tuple[int, float]]:
+    def _by_meaning(self, db, query: str, scope: _Scope) -> list[tuple[int, float]]:
         if self._embedder is None:
             return []
-        among, names = _among(only)
         rows = db.execute(
-            f"SELECT id, vector FROM pieces WHERE vector IS NOT NULL AND at >= ? AND at < ?{among}",
-            (*span, *names),
+            f"SELECT id, vector FROM pieces WHERE vector IS NOT NULL AND {scope.where}",
+            scope.values,
         ).fetchall()
         if not rows:
             return []
@@ -452,13 +464,3 @@ def _centred(query: np.ndarray, vectors: np.ndarray) -> tuple[np.ndarray, np.nda
     query, vectors = query - mean, vectors - mean
     lengths = np.linalg.norm(vectors, axis=1, keepdims=True)
     return query / (np.linalg.norm(query) or 1.0), vectors / np.where(lengths > 0, lengths, 1.0)
-
-
-def _span(since: float | None, until: float | None) -> tuple[float, float]:
-    return (float("-inf") if since is None else since, float("inf") if until is None else until)
-
-
-def _among(only: Collection[str] | None) -> tuple[str, tuple[str, ...]]:
-    if only is None:
-        return "", ()
-    return " AND source IN (SELECT value FROM json_each(?))", (json.dumps(list(only)),)
