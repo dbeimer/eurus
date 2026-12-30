@@ -36,6 +36,27 @@ def read(parts: Mapping[str, Reader], part: str = "") -> dict:
     return out
 
 
+CHANGED = (
+    "[Estado] Desde tu última lectura cambió: {}. Si lo que te piden depende de ello, llama "
+    "`state`; si no, ignóralo."
+)
+
+
+def changed(parts: Mapping[str, Reader], seen: dict[str, int]) -> list[str]:
+    """The parts that are not as `seen` has them; `seen` becomes the present. A part read for
+    the first time is not a change."""
+    out = []
+    for name, reader in parts.items():
+        try:
+            now = hash(tuple(reader()))
+        except Exception:  # told by `read` when it is asked for
+            continue
+        if seen.get(name, now) != now:
+            out.append(name)
+        seen[name] = now
+    return out
+
+
 def window_lines(windows: WindowState) -> list[str]:
     """`«title» (type)`, the active one marked; every client's windows."""
     return [

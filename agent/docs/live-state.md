@@ -22,5 +22,16 @@ el vencimiento: con el título al lado, 22 tareas reales ocupaban más que la li
 Medido el 30 de diciembre de 2026 en las sesiones reales del cerebro: la lista de tareas ocupa
 2 561 caracteres de mediana y la de sesiones 1 501, y se piden unas 44 veces cada 40 charlas.
 
-Falta (pasos siguientes): el índice de lo que el cerebro hace con sus tools propias, los avisos
-de pocas palabras cuando algo cambia y el programa en primer plano.
+## Avisos de cambio
+
+Con un cerebro por ACP, el estado solo viaja al abrir una sesión limpia. Si después cambia una
+parte (se cerró una sesión con un clic, se abrió una ventana, entró una tarea), el siguiente
+turno del usuario lleva al final una sola línea: «[Estado] Desde tu última lectura cambió:
+sessions, windows…». Nunca el contenido: el cerebro llama `state` si lo que le piden depende de
+ello. Cada cambio se avisa una vez, y lo que el cerebro acaba de leer con `state` no se avisa.
+No pasa por el historial de Eurus ni provoca una respuesta hablada (`live.changed`,
+`Agent.live_changes`, `AcpLLM.live_changes`). Con un modelo directo no hace falta: el estado
+ya va al final de cada petición.
+
+Falta (pasos siguientes): el programa en primer plano. El índice de lo que el cerebro hace con
+sus tools propias está en [acp.md](acp.md).

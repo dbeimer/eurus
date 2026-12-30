@@ -895,3 +895,22 @@ async def test_only_the_eager_tools_are_always_loaded(tmp_path):
     assert changes.get_nowait()["method"] == "notifications/tools/list_changed"
     provider.eager_tools = lambda names: names
     assert bridge._list()[0]["_meta"] == {"anthropic/alwaysLoad": True}
+
+
+@pytest.mark.asyncio
+async def test_a_change_of_the_live_state_rides_with_the_users_turn(tmp_path):
+    host = FakeHost()
+    provider = make(tmp_path, host)
+    notes = ["", "[Estado] cambió: sessions"]
+    asked = []
+    provider.live_changes = lambda: asked.append(1) or (notes.pop(0) if notes else "")
+    c = live(("user", "hola"))
+    await collect(provider, c)  # a clean session: it starts from the present
+    assert len(asked) == 1 and "[Estado]" not in host.ops("prompt")[-1]["content"]
+    c.add_message(role="user", content="¿cómo van?")
+    await collect(provider, c)
+    assert host.ops("prompt")[-1]["content"] == "¿cómo van?\n\n[Estado] cambió: sessions"
+    c.add_message(role="user", content="vale")
+    await collect(provider, c)
+    assert host.ops("prompt")[-1]["content"] == "vale"  # nothing changed: nothing added
+    await provider.aclose()
