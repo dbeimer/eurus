@@ -63,6 +63,8 @@ Una línea JSON por mensaje. Petición `{"req": n, "op": "...", ...}` → respue
 
 **Estado vivo.** Al abrir una sesión, el primer turno lleva un solo `<estado_actual>` con las sesiones de código abiertas y las preguntas pendientes; los turnos siguientes no lo repiten, y lo que cambia llega por los avisos. Con un modelo directo va al final de cada petición y no se guarda en el historial.
 
+**Lo ya hecho con sus tools propias.** Lo que el cerebro hace con sus comandos y ediciones no pasa por el historial de Eurus, así que una sesión limpia lo olvidaba y podía repetirlo (crear dos veces la misma sesión con un script). Cada llamada propia que cambia algo (`kind` `execute`, `edit`, `delete` o `move`; no las lecturas ni las consultas simples de terminal como `ls` o `date`) deja una línea «HH:MM título», y las últimas 20 van en `<ya_hecho>` cuando el turno abre una sesión limpia. Dentro de la misma sesión no se reenvían, y no cambian el historial ni la caché. Se pierden al reiniciar el proceso de Eurus. Las tools de Eurus ya quedan en el historial; las de un servidor MCP conectado directo al agente (`kind` `other`) no dejan línea.
+
 **MCP y skills del cerebro.** Solo para la sesión LLM; las demás reciben los MCP con «Agentes de código» activado, como siempre.
 
 - **MCP directos:** los servidores de Eurus que no actúan por el usuario van en `mcpServers`, con su nombre y sus tools sin renombrar, y los conecta el agente (`MCPManager(direct=True)`; aquí solo tienen estado). Un cambio en plena llamada vuelve a cargar la sesión en el turno siguiente. El agente tiene que anunciar `mcpCapabilities.http`.
