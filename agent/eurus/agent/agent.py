@@ -205,6 +205,7 @@ class EurusVoiceAgent(Agent):
         exclude=None,
         tool_scripts=None,
         projects_dir=None,
+        notes: dict | None = None,
         only_tools=None,
         tool_search=None,
         embedder_factory=None,
@@ -216,7 +217,7 @@ class EurusVoiceAgent(Agent):
         self.search = self._new_search(tool_search, embedder_factory)
         self.memory_index = open_index(embedder_factory, tool_search["embeddings_id"])
         self._indexing_notes: asyncio.Task | None = None
-        self.notes = Notes(projects_dir, embedder_factory, tool_search["embeddings_id"])
+        self.notes = Notes(projects_dir, embedder_factory, tool_search["embeddings_id"], notes)
         self.search.on_ready = self._search_ready
         self._ready_task = None
         # Only these tools, whatever the contexts say (`pipeline.<llm_provider>.tools`): a small

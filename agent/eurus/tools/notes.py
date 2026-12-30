@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from collections import Counter
 from collections.abc import Callable
 from datetime import datetime
@@ -7,6 +8,7 @@ from pathlib import Path
 
 from eurus.adapters.memory_index import Hit, MemoryIndex
 from eurus.adapters.note_files import NoteFiles
+from eurus.adapters.observability.logging import logger
 from eurus.application.vault import note_title
 from eurus.config import paths
 
@@ -21,19 +23,51 @@ class Notes:
         projects_dir: Path | None = None,
         embedder_factory: Callable[[], object] | None = None,
         model: str = "",
+        options: dict | None = None,
     ) -> None:
-        self.files = NoteFiles(projects_dir or paths.PROJECTS_DIR)
+        self.projects_dir = projects_dir or paths.PROJECTS_DIR
+        self._use(options or {})
         self.index = MemoryIndex(
             paths.NOTES_INDEX_PATH,
-            self.files.sources,
+            lambda: self.files.sources(),  # `configure` changes them
             embedder_factory,
             model,
             rest_per_batch=1.0,
         )
 
+    def _use(self, options: dict) -> None:
+        self.files = NoteFiles(
+            self.projects_dir, options.get("vault", ""), options.get("enabled", True)
+        )
+
+    async def configure(self, options: dict) -> None:
+        """Another vault, or none, from now on: what is no longer read leaves the index."""
+        self._use(options)
+        await self.index_vault()
+
     async def index_vault(self) -> None:
-        if self.files.vault and (embedding := await self.index.build()):
-            await embedding
+        if not (self.files.vault or self.index.path.exists()):
+            return
+        try:
+            embedding = await self.index.prepare()
+        except (sqlite3.Error, OSError) as exc:
+            logger.warning("Notes not indexed | {}", exc)
+            return
+        await embedding
+
+    def status(self) -> dict:
+        """For Ajustes → «Memoria». `vault`: the one there is, also with the notes off."""
+        files, index = self.files, self.index.status()
+        inside = files.found is not None and files.projects_dir.is_relative_to(files.found)
+        return {
+            "enabled": files.enabled,
+            "vault": str(files.found or ""),
+            "chosen": files.chosen,
+            "projects": str(files.projects_dir),
+            "projects_inside": inside,
+            "indexing": index["state"] == "indexing",
+            "indexed": index["sources"],
+        }
 
     async def search(
         self, query: str, since: float | None, until: float | None, sections: int, linked: int

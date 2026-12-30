@@ -90,6 +90,22 @@ def test_set_config_valid_change_is_saved_and_applied():
     assert reply == {"ok": True, "applied": [], "pendingRestart": ["projects.dir"]}
 
 
+def test_the_notes_apply_live_and_only_a_vault_can_be_chosen(tmp_path):
+    config, seen = AgentConfig(), []
+    config.appliers["notes"] = seen.append
+    assert config.set({"notes.enabled": False})["applied"] == ["notes.enabled"]
+    reply = config.set({"notes.vault": str(tmp_path)})
+    assert (reply["ok"], reply["setting"]) == (False, "notes.vault")
+    (tmp_path / ".obsidian").mkdir()
+    assert config.set({"notes.vault": str(tmp_path)})["ok"]
+    assert config.set({"notes.vault": None})["ok"]
+    assert seen == [
+        {"enabled": False, "vault": ""},
+        {"enabled": False, "vault": str(tmp_path)},
+        {"enabled": False, "vault": ""},
+    ]
+
+
 @pytest.mark.parametrize(
     "changes, error, setting",
     [

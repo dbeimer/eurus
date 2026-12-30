@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from functools import partial
 from pathlib import Path
 
@@ -8,14 +9,22 @@ from eurus.adapters.observability.logging import logger
 from eurus.adapters.task_file import GENERAL, TaskFiles
 from eurus.application import vault
 from eurus.application.tasks import EVERY_HEADING, START, parts
+from eurus.config.paths import project_path
 from eurus.tools.markdown_docs import parse_frontmatter
 
 
 class NoteFiles:
-    def __init__(self, projects_dir: Path) -> None:
+    """The notes to look up: those of the projects and, if `enabled`, the rest of the vault. The
+    vault is the `chosen` one or, without a choice, the one that has the projects."""
+
+    def __init__(self, projects_dir: Path, chosen: str = "", enabled: bool = True) -> None:
         self.projects_dir = Path(projects_dir)
-        self.vault = vault.vault_of(self.projects_dir)
-        self.root = self.vault or self.projects_dir
+        self.enabled, self.chosen = enabled, bool(chosen)
+        self._home = vault.vault_of(self.projects_dir)
+        picked = project_path(chosen) if chosen else self._home
+        self.found = picked if picked and vault.is_vault(picked) else None
+        self.vault = self.found if enabled else None
+        self.root = self.vault or self._home or self.projects_dir
         self.graph = vault.NoteGraph({})
         self._links: dict[str, tuple[str, list[str]]] = {}
 
@@ -26,8 +35,20 @@ class NoteFiles:
             logger.warning("Note not read | {}", exc)
             return ""
 
+    def _scan(self) -> dict[str, os.stat_result]:
+        """Each note once. Those of projects outside the vault go by their absolute path."""
+        found = vault.scan(self.vault, self.projects_dir) if self.vault else {}
+        if self.vault and self.projects_dir.is_relative_to(self.vault):
+            return found
+        base = self._home or self.projects_dir
+        for rel, stat in vault.scan(base, self.projects_dir, self.projects_dir).items():
+            path = base / rel
+            if not (self.vault and path.is_relative_to(self.vault)):
+                found[rel if base == self.root else str(path)] = stat
+        return found
+
     def sources(self) -> Sources:
-        found = vault.scan(self.root, self.projects_dir)
+        found = self._scan()
         stamps = {rel: stamp_of(stat) for rel, stat in found.items()}
         if stamps != {rel: stamp for rel, (stamp, _) in self._links.items()}:
             known = self._links
@@ -68,7 +89,7 @@ class NoteFiles:
         if project:
             folder = cards.card(project).parent
         else:
-            folder = vault.new_note_folder(self.root) if self.vault else self.root / GENERAL
+            folder = vault.new_note_folder(self.root) if self.vault else self.projects_dir / GENERAL
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / f"{name}.md"
         with path.open("x", encoding="utf-8") as file:

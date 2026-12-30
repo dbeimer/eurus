@@ -195,13 +195,71 @@ async def test_cards_created_in_a_vault_are_named_for_obsidian(root):
 
 
 @pytest.mark.asyncio
-async def test_a_word_is_unsaid_only_if_neither_memory_nor_notes_have_it(
-    notes, tmp_path, monkeypatch
-):
+async def test_a_word_is_missing_only_if_no_place_searched_has_it(notes, tmp_path, monkeypatch):
     monkeypatch.setattr(mt, "MEMORY_DIR", tmp_path / "memory")
     await mt.memory(None, "add", "archive", "La panadería abre los lunes")
     index = ms.open_index()
-    both = await ms.memory_search(index, "harina panadería Forjandi", notes=notes)
-    assert "of the period: Forjandi." in both
-    alone = await ms.memory_search(index, "harina panadería", notes=notes, where="notes")
-    assert "of the period: panadería." in alone
+    both = await ms.memory_search(index, "harina lunes zanahoria", notes=notes)
+    assert "period: zanahoria." in both
+    only_notes = await ms.memory_search(index, "harina lunes", notes=notes, where="notes")
+    assert "period: lunes." in only_notes
+
+
+@pytest.mark.asyncio
+async def test_with_the_notes_off_only_those_of_the_projects_are_left(notes, root, monkeypatch):
+    assert "«Pan»" in await ms.memory_search(None, "harina", notes=notes, where="notes")
+    assert notes.index.status()["sources"] == 4
+    read = []
+    text = notes.files.text
+    await notes.configure({"enabled": False})
+    monkeypatch.setattr(type(notes.files), "text", lambda self, rel: read.append(rel) or text(rel))
+    write(root, "Proyectos/web/Despliegue.md", "Compila con harina. Ver [[Docker]].\n")
+    found = await ms.memory_search(None, "harina volumen red", notes=notes, where="notes")
+    assert "«Despliegue»" in found and "«web»" in found
+    assert not any(name in found for name in ("«Pan»", "«Docker»", "«Compose»"))
+    assert {rel.split("/")[0] for rel in read} == {"Proyectos"}
+    assert [s[0] for s in notes.index.sources_page(0, 9)] == [
+        "Proyectos/web/Despliegue.md",
+        "Proyectos/web/web.md",
+    ]
+    listed = await ms.memory_search(None, notes=notes, where="notes")
+    assert "«Pan»" not in listed and "«web»" in listed
+    assert "No note is called" in await ms.memory_search(None, notes=notes, note="Docker")
+    assert "Linked with" not in await ms.memory_search(None, notes=notes, note="web")
+    await mt.add_note(notes.files, None, "Suelta", "Algo")
+    assert (root / "Proyectos/general/Suelta.md").exists()
+    assert notes.status()["vault"] == str(root) and not notes.status()["enabled"]
+    await notes.configure({"enabled": True})
+    assert "«Pan»" in await ms.memory_search(None, "harina", notes=notes, where="notes")
+
+
+@pytest.mark.asyncio
+async def test_a_vault_apart_from_the_projects_adds_to_them(root, tmp_path):
+    projects = tmp_path / "projects"
+    write(projects, "canal/PROJECT.md", "---\nname: canal\n---\n[[Pan]] para grabar\n")
+    notes = Notes(projects, FakeEmbedder)
+    assert notes.status()["vault"] == "" and notes.status()["projects"] == str(projects)
+    await notes.configure({"vault": str(root)})
+    found = await ms.memory_search(None, "harina grabar", notes=notes, where="notes")
+    assert "«Pan»" in found and "«canal»" in found
+    assert "Pan" in await ms.memory_search(None, notes=notes, note="canal")
+    status = notes.status()
+    assert status["chosen"] and not status["projects_inside"] and status["indexed"] == 5
+    await mt.add_note(notes.files, None, "Suelta", "Algo")
+    assert (root / "Suelta.md").exists()
+    await notes.configure({"vault": str(root), "enabled": False})
+    assert [s[0] for s in notes.index.sources_page(0, 9)] == ["canal/PROJECT.md"]
+
+
+@pytest.mark.parametrize("projects", ["Bóveda/Proyectos", "."])
+def test_no_note_is_read_twice_when_one_folder_has_the_other(root, tmp_path, projects):
+    files = NoteFiles(tmp_path / projects, str(root))
+    found = [(files.root / rel).resolve() for rel in files.sources()]
+    assert len(found) == len(set(found)) == 4
+
+
+@pytest.mark.asyncio
+async def test_a_chosen_vault_that_is_not_there_leaves_the_projects(root, tmp_path):
+    notes = Notes(root / "Proyectos", FakeEmbedder, options={"vault": str(tmp_path / "Otra")})
+    assert list(notes.files.sources()) == ["Proyectos/web/web.md"]
+    assert notes.status()["vault"] == "" and notes.status()["chosen"]

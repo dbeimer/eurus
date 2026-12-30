@@ -1,9 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { nameOf, type Item } from '../hooks/useConversations'
 import { rowLine, RowText } from './SettingsRow'
-import { Action, hintStyle, Section, Tab } from './SettingsSection'
+import { Action, hintStyle, Section, Tab, Toggle } from './SettingsSection'
 
+type Notes = {
+  enabled: boolean
+  /** Its folder, also with the notes off; empty: none. */
+  vault: string
+  /** Picked by the user; if not, the one that has the projects. */
+  chosen: boolean
+  /** The folder of the projects in this session. */
+  projects: string
+  projects_inside: boolean
+  indexing: boolean
+  indexed: number
+}
 type Status = {
+  /** Missing in an Eurus started before this setting. */
+  notes?: Notes
   state: 'none' | 'indexing' | 'words' | 'ready'
   read: number
   total: number
@@ -44,7 +58,11 @@ const textStyle: React.CSSProperties = { margin: 0, fontSize: 11, lineHeight: 1.
 
 /** Ajustes → Memoria: how the memory index is made, what it holds and what it finds. It asks
  *  Eurus every second while open (eurus/agent/docs/memory.md). */
-export default function MemoryTab({ inputStyle }: { inputStyle: React.CSSProperties }) {
+export default function MemoryTab({ inputStyle, onProjectsMoved }: {
+  inputStyle: React.CSSProperties
+  /** Another projects folder was saved: it counts after restarting Eurus. */
+  onProjectsMoved: () => void
+}) {
   const [status, setStatus] = useState<Status | null>()
   const [titles, setTitles] = useState<Record<string, string>>({})
   const [building, setBuilding] = useState(false)
@@ -111,6 +129,8 @@ export default function MemoryTab({ inputStyle }: { inputStyle: React.CSSPropert
         {state !== 'none' && <span style={{ fontSize: 12, color: 'var(--color-fg-2)', fontVariantNumeric: 'tabular-nums' }}>{amounts}</span>}
         <span style={hintStyle}>{HINTS[state]}{status.model && ` Modelo: ${status.model}.`}</span>
       </Section>
+      {status.notes && <ObsidianNotes notes={status.notes} reload={load} />}
+      {status.notes && <Projects folder={status.notes.projects} onMoved={onProjectsMoved} />}
       <TestSearch inputStyle={inputStyle} titleOf={titleOf} />
       <Indexed pieces={pieces} titleOf={titleOf} />
       <Section title="Registro">
@@ -125,6 +145,95 @@ export default function MemoryTab({ inputStyle }: { inputStyle: React.CSSPropert
         ) : <span style={hintStyle}>Nada desde que se inició Eurus.</span>}
       </Section>
     </Tab>
+  )
+}
+
+/** Null when it was saved; if not, why. */
+async function saveConfig(changes: Record<string, unknown>): Promise<string | null> {
+  const reply = (await window.eurus?.agentRpc('setAgentConfig', { changes }).catch(() => null)) as { ok?: boolean; message?: string } | null
+  return reply?.ok ? null : `No se guardó: ${reply?.message ?? 'Eurus no respondió.'}`
+}
+
+function ObsidianNotes({ notes, reload }: { notes: Notes; reload: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const { enabled, vault, chosen } = notes
+
+  const set = async (changes: Record<string, unknown>) => {
+    setBusy(true)
+    setError(await saveConfig(changes))
+    await reload()
+    setBusy(false)
+  }
+  const pick = async () => {
+    const folder = await window.eurus?.setupPickFolder()
+    if (folder) await set({ 'notes.vault': folder })
+  }
+  const label = 'Usar mis notas de Obsidian'
+  const amount = count(notes.indexed, 'nota indexada', 'notas indexadas')
+  return (
+    <Section title="Notas de Obsidian" dot={enabled && vault ? (notes.indexing ? 'connecting' : 'connected') : 'disconnected'}
+      state={!enabled ? 'Apagadas' : !vault ? 'Sin bóveda' : notes.indexing ? `Indexando · ${amount}` : amount}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <RowText title={label} description={enabled
+          ? 'Eurus busca en tu bóveda y guarda ahí las notas nuevas.'
+          : 'Eurus no lee ni busca en tu bóveda. Las notas de tus proyectos siguen funcionando.'} />
+        <Toggle on={enabled} disabled={busy} label={label} onChange={(on) => set({ 'notes.enabled': on })} />
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <RowText title="Bóveda" byline={vault || (chosen ? 'La carpeta elegida no está o ya no es una bóveda.' : 'Ninguna: elige la carpeta que abres con Obsidian.')}
+          description={vault ? `${chosen ? 'La elegiste tú.' : 'Detectada: contiene tus proyectos.'}${notes.projects_inside ? '' : ' Tus proyectos están en otra carpeta; se recomienda tenerlos dentro, pero no hace falta.'}` : undefined} />
+        {chosen && <Action disabled={busy} onClick={() => set({ 'notes.vault': null })} title="Volver a la bóveda que contiene tus proyectos, si la hay">Quitar</Action>}
+        <button className="eu-outline-btn" disabled={busy} onClick={pick}>{vault ? 'Cambiar…' : 'Elegir…'}</button>
+      </div>
+      {error && <span role="alert" style={{ ...hintStyle, color: 'var(--color-danger)' }}>{error}</span>}
+      <span style={hintStyle}>
+        Solo se leen las notas de texto (Markdown); las imágenes, los PDF, los audios y los videos no se indexan. Lo que no quieras que lea se excluye en Obsidian → Files and links → Excluded files. Elegir una bóveda no mueve, copia ni borra nada, y los cambios valen al momento, sin reiniciar.
+      </span>
+    </Section>
+  )
+}
+
+/** `folder`: the one in use; another one is asked about first, as its projects are other ones. */
+function Projects({ folder, onMoved }: { folder: string; onMoved: () => void }) {
+  const [picked, setPicked] = useState<string | null>(null)
+  const [saved, setSaved] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const pick = async () => {
+    const chosen = await window.eurus?.setupPickFolder()
+    setError(null)
+    if (chosen) setPicked(chosen === (saved ?? folder) ? null : chosen)
+  }
+  const save = async () => {
+    setBusy(true)
+    const failed = await saveConfig({ 'projects.dir': picked })
+    setBusy(false)
+    setError(failed)
+    if (failed) return
+    setSaved(picked)
+    setPicked(null)
+    onMoved()
+  }
+  return (
+    <Section title="Proyectos">
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <RowText title="Carpeta de proyectos" byline={folder}
+          description={saved && saved !== folder ? `Al reiniciar Eurus: ${saved}` : undefined} />
+        <button className="eu-outline-btn" disabled={busy} onClick={pick}>Cambiar…</button>
+      </div>
+      {picked && (
+        <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <RowText title="¿Usar esta carpeta?" byline={picked}
+            description="No se mueve ni se copia nada: los proyectos que no estén en ella dejarán de verse hasta que vuelvas a la anterior." />
+          <Action disabled={busy} onClick={() => setPicked(null)}>Cancelar</Action>
+          <button className="eu-outline-btn" disabled={busy} onClick={save}>Usarla</button>
+        </div>
+      )}
+      {error && <span role="alert" style={{ ...hintStyle, color: 'var(--color-danger)' }}>{error}</span>}
+      <span style={hintStyle}>Puede estar dentro o fuera de la bóveda. El cambio cuenta al reiniciar Eurus; cierra antes las sesiones de tareas abiertas.</span>
+    </Section>
   )
 }
 

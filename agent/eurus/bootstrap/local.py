@@ -99,6 +99,7 @@ async def open_runtime(
                 tool_search=settings.tool_search,
                 embedder_factory=_embedder_factory(settings.tool_search),
                 projects_dir=settings.projects_dir,
+                notes=settings.notes,
                 only_tools=_only_tools(settings.data.get("pipeline", {})),
                 native_tools=native,
             )

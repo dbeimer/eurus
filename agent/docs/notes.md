@@ -1,12 +1,30 @@
 # Notas y bóveda de Obsidian
 
 Tus notas son archivos Markdown tuyos. Eurus las lee del disco, sin Obsidian abierto ni su API, y
-tú las lees sin Eurus. Fichas de proyectos y notas viven en la misma carpeta: la bóveda.
+tú las lees sin Eurus.
 
-## Unir tus proyectos con tu bóveda
+## Elegir la bóveda
 
-No hay un ajuste nuevo: la bóveda es la carpeta con `.obsidian` más cercana por encima de
-`projects.dir`.
+La bóveda y la carpeta de proyectos son dos ajustes distintos, y los dos se eligen en Ajustes →
+«Memoria». Los de las notas valen al momento; el de los proyectos, al reiniciar Eurus:
+
+| Ajuste | Qué hace |
+|---|---|
+| `notes.vault` | La carpeta que abres con Obsidian. Vacío: la que contiene `projects.dir`, si la hay |
+| `notes.enabled` | «Usar mis notas de Obsidian», encendido de serie |
+| `projects.dir` | La carpeta de proyectos, dentro o fuera de la bóveda |
+
+Elegir una bóveda no mueve, copia ni borra nada, y no cambia dónde están tus proyectos. Si una
+carpeta contiene a la otra, cada nota se lee una sola vez.
+
+**Apagado**, Eurus no lee, indexa, busca ni devuelve el resto de la bóveda, y lo que ya había en el
+índice se borra de él; los enlaces hacia esas notas no llevan a nada. Las notas de los proyectos
+siguen igual, y las nuevas sin proyecto van a `general/`, en la carpeta de proyectos. Es de la
+memoria: no quita permisos a otras tools que leen archivos (`files.roots`, el MCP de archivos).
+
+## Tener los proyectos dentro (recomendado)
+
+Así Obsidian muestra y enlaza también las fichas. No hace falta: es a tu gusto.
 
 1. Termina o cierra las sesiones de tareas abiertas, porque recuerdan su carpeta, y cierra Eurus.
 2. Mueve la carpeta de fichas (la que muestra Ajustes → Eurus → Proyectos) a la bóveda:
@@ -15,10 +33,10 @@ No hay un ajuste nuevo: la bóveda es la carpeta con `.obsidian` más cercana po
    mv eurus/memory/projects "$HOME/Mi bóveda/Proyectos"
    ```
 
-3. Pon la ruta nueva en Ajustes → Eurus → Proyectos. Cuenta desde la siguiente sesión.
+3. Elige la carpeta nueva en Ajustes → «Memoria» → Proyectos. Cuenta desde la siguiente sesión.
 
-Es mover, no un enlace simbólico: `projects.dir` se resuelve a su ruta real. Para volver atrás,
-devuelve la carpeta y la ruta. Sin bóveda, `projects.dir` hace de carpeta de notas.
+Es mover, no copiar ni un enlace simbólico: con una copia, Eurus leería las dos. Para volver atrás,
+devuelve la carpeta y la ruta.
 
 ## Qué hace Eurus con las notas
 
@@ -49,18 +67,15 @@ bóveda, empieza al arrancar Eurus, en segundo plano y descansando entre tandas 
 descarga el modelo, ~130 MB, si aún no está). Mientras faltan
 vectores, las notas se encuentran por sus palabras y Eurus dice cuántas partes quedan.
 
-Ajustes → «Memoria» muestra el índice de las conversaciones y del archivo, no el de las notas. Lo que
-pasa con el de las notas queda en el log del agente.
-
 ## Qué no se lee
 
+- Lo que no es Markdown: las imágenes, los PDF, los audios y los videos no se indexan.
 - Lo que pongas en Obsidian → Files and links → Excluded files, y tu carpeta de plantillas.
 - Carpetas y archivos ocultos, dibujos de Excalidraw, notas de más de 1 MB y las que iCloud tiene sin
   descargar.
 - `tareas/` y `hechas.md` de cada ficha: son de la tool `task`.
 
-Para que Eurus no lea ninguna, apaga `memory_search` en «Contexto en vivo» → Tools (apaga también la
-búsqueda en la memoria).
+Para que Eurus no lea ninguna, apaga «Usar mis notas de Obsidian».
 
 ## Privacidad
 
