@@ -895,3 +895,48 @@ async def test_only_the_eager_tools_are_always_loaded(tmp_path):
     assert changes.get_nowait()["method"] == "notifications/tools/list_changed"
     provider.eager_tools = lambda names: names
     assert bridge._list()[0]["_meta"] == {"anthropic/alwaysLoad": True}
+
+
+def test_only_what_changed_something_leaves_a_line():
+    at = 1_798_650_000.0
+    made = {"sessionUpdate": "tool_call", "kind": "execute", "title": "`eurus session create`\n"}
+    assert acp_llm.done_line(made, at).endswith(" `eurus session create`")
+    assert acp_llm.done_line({**made, "kind": "read"}, at) is None  # looking leaves nothing
+    assert acp_llm.done_line({**made, "title": ""}, at) is None
+    assert acp_llm.done_line({**made, "title": "ls -la ~/proyectos"}, at) is None
+    # A lookup that goes on to do something is kept.
+    assert acp_llm.done_line({**made, "title": "date; sleep 720; osascript -e x"}, at)
+    long = acp_llm.done_line({**made, "title": "x" * 999}, at)
+    assert len(long) == len("00:00 ") + acp_llm.DONE_CHARS
+
+
+@pytest.mark.asyncio
+async def test_a_clean_session_is_told_what_the_agent_already_did_itself(tmp_path):
+    """The real case: it created a session with a script, the clean session forgot it and it
+    created another one for the same thing."""
+
+    async def turn(host, _content):
+        for kind, title in (("read", "Read notas.md"), ("execute", "`crear-sesion.sh PR 33`")):
+            host.emit("update", update={"sessionUpdate": "tool_call", "kind": kind, "title": title})
+            host.emit("update", update={"sessionUpdate": "tool_call", "kind": kind, "title": title})
+        host.chunk("Listo.")
+        host.end()
+
+    host = FakeHost(turn)
+    provider = make(tmp_path, host)
+    c = live(("user", "abre una sesión para el PR 33"))
+    await collect(provider, c)
+    assert acp_llm.DONE_NOTE not in host.ops("prompt")[-1]["content"]  # nothing done yet
+    session = in_call(provider, c)
+    await reset_context(session)  # a clean agent session: its own calls are gone from it
+    new = session.current_agent.chat_ctx.copy()
+    new.add_message(role="user", content="¿ya la abriste?")
+    await collect(provider, new)
+    sent = host.ops("prompt")[-1]["content"]
+    assert acp_llm.DONE_NOTE in sent and sent.count("`crear-sesion.sh PR 33`") == 1
+    assert "Read notas.md" not in sent
+    assert sent.index("<ya_hecho>") > sent.index("</instrucciones>")
+    new.add_message(role="user", content="vale")  # the same session: not sent again
+    await collect(provider, new)
+    assert host.ops("prompt")[-1]["content"] == "vale"
+    await provider.aclose()
