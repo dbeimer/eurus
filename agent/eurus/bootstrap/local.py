@@ -49,6 +49,9 @@ async def open_runtime(
                 mailbox["sources"],
                 mailbox["focus_window"],
             )
+            runtime.answer_wait = settings.data.get("conversation", {}).get(
+                "answer_wait_seconds", 10
+            )
             audio = None
             if audio_factory and state.interaction_mode == "text":
                 from eurus.adapters.audio.local import DeferredLocalAudio

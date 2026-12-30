@@ -477,3 +477,53 @@ async def test_delivery_marks_subjects_presented_and_reset_context_forgets():
     assert {"s0", "s1"} <= queue.presented
     await queue.clear()
     assert queue.focus is None and queue.presented == set()
+
+
+@pytest.mark.asyncio
+async def test_a_question_of_eurus_holds_the_queue_until_the_user_speaks_or_the_wait_ends():
+    log = []
+    queue = make(log)
+    queue.answer_wait = 0.05
+    queue.on_reply("Listo. ¿Lo publico?\n```eurus-card\n{}\n```")
+    await queue.post(Entry("a", "x", "a1"))
+    await settle(queue)
+    assert log == []  # Eurus asked: nothing is said yet
+    await asyncio.sleep(0.08)  # the wait ran out unanswered: said, with the reminder
+    await settle(queue)
+    assert log == [["a1"]]
+    queue.on_reply("¿Y esto?")
+    entry = Entry("a", "x", "a2")
+    await queue.post(entry)
+    await settle(queue)
+    queue.on_user_turn()  # they answered: the wait is over
+    queue.on_reply("Hecho.")
+    queue.on_listening()
+    await settle(queue)
+    assert log == [["a1"], ["a2"]] and not entry.overdue
+
+
+@pytest.mark.asyncio
+async def test_a_digest_is_never_spoken_and_leaves_when_the_brain_takes_it():
+    log = []
+    queue = make(log)
+    queue.mailbox.defaults = {"a": {"kinds": {"progress": {"priority": "digest"}}}}
+    await queue.post(Entry("a", "progress", "d1", "va por la mitad"))
+    await queue.post(Entry("a", "x", "a1"))
+    await settle(queue)
+    assert log == [["a1"]]
+    assert queue.digest_lines() == ["va por la mitad"]
+    await queue.take_digest()
+    assert queue.entries == [] and queue.digest_lines() == []
+
+
+@pytest.mark.asyncio
+async def test_an_urgent_one_passes_the_wait_is_only_announced_and_stays_for_the_summary():
+    log = []
+    queue = make(log)
+    queue.on_reply("¿Seguimos?")
+    await queue.post(Entry("a", "x", "a1"))
+    urgent = Entry("a", "x", "u1", "se cayó el servidor", priority="urgent")
+    await queue.post(urgent)
+    await settle(queue)
+    assert log == [["u1"]]  # alone and first; the report still waits for the answer
+    assert urgent.priority == "digest" and queue.digest_lines() == ["se cayó el servidor"]

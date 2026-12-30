@@ -168,11 +168,15 @@ conversation:
   context_max_bytes: 8192 # Al pasarse se borran los eventos más antiguos; el resumen queda.
   context_keep: 30 # En el historial; las más antiguas van a archive/ (docs/memory.md). 0: no se guarda nada.
   context_window: 20 # Últimos mensajes que lee el resumen de una conversación larga.
+  answer_wait_seconds: 10 # Tras una pregunta de Eurus, segundos sin avisos; hablarle la corta. 0: no espera.
 
 # Avisos y entradas pendientes de Eurus (docs/architecture.md, «Voz proactiva»). Por fuente, y
 # por `kind` dentro de ella: `hold` = segundos que espera desde la primera llegada para reunir lo
 # que llega casi a la vez; `expires` = segundos hasta descartarlo sin decirlo. 0 y null = nada.
 # Cada productor puede sobrescribirlo en su entrada. `hold: 0` y `focus_window: 0` lo apagan.
+# `priority` (por fuente o por `kind`): `report` se dice en el siguiente silencio (por defecto);
+# `digest` espera al resumen, que Eurus cuenta cuando encaja; `urgent` pasa delante y solo
+# pregunta si verlo ahora o después (docs/notify.md, «Niveles»).
 mailbox:
   focus_window: 120 # Segundos que una sesión sigue «en foco» tras dirigirte a ella con una tool.
   sources:

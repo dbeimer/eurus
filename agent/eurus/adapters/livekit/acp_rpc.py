@@ -1173,6 +1173,20 @@ class AcpVoice(Source):
             if isinstance(result, dict) and result.get("success") and session:
                 self._rooted(session, result.get("turnId"), waiting)
                 await self.outbox.delivered(waiting, args["message"], result.get("turnId"))
+            paused = isinstance(result, dict) and result.get("error") == "waiting_answer"
+            if paused and not inline and self._answerable is None:
+                # The user's words to a session paused on its question are the answer, as in
+                # bridge: they never wait behind it, nor come back refused.
+                sid = session or str((await self._resolve(None) or {}).get("session") or "")
+                asked = next((q for q in self.questions.open.waiting() if q.session == sid), None)
+                if asked is not None:
+                    done = await self.core.call(
+                        "respond", request=asked.request_id, by="user", text=text
+                    )
+                    if isinstance(done, dict) and done.get("ok"):
+                        extra = {k: done[k] for k in ("turnId", "queued") if k in done}
+                        answered = {"success": True, "session": sid, "answered": True}
+                        return json.dumps({**answered, **extra})
             busy = isinstance(result, dict) and result.get("error") == "busy"
             if not busy or inline:
                 return raw

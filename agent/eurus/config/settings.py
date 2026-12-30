@@ -213,6 +213,7 @@ def conversation_options(value: Any) -> dict:
         "context_max_bytes": 8192,
         "context_keep": 30,
         "context_window": 20,
+        "answer_wait_seconds": 10,
     }
     supplied = dict(_mapping(value, "conversation"))
     if supplied.keys() - options.keys():
@@ -229,6 +230,9 @@ def conversation_options(value: Any) -> dict:
     ):
         if type(options[key]) is not int or options[key] < low:
             raise ConfigurationError(f"conversation.{key}: usa un entero mayor o igual a {low}")
+    wait = options["answer_wait_seconds"]
+    if isinstance(wait, bool) or not isinstance(wait, int | float) or wait < 0:
+        raise ConfigurationError("conversation.answer_wait_seconds: usa segundos, 0 o más")
     return options
 
 
@@ -257,7 +261,7 @@ def mailbox_options(value: Any) -> dict:
     sources = {}
     for name, rule in _mapping(supplied.get("sources", {}), "mailbox.sources").items():
         rule = _mapping(rule, f"mailbox.sources.{name}")
-        if rule.keys() - {"hold", "expires", "kinds"}:
+        if rule.keys() - {"hold", "expires", "kinds", "priority"}:
             raise ConfigurationError(f"mailbox.sources.{name}: clave desconocida")
         sources[name] = _mailbox_rule(rule, f"mailbox.sources.{name}")
     return {"sources": sources, "focus_window": float(window)}
@@ -273,6 +277,10 @@ def _mailbox_rule(rule: dict, path: str) -> dict:
         if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
             raise ConfigurationError(f"{path}.{key}: usa un número de segundos mayor o igual a 0")
         out[key] = float(value)
+    if "priority" in rule:  # `digest` waits for the summary; `urgent` asks whether to see it now
+        if rule["priority"] not in ("report", "digest", "urgent"):
+            raise ConfigurationError(f"{path}.priority: usa report, digest o urgent")
+        out["priority"] = rule["priority"]
     if "kinds" in rule:  # same keys, per `kind` of the source
         out["kinds"] = {
             kind: _mailbox_rule(_mapping(r, f"{path}.kinds.{kind}"), f"{path}.kinds.{kind}")

@@ -566,6 +566,15 @@ FIELDS: tuple[Field, ...] = (
         min=1,
         max=1000,
     ),
+    _f(
+        "conversation.answer_wait_seconds",
+        "number",
+        "Conversación",
+        "Segundos que Eurus espera tu respuesta tras preguntarte algo antes de dar un aviso. "
+        "Hablarle corta la espera; 0 no espera.",
+        min=0,
+        max=300,
+    ),
     _ro("conversation.transcript", "Conversación", _PATH),
     _ro("conversation.context_dir", "Conversación", _PATH),
     # Pantalla y archivos
