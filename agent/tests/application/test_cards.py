@@ -4,8 +4,10 @@ import json
 
 import pytest
 
+from eurus.agent.guidance import CARDS_GUIDANCE
 from eurus.application import cards
 from eurus.application import questions as Q
+from eurus.code_agents.host.acp import EURUS_INSTRUCTIONS
 
 PARTS = [
     {"id": "que", "type": "multi", "label": "¿Qué incluimos?", "options": ["Escritorio", "iPhone"]},
@@ -352,6 +354,22 @@ def test_badly_written_new_parts():
     ])["card"]["parts"]  # fmt: skip
     assert [p["type"] for p in parts] == ["text", "list", "image", "progress", "text", "text"]
     assert "value" not in parts[1] and parts[2]["path"] == "" and parts[3]["value"] == 8
+
+
+def test_the_rows_of_a_list_can_come_as_items():
+    items = {"type": "list", "label": "Agenda", "items": ["Desayuno", "Cita"]}
+    assert question([items])["values"]["Agenda"] == [
+        {"id": "r1", "text": "Desayuno"}, {"id": "r2", "text": "Cita"}
+    ]  # fmt: skip
+    info = json.dumps({"kind": "info", "title": "Jueves", "parts": [items]})
+    assert Q.told(info) == "Jueves\nAgenda\n- Desayuno\n- Cita"
+
+
+def test_eurus_and_the_code_agents_read_the_same_format():
+    for told in (CARDS_GUIDANCE, EURUS_INSTRUCTIONS):
+        assert told.count(cards.PARTS_FORMAT) == 1
+    for kind in (*cards.ROWS, *cards.SHOWS):
+        assert f'"type": "{kind}"' in cards.PARTS_FORMAT
 
 
 def test_a_comparison_keeps_its_facts():
