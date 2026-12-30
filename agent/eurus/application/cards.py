@@ -32,6 +32,18 @@ TEXT_CAP = 4000
 CELL_CAP = 500
 HISTORY = 20
 
+# How the parts of a card are written, for Eurus and for the code agents: the only explanation.
+PARTS_FORMAT = """\
+{"type": "list", "label": "…", "rows": ["Pan", "Leche"]}
+{"type": "table", "label": "…", "columns": ["Prueba", "Estado"], "rows": [["Login", "Bien"]]}
+{"type": "note", "text": "…"}
+{"type": "image", "label": "…", "path": "/full/path/a.png"} (several in a row are a carousel)
+{"type": "audio", "label": "…", "path": "/full/path/a.mp3"}
+{"type": "progress", "label": "…", "value": 3, "max": 8}
+{"type": "checklist", "label": "…", "task": "project/id"}: the live criteria of that task
+{"type": "flashcards", "cards": [{"front": "library", "back": "biblioteca"}]}
+At most 12 parts, 50 rows and 6 columns."""
+
 
 class CardError(Exception):
     """An operation that cannot be applied: `{error: code, …}`."""
@@ -174,6 +186,12 @@ def _typed(raw: dict) -> dict | None:
     return {}
 
 
+def written_rows(raw: dict):
+    """The rows as written; those of a list may also come as `items`."""
+    rows = raw.get("rows")
+    return raw.get("items") if rows is None and raw.get("type") == "list" else rows
+
+
 def _part(raw, taken: set[str]) -> dict | None:
     if not isinstance(raw, dict):
         return None
@@ -200,7 +218,7 @@ def _part(raw, taken: set[str]) -> dict | None:
         out["optional"] = True
     value = raw.get("value")
     if out["type"] in ROWS:
-        value = raw.get("rows") if value is None else value
+        value = written_rows(raw) if value is None else value
     elif out["type"] == "order" and value is None:
         value = out["options"]  # what is shown from the start is already an answer
     if typed is not None and value is not None:

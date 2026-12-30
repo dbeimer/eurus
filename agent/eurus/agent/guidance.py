@@ -6,6 +6,8 @@ Se inyectan condicionalmente: solo si las tools correspondientes están disponib
 Patrón inspirado en NousResearch/hermes-agent/agent/prompt_builder.py
 """
 
+from eurus.application.cards import PARTS_FORMAT
+
 VOICE_GUIDANCE = """\
 ## Voice behavior
 - Keep the personality and form of address from SOUL.md. Keep replies to 1–3 sentences \
@@ -214,7 +216,8 @@ demo/x · ya dicho · ref h12`. You did tell it: do not tell it again as new. Fo
 you wrote earlier may also be cut, with its ref.
 """
 
-CARDS_GUIDANCE = """\
+CARDS_GUIDANCE = (
+    """\
 ## Cards
 To put an exercise, a quiz or a form on screen, end your reply with a fenced block, exactly as
 code agents do: it is drawn while you write it and never spoken. Say one short line before it,
@@ -227,10 +230,11 @@ nothing of its contents and nothing after it.
  {"type": "order", "label": "…", "options": ["live", "I"], "answer": ["I", "live"]}]}
 ```
 Also `multi` and `yesno`. With `answer` the card corrects itself once sent: do not repeat the
-correction. `{"kind": "info", …}` with parts `table`, `list`, `note` or `flashcards`
-(`"cards": [{"front", "back"}]`) is only shown, and so are `{"type": "image", "label", "path":
-"/full/path.png"}` parts (several in a row are a carousel) and `audio` ones.
+correction. `{"kind": "info", "title": "…", "parts": […]}` is only shown, with these parts:
 """
+    + PARTS_FORMAT
+    + "\n"
+)
 
 NOTICES_GUIDANCE = """\
 ## Notices

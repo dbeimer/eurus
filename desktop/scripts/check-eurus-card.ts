@@ -50,15 +50,28 @@ const rowsSent = 'Respuesta a tu pregunta «P»:\nTarjeta enviada: [{"id":"l","l
 assert.equal(answerOf(rowsSent), 'Compra: Pan, Té · Trabajo: Login – Hecho')
 console.log('eurus card: ok')
 
-// Only shown: what asks is dropped, rows are read as written.
+// Only shown: what cannot be read says so in its place, rows are read as written.
 const info = splitCard('```eurus-card\n{"kind":"info","title":"R","parts":[{"type":"table","columns":["Prueba","Estado"],"rows":[["Login","Bien"]]},{"type":"list","rows":["Pan"]},{"type":"one","options":["A"]},{"type":"list"}]}\n```')!
-assert.deepEqual(info.card.parts!.map((p) => p.type), ['table', 'list'])
+assert.deepEqual(info.card.parts!.map((p) => p.type), ['table', 'list', 'note', 'note'])
 assert.deepEqual(info.card.parts![0].value, [{ id: '0', Prueba: 'Login', Estado: 'Bien' }])
 assert.deepEqual(info.card.parts![1].value, [{ id: '0', text: 'Pan' }])
+const NOTICE = 'No se pudo leer esta parte.'
+assert.deepEqual(info.card.parts!.slice(2).map((p) => p.text), [NOTICE, NOTICE])
+const agenda = splitCard('```eurus-card\n{"kind":"info","title":"Jueves 31 de diciembre","parts":[{"type":"list","label":"Agenda","items":["08:00 – 09:00 · Desayuno"]}]}\n```')!.card.parts!
+assert.deepEqual(agenda.map((p) => [p.type, p.label, p.value]), [['list', 'Agenda', [{ id: '0', text: '08:00 – 09:00 · Desayuno' }]]])
+const unread = infoParts([null, 'x', { type: 'table', label: 'T', rows: [['a']] }, { type: 'list', rows: [{ name: 'a' }] }, { type: 'note', text: {} }, { type: 'nuevo' }])
+assert.deepEqual(unread.map((p) => p.text), Array(6).fill(NOTICE))
+assert.equal(unread[2].label, 'T')
+assert.equal(infoParts({ type: 'list' })[0].text, NOTICE)
+assert.deepEqual(infoParts(undefined), []) // a card with only its title and detail
+assert.equal(infoParts(Array(14).fill({ type: 'note', text: 'a' }))[12].text, 'Partes sin mostrar: 2.')
+// Still being written: the part that is not finished is not told as unreadable.
+const writing = partialCard('```eurus-card\n{"kind":"info","title":"T","parts":[{"type":"list","rows":["a"]},{"type":"list","label":"B"')!
+assert.deepEqual([writing.card.parts!.map((p) => p.type), writing.next], [['list'], 'list'])
 console.log('info card: ok')
 
 const flash = splitCard('```eurus-card\n{"kind":"info","title":"F","parts":[{"type":"flashcards","cards":[{"front":"a","back":"b"},{"front":"c"}]},{"type":"flashcards","cards":[]}]}\n```')!
-assert.deepEqual(flash.card.parts!.map((p) => p.cards), [[{ front: 'a', back: 'b' }]])
+assert.deepEqual(flash.card.parts!.map((p) => p.cards), [[{ front: 'a', back: 'b' }], undefined])
 
 const reSent = sentOf('Respuesta a tu pregunta «T»:\nTarjeta enviada: [{"id":"a","value":"For."},{"id":"b","value":null}]\nRespondió el usuario.')!
 assert.deepEqual(reSent, { a: 'For.' })
