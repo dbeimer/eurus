@@ -4,11 +4,12 @@ import fnmatch
 import json
 import os
 import time
+from collections.abc import Callable
 from typing import Literal
 
 from livekit.agents import Agent, RunContext, StopResponse, function_tool, llm
 
-from eurus.adapters.livekit.speech_stream import unwritten
+from eurus.adapters.livekit.speech_stream import unwritten, without_sources
 from eurus.adapters.observability.logging import logger
 from eurus.agent import dataset, live
 from eurus.agent.contexts import (
@@ -242,6 +243,8 @@ class EurusVoiceAgent(Agent):
         guests: dict | None = None,
     ):
         self.event_context = event_context
+        # What an `eurus-sources` block held; set by `tool_events`.
+        self.on_sources: Callable[[str], None] | None = None
         self.guests = guests or {}  # the `guests` setting (docs/guests.md)
         self.guest_llm = None  # async (name, llm options) -> LLM, set by bootstrap
         self.guest_llms: dict = {}  # built at the first hand-over; SessionRuntime closes them
@@ -780,7 +783,12 @@ class EurusVoiceAgent(Agent):
     def transcription_node(self, text, model_settings):
         if unwritten.get():
             return None  # an agent speaks (outside one, or bridged): its words are not Eurus'
-        return super().transcription_node(text, model_settings)
+        # Here and not in the TTS: once per reply already authorised, and before it is saved.
+        return super().transcription_node(without_sources(text, self._cited), model_settings)
+
+    def _cited(self, block: str) -> None:
+        if self.on_sources is not None:
+            self.on_sources(block)
 
     async def llm_node(self, chat_ctx, tools, model_settings):
         """A preemptive reply (voice turn the hook has not seen yet) that would be dropped

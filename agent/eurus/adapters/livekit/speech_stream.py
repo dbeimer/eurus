@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterable, AsyncIterator
+from collections.abc import AsyncIterable, AsyncIterator, Callable
 from contextvars import ContextVar
 
 from eurus.application.tasks import mark_in, may_be_mark
@@ -53,13 +53,38 @@ class SpeechStream:
             yield chunk
 
 
-async def without_cards(text: AsyncIterable[str]) -> AsyncIterator[str]:
-    """A transform of what Eurus says that drops its `eurus-card` blocks, and nothing else: before
-    the SDK's markdown filter, which would take the fences away and leave the JSON to be read."""
-    opening = "```eurus-card"
-    start, passing, inside = "", False, False
+CARD, SOURCES = "```eurus-card", "```eurus-sources"
+
+
+def without_cards(text: AsyncIterable[str]) -> AsyncIterator[str]:
+    """A transform of what Eurus says that drops its `eurus-card` and `eurus-sources` blocks, and
+    nothing else: before the SDK's markdown filter, which would take the fences away and leave the
+    JSON to be read."""
+    return _without(text, (CARD, SOURCES))
+
+
+def without_sources(text: AsyncIterable[str], found: Callable[[str], None]) -> AsyncIterator[str]:
+    """For the chat, which draws the cards: drops the `eurus-sources` blocks and hands what each
+    holds to `found`."""
+    return _without(text, (SOURCES,), found)
+
+
+async def _without(
+    text: AsyncIterable[str],
+    openings: tuple[str, ...],
+    found: Callable[[str], None] | None = None,
+) -> AsyncIterator[str]:
+    start, passing, inside, held = "", False, "", []  # `inside`: the opening of the block
+
+    def closed() -> None:
+        if inside == SOURCES and found:
+            found("".join(held))
+        held.clear()
+
     async for chunk in text:
         for piece in chunk.splitlines(keepends=True):
+            if piece == chunk:
+                piece = chunk  # as it came: a `TimedString` keeps its times
             ended = piece.endswith("\n")
             if passing:
                 yield piece
@@ -68,16 +93,24 @@ async def without_cards(text: AsyncIterable[str]) -> AsyncIterator[str]:
                 bare = start.lstrip()
                 if inside:
                     if ended:
-                        inside, start = not bare.startswith("```"), ""
-                elif bare.startswith(opening):
+                        if bare.startswith("```"):
+                            closed()
+                            inside = ""
+                        else:
+                            held.append(start)
+                        start = ""
+                elif opening := next((o for o in openings if bare.startswith(o)), ""):
                     if ended:
-                        inside, start = True, ""
-                elif ended or not opening.startswith(bare):
+                        inside, start = opening, ""
+                elif ended or not any(o.startswith(bare) for o in openings):
                     yield start
                     start, passing = "", True
             if ended:
                 passing = False
-    if start and not inside and not start.lstrip().startswith(("```", opening)):
+    if inside:  # never closed: what it held still counts
+        held.append(start)
+        closed()
+    elif start and not start.lstrip().startswith(("```", *openings)):
         yield start
 
 

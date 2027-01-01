@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 
 import numpy as np
@@ -263,3 +264,51 @@ async def test_a_chosen_vault_that_is_not_there_leaves_the_projects(root, tmp_pa
     notes = Notes(root / "Proyectos", FakeEmbedder, options={"vault": str(tmp_path / "Otra")})
     assert list(notes.files.sources()) == ["Proyectos/web/web.md"]
     assert notes.status()["vault"] == "" and notes.status()["chosen"]
+
+
+def refs(found: str) -> dict[str, str]:
+    """Note and heading («Docker.md» + the first line of the piece) → its number."""
+    return {line: ref for ref, line in re.findall(r"^\[(n\d+) ·[^\n]*\n([^\n]*)", found, re.M)}
+
+
+@pytest.mark.asyncio
+async def test_a_source_is_the_text_of_the_note_and_a_link_to_its_section(notes, root):
+    write(root, "Mi nota.md", "## Año 2027 & más\nUn pan de masa.\n## Año 2027 & más\nOtro pan.\n")
+    found = await ms.memory_search(None, "pan harina", notes=notes, where="notes")
+    assert "Mi nota › Año 2027 & más #2\nOtro pan." in found  # what the model reads is the same
+    numbers = refs(found)
+    [source] = notes.sources([numbers["Mi nota › Año 2027 & más #2"]])
+    assert source == {
+        "note": "Mi nota",
+        "heading": "Año 2027 & más",
+        "text": "Otro pan.",
+        "link": "obsidian://open?vault=B%C3%B3veda&file=Mi%20nota"
+        "%23A%C3%B1o%202027%20%26%20m%C3%A1s&paneType=tab",
+    }
+    ref = numbers["Mi nota › Año 2027 & más #2"]
+    assert notes.sources([ref, ref, "n999", "x"]) == [source]
+
+
+@pytest.mark.asyncio
+async def test_a_source_leaves_out_what_the_index_added_and_cuts_a_long_one(notes, root):
+    found = await ms.memory_search(None, "volumen contenedores", notes=notes, where="notes")
+    [start] = notes.sources([refs(found)["Docker"]])
+    assert (start["heading"], start["text"]) == ("", "Ver [[Compose]].")
+    assert start["link"].endswith("file=Programaci%C3%B3n%2FDocker&paneType=tab")
+
+    write(root, "Larga.md", "## Uno\n" + "pan " * 900 + "\n## Dos\nsal\n")
+    whole = await ms.memory_search(None, notes=notes, note="Larga")
+    ref = re.match(r"\[(n\d+)\]", whole)[1]
+    [long] = notes.sources([ref])
+    assert len(long["text"]) == 2000 and long["text"].endswith("…") and long["heading"] == ""
+    [part] = notes.sources([f"{ref}#dos"])
+    assert (part["heading"], part["text"]) == ("Dos", "sal")
+    assert len(notes.sources([ref, *(f"{ref}#{h}" for h in ("Uno", "Dos"))])) == 3
+
+
+@pytest.mark.asyncio
+async def test_a_note_outside_a_vault_has_no_link(tmp_path):
+    write(tmp_path, "projects/general/Idea.md", "Algo\n")
+    notes = Notes(tmp_path / "projects", FakeEmbedder)
+    ref = re.match(r"\[(n\d+)\]", notes.read("Idea"))[1]
+    assert notes.sources([ref]) == [{"note": "Idea", "heading": "", "text": "Algo", "link": ""}]

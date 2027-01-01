@@ -11,6 +11,7 @@ import QuestionCard from './QuestionCard'
 import { CANCELLED, answerOf, onlyAnswer, partialCard, sentOf, splitCard, type CardValue, type EurusCard } from '../lib/eurusCard'
 import { useQuestions } from './OpenQuestions'
 import { mentionedTask } from '../lib/tasks'
+import { isSources, parseSources, sourceName, type Source } from '../lib/sources'
 import { CompleteButton } from './TasksBar'
 import RawDebug from './RawDebug'
 import DiffView from './DiffView'
@@ -73,7 +74,7 @@ export function mediaOwners(messages: Message[]): Map<string, string> {
   const owners = new Map<string, string>()
   for (const msg of messages) {
     for (const p of msg.parts) {
-      if (p.type !== 'tool_call' || p.meta?.parentToolUseId || p.meta?.toolName === 'Agent') continue
+      if (p.type !== 'tool_call' || p.meta?.parentToolUseId || p.meta?.toolName === 'Agent' || isSources(p)) continue
       for (const m of toolMedia([p])) {
         const bare = m.src.split('?')[0]
         if (!owners.has(bare)) owners.set(bare, p.toolCallId)
@@ -197,6 +198,32 @@ function TaskMentions({ parts }: { parts: ToolCallPart[] }) {
   ))
 }
 
+/** The notes the reply rests on: one quiet line, opened to their exact text. */
+function SourcesLine({ sources }: { sources: Source[] }) {
+  if (!sources.length) return null
+  return (
+    <details style={{ marginTop: 'calc(var(--eu-gap) - 6px)', fontSize: 11, color: 'var(--color-fg-tertiary)' }}>
+      <summary style={{ cursor: 'pointer', listStyle: 'none', userSelect: 'none', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        Fuentes: {[...new Set(sources.map(sourceName))].join(' · ')}
+      </summary>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--eu-gap)', marginTop: 'var(--eu-gap)' }}>
+        {sources.map((s, i) => (
+          <div key={i} className="eu-well" style={{ padding: 'var(--eu-gap)' }}>
+            <div style={{ fontWeight: 600, color: 'var(--color-fg-2)' }}>{sourceName(s)}</div>
+            <p style={{ margin: 'var(--eu-gap) 0 0', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 240, overflow: 'auto', lineHeight: 1.5 }}>{s.text}</p>
+            {s.link && (
+              <button onClick={() => window.eurus?.openExternal(s.link)}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginTop: 'var(--eu-gap)', padding: '4px 9px', borderRadius: 8, border: '1px solid var(--color-edge-soft)', background: 'var(--color-surface-tool)', color: 'var(--color-fg-2)', fontSize: 11, cursor: 'pointer' }}>
+                Abrir en Obsidian <ArrowUpRight size={11} strokeWidth={1.5} />
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+    </details>
+  )
+}
+
 // Memo: the draft lives above the thread, so each keystroke would re-render every bubble.
 export default memo(MessageBubble)
 
@@ -219,7 +246,9 @@ function MessageBubble({ message, agentName, panelId, quiet, raw = !quiet }: Mes
   if (answered?.merged) return null // its card shows it
 
   // Subagent children render inside their SubagentCard, so they never join a top-level run.
-  const visibleParts = message.parts.filter((p) => !(p.type === 'tool_call' && nested.has(p.toolCallId)))
+  // The sources are not a tool row: they close the message.
+  const visibleParts = message.parts.filter((p) => !(p.type === 'tool_call' && nested.has(p.toolCallId)) && !isSources(p))
+  const sources = parseSources(toolCalls.filter(isSources).map((p) => p.rawOutput))
 
   const renderPart = (part: Part, i: number, inGroup = false) => {
     let content: React.ReactNode = null
@@ -430,6 +459,7 @@ function MessageBubble({ message, agentName, panelId, quiet, raw = !quiet }: Mes
             </div>
           )
         })}
+        <SourcesLine sources={sources} />
         {/* 'stop' is Eurus' end-of-turn marker (useEurusMessages), not worth showing. */}
         {message.stopReason && message.stopReason !== 'stop' && (
           <div style={{ fontSize: '10px', color: 'var(--color-fg-faint)', marginTop: '4px' }}>

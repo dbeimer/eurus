@@ -67,16 +67,31 @@ class NoteFiles:
     def _sections(self, rel: str, at: float) -> list[DatedText]:
         meta, body = parse_frontmatter(self.text(rel), "Note")
         title, out = vault.note_title(rel), []
-        names = [str(v) for key in ("aliases", "tags") for v in _listed(meta.get(key))]
-        for heading, text in parts(f"{' '.join(names)}\n{body}", *EVERY_HEADING).items():
+        for heading, text in parts(f"{_names(meta)}\n{body}", *EVERY_HEADING).items():
             where = title if heading == START else f"{title} › {heading}"[: PIECE_CHARS // 2]
             out += [(at, f"{where}\n{p}") for p in pieces(text, PIECE_CHARS - len(where) - 1)]
         return out
 
     def section(self, rel: str, heading: str) -> str | None:
+        found = self.named_section(rel, heading)
+        return found[1] if found else None
+
+    def named_section(self, rel: str, heading: str) -> tuple[str, str] | None:
+        """(the heading as the note writes it, its text)."""
         wanted = vault.fold(heading)
         found = parts(self.text(rel), *EVERY_HEADING)
-        return next((text for name, text in found.items() if vault.fold(name) == wanted), None)
+        return next((item for item in found.items() if vault.fold(item[0]) == wanted), None)
+
+    def headings(self, rel: str) -> set[str]:
+        return set(parts(self.text(rel), *EVERY_HEADING))
+
+    def body(self, rel: str) -> str:
+        """The note without its frontmatter."""
+        return parse_frontmatter(self.text(rel), "Note")[1].strip()
+
+    def names(self, rel: str) -> str:
+        """Its aliases and tags, as the index writes them above its first section."""
+        return _names(parse_frontmatter(self.text(rel), "Note")[0])
 
     def create(self, title: str, content: str, project: str | None) -> Path:
         name = vault.file_name(title)
@@ -97,6 +112,10 @@ class NoteFiles:
         if project:
             cards.add_material(project, f"[[{name}]]")
         return path
+
+
+def _names(meta: dict) -> str:
+    return " ".join(str(v) for key in ("aliases", "tags") for v in _listed(meta.get(key)))
 
 
 def _listed(value) -> list:

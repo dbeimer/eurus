@@ -3,6 +3,7 @@ import React, { Suspense, lazy, useEffect } from 'react'
 import { dragFromGlass } from './hooks/useNativeDrag'
 import ReactDOM from 'react-dom/client'
 import { bootstrapAppearance } from './utils/applyAppearance'
+import { opensOutside } from './lib/sources'
 import './index.css'
 
 // Apply user appearance (background overlay intensity) to every window's
@@ -12,7 +13,7 @@ bootstrapAppearance()
 // WKWebView ignores target="_blank": web links anywhere open in the default browser instead.
 document.addEventListener('click', (e) => {
   const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null
-  if (!a || !/^(https?|mailto):/i.test(a.href)) return
+  if (!a || !opensOutside(a.href)) return
   e.preventDefault()
   window.eurus?.openExternal(a.href)
 })

@@ -68,6 +68,22 @@ bóveda, empieza al arrancar Eurus, en segundo plano y descansando entre tandas 
 descarga el modelo, ~130 MB, si aún no está). Mientras faltan
 vectores, las notas se encuentran por sus palabras y Eurus dice cuántas partes quedan.
 
+## Fuentes de una respuesta
+
+Cuando una respuesta se apoya en notas, el escritorio cierra el mensaje con una línea («Fuentes:
+assistant › Contexto»). Al pulsarla se ve el texto exacto de cada fragmento y «Abrir en Obsidian».
+
+- `memory_search` numera cada fragmento (`n1`, `n2`…). El modelo acaba su respuesta con un bloque
+  `eurus-sources` que solo lleva los números que la sustentan (`n7#Encabezado` para una nota leída
+  entera). El bloque no se lee en voz alta, no sale en el chat y no entra en el historial.
+- El texto lo pone Eurus desde lo que guardó con cada número: el modelo no lo copia. Como mucho 6
+  fuentes de 2000 caracteres.
+- El enlace es `obsidian://open` con la bóveda, la nota y su encabezado, en una pestaña nueva. En
+  secciones largas Obsidian abre al inicio de la sección; si el encabezado se repite, el primero.
+  Una nota fuera de una bóveda no lleva botón.
+- Que cite bien depende del modelo. Con modelos de voz realtime no hay fuentes, y el iPhone solo
+  muestra una fila «sources» entre las tools.
+
 ## Qué no se lee
 
 - Lo que no es Markdown: las imágenes, los PDF, los audios y los videos no se indexan.
