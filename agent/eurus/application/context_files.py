@@ -174,12 +174,13 @@ def events(conversation_id: str | None = None) -> list[str]:
 
 
 def listing() -> list[dict]:
-    """Every saved conversation, newest first: `{id, at, title, summary, events, current}`. The
-    summary is cut so the whole list fits one RPC reply."""
+    """Every saved conversation, newest first: `{id, at, title, summary, events, current}`. `at`
+    is the user's last message, so opening one (which writes its events or its summary) never
+    moves it. The summary is cut so the whole list fits one RPC reply."""
     out = []
     for path in saved(archived=False).values():
         try:
-            at = path.stat().st_mtime
+            at = _user_at(path.stem) or path.stat().st_mtime
         except OSError:
             continue
         raw = read(path.stem)
@@ -195,6 +196,11 @@ def listing() -> list[dict]:
             }
         )
     return sorted(out, key=lambda c: c["at"], reverse=True)
+
+
+def _user_at(conversation_id: str) -> float | None:
+    said = (m["at"] for m in reversed(messages(conversation_id)) if m["role"] == "user")
+    return next(said, None)
 
 
 def saved(*, archived: bool = True) -> dict[str, Path]:

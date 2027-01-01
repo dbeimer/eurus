@@ -153,6 +153,22 @@ def test_listing_is_newest_first_and_marks_the_current(folder):
     assert len(cf.listing()[1]["summary"]) == 200
 
 
+def test_opening_a_conversation_does_not_move_it_and_writing_in_it_does(folder, monkeypatch):
+    clock = iter(range(1000, 2000))
+    monkeypatch.setattr(cf.time, "time", lambda: next(clock))
+    for cid in ("old", "new"):
+        cf.start(cid)
+        cf.message("user", cid)
+    cf.start("old")
+    cf.note("ventana abierta: «Informe»")
+    cf.set_summary("resumen")
+    cf.message("summary", "resumen")
+    cf.message("assistant", "un aviso")
+    assert [c["id"] for c in cf.listing()] == ["new", "old"]
+    cf.message("user", "sigamos")
+    assert [c["id"] for c in cf.listing()] == ["old", "new"]
+
+
 def said(cid):
     return [(m["role"], m["text"]) for m in cf.messages(cid)]
 
