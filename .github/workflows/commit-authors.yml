@@ -1,0 +1,19 @@
+# Cada commit de una PR debe ser de una cuenta conocida: con un correo de relleno, GitHub lo
+# atribuye a un desconocido, que aparece como contribuidor. En local lo evita scripts/pre-push.
+name: commit-authors
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  commit-authors:
+    runs-on: ubuntu-latest
+    steps:
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          commits=$(gh api --paginate "repos/${{ github.repository }}/pulls/${{ github.event.number }}/commits" \
+            --jq '.[] | [.sha[0:7], .author.login // "sin-cuenta", .committer.login // "sin-cuenta"] | @tsv')
+          echo "$commits"
+          echo "$commits" | awk '
+            $2 !~ /^(dbeimer|claude)$/ || $3 !~ /^(dbeimer|claude|web-flow)$/ { print "::error::Autor no autorizado: " $0; bad = 1 }
+            END { exit bad }'
