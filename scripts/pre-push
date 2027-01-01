@@ -1,0 +1,20 @@
+#!/bin/sh
+# Rechaza subir commits con un correo desconocido: GitHub los atribuye a quien lo tenga registrado.
+# Se instala una vez por clon y vale para todos sus worktrees:
+#   cp scripts/pre-push "$(git rev-parse --git-common-dir)/hooks/pre-push"
+# En GitHub lo comprueba .github/workflows/commit-authors.yml.
+allowed="$(git config --global user.email)
+dbeimer@users.noreply.github.com
+33679913+dbeimer@users.noreply.github.com
+noreply@anthropic.com
+noreply@github.com"
+status=0
+while read -r _ local_sha _ _; do
+  case "$local_sha" in *[!0]*) ;; *) continue ;; esac # borrar una rama remota
+  log=$(git log --format='%h %ae%n%h %ce' "$local_sha" --not --remotes="$1") || exit 1
+  bad=$(printf '%s\n' "$log" | while read -r sha email; do
+    [ -z "$sha" ] || printf '%s\n' "$allowed" | grep -qxF -- "$email" || echo "  $sha <$email>"
+  done | sort -u)
+  [ -z "$bad" ] || { printf 'Correo no autorizado en estos commits:\n%s\n' "$bad" >&2; status=1; }
+done
+exit $status
