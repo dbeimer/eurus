@@ -18,16 +18,13 @@ const loadFolded = (): string[] => {
 // goes back to that conversation, as it was) and the code agents' sessions (a click shows one in
 // the conversation's place; `+` opens a new one).
 const EurusSidebar: React.FC<{
-  agents: PanelInfo[]; open: string | null
-  /** The pane shows the conversation with Eurus, not a session or a task. */
-  talking: boolean
-  conversations: Item[] | null; opening: string | null
+  agents: PanelInfo[]; open: string | null; conversations: Item[] | null; opening: string | null
   onOpen: (session: string | null) => void; onConversation: (id: string) => void; onNew: () => void; onNewAgent: () => void
   /** A conversation was deleted: read the list again. */
   onDeleted: () => void
   /** The call with Eurus, while something else is in view. */
   call?: React.ReactNode
-}> = ({ agents, open: opened, talking, conversations, opening, onOpen, onConversation, onNew, onNewAgent, onDeleted, call }) => {
+}> = ({ agents, open: opened, conversations, opening, onOpen, onConversation, onNew, onNewAgent, onDeleted, call }) => {
   const [update] = useUpdate()
   const [version, setVersion] = useState('')
   useEffect(() => { getVersion().then(setVersion, () => {}) }, [])
@@ -92,7 +89,7 @@ const EurusSidebar: React.FC<{
             <React.Fragment key={c.id}>
               {heading && <h5>{heading}</h5>}
               <div className="eu-side-item">
-                <button className="eu-side-row" aria-current={(c.current && talking) || undefined} aria-busy={opening === c.id || undefined}
+                <button className="eu-side-row" aria-current={(c.current && !opened) || undefined} aria-busy={opening === c.id || undefined}
                   disabled={!!opening} title={`${nameOf(c)}\n${dayOf(c.at)}, ${hour(c.at)}`}
                   onClick={() => (c.current ? onOpen(null) : onConversation(c.id))}>
                   <span>{nameOf(c)}</span>

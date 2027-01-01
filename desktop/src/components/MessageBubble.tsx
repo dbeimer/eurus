@@ -184,8 +184,12 @@ function MediaStrip({ parts, panelId }: { parts: ToolCallPart[]; panelId?: strin
   )
 }
 
+/** Opens a task's details beside the chat. Only a window with a right bar gives it. */
+export const OpenTask = createContext<((ref: string) => void) | null>(null)
+
 // The tasks Eurus named with its `task` tool, each one to complete from the chat.
 function TaskMentions({ parts }: { parts: ToolCallPart[] }) {
+  const open = useContext(OpenTask)
   const tasks = new Map(parts.flatMap((p) => {
     const task = mentionedTask(p.title, outputOf(p))
     return task ? [[task.ref, task] as const] : []
@@ -193,7 +197,9 @@ function TaskMentions({ parts }: { parts: ToolCallPart[] }) {
   return [...tasks.values()].map((task) => (
     <div key={task.ref} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
       <CompleteButton task={task} />
-      <span>{task.title}</span>
+      {open
+        ? <button className="eu-task-link" title="Ver los detalles de la tarea" onClick={() => open(task.ref)}>{task.title}</button>
+        : <span>{task.title}</span>}
     </div>
   ))
 }
@@ -324,6 +330,10 @@ function MessageBubble({ message, agentName, panelId, quiet, raw = !quiet }: Mes
           <code style={{ fontSize: '10px', color: 'var(--color-fg-icon)', fontFamily: 'ui-monospace, monospace' }}>{part.path}</code>
           <button
             onClick={async () => {
+              if (/\.(md|markdown|mdx)$/i.test(part.path)) { // the Markdown view, which follows the file
+                eurus.contentShow({ type: 'markdown', title: part.path, path: part.path, source: { sourceType: 'panel', sourceId: panelId || 'unknown' } })
+                return
+              }
               const fileContent = await eurus.acpReadFile(part.path)
               if (fileContent != null) {
                 eurus.contentShow({

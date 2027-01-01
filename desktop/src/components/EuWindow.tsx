@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import { useNativeDrag } from '../hooks/useNativeDrag'
 import PinButton from './PinButton'
 
@@ -106,6 +107,17 @@ export const Framed: React.FC = () => {
   return null
 }
 
+/** When the right bar lies over the pane: the same width as in index.css (`.eu-split-aside`). */
+const ASIDE_OVER = '(max-width: 860px)'
+
+const AsideLeadSlot = React.createContext<HTMLElement | null>(null)
+
+/** What leads the right bar (a way back, its tabs): drawn in its top band, left of `asideBar`. */
+export const AsideLead: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const slot = React.useContext(AsideLeadSlot)
+  return slot && createPortal(children, slot)
+}
+
 export const EuSplit: React.FC<{
   side: React.ReactNode | null
   /** Buttons next to the native lights, over the sidebar. */
@@ -118,11 +130,21 @@ export const EuSplit: React.FC<{
    *  goes in its top band, level with the header. */
   aside?: React.ReactNode
   asideBar?: React.ReactNode
+  /** A click on the pane while the right bar lies over it (narrow window). */
+  onAsideDismiss?: () => void
   /** The window's header has tabs: it stays on the window's glass and the content box starts under it. */
   tabbed?: boolean
-}> = ({ side, sideBar, sideLabel, width = 232, header, children, aside, asideBar, tabbed }) => {
+}> = ({ side, sideBar, sideLabel, width = 232, header, children, aside, asideBar, onAsideDismiss, tabbed }) => {
   const drag = useNativeDrag()
   const asideW = useGrip()
+  const [lead, setLead] = React.useState<HTMLElement | null>(null)
+  // On capture, so a button in the pane that opens the bar still wins. The header is left out (it
+  // drags the window), and so is what the pane draws in the bar: a portal's clicks come here too.
+  const dismiss = (e: React.MouseEvent<HTMLDivElement>) => {
+    const t = e.target as Element
+    if (!aside || !onAsideDismiss || !e.currentTarget.contains(t) || t.closest('.eu-header')) return
+    if (window.matchMedia(ASIDE_OVER).matches) onAsideDismiss()
+  }
   return (
     <div className="eu-split" onPointerDown={(e) => { if (e.target === e.currentTarget) drag.onPointerDown(e) }}>
       <Framed />
@@ -132,7 +154,7 @@ export const EuSplit: React.FC<{
           <div className="eu-split-scroll">{side}</div>
         </nav>
       )}
-      <div className={`eu-split-main ${tabbed ? 'eu-tabbed' : ''}`}>
+      <div className={`eu-split-main ${tabbed ? 'eu-tabbed' : ''}`} onClickCapture={dismiss}>
         {header}
         {children}
       </div>
@@ -140,8 +162,8 @@ export const EuSplit: React.FC<{
         <div className="eu-split-side eu-split-aside" style={{ width: asideW.width }}>
           <div className="eu-split-grip" role="separator" aria-orientation="vertical" aria-label="Cambiar el ancho"
             title="Arrastra para cambiar el ancho · doble clic: ancho normal" {...asideW.handlers} />
-          <div {...drag} className="eu-split-lights">{asideBar}</div>
-          {aside}
+          <div {...drag} className="eu-split-lights"><div ref={setLead} className="eu-aside-lead" />{asideBar}</div>
+          <AsideLeadSlot.Provider value={lead}>{aside}</AsideLeadSlot.Provider>
         </div>
       )}
     </div>

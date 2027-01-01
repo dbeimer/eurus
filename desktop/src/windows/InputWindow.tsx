@@ -27,6 +27,7 @@ import VoiceCube from '../components/VoiceCube'
 import VoiceWave from '../components/VoiceWave'
 import { type UserSentMessage } from '../components/ConversationTranscript'
 import EurusTranscript, { type SpokenHistory } from '../components/EurusTranscript'
+import { OpenTask } from '../components/MessageBubble'
 import { useEurusMessages, type SegmentLike } from '../hooks/useEurusMessages'
 import type { SavedMessage, SavedTool } from '../types/api'
 import type { BrainEvent } from '../hooks/useLiveKit'
@@ -53,12 +54,13 @@ import { isSpeaking, useHeardSignal, useMediaHold, useMicOnSound } from '../hook
 import QuestionCard from '../components/QuestionCard'
 import { lastInfoCard } from '../lib/eurusCard'
 import { EuCard, EuHeader, EuSplit, Framed } from '../components/EuWindow'
+import { isWorking, voiceOf } from '../lib/voiceState'
 
 const AgentView = lazy(() => import('../components/AgentView')) // brings the editor for the diffs
 
 // Mirrors the LiveKit agent state to main (voice:state) so the halo can show
 // it without a second room connection. Sends only on change.
-const VoiceStateRelay: React.FC<{ connected: boolean }> = ({ connected }) => {
+const VoiceStateRelay: React.FC<{ connected: boolean; onBusy: (busy: boolean) => void }> = ({ connected, onBusy }) => {
   const { state, agentAttributes } = useVoiceAssistant()
   // Context-window usage published by Eurus as a participant attribute; the cube fills with it.
   useLayoutEffect(() => {
@@ -66,19 +68,11 @@ const VoiceStateRelay: React.FC<{ connected: boolean }> = ({ connected }) => {
     voiceDataRef.asleep = connected && agentAttributes?.['eurus.listening'] === 'asleep'
   })
   useEffect(() => {
-    const asleep = agentAttributes?.['eurus.listening'] === 'asleep'
-    // A tool running, or the outside agent in the call working: it is doing, not only thinking.
-    const working = !!agentAttributes?.['eurus.tool'] || agentAttributes?.['eurus.external.state'] === 'working'
-    const voice = !connected ? 'disconnected'
-      : state === 'speaking' ? state
-      : working ? 'working'
-      : state === 'listening' && agentAttributes?.['eurus.failed'] ? 'failed' // the last turn got no reply
-      : state === 'listening' && asleep ? 'asleep' // it hears only its name
-      : state === 'listening' || state === 'thinking' ? state
-      : 'idle'
+    const voice = voiceOf(connected, state, agentAttributes)
     window.eurus?.voiceState(voice)
     document.documentElement.dataset.voice = voice // drives the rim-glow motion (index.css)
-  }, [connected, state, agentAttributes])
+    onBusy(voice === 'thinking' || voice === 'working')
+  }, [connected, state, agentAttributes, onBusy])
   return null
 }
 
@@ -299,7 +293,11 @@ function useVoiceLabel(micOn: boolean, voiceStatus: string) {
   if (voiceStatus === 'connecting') return 'Conectando…'
   if (voiceStatus === 'error') return 'Sin conexión'
   if (voiceStatus === 'disconnected') return 'Llamada terminada'
-  if (!micOn) return 'En espera'
+  // `eurus.tool`: what Eurus is doing, in a few words. With an agent outside Eurus in the call,
+  // its label goes first.
+  const tool = agentAttributes?.['eurus.tool']
+  if (tool && !agentAttributes?.['eurus.external']) return tool
+  if (!micOn) return state === 'thinking' ? 'Pensando…' : 'En espera'
   // `eurus.external`: an agent outside Eurus has the ears and the voice of this call.
   const external = agentAttributes?.['eurus.external']
   if (state === 'listening' && !isMicrophoneEnabled) return external ? `Silenciado para ${external}` : 'Silenciado'
@@ -317,10 +315,7 @@ function useVoiceLabel(micOn: boolean, voiceStatus: string) {
     const who = `Agente ${agentAttributes['eurus.bridge.label'] || ''}`.trim()
     return `${who} ${state === 'speaking' ? 'habla' : state === 'thinking' ? 'piensa' : 'te escucha'}`
   }
-  // `eurus.tool`: the running tools' names (comma-separated), while one runs longer than ~0.5 s.
-  const tools = agentAttributes?.['eurus.tool']
-  if (tools && state !== 'speaking') return tools.split(',')[0]
-  return AGENT_LABEL[state]
+  return tool || AGENT_LABEL[state]
 }
 
 const MuteButton: React.FC<{ micOn: boolean; className: string; size: number }> = ({ micOn, className, size }) => {
@@ -384,7 +379,7 @@ const QUIET_LABELS = new Set(['Escuchando', 'Hablando', 'Pensando…'])
 // The normal window's bottom while in a call: it takes the text box's place and nothing else moves.
 const VoiceBar: React.FC<{ micOn: boolean; voiceStatus: string; onText: () => void; onEnd: () => void; onExpand?: () => void }> = ({ micOn, voiceStatus, onText, onEnd, onExpand }) => {
   const label = useVoiceLabel(micOn, voiceStatus)
-  const { state, audioTrack } = useVoiceAssistant()
+  const { state, audioTrack, agentAttributes } = useVoiceAssistant()
   const { microphoneTrack, isMicrophoneEnabled } = useLocalParticipant()
   const mic = useAnalyser(microphoneTrack?.track as LocalAudioTrack | undefined)
   const agent = useAnalyser(audioTrack?.publication.track as RemoteAudioTrack | undefined)
@@ -401,7 +396,7 @@ const VoiceBar: React.FC<{ micOn: boolean; voiceStatus: string; onText: () => vo
       </button>
       {/* While Eurus speaks the mic may pick it up: only its own voice is drawn. */}
       <VoiceWave mic={listening && state !== 'speaking' ? mic : undefined} agent={agent}
-        thinking={state === 'thinking'} dim={!listening && state !== 'speaking'} />
+        thinking={state === 'thinking' || isWorking(agentAttributes)} dim={!listening && state !== 'speaking'} />
       {!QUIET_LABELS.has(label) && <span className="eu-hint" role="status">{label}</span>}
       <MuteButton micOn={micOn} className="eu-btn" size={15} />
       <button className="eu-send" onClick={onEnd} title="Terminar llamada">
@@ -411,18 +406,22 @@ const VoiceBar: React.FC<{ micOn: boolean; voiceStatus: string; onText: () => vo
   )
 }
 
-// The call with Eurus goes on while an agent's session is in view. Its controls stay out of the
+// The call with Eurus, or Eurus at work without one (no `onEnd`), goes on while an agent's session is in view. Its controls stay out of the
 // session's header: at the sidebar's foot or, with it hidden, in a pill over the text box.
-const CallControls: React.FC<{ micOn: boolean; voiceStatus: string; onOpen: () => void; onEnd: () => void }> = ({ micOn, voiceStatus, onOpen, onEnd }) => {
+const CallControls: React.FC<{ micOn: boolean; voiceStatus: string; onOpen: () => void; onEnd?: () => void }> = ({ micOn, voiceStatus, onOpen, onEnd }) => {
   const label = useVoiceLabel(micOn, voiceStatus)
   return (
-    <div className="eu-call" role="group" aria-label="Llamada con Eurus">
+    <div className="eu-call" role="group" aria-label={onEnd ? 'Llamada con Eurus' : 'Eurus'}>
       <button className="eu-side-row" onClick={onOpen} title="Volver a Eurus">
         <i className="eu-dot" data-state={voiceStatus} />
         <span>Eurus <small role="status">{label}</small></span>
       </button>
-      <MuteButton micOn={micOn} className="eu-ghost" size={15} />
-      <button className="eu-ghost" onClick={onEnd} title="Terminar la llamada con Eurus"><Square size={11} strokeWidth={0} fill="currentColor" /></button>
+      {onEnd && (
+        <>
+          <MuteButton micOn={micOn} className="eu-ghost" size={15} />
+          <button className="eu-ghost" onClick={onEnd} title="Terminar la llamada con Eurus"><Square size={11} strokeWidth={0} fill="currentColor" /></button>
+        </>
+      )}
     </div>
   )
 }
@@ -707,6 +706,7 @@ const InputWindow: React.FC = () => {
   const isConnected = voiceStatus === 'connected'
   // In a call (from the moment it is asked for): the voice bar takes the text box's place.
   const [inCall, setInCall] = useState(false)
+  const [busy, setBusy] = useState(false) // Eurus is thinking or at work
   // Sidebar (conversations and agents), as the user left it.
   const [sideOpen, setSideOpen] = useState(() => localStorage.getItem('eurus.sidebar') !== '0')
   useEffect(() => localStorage.setItem('eurus.sidebar', sideOpen ? '1' : '0'), [sideOpen])
@@ -721,11 +721,14 @@ const InputWindow: React.FC = () => {
   const tasksOpen = infoOpen && asideTab === 'tasks'
   const detailsOpen = infoOpen && asideTab === 'info'
   const showDetails = () => { setInfoOpen(!detailsOpen); setAsideTab('info') }
-  const showTasks = () => { setInfoOpen(!tasksOpen); setAsideTab('tasks') }
+  const showTasks = () => { setInfoOpen(!tasksOpen); setAsideTab('tasks'); setListing(true) }
+  const listTasks = () => { setInfoOpen(true); setAsideTab('tasks'); setListing(true) }
   const [capturing, setCapturing] = useState(false)
   const capture = capturing && <CaptureBar onClose={() => setCapturing(false)} />
-  // The task in view: beside its session's chat, or in the chat's place while it has none.
+  // The task whose details take the right side: the one picked in the list, or that of the session in
+  // view. The pane never changes for it. `listing`: the tasks' side shows the list, not the details.
   const [taskRef, setTaskRef] = useState<string | null>(null)
+  const [listing, setListing] = useState(true)
   // Where question cards go: here while the chat is in view, else the confirmation window.
   const [shown, setShown] = useState(!document.hidden)
   useEffect(() => {
@@ -749,18 +752,26 @@ const InputWindow: React.FC = () => {
   const inMosaic = picked?.mosaic ? picked.session : null
   useEffect(() => { if (inMosaic) { window.eurus?.panelShow(inMosaic); setAgentId(null) } }, [inMosaic])
   useEffect(() => { if (!agent) window.eurus?.agentViewEnd() }, [!agent]) // eslint-disable-line react-hooks/exhaustive-deps
-  const openSession = (session: string | null) => { setTaskRef(agents.find((a) => a.session === session)?.task ?? null); setAgentId(session) }
-  const openTask = (ref: string, session?: string | null, focus?: string) => {
+  const openSession = (session: string | null) => {
+    const task = agents.find((a) => a.session === session)?.task ?? null
+    setTaskRef((now) => task ?? (tasksOpen && !listing ? now : null)) // details being read stay
+    setAgentId(session)
+    // With the bar hidden, only entering another task's session brings it back.
+    if (!infoOpen && task && task !== agent?.task) showTask(task)
+  }
+  // Stable: the chat's bubbles get it by context.
+  const showTask = useCallback((ref: string) => { setTaskRef(ref); setInfoOpen(true); setAsideTab('tasks'); setListing(false) }, [])
+  // Eurus or a notice takes the user to a task: its session too, if it has one.
+  const openTask = (ref: string, focus?: string) => {
     // What is missing in a code session is answered there.
     const code = focus ? agents.find((a) => a.task === ref && a.kind === 'code' && a.state === 'waiting_answer') : undefined
-    setTaskRef(ref)
-    // The task's own details take the side while its chat is in view.
-    if (code || session || agents.some((a) => a.task === ref && a.kind === 'task')) setInfoOpen(false)
-    setAgentId(code?.session ?? session ?? agents.find((a) => a.task === ref && a.kind === 'task')?.session ?? null)
+    const session = code ?? agents.find((a) => a.task === ref && a.kind === 'task')
+    showTask(ref)
+    if (session) setAgentId(session.session)
   }
   const openTaskRef = useRef(openTask)
   openTaskRef.current = openTask
-  useEffect(() => window.eurus?.onTasksOpen(({ ref, focus }) => openTaskRef.current(ref, null, focus)), [])
+  useEffect(() => window.eurus?.onTasksOpen(({ ref, focus }) => openTaskRef.current(ref, focus)), [])
   const newAgent = () => window.eurus?.chatNew()
   const openSessionRef = useRef(openSession)
   openSessionRef.current = openSession
@@ -1239,13 +1250,13 @@ const InputWindow: React.FC = () => {
       </button>
     </>
   )
-  const callControls = inCall && (agent || taskRef)
-    ? <CallControls micOn={micOn} voiceStatus={voiceStatus} onOpen={() => openSession(null)} onEnd={endCall} /> : null
-  const taskView = taskRef ? <TaskView key={taskRef} taskRef={taskRef} agents={agents} onSession={openSession} onDone={() => { setTaskRef(null); setAgentId(null) }} /> : null
+  const callControls = agent && (inCall || busy)
+    ? <CallControls micOn={micOn} voiceStatus={voiceStatus} onOpen={() => openSession(null)} onEnd={inCall ? endCall : undefined} /> : null
+  const taskView = taskRef ? <TaskView key={taskRef} taskRef={taskRef} agents={agents} onSession={openSession} onBack={listTasks} onDone={() => setTaskRef(null)} /> : null
 
   return (
     <RoomContext.Provider value={room}>
-    <VoiceStateRelay connected={isConnected} />
+    <VoiceStateRelay connected={isConnected} onBusy={setBusy} />
     <SpokenHistoryRelay dictating={dictating} onChange={setSpoken} />
     <WakeOnMicRelay dictating={dictating} setAwake={setAwake} />
     <SystemMuteRelay micOn={micOn} connected={isConnected} />
@@ -1282,23 +1293,25 @@ const InputWindow: React.FC = () => {
       {/* Normal window: the conversation always in view; only the bottom changes between the
           text box and the voice bar. */}
       {expanded && (
+        <OpenTask.Provider value={showTask}>
         <EuSplit
           sideLabel="Conversaciones y agentes"
-          side={sideOpen ? <EurusSidebar agents={agents} open={agent?.session ?? null} talking={!agent && !taskRef} onOpen={openSession} onNew={commands['/new']}
+          side={sideOpen ? <EurusSidebar agents={agents} open={agent?.session ?? null} onOpen={openSession} onNew={commands['/new']}
             conversations={conversations} opening={opening} onConversation={openConversation} onNewAgent={newAgent} onDeleted={loadConversations} call={callControls} /> : null}
           sideBar={sideToggle}
-          // A task's session shows the task beside its chat; its details come with «Detalles».
-          aside={tasksOpen ? <TasksBar current={taskRef} shown={!agent} onOpen={(t) => openTask(t.ref, [t.session, ...t.codeSessions].find((id) => agents.some((a) => a.session === id)) ?? null)} />
+          // A task's details go here, beside whatever is in the pane; a session's come with «Detalles».
+          aside={tasksOpen ? (!listing && taskView) || <TasksBar current={agent?.task ?? null} onOpen={(t) => showTask(t.ref)} />
             : detailsOpen ? (agent ? <div ref={setInfoSlot} className="eu-info-slot" /> : <EurusInfo />)
-              : agent ? taskView : null}
+              : null}
           asideBar={infoToggle}
+          onAsideDismiss={() => setInfoOpen(false)}
           header={
             <EuHeader
               lights={!sideOpen}
               mark={
                 <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                   {!sideOpen && sideToggle}
-                  {agent || taskRef ? (
+                  {agent ? (
                     <button className="eu-ghost" onClick={() => openSession(null)} title="Volver a Eurus"><ArrowLeft size={16} strokeWidth={1.5} /></button>
                   ) : (
                   <button className="eu-ghost" onClick={() => window.eurus?.inputCollapse()} title="Vista compacta">
@@ -1326,7 +1339,7 @@ const InputWindow: React.FC = () => {
               ) : (
                 isConnected && <WakeButton onToggle={setAwake} />
               )}
-              {!infoOpen && !(agent && taskRef) && infoToggle}
+              {!infoOpen && infoToggle}
             </EuHeader>
           }
         >
@@ -1335,8 +1348,6 @@ const InputWindow: React.FC = () => {
               <AgentView key={agent.session} agent={agent} call={sideOpen ? null : callControls} attachRef={agentAttach} onBack={() => openSession(null)} infoSlot={detailsOpen ? infoSlot : null}
                 dictation={{ on: dictating, available: isConnected, interim, controls: dictationControls, start: dictateToAgent, finish: () => endDictation(false), cancel: cancelDictation }} />
             </Suspense>
-          ) : taskRef ? (
-            <div className="eu-body"><div className="eu-col">{taskView}<OpenQuestions /></div></div>
           ) : (
           <div className="eu-body">
           <div className="eu-col">
@@ -1385,8 +1396,9 @@ const InputWindow: React.FC = () => {
           </div>
           </div>
           )}
-          {capture && (agent || taskRef) && <div className="eu-dock">{capture}</div>}
+          {capture && agent && <div className="eu-dock">{capture}</div>}
         </EuSplit>
+        </OpenTask.Provider>
       )}
 
       {/* Brain permission requests now route through main → ConfirmationWindow. */}
