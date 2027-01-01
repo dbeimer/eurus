@@ -367,6 +367,20 @@ def projects_options(value: Any) -> dict:
     return options
 
 
+def cognee_options(value: Any) -> dict:
+    """Validate `cognee` (docs/cognee.md): what it searches instead of Eurus' own index."""
+    options = {"use": []}
+    supplied = _mapping(value, "cognee")
+    if supplied.keys() - options.keys():
+        raise ConfigurationError("cognee: clave desconocida")
+    options.update(supplied)
+    if not isinstance(options["use"], list):
+        raise ConfigurationError("cognee.use: usa una lista")
+    for name in options["use"]:
+        _choice(name, "cognee.use", COGNEE_DATASETS)
+    return options
+
+
 def notes_options(value: Any) -> dict:
     """Validate `notes` (docs/notes.md): whether to use the Obsidian vault and which; empty: the
     one that has the projects. One that is not there now (another disk) is no error."""
@@ -671,6 +685,7 @@ TOOL_SEARCH_RANKING = {
     "lexical_weight": 0.5,
 }
 EMBEDDING_KINDS = ("onnx", "bert")
+COGNEE_DATASETS = ("memory", "notes")
 # Downloaded from Hugging Face on first use when its folder is missing (docs/tool-search.md).
 TOOL_SEARCH_EMBEDDINGS = {
     "kind": "onnx",
@@ -828,6 +843,10 @@ class Settings:
         return notes_options(self.data.get("notes", {}))
 
     @property
+    def cognee(self) -> dict:
+        return cognee_options(self.data.get("cognee", {}))
+
+    @property
     def skill_builder(self) -> dict:
         return skills_options(self.data.get("skills", {}))["builder"]
 
@@ -949,6 +968,8 @@ def settings_from_dict(
         projects_options(data["projects"])
     if "notes" in data:
         notes_options(data["notes"])
+    if "cognee" in data:
+        cognee_options(data["cognee"])
     if "tasks" in data:
         tasks_options(data["tasks"])
     if "routines" in data:

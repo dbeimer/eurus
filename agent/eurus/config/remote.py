@@ -18,6 +18,7 @@ from eurus.config.settings import (
     acp_llm_options,
     bridge_options,
     code_agents_options,
+    cognee_options,
     conversation_options,
     dataset_options,
     endpointing_options,
@@ -42,6 +43,7 @@ from eurus.config.settings import (
 NORMALIZERS: dict[str, Callable[[Any], dict]] = {
     "bridge": bridge_options,
     "code_agents": code_agents_options,
+    "cognee": cognee_options,
     "conversation": conversation_options,
     "dataset": dataset_options,
     "files": files_options,

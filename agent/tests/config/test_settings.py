@@ -466,6 +466,14 @@ def test_config_yaml_trusted_commands_match_the_defaults():
     assert yaml.safe_load(path.read_text())["code_agents"]["trusted_commands"] == TRUSTED_COMMANDS
 
 
+def test_cognee_is_off_and_only_searches_what_it_knows():
+    assert load_settings(Path("eurus/config/config.yaml")).cognee == {"use": []}
+    assert settings_from_dict({"cognee": {"use": ["notes"]}}).cognee == {"use": ["notes"]}
+    for bad in ({"use": ["tasks"]}, {"use": "notes"}, {"model": "x"}):
+        with pytest.raises(ConfigurationError, match="cognee"):
+            settings_from_dict({"cognee": bad})
+
+
 def test_context_window_resolves_by_model_default_or_unknown():
     windows = {"context_windows": {"default": 128000, "m/own": 200000}}
     pipeline = {"voice": {"mode": "pipeline"}, "pipeline": {"llm_model": "m/own"}}

@@ -186,4 +186,5 @@ Un grafo de conocimiento (Graphiti, Cognee, Mem0) extrae entidades y relaciones 
 escritura y necesita su propio servidor; las cifras están en [tool-search.md](tool-search.md). Lo
 que aporta y esto no tiene: marcar solo un dato como vencido cuando otro lo contradice, y responder
 siguiendo varias relaciones. Aquí cada resultado lleva su fecha y el modelo se queda con el más
-nuevo.
+nuevo. Cognee ya no necesita servidor: se puede probar en lugar de este índice, y las medidas están
+en [cognee.md](cognee.md).

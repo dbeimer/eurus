@@ -243,6 +243,12 @@ notes:
   enabled: true
   vault: ""
 
+# En prueba (docs/cognee.md): en qué busca `memory_search` con cognee en vez del índice propio:
+# `memory` (archivo y conversaciones) y `notes` (notas y proyectos). Cada texto guardado va a
+# Claude Haiku con tu EURUS_ANTHROPIC_API_KEY. Vacío, no se usa.
+cognee:
+  use: []
+
 # Seguimiento de tareas (docs/tasks.md): sesiones de tarea trabajando a la vez (0: sin límite) y
 # «proveedor/modelo» del juez; vacío usa el modelo de la voz.
 tasks:

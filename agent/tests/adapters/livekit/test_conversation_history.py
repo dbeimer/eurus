@@ -15,7 +15,10 @@ def rpc(monkeypatch, tmp_path):
     monkeypatch.setattr(cf, "KEEP", 30)
     methods = {}
     participant = SimpleNamespace(register_rpc_method=lambda name, fn: methods.setdefault(name, fn))
-    runtime = SimpleNamespace(agent=SimpleNamespace(memory_index=open_index()))
+    index = open_index()
+    runtime = SimpleNamespace(
+        agent=SimpleNamespace(memory_index=index, refresh_memory=index.refresh)
+    )
     conversation_history.register(participant, runtime)
 
     async def call(name, **payload):

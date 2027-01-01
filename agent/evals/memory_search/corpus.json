@@ -1,0 +1,546 @@
+{
+ "archive": [
+  "2026-03-02: Su hermana Carla cumple años el 14 de mayo",
+  "2026-03-04: Vendió el auto en marzo",
+  "2026-03-09: El doctor Paredes atiende los martes por la tarde",
+  "2026-03-11: La contraseña del wifi está pegada detrás del router",
+  "2026-03-15: Decidimos usar SQLite porque no queremos un servidor aparte",
+  "2026-03-20: El contrato del departamento vence en junio",
+  "2026-04-01: El perro toma su pastilla cada doce horas",
+  "2026-04-03: El vuelo a Cusco sale a las seis y diez de la mañana",
+  "2026-04-08: El cliente pidió la entrega para la primera semana de febrero",
+  "2026-04-10: Guarda las facturas en la carpeta Contabilidad de Drive",
+  "2026-04-14: El micrófono bueno es el Shure, el otro mete ruido",
+  "2026-04-18: Quiere aprender alemán antes de mudarse a Berlín",
+  "2026-04-21: El gimnasio cierra los domingos",
+  "2026-04-25: La reunión con los inversionistas salió bien, piden más cifras",
+  "2026-04-29: La receta lleva ají amarillo, leche evaporada y pan remojado",
+  "2026-05-02: El despliegue falla si no se cierra antes la VPN",
+  "2026-05-05: Rosa se encarga del diseño y Marco de los pagos",
+  "2026-05-09: Dejó el café, ahora toma té verde",
+  "2026-05-12: La cámara se enfoca sola solo con la luz prendida",
+  "2026-05-16: El plan gratis permite cien correos al día",
+  "2026-05-20: El contador de la empresa es Nicanor Quispe",
+  "2026-06-02: Nicanor Quispe vuelve de vacaciones el 18 de enero",
+  "2026-05-22: La veterinaria de Toby es Milagros Ferrer",
+  "2026-06-05: Milagros Ferrer cambió su consultorio a la avenida Los Álamos 240",
+  "2026-05-24: El proyecto Faro lo lleva Ximena Loayza",
+  "2026-06-08: Ximena Loayza está de licencia hasta el 3 de marzo",
+  "2026-05-26: El servidor de Molinos Andinos está en Hetzner",
+  "2026-06-10: Hetzner sube sus precios un 12 por ciento desde febrero",
+  "2026-05-28: El padrino de Carla es su tío Evaristo",
+  "2026-06-12: El tío Evaristo vive en Arequipa y no usa celular",
+  "2026-05-30: La profesora de alemán se llama Greta Winkler",
+  "2026-06-14: Greta Winkler da clases los jueves a las siete de la noche",
+  "2026-06-01: El abogado que revisó el contrato con Molinos Andinos es Joaquín Sarmiento",
+  "2026-06-16: Joaquín Sarmiento cobra por hora y responde solo por correo",
+  "2026-06-18: El mecánico de la moto es Wilfredo Ccori",
+  "2026-06-20: Wilfredo Ccori trabaja en el taller Dos Ruedas",
+  "2026-06-21: El taller Dos Ruedas cierra a las cuatro los sábados",
+  "2026-06-22: La imprenta Gutierrito hizo las tarjetas de la tienda",
+  "2026-06-24: La imprenta Gutierrito pide el diseño en PDF con sangrado de tres milímetros",
+  "2026-06-25: Su banco principal es el Banco Pacífico Sur",
+  "2026-09-14: Cambió su banco principal a Caja Horizonte",
+  "2026-06-26: Vive en la calle Las Gardenias 118",
+  "2026-10-03: Se mudó a la calle Los Cedros 77",
+  "2026-06-27: Su plan de internet es de 200 megas",
+  "2026-10-11: Subió su plan de internet a 600 megas",
+  "2026-06-28: La reunión semanal del equipo es los lunes a las nueve",
+  "2026-11-02: La reunión semanal del equipo pasó a los miércoles a las diez",
+  "2026-06-29: Marco se encarga de los pagos",
+  "2026-11-09: Los pagos ahora los ve Lucía, Marco dejó la empresa",
+  "2026-06-30: El editor de video que usa es Kdenlive",
+  "2026-11-20: Dejó Kdenlive y edita los videos en DaVinci Resolve",
+  "2026-07-02: El dominio de la tienda es telarfino.pe",
+  "2026-11-25: La tienda cambió su dominio a casatelar.pe",
+  "2026-07-04: Prefiere que los correos a clientes sean cortos y sin emojis",
+  "2026-07-06: Es alérgico al polen de olivo, según contó",
+  "2026-07-08: Corre diez kilómetros los sábados por el malecón",
+  "2026-07-10: La llave de repuesto la tiene la vecina Hortensia",
+  "2026-07-12: El seguro de la moto se renueva en agosto",
+  "2026-07-14: La impresora térmica solo funciona con el cable corto",
+  "2026-07-16: Las copias de seguridad se guardan en un disco llamado Baúl"
+ ],
+ "conversations": [
+  {
+   "day": "2026-07-20",
+   "title": "Viaje a Cusco",
+   "said": [
+    [
+     "¿Qué me conviene llevar a Cusco en julio?",
+     "Ropa abrigada para la noche, bloqueador y algo para la altura. De día hace sol."
+    ],
+    [
+     "Reservé el hostal Killa Wasi por tres noches",
+     "Anotado: Killa Wasi, tres noches. Queda cerca de San Blas."
+    ]
+   ]
+  },
+  {
+   "day": "2026-07-28",
+   "title": "Error del despliegue",
+   "said": [
+    [
+     "El despliegue de Faro se cayó otra vez con un error 502",
+     "El proxy no encuentra la aplicación: el proceso escucha en el puerto 8081 y nginx apunta al 8080."
+    ],
+    [
+     "Listo, cambié el puerto en nginx y volvió",
+     "Perfecto. Conviene dejar ese puerto en una sola variable para que no se repita."
+    ]
+   ]
+  },
+  {
+   "day": "2026-08-05",
+   "title": "Regalo para Carla",
+   "said": [
+    [
+     "Ayúdame a pensar un regalo para Carla, le gusta la cerámica",
+     "Un taller de torno de una tarde o un juego de esmaltes."
+    ],
+    [
+     "El taller de torno me gusta, lo da Ofelia Rentería en Barranco",
+     "Buena idea. Conviene escribirle a Ofelia con dos semanas de anticipación."
+    ]
+   ]
+  },
+  {
+   "day": "2026-08-17",
+   "title": "Propuesta para Molinos Andinos",
+   "said": [
+    [
+     "Molinos Andinos quiere bajar el precio de la propuesta",
+     "Ofrece quitar el soporte nocturno antes que rebajar el precio base."
+    ],
+    [
+     "Aceptaron sin soporte nocturno, firmamos por 18 mil soles",
+     "Felicitaciones. La propuesta cerrada queda en 18 mil soles sin soporte nocturno."
+    ]
+   ]
+  },
+  {
+   "day": "2026-08-30",
+   "title": "Dolor de espalda",
+   "said": [
+    [
+     "Me duele la espalda cuando programo muchas horas",
+     "Sube la pantalla a la altura de los ojos y párate cada cuarenta minutos."
+    ],
+    [
+     "Voy a comprar una silla Ergomax usada",
+     "Revisa que el pistón no baje solo antes de pagarla."
+    ]
+   ]
+  },
+  {
+   "day": "2026-09-08",
+   "title": "Canal de video",
+   "said": [
+    [
+     "¿Cada cuánto debería publicar en el canal?",
+     "Un video cada dos semanas es sostenible con tu horario."
+    ],
+    [
+     "El video sobre teclados fue el más visto, 12 mil vistas",
+     "Entonces haz una segunda parte comparando interruptores."
+    ]
+   ]
+  },
+  {
+   "day": "2026-09-22",
+   "title": "Cena de aniversario",
+   "said": [
+    [
+     "Busco dónde cenar por el aniversario de mis papás, mi mamá no come mariscos",
+     "Una parrilla o una trattoria van bien. Evita las cebicherías."
+    ],
+    [
+     "Reservé en la trattoria Lucciola para el 9 de octubre",
+     "Hecho. Trattoria Lucciola, 9 de octubre."
+    ]
+   ]
+  },
+  {
+   "day": "2026-10-06",
+   "title": "Mudanza",
+   "said": [
+    [
+     "¿Qué empresa de mudanzas me recomendaron?",
+     "Te la recomendó Hortensia: Mudanzas El Cóndor."
+    ],
+    [
+     "El Cóndor me cobró 450 soles y rompió un espejo",
+     "Puedes reclamarles: tenían seguro por daños incluido."
+    ]
+   ]
+  },
+  {
+   "day": "2026-10-19",
+   "title": "Examen de alemán",
+   "said": [
+    [
+     "Di el examen A2 de alemán y aprobé con 84",
+     "Muy bien. El siguiente paso es el B1."
+    ],
+    [
+     "Greta dice que el B1 me tomará ocho meses",
+     "Con dos clases por semana es un plazo razonable."
+    ]
+   ]
+  },
+  {
+   "day": "2026-11-15",
+   "title": "Impuestos de la tienda",
+   "said": [
+    [
+     "Nicanor me pidió las ventas de octubre en una hoja de cálculo",
+     "Te conviene exportarlas de la tienda en CSV y separarlas por medio de pago."
+    ],
+    [
+     "Le mandé la hoja, dice que falta una boleta de 320 soles",
+     "Búscala en la carpeta Contabilidad; si no está, pídela a la imprenta."
+    ]
+   ]
+  }
+ ],
+ "vault": {
+  "Docker.md": "---\ntags: [infra]\n---\n# Redes\nPara que dos contenedores se vean por nombre tienen que estar en la misma red creada a mano. La red por defecto no resuelve nombres.\n\n# Limpieza\n`docker system prune -a` borra las imágenes sin uso. Antes revisar [[Copias de seguridad]].\n",
+  "Copias de seguridad.md": "# Regla\nTres copias, en dos medios distintos y una fuera de casa.\n\n# Restaurar\nProbar la restauración cada trimestre. La última prueba falló porque faltaba la clave del cifrado; la clave está en la caja fuerte.\n",
+  "Hábitos atómicos.md": "# Idea central\nMejorar un uno por ciento cada día. El hábito se sostiene por identidad, no por metas.\n\n# Apilar hábitos\nPegar el hábito nuevo a uno que ya existe: después del té, diez minutos de alemán. Ver [[Alemán]].\n",
+  "Alemán.md": "# Casos\nEl dativo responde a quién: dem, der, dem, den. Después de mit, nach, bei, seit, von, zu, aus siempre dativo.\n\n# Recursos\nEl libro de la profesora es Netzwerk neu. Practicar con tarjetas de la app Anki.\n",
+  "Curva de aprendizaje.md": "# Repaso espaciado\nRepasar al día siguiente, a los tres días, a la semana y al mes. Olvidamos casi la mitad en la primera hora.\n",
+  "Pan de masa madre.md": "# Proporción\nCien gramos de masa madre por quinientos de harina, setenta por ciento de agua y dos por ciento de sal.\n\n# Horno\nDoscientos treinta grados con vapor veinte minutos, luego destapar.\n",
+  "Python asyncio.md": "# Cancelación\n`asyncio.wait_for` cancela la tarea al vencer el tiempo; `asyncio.wait` no la cancela.\n\n# Hilos\nLo que bloquea va en `asyncio.to_thread`.\n",
+  "Reunión con Molinos Andinos.md": "# Acuerdos\nEntregan el catálogo en Excel. El contacto técnico es Bruno Tapia. Ver [[Faro]].\n\n# Dudas\nFalta definir quién aprueba los cambios de precio.\n",
+  "Fotografía nocturna.md": "# Ajustes\nTrípode, ISO 100, f8 y de diez a treinta segundos. Enfocar a mano en una luz lejana.\n",
+  "Libro El origen del telar.md": "# Resumen\nEl telar de cintura se sujeta al cuerpo de la tejedora. La tensión la pone ella con la espalda.\n\n# Para la tienda\nUsar la historia del telar de cintura en la página de inicio.\n",
+  "Bruno Tapia.md": "# Contacto\nIngeniero de Molinos Andinos. Prefiere llamadas antes de las once. Su anexo es el 415.\n",
+  "Sueño.md": "# Cafeína\nLa cafeína tarda unas seis horas en bajar a la mitad. Nada de té negro después de las cuatro.\n",
+  "Proyectos/faro/PROJECT.md": "---\nname: faro\ntipo: proyecto\nestado: activo\ndescription: Sistema de pedidos para Molinos Andinos\n---\n## Metas\nPrimera versión en producción el 15 de marzo.\n## Contexto\nDjango con SQLite. El servidor lo paga el cliente. Responsable: Ximena Loayza.\n## Tareas\n- [ ] Importar el catálogo de Excel\n- [ ] Aviso por correo cuando un pedido pasa de cinco mil soles\n## Materiales\n- [[Reunión con Molinos Andinos]]\n",
+  "Proyectos/casa-telar/PROJECT.md": "---\nname: casa-telar\ntipo: proyecto\nestado: activo\ndescription: Tienda en línea de tejidos\n---\n## Metas\nCincuenta ventas al mes antes de abril.\n## Contexto\nLas fotos las hace Rosa. El envío fuera de Lima va por Olva.\n## Tareas\n- [ ] Cambiar la pasarela de pago\n",
+  "Proyectos/canal-teclas/PROJECT.md": "---\nname: canal-teclas\ntipo: personal\nestado: activo\ndescription: Canal de video sobre teclados y escritorio\n---\n## Ritmo\nUn video cada dos semanas, se graba el domingo.\n## Metas\nLlegar a cinco mil suscriptores en julio.\n## Contexto\nEl patrocinador es Teclas del Sur, paga por video publicado.\n",
+  "Proyectos/maraton-lima/PROJECT.md": "---\nname: maraton-lima\ntipo: personal\nestado: pausado\ndescription: Correr la maratón de Lima\n---\n## Ritmo\nTres salidas por semana.\n## Metas\nBajar de cuatro horas.\n## Contexto\nEn pausa por una molestia en la rodilla izquierda. El entrenador es Abel Huaranga.\n"
+ },
+ "questions": [
+  {
+   "kind": "significado",
+   "question": "¿qué día le compro un regalo a Carla?",
+   "answer": "14 de mayo"
+  },
+  {
+   "kind": "significado",
+   "question": "¿cuándo me deshice del coche?",
+   "answer": "auto en marzo"
+  },
+  {
+   "kind": "significado",
+   "question": "¿qué día puedo ir al médico?",
+   "answer": "martes por la tarde"
+  },
+  {
+   "kind": "significado",
+   "question": "¿dónde veo la clave de internet?",
+   "answer": "detrás del router"
+  },
+  {
+   "kind": "significado",
+   "question": "¿por qué no Postgres?",
+   "answer": "servidor aparte"
+  },
+  {
+   "kind": "significado",
+   "question": "¿hasta cuándo tengo el alquiler?",
+   "answer": "vence en junio"
+  },
+  {
+   "kind": "significado",
+   "question": "¿cada cuánto le doy el remedio a la mascota?",
+   "answer": "cada doce horas"
+  },
+  {
+   "kind": "significado",
+   "question": "¿a qué hora viajo?",
+   "answer": "seis y diez"
+  },
+  {
+   "kind": "significado",
+   "question": "¿qué plazo nos dieron?",
+   "answer": "primera semana de febrero"
+  },
+  {
+   "kind": "significado",
+   "question": "¿dónde están los recibos?",
+   "answer": "carpeta Contabilidad"
+  },
+  {
+   "kind": "significado",
+   "question": "¿con qué conviene grabar la voz?",
+   "answer": "Shure"
+  },
+  {
+   "kind": "significado",
+   "question": "¿qué idioma estoy estudiando?",
+   "answer": "alemán"
+  },
+  {
+   "kind": "significado",
+   "question": "¿puedo entrenar el fin de semana?",
+   "answer": "cierra los domingos"
+  },
+  {
+   "kind": "significado",
+   "question": "¿cómo nos fue al pitch?",
+   "answer": "inversionistas salió bien"
+  },
+  {
+   "kind": "significado",
+   "question": "¿qué compro para cocinar?",
+   "answer": "ají amarillo"
+  },
+  {
+   "kind": "significado",
+   "question": "¿por qué no subía la app al servidor?",
+   "answer": "cierra antes la VPN"
+  },
+  {
+   "kind": "significado",
+   "question": "¿quién ve la parte gráfica?",
+   "answer": "Rosa"
+  },
+  {
+   "kind": "significado",
+   "question": "¿qué bebo por las mañanas?",
+   "answer": "té verde"
+  },
+  {
+   "kind": "significado",
+   "question": "¿por qué el video salía borroso?",
+   "answer": "luz prendida"
+  },
+  {
+   "kind": "significado",
+   "question": "¿cuál es el límite de envíos?",
+   "answer": "cien correos"
+  },
+  {
+   "kind": "nombre",
+   "question": "¿Qué dije de la vecina Hortensia?",
+   "answer": "llave de repuesto"
+  },
+  {
+   "kind": "nombre",
+   "question": "¿Qué hay en el disco Baúl?",
+   "answer": "copias de seguridad se guardan"
+  },
+  {
+   "kind": "nombre",
+   "question": "¿Cómo me fue con Mudanzas El Cóndor?",
+   "answer": "450 soles"
+  },
+  {
+   "kind": "nombre",
+   "question": "¿Qué reservé en Killa Wasi?",
+   "answer": "tres noches"
+  },
+  {
+   "kind": "nombre",
+   "question": "¿Qué pasó con la trattoria Lucciola?",
+   "answer": "9 de octubre"
+  },
+  {
+   "kind": "nombre",
+   "question": "¿Quién es Bruno Tapia?",
+   "answer": "anexo es el 415"
+  },
+  {
+   "kind": "nombre",
+   "question": "¿Qué dice la nota del dativo?",
+   "answer": "siempre dativo"
+  },
+  {
+   "kind": "nombre",
+   "question": "¿Qué silla Ergomax iba a comprar?",
+   "answer": "silla Ergomax usada"
+  },
+  {
+   "kind": "nombre",
+   "question": "¿Qué puerto usaba nginx?",
+   "answer": "8081"
+  },
+  {
+   "kind": "nombre",
+   "question": "¿Qué saqué en el examen A2?",
+   "answer": "84"
+  },
+  {
+   "kind": "nombre",
+   "question": "¿Quién da el taller de torno?",
+   "answer": "Ofelia Rentería"
+  },
+  {
+   "kind": "nombre",
+   "question": "¿Cómo se usa asyncio.to_thread?",
+   "answer": "bloquea va en"
+  },
+  {
+   "kind": "nombre",
+   "question": "¿Quién patrocina el canal de teclados?",
+   "answer": "Teclas del Sur"
+  },
+  {
+   "kind": "nombre",
+   "question": "¿Por dónde van los envíos de la tienda con Olva?",
+   "answer": "fuera de Lima"
+  },
+  {
+   "kind": "nombre",
+   "question": "¿Qué libro usa la profesora, Netzwerk?",
+   "answer": "Netzwerk neu"
+  },
+  {
+   "kind": "dos saltos",
+   "question": "¿Cuándo vuelve el contador?",
+   "answer": "18 de enero"
+  },
+  {
+   "kind": "dos saltos",
+   "question": "¿Dónde atiende ahora la veterinaria de Toby?",
+   "answer": "Los Álamos 240"
+  },
+  {
+   "kind": "dos saltos",
+   "question": "¿Hasta cuándo está de licencia quien lleva Faro?",
+   "answer": "3 de marzo"
+  },
+  {
+   "kind": "dos saltos",
+   "question": "¿Nos va a subir el costo del servidor de Molinos Andinos?",
+   "answer": "12 por ciento"
+  },
+  {
+   "kind": "dos saltos",
+   "question": "¿Dónde vive el padrino de mi hermana?",
+   "answer": "Arequipa"
+  },
+  {
+   "kind": "dos saltos",
+   "question": "¿Qué día tengo clase con la profesora de alemán?",
+   "answer": "jueves a las siete"
+  },
+  {
+   "kind": "dos saltos",
+   "question": "¿Cómo contacto al abogado que revisó el contrato con Molinos Andinos?",
+   "answer": "solo por correo"
+  },
+  {
+   "kind": "dos saltos",
+   "question": "¿Hasta qué hora encuentro el sábado al mecánico de la moto?",
+   "answer": "cierra a las cuatro"
+  },
+  {
+   "kind": "dos saltos",
+   "question": "¿En qué formato le mando el diseño a quien hizo las tarjetas de la tienda?",
+   "answer": "sangrado de tres"
+  },
+  {
+   "kind": "dos saltos",
+   "question": "¿A qué hora prefiere llamadas el contacto técnico de Molinos Andinos?",
+   "answer": "antes de las once"
+  },
+  {
+   "kind": "dos saltos",
+   "question": "¿Cuándo debe salir a producción el sistema de Molinos Andinos?",
+   "answer": "15 de marzo"
+  },
+  {
+   "kind": "dos saltos",
+   "question": "¿Quién es el entrenador de la maratón que tengo en pausa?",
+   "answer": "Abel Huaranga"
+  },
+  {
+   "kind": "dato que cambió",
+   "question": "¿Cuál es mi banco principal?",
+   "answer": "Caja Horizonte"
+  },
+  {
+   "kind": "dato que cambió",
+   "question": "¿Dónde vivo?",
+   "answer": "Los Cedros 77"
+  },
+  {
+   "kind": "dato que cambió",
+   "question": "¿De cuántas megas es mi internet?",
+   "answer": "600 megas"
+  },
+  {
+   "kind": "dato que cambió",
+   "question": "¿Cuándo es la reunión semanal del equipo?",
+   "answer": "miércoles a las diez"
+  },
+  {
+   "kind": "dato que cambió",
+   "question": "¿Quién se encarga de los pagos?",
+   "answer": "Lucía"
+  },
+  {
+   "kind": "dato que cambió",
+   "question": "¿Con qué programa edito los videos?",
+   "answer": "DaVinci Resolve"
+  },
+  {
+   "kind": "dato que cambió",
+   "question": "¿Cuál es el dominio de la tienda?",
+   "answer": "casatelar.pe"
+  },
+  {
+   "kind": "notas y proyectos",
+   "question": "¿Cada cuánto hay que repasar para no olvidar?",
+   "answer": "a los tres días"
+  },
+  {
+   "kind": "notas y proyectos",
+   "question": "¿Por qué dos contenedores no se ven por nombre?",
+   "answer": "misma red"
+  },
+  {
+   "kind": "notas y proyectos",
+   "question": "¿Qué falló la última vez que probamos restaurar?",
+   "answer": "clave del cifrado"
+  },
+  {
+   "kind": "notas y proyectos",
+   "question": "¿A cuántos grados va el pan?",
+   "answer": "Doscientos treinta grados"
+  },
+  {
+   "kind": "notas y proyectos",
+   "question": "¿Cuándo es lo último que puedo tomar té negro?",
+   "answer": "después de las cuatro"
+  },
+  {
+   "kind": "notas y proyectos",
+   "question": "¿Cómo enfoco de noche con la cámara?",
+   "answer": "a mano en una luz"
+  },
+  {
+   "kind": "notas y proyectos",
+   "question": "¿Cuántas ventas queremos en la tienda?",
+   "answer": "Cincuenta ventas"
+  },
+  {
+   "kind": "notas y proyectos",
+   "question": "¿Qué aviso hay que hacer en el sistema de pedidos?",
+   "answer": "cinco mil soles"
+  },
+  {
+   "kind": "notas y proyectos",
+   "question": "¿Cada cuánto se publica en el canal y qué día se graba?",
+   "answer": "se graba el domingo"
+  },
+  {
+   "kind": "notas y proyectos",
+   "question": "¿Por qué dejé de entrenar para la maratón?",
+   "answer": "rodilla izquierda"
+  }
+ ]
+}

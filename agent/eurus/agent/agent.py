@@ -47,7 +47,7 @@ from eurus.tools import terminal_tool as terminal_tools
 from eurus.tools.acp_tool import RUNNING, acp_tools
 from eurus.tools.files_tool import FileError, load_image, resolve_allowed
 from eurus.tools.memory_search_tool import memory_search as _memory_search
-from eurus.tools.memory_search_tool import open_index
+from eurus.tools.memory_search_tool import open_cognee, open_index
 from eurus.tools.memory_tool import add_note
 from eurus.tools.memory_tool import memory as _memory_action
 from eurus.tools.notes import Notes
@@ -235,6 +235,7 @@ class EurusVoiceAgent(Agent):
         tool_scripts=None,
         projects_dir=None,
         notes: dict | None = None,
+        cognee: dict | None = None,
         only_tools=None,
         tool_search=None,
         embedder_factory=None,
@@ -251,6 +252,7 @@ class EurusVoiceAgent(Agent):
         self.memory_index = open_index(embedder_factory, tool_search["embeddings_id"])
         self._indexing_notes: asyncio.Task | None = None
         self.notes = Notes(projects_dir, embedder_factory, tool_search["embeddings_id"], notes)
+        self.cognee = open_cognee((cognee or {}).get("use", []), self.notes)
         self.search.on_ready = self._search_ready
         self._ready_task = None
         # Only these tools, whatever the contexts say (`pipeline.<llm_provider>.tools`): a small
@@ -349,10 +351,20 @@ class EurusVoiceAgent(Agent):
     async def on_enter(self) -> None:
         if "memory_search" not in self.tools_off:
             self._indexing_notes = asyncio.create_task(self.notes.index_vault())
+            if self.cognee:
+                self.cognee.refresh()
 
     async def on_exit(self) -> None:
         if self._indexing_notes is not None:
             self._indexing_notes.cancel()
+        if self.cognee:
+            await self.cognee.close()
+
+    async def refresh_memory(self) -> None:
+        """What changed in the files, also in what searches them."""
+        await self.memory_index.refresh()
+        if self.cognee:
+            self.cognee.refresh()
 
     def _new_search(self, options: dict, embedder_factory) -> ToolSearch:
         # An ACP brain searches with its own tool search, not ours: the switch only says
@@ -1417,7 +1429,7 @@ class EurusVoiceAgent(Agent):
                 out = await add_note(self.notes.files, self.active_project, title, content)
             else:
                 return "Notes are the user's: they change them. Only 'add' creates new ones."
-        await self.memory_index.refresh()
+        await self.refresh_memory()
         await self.rebuild()
         return out
 
@@ -1446,7 +1458,15 @@ class EurusVoiceAgent(Agent):
             note: Name of a note, to read it whole, or 'Name#Heading'. The rest is ignored.
         """
         return await _memory_search(
-            self.memory_index, query, since, until, conversation, self.notes, where, note
+            self.memory_index,
+            query,
+            since,
+            until,
+            conversation,
+            self.notes,
+            where,
+            note,
+            self.cognee,
         )
 
     @function_tool()

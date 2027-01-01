@@ -98,3 +98,30 @@ async def test_a_name_nobody_said_is_told(index):
     out = await ms.memory_search(index, "el contrato de Forjandi")
     assert "Renueva los contratos" in out and "of the period: Forjandi." in out
     assert "of the period" not in await ms.memory_search(index, "el contrato")
+
+
+class Graph:
+    """Stands for CogneeMemory: what it knows of each dataset."""
+
+    def __init__(self, **known: str) -> None:
+        self.known = known
+
+    async def found(self, dataset: str, query: str, k: int) -> str | None:
+        return self.known.get(dataset)
+
+
+@pytest.mark.asyncio
+async def test_cognee_answers_in_place_of_the_index(index):
+    conversation(3, ("user", "Renueva el contrato"), ("assistant", "Listo."))
+    graph = Graph(memory="El contrato vence en junio")
+    out = await ms.memory_search(index, "contrato de Forjandi", cognee=graph)
+    assert "El contrato vence en junio" in out and "Renueva" not in out
+    assert "of the period: Forjandi." in out
+
+
+@pytest.mark.asyncio
+async def test_the_index_answers_what_cognee_cannot(index):
+    conversation(3, ("user", "Renueva el contrato"), ("assistant", "Listo."))
+    assert "Renueva" in await ms.memory_search(index, "contrato", cognee=Graph())
+    dated = await ms.memory_search(index, "contrato", since="7", cognee=Graph(memory="otro"))
+    assert "Renueva" in dated and "otro" not in dated
