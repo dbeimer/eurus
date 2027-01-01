@@ -57,7 +57,6 @@ mod mac {
         let handler: RcBlock<dyn Fn(Bool) -> Bool> = RcBlock::new(move |muted: Bool| -> Bool {
             let muted = muted.as_bool();
             let replay = now_ms().saturating_sub(STARTED_MS.load(Ordering::SeqCst)) < REPLAY_MS;
-            eprintln!("[eurus] AirPods: gesto muted={muted} replay={replay} last={}", LAST_SET.load(Ordering::SeqCst)); // DEBUG temporal
             if !replay && LAST_SET.swap(muted as i8, Ordering::SeqCst) != muted as i8 {
                 on_change(muted);
             } else if replay {
@@ -87,7 +86,6 @@ mod mac {
             if !ok.as_bool() {
                 eprintln!("[eurus] AirPods: no se pudo registrar el gesto de silencio");
             } else {
-                eprintln!("[eurus] AirPods: manejador registrado"); // DEBUG temporal
             }
         });
     }
@@ -155,7 +153,6 @@ mod mac {
                     return;
                 }
                 STARTED_MS.store(now_ms(), Ordering::SeqCst);
-                eprintln!("[eurus] AirPods: captura abierta"); // DEBUG temporal
                 watch_config(&engine);
                 *slot = Some(engine);
                 register();
