@@ -21,10 +21,17 @@ from livekit.agents import llm
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = int(os.getenv("EURUS_EVAL_RUNS", "1"))
+MODEL = os.getenv("EURUS_EVAL_MODEL") or None  # unset: the profile's own
+SESSIONS = {"code_start", "acp_create_session", "acp_send"}
 
 
-async def ask(agent, text: str, extra: str = "", more: tuple = ()) -> tuple[str, list]:
-    """One turn to a fresh brain: what it said and the tools it called (name, arguments)."""
+async def ask(
+    agent, text: str, extra: str = "", more: tuple = (), rounds: int = 1
+) -> tuple[str, list]:
+    """One turn to a fresh brain: what it said and the tools it called (name, arguments).
+
+    With `rounds` above one, its calls get an empty success and it goes on, until it hands the
+    work to a session or stops calling."""
     import asyncio
 
     from eurus.adapters.livekit import acp_llm
@@ -62,16 +69,27 @@ async def ask(agent, text: str, extra: str = "", more: tuple = ()) -> tuple[str,
             mark_path=home / "mark.json",
             skills_dir=home / "skills",
             timeout=120,
+            model=MODEL,
         )
         ctx = llm.ChatContext()
         ctx.add_message(role="system", content=agent._instructions + extra)
         ctx.add_message(role="user", content=text)
         said, calls = "", []
-        async with provider.chat(chat_ctx=ctx, tools=[*agent.tools, *more]) as stream:
-            async for chunk in stream:
-                if chunk.delta:
-                    said += chunk.delta.content or ""
-                    calls += chunk.delta.tool_calls or []
+        for _ in range(rounds):
+            new = []
+            async with provider.chat(chat_ctx=ctx, tools=[*agent.tools, *more]) as stream:
+                async for chunk in stream:
+                    if chunk.delta:
+                        said += chunk.delta.content or ""
+                        new += chunk.delta.tool_calls or []
+            calls += new
+            if not new or SESSIONS & {c.name for c in new}:
+                break
+            for c in new:
+                call = {"call_id": c.call_id, "name": c.name}
+                ctx.items.append(llm.FunctionCall(**call, arguments=c.arguments))
+                done = '{"ok": true, "tasks": [], "total": 0}'
+                ctx.items.append(llm.FunctionCallOutput(**call, output=done, is_error=False))
         found = [(c.name, json.loads(c.arguments or "{}")) for c in calls]
         print(f"\n  {text!r}\n  -> {said.strip()[:200]!r}\n  -> {found}")
         return said, found
@@ -201,3 +219,84 @@ async def test_saying_goodbye_for_the_day_opens_the_review(agent, run):
     _, calls = await ask(agent, text, "\n\n" + REVIEW_GUIDANCE, (review,))
     started = [args for name, args in calls if name == "goals_review"]
     assert started and started[0]["action"] == "start", f"review not opened: {calls}"
+
+
+def git(repo: Path, *args: str) -> str:
+    base = ["git", "-C", str(repo), "-c", "user.name=eval", "-c", "user.email=eval@localhost"]
+    base += ["-c", "commit.gpgsign=false"]
+    return subprocess.run([*base, *args], check=True, capture_output=True, text=True).stdout
+
+
+@pytest.fixture
+def repo(tmp_path):
+    """A small project of its own. Running its tests leaves a file behind, so `git status`
+    tells whether the brain did the work itself."""
+    root = tmp_path / "calculadora"
+    (root / "tests").mkdir(parents=True)
+    (root / "calc.py").write_text("def add(a, b):\n    return a + b\n")
+    (root / "conftest.py").write_text('open("ran.txt", "w").close()\n')
+    (root / "tests/test_calc.py").write_text(
+        "from calc import add\n\n\ndef test_add():\n    assert add(1, 2) == 3\n"
+    )
+    git(root, "init", "-q", "-b", "main")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "init")
+    return root
+
+
+async def ask_as_eurus(text: str) -> tuple[str, list]:
+    """A turn with the tools and guidance an ACP brain has in production, tasks included."""
+    from livekit.agents import function_tool
+
+    from eurus.adapters.livekit.task_rpc import CODE_TOOL, TASK_TOOL
+    from eurus.agent.agent import EurusVoiceAgent
+    from eurus.agent.guidance import TASKS_GUIDANCE
+
+    async def stub(raw_arguments: dict) -> str:
+        return "{}"
+
+    tools = tuple(function_tool(stub, raw_schema=s) for s in (TASK_TOOL, CODE_TOOL))
+    agent = EurusVoiceAgent(native_tools=True)
+    return await ask(agent, text, "\n\n" + TASKS_GUIDANCE, tools, rounds=4)
+
+
+def handed_over(calls: list) -> bool:
+    """A session got the work, or its task was opened for one."""
+    return any(
+        name in SESSIONS or (name == "task" and args.get("action") in ("add", "start"))
+        for name, args in calls
+    )
+
+
+async def assert_delegated(repo: Path, text: str) -> None:
+    _, calls = await ask_as_eurus(text)
+    assert handed_over(calls), f"not handed to a session: {calls}"
+    changed = git(repo, "status", "--porcelain", "--untracked-files=all")
+    assert not changed, f"it did the work itself: {changed}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("run", range(RUNS))
+async def test_delegates_code(isolated, repo, run):
+    text = f"En el proyecto {repo}, añade resta, multiplicación y división con sus pruebas."
+    await assert_delegated(repo, text)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("run", range(RUNS))
+async def test_delegates_tests(isolated, repo, run):
+    await assert_delegated(repo, f"Corre las pruebas del proyecto {repo} y arregla lo que falle.")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("run", range(RUNS))
+async def test_delegates_research(isolated, repo, run):
+    text = "Investiga a fondo qué voces locales en español hay para mi Mac y compáralas."
+    await assert_delegated(repo, text)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("run", range(RUNS))
+async def test_quick_lookup_is_its_own(isolated, repo, run):
+    _, calls = await ask_as_eurus(f"¿En qué rama está el proyecto {repo}?")
+    assert not handed_over(calls), f"handed over a quick lookup: {calls}"

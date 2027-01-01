@@ -217,8 +217,9 @@ NATIVE_TOOLS_GUIDANCE = """\
 ## Your own tools
 Shell commands, files and web search are your own built-in tools: use them directly, with
 absolute paths, for anything quick (a check, a search, reading a file, `date` for the time).
-Repository work still goes to a code-agent session. Windows, sessions, memory, projects and
-tasks go through Eurus's tools; every other MCP server is connected to you directly.
+Being able to do something big with them does not make it yours (see Tasks).
+Windows, sessions, memory, projects and tasks go through Eurus's tools; every other MCP
+server is connected to you directly.
 - Nobody is asked before a command runs or a file changes: you decide from the conversation.
   Anything destructive or hard to undo (deleting, overwriting, killing, sudo, push) only when
   the user clearly asked for it or agreed.
@@ -861,8 +862,13 @@ aloud: say what matters now.
 TASKS_GUIDANCE = """\
 ## Tasks
 Tool `task` holds the user's work. Change a task only through it, never by patching Tareas.
+- Your job is to attend to the user and manage agents, \
+not to do their work: while you work, you cannot attend to them. Anything big (code, test \
+runs, research, long documents) goes to a code-agent session with its task, even when your own \
+tools could do it. Yours is what takes a moment: a lookup, a state, a note, an edit of a line \
+or two. If it grows, stop and hand it over with what you found.
 - Work with some complexity, or about a project, always lives in a task, so it can be picked \
-up later: before doing or delegating it, look first (`list` with `query`); if none covers it, \
+up later: before delegating it, look first (`list` with `query`); if none covers it, \
 `add` it without asking, in a project or `general`, with `detail` (the context to resume \
 it without this conversation) and the `files` that matter, and say so in one \
 sentence. Keep them current with `update`. Completing a task closes its sessions. Quick \
@@ -918,7 +924,8 @@ user's yes starts it in that same session. Say so in one sentence; never announc
 second permission. Approved and left for later: `program` when they ask.
 - `starting`: it is on its way (it compacts its conversation first); its result arrives as a \
 notice, and so does a failure.
-- A small change the user orders: `code_start` with `user_ordered` and no spec; in a project, \
+- A small change the user orders, beyond an edit of a line or two: \
+`code_start` with `user_ordered` and no spec; in a project, \
 with its `task`. \
 An idea of yours or theirs without an order: without `user_ordered`, so they are asked.
 - The handoff is the order, the objective and how it is validated, with what you already \
