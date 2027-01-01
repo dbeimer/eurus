@@ -17,9 +17,9 @@ async def test_pipeline_uses_local_stt_and_preserves_configurable_cloud_componen
     monkeypatch.setattr(voice_session.inference, "TurnDetector", eot)
     session = Mock()
     monkeypatch.setattr(voice_session, "AgentSession", session)
-    llm, tts, realtime = Mock(), Mock(), Mock()
+    llm, realtime = Mock(), Mock()
     monkeypatch.setattr(voice_session.openai, "LLM", llm)
-    monkeypatch.setattr(voice_session.openai, "TTS", tts)
+    monkeypatch.setattr(voice_session, "load_tts", AsyncMock())
     monkeypatch.setattr(voice_session.openai.realtime, "RealtimeModel", realtime)
     await voice_session.create_session(
         {
@@ -51,6 +51,19 @@ async def test_pipeline_uses_local_stt_and_preserves_configurable_cloud_componen
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "llm, expected",
+    [({}, "gpt-realtime-2.1"), ({"model": "custom-realtime"}, "custom-realtime")],
+)
+async def test_realtime_names_its_model(monkeypatch, llm, expected):
+    realtime = Mock()
+    monkeypatch.setattr(voice_session.openai.realtime, "RealtimeModel", realtime)
+    monkeypatch.setattr(voice_session, "AgentSession", Mock())
+    await voice_session.create_session({"llm": llm}, "realtime")
+    assert realtime.call_args.kwargs["model"] == expected
+
+
+@pytest.mark.asyncio
 async def test_invalid_mode_fails_before_starting_models():
     with pytest.raises(ValueError, match="desconocido"):
         await voice_session.create_session({}, "invalid")
@@ -67,7 +80,7 @@ async def test_pipeline_noise_settings_can_be_overridden(monkeypatch):
     monkeypatch.setattr(voice_session.inference, "VAD", vad)
     monkeypatch.setattr(voice_session, "AgentSession", session)
     monkeypatch.setattr(voice_session.openai, "LLM", Mock())
-    monkeypatch.setattr(voice_session.openai, "TTS", Mock())
+    monkeypatch.setattr(voice_session, "load_tts", AsyncMock())
     await voice_session.create_session(
         {
             "pipeline": {
@@ -87,14 +100,12 @@ async def test_pipeline_noise_settings_can_be_overridden(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("provider", ["openai", "elevenlabs"])
-async def test_cloud_tts_selection_does_not_load_phonon(monkeypatch, provider):
+async def test_cloud_tts_selection_does_not_load_phonon(monkeypatch):
     import livekit.plugins
 
     monkeypatch.setenv("EURUS_ELEVENLABS_API_KEY", "test-not-used")
     speech = Mock(aclose=AsyncMock())
     selected = Mock(return_value=speech)
-    monkeypatch.setattr(voice_session.openai, "TTS", selected)
     plugin = SimpleNamespace(TTS=selected)
     monkeypatch.setitem(sys.modules, "livekit.plugins.elevenlabs", plugin)
     monkeypatch.setattr(livekit.plugins, "elevenlabs", plugin, raising=False)
@@ -107,7 +118,7 @@ async def test_cloud_tts_selection_does_not_load_phonon(monkeypatch, provider):
         Mock(return_value=Mock(load=AsyncMock(), aclose=AsyncMock())),
     )
     monkeypatch.setattr(voice_session.inference, "VAD", Mock(return_value=Mock(aclose=AsyncMock())))
-    acquired = await voice_session._load_voice({"pipeline": {"tts_provider": provider}})
+    acquired = await voice_session._load_voice({"pipeline": {"tts_provider": "elevenlabs"}})
     try:
         assert acquired[1] is speech
         selected.assert_called_once()
@@ -124,7 +135,7 @@ async def test_pipeline_selects_mlx_whisper_with_configured_options(monkeypatch)
     monkeypatch.setattr(voice_session, "AgentSession", session)
     monkeypatch.setattr(voice_session.inference, "VAD", Mock())
     monkeypatch.setattr(voice_session.openai, "LLM", Mock())
-    monkeypatch.setattr(voice_session.openai, "TTS", Mock())
+    monkeypatch.setattr(voice_session, "load_tts", AsyncMock())
     await voice_session.create_session(
         {"pipeline": {"stt_provider": "mlx_whisper", "mlx_whisper": {"model": "base"}}},
         "pipeline",
@@ -146,7 +157,7 @@ async def test_vad_turn_detection_skips_the_local_model(monkeypatch):
     monkeypatch.setattr(voice_session.inference, "VAD", Mock())
     monkeypatch.setattr(voice_session, "AgentSession", session)
     monkeypatch.setattr(voice_session.openai, "LLM", Mock())
-    monkeypatch.setattr(voice_session.openai, "TTS", Mock())
+    monkeypatch.setattr(voice_session, "load_tts", AsyncMock())
     await voice_session.create_session({"pipeline": {"turn_detection": "vad"}}, "pipeline")
     eot.assert_not_called()
     assert session.call_args.kwargs["turn_handling"]["turn_detection"] == "vad"
@@ -204,7 +215,7 @@ async def test_swap_voice_in_text_mode_replaces_the_deferred_resources():
     agent = SimpleNamespace(update_options=Mock())
     old = VoiceResources(AsyncMock(), tts_streaming=True)
     session = SimpleNamespace(current_agent=agent, _eurus_voice=old, _eurus_components=(1,))
-    await voice_session.swap_voice(session, {"pipeline": {"tts_provider": "openai"}})
+    await voice_session.swap_voice(session, {"pipeline": {"tts_provider": "elevenlabs"}})
     assert old.closed and session._eurus_voice is not old
     assert session._eurus_voice.tts_streaming is False  # follows the new engine
     assert agent.update_options.call_args.kwargs["tts"] is session._eurus_voice.tts

@@ -51,9 +51,9 @@ async def test_text_mode_does_not_start_the_helper_but_knows_both_are_streaming(
 
 @pytest.mark.asyncio
 async def test_unknown_stt_provider_message_lists_macos_stt(monkeypatch):
-    monkeypatch.setenv("EURUS_OPENAI_API_KEY", "unused")
+    monkeypatch.setattr(factory, "load_tts", AsyncMock())
     with pytest.raises(ValueError, match="macos_stt"):
-        await factory._load_voice({"pipeline": {"tts_provider": "openai", "stt_provider": "x"}})
+        await factory._load_voice({"pipeline": {"stt_provider": "x"}})
 
 
 def test_importing_the_adapters_loads_no_native_or_other_engines():
