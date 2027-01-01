@@ -76,8 +76,9 @@
   /* The same line as an element's border: `1px solid transparent` on that side, plus this border-image. */
   --eu-line: var(--eu-dashes) 1 0;
   --eu-line-y: repeating-linear-gradient(rgb(var(--ink) / 0.2) 0 6px, transparent 6px 10px) 0 1;
-  /* The open row of a sidebar: the content box's own tint; on dark, the same dark, more see-through. */
-  --eu-side-on: color-mix(in srgb, var(--app-bg-overlay, rgb(var(--paper) / 0.35)) 75%, transparent);
+  --eu-pane: var(--app-bg-overlay, rgb(var(--paper) / 0.35)); /* the content box's tint */
+  /* The open row of a right bar laid over the pane: the content box's own tint; on dark, the same dark, more see-through. */
+  --eu-side-on: color-mix(in srgb, var(--eu-pane) 75%, transparent);
   --eu-gap: 9px; /* design rule: the margin between boxes and containers */
   --color-bg: rgb(var(--paper));
   --color-surface: rgb(var(--paper-solid) / 0.95);
@@ -148,7 +149,7 @@
     --paper-aside: 246 246 246;
     --paper-nav: 246 246 246;
     --color-surface-active: rgb(var(--paper) / 0.75);
-    --eu-side-on: var(--app-bg-overlay, rgb(var(--paper) / 0.35));
+    --eu-side-on: var(--eu-pane);
     --eu-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='rgba(0, 0, 0, 0.6)' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     --color-danger: rgba(220, 38, 38, 0.85);
     --color-right: rgb(21 128 61); --color-wrong: rgb(200 75 75);
@@ -324,14 +325,14 @@ html.eu-framed #root::before {
   background-image: var(--eu-grain);
   background-size: 160px 160px;
 }
-.eu-split-main, .eu-box { position: relative; isolation: isolate; border-radius: 12px; overflow: hidden; background: var(--app-bg-overlay, rgb(var(--paper) / 0.35)); }
+.eu-split-main, .eu-box { position: relative; isolation: isolate; border-radius: 12px; overflow: hidden; background: var(--eu-pane); }
 .eu-split-main { margin: var(--eu-gap); }
 /* A window with tabs: its header sits on the native glass, level with the lights, and the box
    (its tint and its rim light) starts under the title bar. */
 .eu-split-main.eu-tabbed { background: none; --eu-box-top: calc(var(--eu-titlebar) - var(--eu-gap)); }
 .eu-split-main.eu-tabbed::before {
   content: ""; position: absolute; inset: var(--eu-box-top) 0 0; z-index: -1; border-radius: inherit; pointer-events: none;
-  background: var(--app-bg-overlay, rgb(var(--paper) / 0.35));
+  background: var(--eu-pane);
 }
 .eu-box { margin: var(--eu-gap) var(--eu-gap) 0; display: flex; flex-direction: column; } /* the header inside, the footer below on the glass */
 .eu-box:last-child { margin-bottom: var(--eu-gap); }
@@ -339,7 +340,7 @@ html.eu-framed #root::before {
 .eu-split-side:not(.eu-split-aside) > .eu-split-lights { justify-content: flex-end; padding-right: var(--eu-gap); }
 /* Left sidebar: its rows sit --eu-gap from the window edge and from the pane (the sidebar's own
    padding is the gap, so the pane adds none on that side). */
-.eu-split-side:not(.eu-split-aside) > .eu-split-scroll { padding-left: var(--eu-gap); padding-right: var(--eu-gap); }
+.eu-split-side:not(.eu-split-aside) > .eu-split-scroll { margin-top: calc(-1 * var(--eu-gap)); padding: var(--eu-gap) var(--eu-gap) 12px; } /* it clips: room above for the first row's curve */
 .eu-split-side:not(.eu-split-aside) + .eu-split-main { margin-left: 0; }
 /* Right bar, same rule: its content sits --eu-gap from the pane and from the window edge, and the
    gap (its own left padding) resizes it, no line of its own. */
@@ -482,6 +483,9 @@ html.eu-framed #root > .eu-card { background: none; }
    gaps and dock sit on the native glass with the grain (the card's own pseudos are its rim
    lights, which go round each box). */
 .eu-split-main.eu-tabbed::after { top: var(--eu-box-top); }
+/* No ring on the side of the left sidebar: it would draw a line between the open row and the pane. */
+.eu-split-side:not(.eu-split-aside) + .eu-split-main::after { padding-left: 0; }
+@media (min-width: 861px) { .eu-split-main:has(+ .eu-split-aside)::after { padding-right: 0; } } /* the right bar, same rule */
 .eu-agents [data-box] { isolation: isolate; background: var(--app-bg-overlay, rgb(var(--paper) / 0.35)); }
 .eu-agents [data-box] > .eu-card { border-radius: 12px; }
 .eu-agents [data-solo] > .eu-card::before, .eu-agents [data-solo] > .eu-card::after { display: block; }
@@ -848,7 +852,6 @@ html.eu-framed #root > .eu-card { background: none; }
 .eu-side-row > svg { flex-shrink: 0; color: rgb(var(--ink) / 0.55); }
 .eu-side-row > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .eu-side-row:hover, .eu-side-row[data-picked="true"] { background: rgb(var(--ink) / 0.06); }
-.eu-side-row[aria-current="true"] { background: var(--eu-side-on); }
 .eu-side-row:focus-visible { outline: 1.5px solid rgb(var(--ink) / 0.6); outline-offset: -1px; }
 .eu-side-lists { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; }
 .eu-side-lists h4 { margin: 18px 8px 6px; font-size: 11px; font-weight: 500; color: rgb(var(--ink) / 0.45); }
@@ -916,9 +919,11 @@ html.eu-framed #root > .eu-card { background: none; }
 .eu-side-group-head > small { font-size: 11px; font-variant-numeric: tabular-nums; color: rgb(var(--ink) / 0.35); }
 .eu-side-group-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.18s ease; }
 .eu-side-group-body[inert] { grid-template-rows: 0fr; }
-.eu-side-group-body > div { min-height: 0; overflow: hidden; }
+/* Clipped by a path, not by overflow: open, it leaves room for the curves of the open row and its reach to the pane. */
+.eu-side-group-body > div { min-height: 0; min-width: 0; clip-path: inset(calc(-1 * var(--eu-gap))); transition: clip-path 0.18s ease; }
+.eu-side-group-body[inert] > div { clip-path: inset(0); }
 .eu-side-group-body .eu-side-row { padding-left: 26px; }
-@media (prefers-reduced-motion: reduce) { .eu-side-group-body, .eu-side-group-head > svg { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .eu-side-group-body, .eu-side-group-body > div, .eu-side-group-head > svg { transition: none; } }
 /* An agent's state without colour: working turns, waiting for the user shines, the rest is a dim dot. */
 .eu-side-state { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--ink) / 0.3); }
 .eu-side-state:is([data-state="working"], [data-state="starting"]) {
@@ -998,7 +1003,6 @@ html.eu-framed #root > .eu-card { background: none; }
   width: calc(100% + 12px);
 }
 .eu-info-task:hover { background: rgb(var(--ink) / 0.06); }
-.eu-info-task[aria-current="true"] { background: var(--eu-side-on); }
 .eu-info-task > i { width: 6px; height: 6px; border-radius: 50%; background: rgb(var(--ink) / 0.3); }
 .eu-info-task > i:is([data-state="working"], [data-state="starting"]) { background: rgb(var(--ink)); animation: eu-breathe 1.2s ease-in-out infinite; }
 .eu-info-task > i[data-state="needs_permission"] { background: rgb(var(--ink)); box-shadow: 0 0 6px rgb(var(--ink) / 0.7); }
@@ -1219,7 +1223,8 @@ html.eu-framed #root > .eu-card { background: none; }
 /* Reduce Transparency: opaque surfaces instead of vibrancy (all windows). */
 @media (prefers-reduced-transparency: reduce) {
   #root, html.eu-framed #root { background: rgb(var(--paper-solid)); }
-  .eu-split-main, .eu-box, .eu-agents [data-box] { background: rgb(var(--paper-pop)); }
+  :root { --eu-pane: rgb(var(--paper-pop)); }
+  .eu-agents [data-box] { background: var(--eu-pane); }
   .eu-slash, .eu-slash-preview { background: rgb(var(--paper-pop)); -webkit-backdrop-filter: none; backdrop-filter: none; }
   .eu-well { background: rgb(var(--paper-nav)); }
 }
@@ -1439,7 +1444,37 @@ html.eu-framed #root > .eu-card { background: none; }
 .eu-split-main > .eu-header .eu-head-end > .eu-menu { order: 1; margin-right: 8px; }
 /* Sidebar rows (a settings section, a saved session…): full width, left aligned. */
 .eu-split-scroll > .eu-tab { width: 100%; height: 28px; justify-content: flex-start; border-radius: 8px; padding: 0 8px; font-weight: 500; flex-shrink: 0; }
-.eu-split-scroll > .eu-tab[data-active="true"] { background: var(--eu-side-on); }
+/* The open row joins the pane like a tab: it crosses the gap up to the pane, in the pane's tint, and
+   two curves as big as the gap (so they never reach the rows next to it) open into the pane. It
+   touches the pane without overlapping it: two see-through tints on top of each other show a band. */
+.eu-side-lists { margin-right: calc(-1 * var(--eu-gap)); padding-right: var(--eu-gap); } /* it scrolls, so it clips: reach the pane */
+.eu-side-lists, .eu-split-scroll { overflow-x: hidden; } /* the reach must not scroll sideways */
+:is(.eu-side-lists .eu-side-row[aria-current="true"], .eu-split-scroll > .eu-tab[data-active="true"]) {
+  width: calc(100% + var(--eu-gap)); padding-right: calc(8px + var(--eu-gap)); border-radius: 8px 0 0 8px;
+}
+/* Right bar: the whole task row (its circle and its cross too). Only what the pane shows joins it, one
+   row at a time: the task itself ("page"), mirrored; with its session in the pane ("true"), just marked. */
+.eu-info :has(> .eu-info-task[aria-current="true"]) { border-radius: 8px; background: var(--eu-side-on); }
+.eu-info :has(> .eu-info-task[aria-current="page"]) {
+  --eu-join: 100%; margin-left: calc(-1 * var(--eu-gap)); padding-left: var(--eu-gap); border-radius: 0 8px 8px 0;
+}
+.eu-info-task[aria-current], .eu-info-task[aria-current]:hover { background: none; }
+:is(.eu-side-lists .eu-side-row[aria-current="true"], .eu-split-scroll > .eu-tab[data-active="true"], .eu-info :has(> .eu-info-task[aria-current="page"])) { position: relative; background: var(--eu-pane); transition: none; }
+:is(.eu-side-lists .eu-side-row[aria-current="true"], .eu-split-scroll > .eu-tab[data-active="true"], .eu-info :has(> .eu-info-task[aria-current="page"]))::before,
+:is(.eu-side-lists .eu-side-row[aria-current="true"], .eu-split-scroll > .eu-tab[data-active="true"], .eu-info :has(> .eu-info-task[aria-current="page"]))::after {
+  content: ""; position: absolute; right: 0; width: var(--eu-gap); height: var(--eu-gap); pointer-events: none;
+}
+:is(.eu-side-lists .eu-side-row[aria-current="true"], .eu-split-scroll > .eu-tab[data-active="true"], .eu-info :has(> .eu-info-task[aria-current="page"]))::before {
+  bottom: 100%; background: radial-gradient(circle at var(--eu-join, 0) 0, transparent calc(var(--eu-gap) - 0.5px), var(--eu-pane) var(--eu-gap));
+}
+:is(.eu-side-lists .eu-side-row[aria-current="true"], .eu-split-scroll > .eu-tab[data-active="true"], .eu-info :has(> .eu-info-task[aria-current="page"]))::after {
+  top: 100%; background: radial-gradient(circle at var(--eu-join, 0) 100%, transparent calc(var(--eu-gap) - 0.5px), var(--eu-pane) var(--eu-gap));
+}
+.eu-info :has(> .eu-info-task[aria-current="page"])::before, .eu-info :has(> .eu-info-task[aria-current="page"])::after { right: auto; left: 0; }
+@media (max-width: 860px) { /* the bar lies over the pane: nothing to join */
+  .eu-info :has(> .eu-info-task[aria-current="page"]) { margin-left: 0; padding-left: 0; border-radius: 8px; background: var(--eu-side-on); }
+  .eu-info :has(> .eu-info-task[aria-current="page"])::before, .eu-info :has(> .eu-info-task[aria-current="page"])::after { display: none; }
+}
 .eu-split-rule { height: 0.5px; margin: 8px; background: var(--color-edge-soft); flex-shrink: 0; }
 
 /* «Flujos»: the canvas takes the pane, the inspector is a column of fields on its right. */

@@ -873,7 +873,7 @@ const InputWindow: React.FC = () => {
   }
   const commands: Record<string, () => void> = {
     ...APP_COMMANDS,
-    '/new': () => { setAgentId(null); resetVoiceContext().finally(() => clearConversationLocal()) },
+    '/new': () => { openSession(null); resetVoiceContext().finally(() => clearConversationLocal()) },
     '/compact': () => compact(),
     '/historial': () => setSideOpen(true),
     '/mapa': () => setShowMap((v) => !v),
@@ -1280,11 +1280,11 @@ const InputWindow: React.FC = () => {
       {expanded && (
         <EuSplit
           sideLabel="Conversaciones y agentes"
-          side={sideOpen ? <EurusSidebar agents={agents} open={agent?.session ?? null} onOpen={openSession} onNew={commands['/new']}
+          side={sideOpen ? <EurusSidebar agents={agents} open={agent?.session ?? null} talking={!agent && !taskRef} onOpen={openSession} onNew={commands['/new']}
             conversations={conversations} opening={opening} onConversation={openConversation} onNewAgent={newAgent} onDeleted={loadConversations} call={callControls} /> : null}
           sideBar={sideToggle}
           // A task's session shows the task beside its chat; its details come with «Detalles».
-          aside={tasksOpen ? <TasksBar current={taskRef} onOpen={(t) => openTask(t.ref, [t.session, ...t.codeSessions].find((id) => agents.some((a) => a.session === id)) ?? null)} />
+          aside={tasksOpen ? <TasksBar current={taskRef} shown={!agent} onOpen={(t) => openTask(t.ref, [t.session, ...t.codeSessions].find((id) => agents.some((a) => a.session === id)) ?? null)} />
             : detailsOpen ? (agent ? <div ref={setInfoSlot} className="eu-info-slot" /> : <EurusInfo />)
               : agent ? taskView : null}
           asideBar={infoToggle}
