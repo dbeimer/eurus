@@ -1,7 +1,9 @@
 import asyncio
+import os
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
 
+from eurus.adapters.cognee_memory import CogneeMemory, documents
 from eurus.adapters.memory_index import DatedText, Hit, MemoryIndex, Sources, stamp_of
 from eurus.application import context_files
 from eurus.config import paths
@@ -11,6 +13,7 @@ from eurus.tools.recall_tool import TOOL_LIMIT, TOOL_PREVIEW, offload
 
 ARCHIVE = "archive"
 MAX_LISTED = 20
+COGNEE_PASSAGES = {"memory": 6, "notes": 3}
 SPEAKERS = {"user": "Usuario", "assistant": "Eurus", "summary": "Resumen"}
 UNSAID_NOTE = (
     "(In no saved text of the period: {words}. The matches only resemble the question: a name in"
@@ -23,6 +26,17 @@ def open_index(
     embedder_factory: Callable[[], object] | None = None, model: str = ""
 ) -> MemoryIndex:
     return MemoryIndex(paths.MEMORY_INDEX_PATH, searchable, embedder_factory, model)
+
+
+def open_cognee(use: list[str], notes: Notes) -> CogneeMemory | None:
+    datasets = {
+        "memory": lambda: documents(searchable(), split=ARCHIVE),
+        "notes": lambda: documents(notes.files.sources()),
+    }
+    if not use:
+        return None
+    key = os.environ.get("EURUS_ANTHROPIC_API_KEY", "")
+    return CogneeMemory(paths.COGNEE_DIR, {name: datasets[name] for name in use}, key)
 
 
 def searchable() -> Sources:
@@ -87,18 +101,25 @@ async def memory_search(
     notes: Notes | None = None,
     where: str = "",
     note: str = "",
+    cognee: CogneeMemory | None = None,
 ) -> str:
     if conversation:
         answer = _whole(conversation)
     elif note and notes:
         answer = await asyncio.to_thread(notes.read, note)
     else:
-        answer = await _answer(index, query, since, until, notes, where)
+        answer = await _answer(index, query, since, until, notes, where, cognee)
     return offload(answer, preview=TOOL_PREVIEW, limit=TOOL_LIMIT)
 
 
 async def _answer(
-    index: MemoryIndex, query: str, since: str, until: str, notes: Notes | None, where: str
+    index: MemoryIndex,
+    query: str,
+    since: str,
+    until: str,
+    notes: Notes | None,
+    where: str,
+    cognee: CogneeMemory | None,
 ) -> str:
     try:
         start, end = _midnight(since), _midnight(until, days_later=1)
@@ -109,19 +130,36 @@ async def _answer(
         if notes and where == "notes":
             return f"{today} {await notes.changed(start, end)}"
         return f"{today} {await _period(index, start, end)}"
+    graph = None if since or until else cognee  # cognee has no search by dates
     if notes and where == "notes":
-        in_notes, by_meaning = await notes.found(query, start, end)
+        in_notes, by_meaning = await _from(graph, "notes", query, notes.index), True
+        if not in_notes:
+            in_notes, by_meaning = await notes.found(query, start, end)
         found = [in_notes or "Nothing found in the user's notes."]
     else:
         in_notes = ""
         if notes and where != "memory":
-            in_notes, _ = await notes.found(query, start, end, sections=3, linked=1)
-        hits, by_meaning = await index.search(query, start, end, k=3 if in_notes else 6)
-        found = ["Best matches first:", *map(_hit_text, hits)] if hits else ["Nothing found."]
+            in_notes = await _from(graph, "notes", query, notes.index)
+            if not in_notes:
+                in_notes, _ = await notes.found(query, start, end, sections=3, linked=1)
+        if in_memory := await _from(graph, "memory", query, index):
+            by_meaning, found = True, [in_memory]
+        else:
+            hits, by_meaning = await index.search(query, start, end, k=3 if in_notes else 6)
+            found = ["Best matches first:", *map(_hit_text, hits)] if hits else ["Nothing found."]
         found += [in_notes] if in_notes else []
     if unsaid := await _unsaid(index, query, start, end, notes, where):
         found.append(UNSAID_NOTE.format(words=", ".join(unsaid)))
     return "\n\n".join([today, *found, *([] if by_meaning else [WORDS_ONLY_NOTE])])
+
+
+async def _from(cognee: CogneeMemory | None, dataset: str, query: str, index: MemoryIndex) -> str:
+    """What cognee's graph has of it. Empty: the index searches."""
+    known = await cognee.found(dataset, query, COGNEE_PASSAGES[dataset]) if cognee else None
+    if not known:
+        return ""
+    await index.prepare()  # `_unsaid` reads its words
+    return f"In the user's {dataset}:\n{known}"
 
 
 async def _unsaid(

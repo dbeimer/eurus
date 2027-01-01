@@ -149,6 +149,7 @@ actualiza en sitio lo que el componente ya lee en cada uso:
 | `dataset` | `enabled`, `keep_days`, `max_mb` | `dataset.configure` (docs/dataset.md). El plazo se aplica al arrancar. |
 | `tool_search` | `enabled`, `top_k`, `skills`, `learn_examples`, `core`, `locked` | `agent.configure_tool_search`: índice nuevo y `rebuild()` (docs/tool-search.md). Reutiliza el modelo de embeddings si no cambió. |
 | `pipeline` | `stt_provider`, `tts_provider` | `swap_voice`: cierra el STT/TTS/VAD en uso (libera sus modelos locales, p. ej. `MlxWhisperSTT.aclose`) y después carga el nuevo en la sesión viva (`Agent.update_options`). En segundo plano: la voz no responde mientras carga. |
+| `cognee` | — | `use`: dónde busca cognee en vez del índice propio (docs/cognee.md). Se lee al abrir la sesión. |
 | `guests` | — | Invitados a los que Eurus cede la conversación (docs/guests.md). Se lee al abrir la sesión; no está en el esquema: se edita en `config.yaml`. |
 
 Todo lo demás es `session`: el LLM y las opciones de cada motor, `voice.mode`, VAD,

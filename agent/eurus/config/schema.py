@@ -85,6 +85,7 @@ _VOICE = "Archivo de la voz; sigue a la voz elegida."
 # list instead of a flag per field, so the choice reads (and is reviewed) in one place.
 ADVANCED = frozenset(
     (
+        "cognee.use",
         "pipeline.llm_max_tokens",
         "pipeline.acp.timeout",
         "pipeline.turn_threshold",
@@ -782,6 +783,13 @@ FIELDS: tuple[Field, ...] = (
         "Notas",
         "Bóveda de Obsidian (la carpeta que abre Obsidian); vacío, la que contiene los proyectos.",
         apply="live",
+    ),
+    _f(
+        "cognee.use",
+        "list",
+        "Notas",
+        "En prueba: en qué busca cognee en vez del índice de Eurus, memory o notes. Cada texto "
+        "guardado va a Claude Haiku.",
     ),
     # Búsqueda web
     _f(

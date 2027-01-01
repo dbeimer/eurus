@@ -31,6 +31,7 @@ REVIEWS_PATH = PROJECT_DIR / "storage/reviews.json"
 FLOW_RUNS_DIR = PACKAGE_DIR / "storage/flow_runs"
 MEMORY_INDEX_PATH = PROJECT_DIR / "storage/memory.db"
 NOTES_INDEX_PATH = PROJECT_DIR / "storage/notes.db"
+COGNEE_DIR = PROJECT_DIR / "storage/cognee"
 CONSOLE_LOG_PATH = PACKAGE_DIR / "storage/logs/console_v2.log"
 
 
