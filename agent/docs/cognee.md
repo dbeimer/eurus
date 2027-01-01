@@ -9,19 +9,50 @@ grafo sale de ellos. `USER.md` y `MEMORY.md` van enteros en el prompt, no se bus
 
 ## Probarlo
 
-1. Compara los dos con textos inventados, sin tocar tu memoria. Usa la `EURUS_ANTHROPIC_API_KEY` de
-   tu `.env` y gasta unos centavos de Claude Haiku. La primera vez instala cognee (1,4 GB):
+Las dos comparaciones miden lo mismo: Eurus hoy, Eurus devolviendo más recuerdos y cognee. Se corren
+desde `agent/`, con la `EURUS_ANTHROPIC_API_KEY` de tu `.env`. La primera vez instalan cognee
+(1,4 GB).
+
+1. Con textos inventados, que gasta unos centavos de Claude Haiku:
 
    ```bash
-   cd agent && uv run python evals/memory_search/compare.py
+   uv run python evals/memory_search/compare.py
    ```
 
-2. Para usarlo en tus conversaciones, en `config.yaml`, y vuelve a conectar:
+2. Con tus conversaciones, tu archivo, tus notas y tus proyectos:
 
-   ```yaml
-   cognee:
-     use: [memory, notes]
+   ```bash
+   uv run python evals/memory_search/compare.py --real
    ```
+
+   Lo tuyo solo se lee: trabaja sobre una copia en `storage/compare`, que git ignora. Pregunta en la
+   terminal antes de cada envío a la API de Anthropic, y con «n» no sale nada:
+
+   | Pregunta | Qué se envía |
+   |---|---|
+   | Escribir las preguntas | 30 fragmentos tuyos al azar (`--questions`) |
+   | Medir el costo real | Los 20 textos más nuevos, enteros |
+   | El resto | Todo lo copiado, con su costo y tiempo ya medidos |
+
+   Para enviar menos: `--only memory` (archivo y conversaciones), `--only notes`, `--days 90` o
+   `--only-index`, que no usa cognee. Si lo cortas, al repetir no se paga otra vez lo ya guardado.
+
+   Lo que imprime son solo cifras; las preguntas y los textos hallados quedan en `storage/compare`.
+   Borra esa carpeta al terminar.
+
+Las preguntas se guardan en `storage/compare/questions.yaml`, y ahí añades las tuyas. No valen igual:
+
+- **A mano:** son las que deciden. Con unas 10 que de verdad harías se ve más que con las otras 30;
+  incluye datos que cambiaron y respuestas que unen dos notas.
+- **De Claude:** sirven para comparar en cantidad, pero salen de un solo fragmento. No prueban lo que
+  cognee hace mejor, unir datos y notar cuál venció.
+
+Para usar cognee en tus conversaciones, en `config.yaml`, y vuelve a conectar:
+
+```yaml
+cognee:
+  use: [memory, notes]
+```
 
 `memory` es el archivo y las conversaciones; `notes`, las notas y los proyectos. Lo guardado se
 procesa en segundo plano; hasta entonces, y si cognee falla o tarda más de 2 segundos, contesta el
@@ -68,7 +99,8 @@ Son cifras a favor de cognee y no las de una Mac:
 - Los grafos no los extrajo Claude Haiku: se escribieron aparte, más limpios de lo que saldrán.
 - Los vectores eran palabras en español, iguales para los dos, no los de `multilingual-e5-small`.
 - El costo sale de contar 4 caracteres por token, a 0,10 y 0,50 USD por millón.
-- No se probó la API real de Anthropic ni una conversación de voz. `compare.py` mide lo primero.
+- No se probó la API real de Anthropic ni una conversación de voz. En tu Mac, `compare.py` usa la
+  API real y los vectores de Eurus.
 
 ## Por qué va en su propio proceso
 

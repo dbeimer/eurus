@@ -96,7 +96,7 @@ class CogneeMemory:
 
     async def found(self, dataset: str, query: str, k: int) -> str | None:
         """None: cognee has nothing to answer with yet, or takes too long."""
-        if dataset not in self.datasets or not self._ledger(dataset) or not self._running():
+        if dataset not in self.datasets or not self.saved(dataset) or not self._running():
             return None
         try:
             reply = await asyncio.wait_for(
@@ -106,6 +106,11 @@ class CogneeMemory:
             logger.warning("cognee | not searched: {}", exc or "too slow")
             return None
         return compact(reply["context"])
+
+    async def ready(self) -> None:
+        """Waits for the worker, which the first time installs cognee."""
+        await self._start()
+        await self._ask("ready")
 
     async def close(self) -> None:
         for task in (self._syncing, self._reading):
@@ -125,7 +130,8 @@ class CogneeMemory:
     def _ledger_path(self, dataset: str) -> Path:
         return self.folder / f"{dataset}.json"
 
-    def _ledger(self, dataset: str) -> dict[str, str]:
+    def saved(self, dataset: str) -> dict[str, str]:
+        """The documents already in the graph, with what they said."""
         path = self._ledger_path(dataset)
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
@@ -141,7 +147,7 @@ class CogneeMemory:
 
     async def _sync(self, dataset: str) -> None:
         wanted = await asyncio.to_thread(self.datasets[dataset])
-        kept = self._ledger(dataset)
+        kept = self.saved(dataset)
         gone = [name for name in kept if name not in wanted]
         changed = [doc for name, doc in wanted.items() if kept.get(name) != doc["digest"]]
         await self._start()
@@ -161,15 +167,16 @@ class CogneeMemory:
         if self._running():
             return
         self.folder.mkdir(parents=True, exist_ok=True)
-        self._process = await asyncio.create_subprocess_exec(
-            *self._command,
-            cwd=self.folder,
-            env=self._worker_environment(),
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-            limit=LINE_LIMIT,
-        )
+        with (self.folder / "worker.log").open("wb") as log:
+            self._process = await asyncio.create_subprocess_exec(
+                *self._command,
+                cwd=self.folder,
+                env=self._worker_environment(),
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=log,
+                limit=LINE_LIMIT,
+            )
         self._reading = asyncio.create_task(self._read_replies(self._process))
 
     def _worker_environment(self) -> dict[str, str]:
@@ -185,6 +192,7 @@ class CogneeMemory:
             "TELEMETRY_DISABLED": "true",
             "CACHING": "false",
             "LOG_LEVEL": "ERROR",
+            "COGNEE_LOGS_DIR": str(self.folder / "logs"),
             "SYSTEM_ROOT_DIRECTORY": str(self.folder / "system"),
             "DATA_ROOT_DIRECTORY": str(self.folder / "data"),
         }

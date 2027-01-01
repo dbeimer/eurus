@@ -72,6 +72,10 @@ async def sync_counting(**changes) -> dict:
     return {"spent": {"input": usage.tokens_in, "output": usage.tokens_out}}
 
 
+async def ready() -> dict:
+    return {}
+
+
 async def search(dataset: str, query: str, k: int) -> dict:
     found = await cognee.recall(
         query,
@@ -85,7 +89,9 @@ async def search(dataset: str, query: str, k: int) -> dict:
 
 async def answer(request: dict) -> None:
     try:
-        reply = await {"sync": sync_counting, "search": search}[request["op"]](**request["args"])
+        reply = await {"ready": ready, "sync": sync_counting, "search": search}[request["op"]](
+            **request["args"]
+        )
     except Exception as exc:
         reply = {"error": f"{type(exc).__name__}: {exc}"}
     replies.write(json.dumps({"id": request["id"], **reply}) + "\n")
