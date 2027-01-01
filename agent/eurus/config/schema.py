@@ -436,8 +436,6 @@ FIELDS: tuple[Field, ...] = (
         when=_tts("elevenlabs"),
     ),
     _f("pipeline.elevenlabs.model", "text", TTS, "Modelo.", when=_tts("elevenlabs")),
-    _f("pipeline.tts_model", "text", TTS, "Modelo.", when=_tts("openai")),
-    _f("pipeline.tts_voice", "text", TTS, "Voz.", when=_tts("openai")),
     # Puente de voz
     _f(
         "bridge.name",
