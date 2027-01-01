@@ -34,6 +34,7 @@ class ConversationState:
     context_tokens: int = 0  # prompt of the last model call
     context_window: int | None = None  # tokens the model accepts; None = unknown
     running_tools: dict[str, str] = field(default_factory=dict)  # call_id → name, while running
+    doing: str = ""  # a tool of the ACP brain itself, as a phrase (`application/doing.py`)
     conversation_id: int = 0
     session_id: str = field(default_factory=lambda: uuid4().hex)
     result: OperationResult = field(default_factory=lambda: OperationResult(True, "ready"))
@@ -90,5 +91,6 @@ class ConversationState:
         self.continue_requested = False
         self.context_tokens = 0
         self.running_tools.clear()
+        self.doing = ""
         self.revision += 1
         self.conversation_id += 1

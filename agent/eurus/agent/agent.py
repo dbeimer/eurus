@@ -4,11 +4,12 @@ import fnmatch
 import json
 import os
 import time
+from collections.abc import Callable
 from typing import Literal
 
 from livekit.agents import Agent, RunContext, StopResponse, function_tool, llm
 
-from eurus.adapters.livekit.speech_stream import unwritten
+from eurus.adapters.livekit.speech_stream import unwritten, without_sources
 from eurus.adapters.observability.logging import logger
 from eurus.agent import dataset, live
 from eurus.agent.contexts import (
@@ -242,6 +243,8 @@ class EurusVoiceAgent(Agent):
         guests: dict | None = None,
     ):
         self.event_context = event_context
+        # What an `eurus-sources` block held; set by `tool_events`.
+        self.on_sources: Callable[[str], None] | None = None
         self.guests = guests or {}  # the `guests` setting (docs/guests.md)
         self.guest_llm = None  # async (name, llm options) -> LLM, set by bootstrap
         self.guest_llms: dict = {}  # built at the first hand-over; SessionRuntime closes them
@@ -780,7 +783,12 @@ class EurusVoiceAgent(Agent):
     def transcription_node(self, text, model_settings):
         if unwritten.get():
             return None  # an agent speaks (outside one, or bridged): its words are not Eurus'
-        return super().transcription_node(text, model_settings)
+        # Here and not in the TTS: once per reply already authorised, and before it is saved.
+        return super().transcription_node(without_sources(text, self._cited), model_settings)
+
+    def _cited(self, block: str) -> None:
+        if self.on_sources is not None:
+            self.on_sources(block)
 
     async def llm_node(self, chat_ctx, tools, model_settings):
         """A preemptive reply (voice turn the hook has not seen yet) that would be dropped
@@ -1385,7 +1393,7 @@ class EurusVoiceAgent(Agent):
     async def memory(
         self,
         context: RunContext,
-        action: Literal["add", "replace", "remove", "move", "review"],
+        action: Literal["add", "replace", "remove", "move", "review", "alias"],
         target: Literal["user", "memory", "archive", "vocabulary", "note"] = "archive",
         content: str = "",
         old_text: str | list[str] = "",
@@ -1398,25 +1406,33 @@ class EurusVoiceAgent(Agent):
         'memory' (always loaded and limited: only what almost any conversation needs, merged
         into the entry on the same subject with 'replace'), 'vocabulary' (one proper noun or
         jargon term, spelled exactly; speech recognition uses it from the next utterance), 'note'
-        (a Markdown note of the user's, with `title`; only 'add'). Call with action+target only
-        to list the entries; 'review' lists what could leave 'user' and 'memory'.
+        (a Markdown note of the user's, with `title`; only 'add' and 'alias'). Call with
+        action+target only to list the entries; 'review' lists what could leave 'user' and
+        'memory'.
 
         Args:
-            action: 'add', 'replace', 'remove', 'move' or 'review'.
+            action: 'add', 'replace', 'remove', 'move', 'review', or 'alias' (other names for a
+                note that a search missed; only after the user's yes).
             target: 'archive', 'user', 'memory', 'vocabulary' or 'note'.
-            content: New text of the whole entry. Required for 'add' and 'replace'.
+            content: New text of the whole entry. Required for 'add' and 'replace'. For 'alias',
+                one per line, 3 at most; empty if the user said no.
             old_text: Substring identifying an existing entry; 'move' and 'remove' also take a
                 list of them. Required except for 'add' and 'review'.
             to: Where 'move' takes the entry.
-            title: Name of the new note, a few words to find it by.
+            title: Name of the new note, a few words to find it by. For 'alias', its path.
         """
         with self.event_context().bind() if self.event_context else contextlib.nullcontext():
             if target != "note":
                 out = await _memory_action(context, action, target, content, old_text, to)
             elif action == "add":
                 out = await add_note(self.notes.files, self.active_project, title, content)
+            elif action == "alias":
+                out = await self.notes.add_aliases(title, content)
             else:
-                return "Notes are the user's: they change them. Only 'add' creates new ones."
+                return (
+                    "Notes are the user's: they change them. Only 'add' creates new ones, and "
+                    "'alias' adds names to one with their yes."
+                )
         await self.memory_index.refresh()
         await self.rebuild()
         return out

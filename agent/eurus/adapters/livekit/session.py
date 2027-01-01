@@ -297,6 +297,8 @@ class SessionRuntime:
                     state.error = ""  # a new turn: the failure was the last one's
                 if event.new_state in ("listening", "idle"):
                     state.assistant_partial = ""
+                if event.new_state == "listening":
+                    state.doing = ""  # a turn cut with a call pending says nothing more
                 # Half duplex: the microphone closes while Eurus speaks so its own voice never
                 # interrupts it; `m` re-enables it by hand to barge in. Listening restores it.
                 # Room clients have echo cancellation and barge in natively; only the local
@@ -511,7 +513,15 @@ class SessionRuntime:
             # Which tools are running right now, for the client's status (`eurus.tool`).
             update = event.update
             if update.type == "tool_call_started":
-                state.running_tools[update.function_call.call_id] = update.function_call.name
+                call = update.function_call
+                try:
+                    arguments = json.loads(call.arguments or "{}")
+                except ValueError:
+                    arguments = {}
+                if not isinstance(arguments, dict):
+                    arguments = {}
+                # A found tool (`tool_call`) shows as itself.
+                state.running_tools[call.call_id] = unwrap(call.name, arguments)[0]
             elif update.type == "tool_call_ended":
                 state.running_tools.pop(update.call_id, None)
 

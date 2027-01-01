@@ -38,7 +38,7 @@ interface Props {
 export default memo(EurusTranscript)
 
 function EurusTranscript({ userMessages, brainEvents, agentName = 'Eurus', spoken }: Props) {
-  const { agentTranscriptions, state: agentState } = useVoiceAssistant()
+  const { agentTranscriptions, state: agentState, agentAttributes } = useVoiceAssistant()
   const { localParticipant } = useLocalParticipant()
   const { segments: userSpoken } = useTrackTranscription({
     publication: localParticipant?.getTrackPublication(Track.Source.Microphone),
@@ -58,8 +58,11 @@ function EurusTranscript({ userMessages, brainEvents, agentName = 'Eurus', spoke
   const visible = useMemo(() => visibleSlice(messages, shown), [messages, shown])
   const owners = useMemo(() => mediaOwners(visible), [visible])
   const lastMsg = messages[messages.length - 1]
+  // What Eurus is doing with its tools, which may go on under a reply already being written.
+  const doing = agentAttributes?.['eurus.tool']
   // Speaking, the dots only wait for the first words: under a reply being written they push it around.
   const showAgentStatus =
+    !!doing ||
     (agentState === 'thinking' && !(lastMsg?.role === 'agent' && !lastMsg.stopReason)) ||
     (agentState === 'speaking' && lastMsg?.role !== 'agent')
 
@@ -82,10 +85,11 @@ function EurusTranscript({ userMessages, brainEvents, agentName = 'Eurus', spoke
       ))}
 </MediaOwners.Provider>
       {showAgentStatus && (
-        <span className="eu-thinking" role="status" aria-label={agentState === 'thinking' ? 'Pensando' : 'Hablando'}>
+        <span className="eu-thinking" role="status" aria-label={doing || (agentState === 'thinking' ? 'Pensando' : 'Hablando')}>
           <span className="thinking-dot" />
           <span className="thinking-dot" />
           <span className="thinking-dot" />
+          {doing && <span className="eu-hint">{doing}</span>}
         </span>
       )}
       <OpenQuestions bubble />

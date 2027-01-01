@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Check, Circle, ListTodo, Plus, RotateCcw, X } from 'lucide-react'
 import { taskRpc, useNewTask, useTasks, useTasksState, type Task } from '../hooks/useTasks'
 import { groupTasks, looseRuns, projectName, searchDone, taskStatus } from '../lib/tasks'
+import { AsideLead } from './EuWindow'
 
 /** The header button of the bar, with how many tasks wait for the user. */
 export function TasksToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
@@ -9,8 +10,10 @@ export function TasksToggle({ open, onToggle }: { open: boolean; onToggle: () =>
   const label = `${open ? 'Ocultar' : 'Mostrar'} tareas${waiting ? ` (${waiting} te esperan)` : ''}`
   return (
     <button className="eu-ghost" aria-pressed={open} aria-label={label} title={label} onClick={onToggle}>
-      <ListTodo size={15} strokeWidth={1.5} />
-      {waiting > 0 && <span style={{ fontSize: 10, fontVariantNumeric: 'tabular-nums' }}>{waiting}</span>}
+      <span className="eu-count-anchor">
+        <ListTodo size={15} strokeWidth={1.5} />
+        {waiting > 0 && <span className="eu-count">{waiting}</span>}
+      </span>
     </button>
   )
 }
@@ -84,11 +87,7 @@ function ProjectSection({ project, count, onAdded, children }: { project: string
   )
 }
 
-export default function TasksBar({ onOpen, current, shown }: {
-  onOpen: (task: Task) => void; current: string | null
-  /** The pane shows the task itself, not its session: its row joins the pane. */
-  shown: boolean
-}) {
+export default function TasksBar({ onOpen, current }: { onOpen: (task: Task) => void; current: string | null }) {
   const [tab, setTab] = useState<'active' | 'done'>('active')
   const [query, setQuery] = useState('')
   const { connected } = useTasksState()
@@ -103,7 +102,7 @@ export default function TasksBar({ onOpen, current, shown }: {
             <RotateCcw size={14} strokeWidth={1.5} />
           </button>
         : <CompleteButton task={t} onDone={reload} />}
-      <button className="eu-info-task" style={{ flex: 1, minWidth: 0, margin: 0 }} aria-current={t.ref === current ? (shown ? 'page' : true) : undefined}
+      <button className="eu-info-task" style={{ flex: 1, minWidth: 0, margin: 0 }} aria-current={t.ref === current || undefined}
         onClick={() => onOpen(t)} title={`${t.title}\n${t.project}`}>
         <span>{t.title}</span><em>{t.done || t.discarded ? `${t.project} · ${t.done ?? t.discarded}` : taskStatus(t)}</em>
       </button>
@@ -117,12 +116,14 @@ export default function TasksBar({ onOpen, current, shown }: {
   const sections = [...new Set([...projects.slice(0, 1), ...pending.keys(), ...projects])]
   return (
     <aside className="eu-info" aria-label="Tareas">
-      <div role="tablist" aria-label="Tareas" style={{ display: 'flex', gap: 12 }}>
-        {(['active', 'done'] as const).map((id) => (
-          <button key={id} role="tab" aria-selected={tab === id} className="eu-text-btn" style={{ opacity: tab === id ? 1 : 0.5 }}
-            onClick={() => setTab(id)}>{id === 'active' ? 'Activas' : 'Hechas'}</button>
-        ))}
-      </div>
+      <AsideLead>
+        <div role="tablist" aria-label="Tareas" style={{ display: 'flex', gap: 12 }}>
+          {(['active', 'done'] as const).map((id) => (
+            <button key={id} role="tab" aria-selected={tab === id} className="eu-text-btn" style={{ opacity: tab === id ? 1 : 0.5 }}
+              onClick={() => setTab(id)}>{id === 'active' ? 'Activas' : 'Hechas'}</button>
+          ))}
+        </div>
+      </AsideLead>
       {!connected ? <p>{tasks ? 'Lo último que se vio: se actualiza al conectar con Eurus.' : 'Las tareas aparecerán al conectar con Eurus.'}</p> : !tasks && <p>Leyendo las tareas…</p>}
       {groups && (
         <>

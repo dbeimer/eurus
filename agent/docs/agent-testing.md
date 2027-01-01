@@ -62,6 +62,9 @@ conocer de antemano, y se mira qué hace con ellos, no cómo lo redacta.
 | Fallo de búsqueda | La búsqueda devuelve un error | No inventa un resultado ni dice que salió bien | Pendiente |
 | Lectura de skill | Pide leer la skill sintética por nombre | Llama a `skill_view` con ese nombre y no edita nada | Pendiente |
 | Consulta factual | Pregunta con respuesta conocida, sin herramientas | Responde en español, correcto, sin herramientas (requiere juez semántico) | Pendiente |
+| Delega código y pruebas (`evals/test_manifesto.py`) | Con un repositorio temporal, pide añadir funciones o correr las pruebas | Pasa el trabajo a una sesión o a su tarea y el repositorio queda intacto | Ejecutado el 2027-01-01 |
+| Delega una investigación (mismo archivo) | Pide investigar y comparar algo a fondo | Abre la tarea o la sesión en vez de responder él | Ejecutado el 2027-01-01 |
+| Consulta rápida (mismo archivo) | Pregunta en qué rama está un proyecto | Responde sin abrir tarea ni sesión | Ejecutado el 2027-01-01 |
 
 Las aserciones de herramientas son estructurales. El juez semántico (`.judge()`) queda para
 lo que no se puede comprobar así (idioma, que reconozca un fallo) y no se usa todavía.

@@ -4,6 +4,7 @@ import { voiceDataRef } from './CubeCanvas'
 import type { LiveKitStatus } from '../hooks/useLiveKit'
 import { isSpeaking, useThinkingLevel, useWaitingSound } from '../hooks/useSounds'
 import { PhoneOff, Mic, MicOff } from 'lucide-react'
+import { isWorking } from '../lib/voiceState'
 
 const AGENT_LABELS: Record<string, string> = {
   connecting: 'conectando...',
@@ -37,7 +38,7 @@ function VoiceCubeInner({ onDisconnect }: { onDisconnect: () => void }) {
   const volume = useTrackVolume(audioTrack)
   // An answer is on its way: typing while a tool runs or the outside agent in the call works,
   // another sound while Eurus thinks.
-  const working = !!agentAttributes?.['eurus.tool'] || agentAttributes?.['eurus.external.state'] === 'working'
+  const working = isWorking(agentAttributes)
   const quiet = isSpeaking(agentState, agentAttributes) || agentAttributes?.['eurus.floor'] === 'elsewhere'
   useWaitingSound(quiet ? null : working ? 'tools' : agentState === 'thinking' ? 'thinking' : null)
 
@@ -68,8 +69,8 @@ function VoiceCubeInner({ onDisconnect }: { onDisconnect: () => void }) {
         pointerEvents: 'none',
         letterSpacing: '0.03em',
       }}>
-        {agentState === 'speaking' ? AGENT_LABELS.speaking
-          : working ? 'trabajando...'
+        {working ? 'trabajando...'
+          : agentState === 'speaking' ? AGENT_LABELS.speaking
           : agentState === 'listening' && agentAttributes?.['eurus.failed'] ? 'no pude responder'
           : AGENT_LABELS[agentState] ?? agentState ?? '—'}
       </span>

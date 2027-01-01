@@ -23,6 +23,12 @@ Cada mensaje es un JSON:
   `storage/conversations/<id>.jsonl`, salida recortada a 20 000 caracteres), así que al volver a
   una conversación sus tarjetas reaparecen (`docs/conversations.md`). Al modelo no vuelven.
 
+**`sources`** no es una tool: son las notas en las que se apoya una respuesta ([notes.md](notes.md)).
+Llega por el mismo tema y se guarda igual, con `title: "sources"`, `toolCallId` que empieza por
+`sources_` y en `content` un JSON `[{"note", "heading", "text", "link"}]`. El escritorio no la
+dibuja como tool, sino como la línea de fuentes al final del mensaje (`lib/sources.ts`), y de
+Obsidian solo abre enlaces `obsidian://open?`.
+
 Escritorio: `useLiveKit.ts` lo trata igual que la RPC `acpBrainEvent`; `MessageBubble` agrupa las
 llamadas seguidas, cada tarjeta se despliega con su entrada y su salida, y `toolMedia.ts` busca en `content` el multimedia (URLs, `data:`,
 rutas locales). La transcripción local de la ventana principal guarda las tarjetas también (rol
@@ -31,3 +37,15 @@ Un cliente que no registra el tema lo ignora.
 
 iOS: `EurusToolFeed` (`eurus/eurus/EurusChat.swift`) registra el tema y el chat de texto muestra
 cada llamada con su multimedia (`Media.swift`, sin rutas locales: son del Mac).
+
+## Qué está haciendo: `eurus.tool`
+
+Atributo de participante del agente (`bootstrap/worker.py`, cada 0,5 s, solo al cambiar): una
+frase corta en español para pintar tal cual («Leyendo EuWindow.tsx», «Usando terminal»). Vacío o
+ausente: no hay trabajo.
+
+- Herramientas propias del cerebro ACP: la frase sale de `application/doing.py` (`acp_llm.py`) y
+  se mantiene entre una y otra; se vacía con el primer texto, al terminar, fallar o cancelar, y
+  al volver a `listening`.
+- Si no hay ninguna, «Usando …» de la última tool de Eurus en marcha.
+- Del archivo solo va el nombre, nunca la ruta ni el comando.

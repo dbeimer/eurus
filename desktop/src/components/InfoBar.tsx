@@ -100,7 +100,7 @@ export function EurusInfo() {
       <Meter fraction={exact && size ? exact / size : used} detail={size ? `${n(exact || Math.round(used * size))} de ${n(size)} tokens` : undefined} />
       <section>
         {config?.model && <Row label="Modelo">{config.model}</Row>}
-        {running && <Row label="Ahora">{running.split(',').join(', ')}</Row>}
+        {running && <Row label="Ahora">{running}</Row>}
       </section>
       <Fold title="Tools" count={tools ? `${tools.filter((t) => t.on).length}/${tools.length}` : '…'}>
         {!tools && <p>Aparecen al conectar con Eurus.</p>}

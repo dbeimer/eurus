@@ -36,6 +36,7 @@ from eurus.tools.projects_tool import iter_cards
 
 RESUME = "resumen.md"
 CONTEXT = "contexto.md"
+CONTEXT_CAP = 8000  # a longer context goes to its session as a path
 PROGRESS_CAP = 600
 STATE = "estado.json"
 TICK = 2.0  # hand edits of a card reach the clients within this
@@ -1047,14 +1048,23 @@ class TaskEngine:
             models=" Ahora ofrece: " + ", ".join(m["id"] for m in models) + "." if models else "",
         )
         if again:  # a replacement: the summary, never the old conversation
-            listed = "\n".join(f"- {p}" for p in self.documents(project, task.id))
-            message += (
-                f"\nContinúas una tarea empezada en otra sesión. Resumen:\n"
-                f"{_read(folder / RESUME)}\nDocumentos:\n{listed or '- ninguno'}"
-            )
-        if context := self.context_paths(project, task.id):
-            message += "\nContexto de la tarea (léelo antes de empezar):\n"
-            message += "\n".join(f"- {p}" for p in context)
+            summary = _read(folder / RESUME)
+            message += f"\nContinúas una tarea empezada en otra sesión. Resumen:\n{summary}\n"
+        # What the task already knows goes in the message itself, so nothing depends on the agent
+        # opening a file; a very long context goes as its path.
+        context = _read(folder / CONTEXT).strip()
+        inline = len(context) <= CONTEXT_CAP
+        if context and inline:
+            message += f"\nContexto de la tarea:\n{context}\n"
+        # The summary is already above, or still the empty template.
+        known = again or _read(folder / RESUME) == RESUME_TEMPLATE.format(title=task.title)
+        skip = {CONTEXT, RESUME} if known else {CONTEXT}
+        reads = [str(p) for p in self.documents(project, task.id) if p.name not in skip]
+        reads += [p for p in self.context_paths(project, task.id)
+                  if not inline or p != str(folder / CONTEXT)]  # fmt: skip
+        if reads:
+            message += "\nArchivos de la tarea (léelos antes de empezar):\n"
+            message += "\n".join(f"- {p}" for p in dict.fromkeys(reads))
         return message
 
     async def pump(self, asking: str | None = None) -> list[str]:

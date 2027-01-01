@@ -88,6 +88,7 @@ const PanelWindow: React.FC<PanelWindowProps> = ({ panelId }) => {
 // ponytail: a drawn wave, not the call's real sound (this window has no room); add the levels if it is missed.
 const VOICE_LABEL: Record<string, string> = {
   listening: 'Te escucho', speaking: 'Hablando', thinking: 'Pensando',
+  working: 'Trabajando', failed: 'No pudo responder',
   asleep: 'Eurus duerme: di su nombre', disconnected: 'Sin llamada', idle: 'Modo voz',
 }
 const VoiceDock: React.FC<{ voice?: string }> = ({ voice = 'idle' }) => (

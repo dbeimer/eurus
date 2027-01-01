@@ -15,7 +15,7 @@ su contexto. Es historia, no el contexto en vivo: lo que la conversación actual
 
 | Método | Payload | Respuesta |
 |---|---|---|
-| `conversationList` | `{}` | `{"ok": true, "conversations": [{id, at, title, summary, events, current}]}`, de la más reciente a la más antigua; `at` en segundos epoch, `title` las primeras palabras del usuario (vacío en las antiguas sin título), `summary` recortado a 200 caracteres, `events` el número de líneas. |
+| `conversationList` | `{}` | `{"ok": true, "conversations": [{id, at, title, summary, events, current}]}`, de la más reciente a la más antigua; `at` en segundos epoch, la hora del último mensaje del usuario (abrir una no la mueve), `title` las primeras palabras del usuario (vacío en las antiguas sin título), `summary` recortado a 200 caracteres, `events` el número de líneas. |
 | `conversationRead` | `{id, offset?}` | Por partes, porque una respuesta RPC no pasa de 15 KiB: `{"ok": true, part, next}`. Se concatenan las `part` hasta `next: null` y el texto es un JSON `{id, at, title, summary, events[], current, messages[{role, text, at}]}`. `role` es `user`, `assistant`, `summary` (ahí se compactó) o `tool` (una llamada a una tool, con `tool: {id, name, args, status, output, parent?}`; [tool-events.md](tool-events.md)). `not_found` si no existe. |
 | `conversationResume` | `{id}` | `{"ok", "code"}`: `resumed`, `unchanged` (ya es la actual), `not_found` o el código del reinicio que falló. Puede tardar: el cliente espera hasta 60 s. |
 | `conversationDelete` | `{id}` | `{"ok", "code"}`: `deleted` (borra su `.md`, su `.jsonl` y lo que el índice de [memory.md](memory.md) tenga de ella), `not_found` o `current` (la actual no se borra). |

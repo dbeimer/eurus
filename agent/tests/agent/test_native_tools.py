@@ -3,6 +3,7 @@ import os
 import pytest
 
 from eurus.agent.agent import NATIVE_TOOLS, EurusVoiceAgent
+from eurus.agent.guidance import NATIVE_TOOLS_GUIDANCE, TASKS_GUIDANCE
 from eurus.config.settings import tool_search_options
 from eurus.tools import skills_tool
 
@@ -43,6 +44,12 @@ async def test_with_tool_search_an_acp_brain_keeps_loaded_only_the_direct_tools(
     await on.configure_tool_search(tool_search_options({}))
     assert on.eager_tools(names) is None
     assert EurusVoiceAgent(tool_search=options).eager_tools(names) is None  # not an ACP brain
+
+
+def test_big_work_is_handed_to_a_session():
+    assert "not to do their work" in TASKS_GUIDANCE
+    assert "before doing or delegating" not in TASKS_GUIDANCE
+    assert "(see Tasks)" in NATIVE_TOOLS_GUIDANCE
 
 
 def test_the_skills_folder_follows_the_ones_switched_on(tmp_path, monkeypatch):

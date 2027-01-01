@@ -1,8 +1,10 @@
 import { useState } from 'react'
+import { ArrowLeft } from 'lucide-react'
 import { taskRpc, useTask, useTasksState, whyNot, type TaskDetail } from '../hooks/useTasks'
 import { stageLines } from '../lib/tasks'
 import { STATE_LABEL } from '../hooks/useAgents'
 import type { PanelInfo } from '../types/api'
+import { AsideLead } from './EuWindow'
 import Criteria, { CriteriaMeter } from './Criteria'
 import { StartCode, StartWithModel } from './ModelPicker'
 import { CompleteButton, RunRow, useFlowRuns } from './TasksBar'
@@ -27,17 +29,23 @@ async function openFile(task: TaskDetail, path: string) {
   window.eurus?.contentShow({ type: 'text', title: name(path), path, content, source: { sourceType: 'panel', sourceId: task.ref } })
 }
 
-/** Stage, acceptance criteria, documents and code sessions of a task; beside its chat, or in its place
- *  while it has no session. */
-export default function TaskView({ taskRef, agents, onSession, onDone }: {
-  taskRef: string; agents: PanelInfo[]; onSession: (session: string) => void; onDone: () => void
+/** Stage, acceptance criteria, documents and code sessions of a task, in the right bar. */
+export default function TaskView({ taskRef, agents, onSession, onBack, onDone }: {
+  taskRef: string; agents: PanelInfo[]; onSession: (session: string) => void; onBack: () => void; onDone: () => void
 }) {
   const { task, missing, reload } = useTask(taskRef)
   const { connected } = useTasksState()
   const [error, setError] = useState<string | null>(null)
   const runs = useFlowRuns()
+  const back = (
+    <AsideLead>
+      <button className="eu-text-btn" style={{ display: 'flex', alignItems: 'center', gap: 6 }} onClick={onBack} title="Volver a la lista de tareas">
+        <ArrowLeft size={14} strokeWidth={1.5} />Tareas
+      </button>
+    </AsideLead>
+  )
   if (!task) {
-    return <aside className="eu-info" aria-label="Tarea"><p>{missing ? 'Esta tarea ya no está.' : connected ? 'Leyendo la tarea…' : 'Aparecerá al conectar con Eurus.'}</p></aside>
+    return <aside className="eu-info" aria-label="Tarea">{back}<p>{missing ? 'Esta tarea ya no está.' : connected ? 'Leyendo la tarea…' : 'Aparecerá al conectar con Eurus.'}</p></aside>
   }
   const act = async (payload: object) => {
     const r = await taskRpc<{ session?: string; needs_model?: boolean }>('taskAction', { ref: task.ref, ...payload })
@@ -56,6 +64,7 @@ export default function TaskView({ taskRef, agents, onSession, onDone }: {
   const linkable = linked.length ? [] : agents.filter((a) => a.kind !== 'task')
   return (
     <aside className="eu-info" aria-label={`Tarea ${task.title}`}>
+      {back}
       <section>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           {!closed && <CompleteButton task={task} onDone={onDone} />}

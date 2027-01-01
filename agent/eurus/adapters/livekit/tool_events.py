@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import re
 import time
+import uuid
 
 from loguru import logger
 
@@ -19,6 +20,8 @@ MAX_OUTPUT = 4_000_000  # chars: a few base64 images; beyond that the chat gets 
 
 # What the model reads of a call held for the user's approval (`action_approval.NEEDS_APPROVAL`).
 HELD = re.compile(r"needs_approval \(request_id (\w+)\)")
+# The numbers of an `eurus-sources` block, one by line or by commas, maybe with a heading.
+REF = re.compile(r"n\d+(?:#(?:(?!,\s*n\d)[^\n])+)?")
 
 
 def register(room, runtime) -> None:
@@ -64,6 +67,20 @@ def register(room, runtime) -> None:
         # Reopened, a call left waiting is already shown as not approved.
         if not state.discard_events and status not in ("in_progress", "cancelled"):
             context_files.tool(call.call_id, call.name, args, status, text)
+
+    def on_sources(block: str) -> None:
+        if state.discard_events:
+            return
+        found = runtime.agent.notes.sources(REF.findall(block))
+        if not found:
+            return
+        # Not a tool call, but it travels and is saved as one: reopened, it comes back.
+        call_id, content = f"sources_{uuid.uuid4().hex}", json.dumps(found, ensure_ascii=False)
+        send({"toolCallId": call_id, "title": "sources", "status": "completed", "content": content})
+        context_files.tool(call_id, "sources", {}, "completed", content)
+
+    if agent := getattr(runtime, "agent", None):
+        agent.on_sources = on_sources
 
     def on_approval(request_id: str, status: str, text: str) -> None:
         latest[request_id] = status, text

@@ -111,6 +111,8 @@ fn login_shell_path() -> Option<String> {
 pub fn run() {
     // reqwest comes with `rustls-no-provider` (through the updater plugin): without a provider
     // installed, building any HTTP client panics — the `--eurus-mcp` server died at start.
+    // ponytail: ring stays (no post-quantum); aws-lc-rs if that ever matters.
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     if std::env::args().any(|a| a == "--eurus-mcp") {
         mcp::run_server();

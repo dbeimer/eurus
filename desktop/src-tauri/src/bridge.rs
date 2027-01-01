@@ -5,22 +5,6 @@ use crate::app::{self, content, sessions, windows};
 use serde_json::{json, Value};
 use tauri::AppHandle;
 
-/// (method, path, what it calls) — also the config graph's bridge-endpoint nodes.
-pub const ROUTES: [(&str, &str, &[&str]); 12] = [
-    ("POST", "/content/show", &["contentShow"]),
-    ("POST", "/content/close", &["contentClose"]),
-    ("GET", "/content/list", &["contentList"]),
-    ("POST", "/content/close-by-source", &["contentCloseBySource"]),
-    ("POST", "/surface/confirm", &["surfaceConfirm"]),
-    ("GET", "/editor/context", &["editorGetContext"]),
-    ("GET", "/clipboard/read", &["clipboardRead"]),
-    ("GET", "/sessions/list", &["sessionsList"]),
-    ("POST", "/sessions/create", &["sessionsCreate"]),
-    ("POST", "/sessions/send", &["sessionsSend"]),
-    ("POST", "/sessions/cancel", &["sessionsCancel"]),
-    ("POST", "/voice", &["externalVoice"]),
-];
-
 /// While an outside agent has the voice: this executable and the agent's session, one per line.
 /// Claude Code's hook does nothing without it (docs/external-voice.md).
 pub fn voice_hook_file() -> std::path::PathBuf {

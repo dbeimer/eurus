@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import contextlib
 import json
 from dataclasses import replace
 from types import SimpleNamespace
@@ -157,6 +158,65 @@ async def test_text_after_a_native_tool_is_not_glued(tmp_path):
 
     provider = make(tmp_path, FakeHost(turn))
     assert await collect(provider, ctx("mira")) == ("Voy a mirar. Hay tres.", [])
+    await provider.aclose()
+
+
+@pytest.mark.parametrize("ending", ["text", "end", "error"])
+async def test_own_tools_say_what_is_being_done(tmp_path, ending):
+    state, seen = ConversationState(), []
+
+    async def turn(host, _content):
+        async def step(**update):
+            host.emit("update", update=update)
+            await asyncio.sleep(0.01)
+            seen.append(state.doing)
+
+        await step(sessionUpdate="tool_call", toolCallId="a", kind="read", title="Read")
+        path = [{"path": "/x/EuWindow.tsx"}]  # arrives with the second event
+        await step(sessionUpdate="tool_call_update", toolCallId="a", locations=path)
+        await step(sessionUpdate="tool_call_update", toolCallId="a", status="completed")
+        await step(sessionUpdate="tool_call", toolCallId="b", kind="execute", title="Terminal")
+        await step(sessionUpdate="tool_call_update", toolCallId="a", status="completed")
+        if ending == "text":
+            host.chunk("Listo.")
+            await step(sessionUpdate="tool_call_update", toolCallId="b", status="completed")
+        if ending == "error":
+            host.emit("error", message="boom")
+        else:
+            host.end()
+
+    provider = make(tmp_path, FakeHost(turn))
+    provider.state = state
+    with contextlib.suppress(APIConnectionError):
+        await collect(provider, ctx("mira"))
+    reading, command = "Leyendo EuWindow.tsx", "Ejecutando un comando"
+    expected = ["Leyendo", reading, reading, command, command]
+    assert seen == expected + ([""] if ending == "text" else [])
+    assert state.doing == ""
+    await provider.aclose()
+
+
+async def test_cancelling_the_turn_stops_saying_it(tmp_path):
+    async def turn(host, _content):
+        host.emit("update", update={"sessionUpdate": "tool_call", "kind": "search"})
+
+    state = ConversationState()
+    provider = make(tmp_path, FakeHost(turn))
+    provider.state = state
+    reply = asyncio.ensure_future(collect(provider, ctx("busca")))
+    for _ in range(100):
+        if state.doing:
+            break
+        await asyncio.sleep(0.01)
+    assert state.doing == "Buscando"
+    reply.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await reply
+    for _ in range(100):
+        if not state.doing:
+            break
+        await asyncio.sleep(0.01)
+    assert state.doing == ""
     await provider.aclose()
 
 

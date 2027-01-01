@@ -37,6 +37,13 @@ fn broadcast_routing(app: &AppHandle, st: &State) {
     }
 }
 
+/// Only web, mail and «open a note» of Obsidian: `open` would also launch files and apps, and
+/// Obsidian's other actions create and change notes. The same rule as `lib/sources.ts`.
+fn opens_outside(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    ["http://", "https://", "mailto:", "obsidian://open?"].iter().any(|p| lower.starts_with(p))
+}
+
 // ── Send ────────────────────────────────────────────────────────────────────
 
 pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args: Vec<Value>) {
@@ -51,10 +58,8 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
         }
         "app:relaunch" => relaunch(app, st),
         "link:open" => {
-            // Only web/mail links: `open` would also launch files and apps.
             let url = a(0).as_str().unwrap_or("").to_string();
-            let lower = url.to_ascii_lowercase();
-            if ["http://", "https://", "mailto:"].iter().any(|p| lower.starts_with(p)) {
+            if opens_outside(&url) {
                 let _ = std::process::Command::new("open").arg(&url).spawn();
             }
         }
@@ -750,5 +755,20 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
             Reply::Now(crate::bridge::livekit_connection_details(resume, rejoined, room))
         }
         other => Reply::Now(Err(format!("No handler registered for '{other}'"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::opens_outside;
+
+    #[test]
+    fn opens_outside_lets_only_web_mail_and_obsidians_open() {
+        for url in ["https://x.dev", "HTTP://x.dev", "mailto:a@b.c", "obsidian://open?vault=v&file=n"] {
+            assert!(opens_outside(url), "{url}");
+        }
+        for url in ["obsidian://new?file=x", "obsidian://open", "file:///etc/hosts", "/Applications/Calculator.app"] {
+            assert!(!opens_outside(url), "{url}");
+        }
     }
 }

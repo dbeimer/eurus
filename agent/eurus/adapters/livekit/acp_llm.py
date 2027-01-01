@@ -20,6 +20,7 @@ from loguru import logger
 from eurus.adapters.livekit.tool_server import schema_of
 from eurus.adapters.mcp.oauth import OAuthNeedsLogin
 from eurus.agent.tool_search import ATTACHED, calls_open, indexed
+from eurus.application.doing import doing
 from eurus.code_agents import client as acp_client
 from eurus.config.paths import ACP_LLM_PATH, ACP_SKILLS_DIR
 from eurus.config.reasoning import resolve, thinking_off
@@ -335,6 +336,14 @@ def done_line(update: dict, now: float | None = None) -> str | None:
     return f"{at} {title[:DONE_CHARS]}"
 
 
+def _phrase(call: dict) -> str:
+    """What the agent's own tool call (`call`, merged like for `done_line`) is doing."""
+    raw = call.get("rawInput") or {}
+    path = next((p["path"] for p in call.get("locations") or [] if p.get("path")), "")
+    path = path or raw.get("file_path") or raw.get("path") or ""
+    return doing(str(call.get("kind") or ""), str(call.get("title") or ""), str(path))
+
+
 def full_prompt(
     items: list, sees: bool = True, state: str = "", done: list[str] | None = None
 ) -> str | list[dict]:
@@ -427,6 +436,7 @@ class AcpLLM(llm.LLM):
         self._indexed: set[str] = set()  # told items the agent session has only as a line
         self._done: deque[str] = deque(maxlen=DONE_MAX)  # what its own tools changed
         self._own: dict[str, dict] = {}  # this turn's own tool calls, by id, as last updated
+        self._last = ""  # the id of the one whose phrase `state.doing` shows
         self._epoch = 0  # conversation; `forget` starts another
         self._sent_epoch = 0  # the one the agent session holds
         self._turn: str | None = None  # ACP turn in progress
@@ -523,6 +533,10 @@ class AcpLLM(llm.LLM):
         used, size = update.get("used"), update.get("size")
         if isinstance(used, int) and isinstance(size, int) and size > 0:
             self.state.context_tokens, self.state.context_window = used, size
+
+    def _say_doing(self, phrase: str) -> None:
+        if self.state is not None:
+            self.state.doing = phrase
 
     def _on_mcp_call(self, call: _Call) -> None:
         self._push({"ev": "mcp_call", "call": call})
@@ -698,12 +712,14 @@ class AcpLLM(llm.LLM):
         # by the `busy` path of the next prompt. Tell them apart if that ever repeats a reply.
         logger.info("ACP LLM | turno {} cerrado: el host se reinició", self._turn)
         self._turn = None
+        self._say_doing("")
         self._fail_pending()
         self._delivered.clear()  # what went in through MCP died with it
         self._push({"ev": "closed", "message": "el host ACP se reinició"})
 
     def _cancel(self) -> None:
         self._turn = None
+        self._say_doing("")
         self._fail_pending()
         task = asyncio.ensure_future(self._call("cancel", id=self._session))
         task.add_done_callback(lambda t: t.cancelled() or t.exception())
@@ -830,6 +846,9 @@ class AcpLLMStream(llm.LLMStream):
             acp = self._acp  # also when the turn is cut: what ran is done all the same
             acp._done.extend(filter(None, map(done_line, acp._own.values())))
             acp._own.clear()
+            acp._last = ""
+            if acp._turn is None:
+                acp._say_doing("")
             ft = stats["first_text"]
             logger.info(
                 "ACP LLM | turno {} | perfil {} | thought chunks {} | primer texto {}",
@@ -863,13 +882,21 @@ class AcpLLMStream(llm.LLMStream):
                 elif update.get("sessionUpdate") == "tool_call":
                     gap = stats["first_text"] is not None
                 if update.get("sessionUpdate") in ("tool_call", "tool_call_update"):
-                    call = acp._own.setdefault(str(update.get("toolCallId")), {})
+                    call_id = str(update.get("toolCallId"))
+                    call = acp._own.setdefault(call_id, {})
                     call.update({k: v for k, v in update.items() if v})
+                    if update["sessionUpdate"] == "tool_call":
+                        acp._last = call_id
+                    # Kept after the tool ends, while the model thinks the next one: no blinking.
+                    if call_id == acp._last:
+                        acp._say_doing(_phrase(call))
                 if (
                     update.get("sessionUpdate") == "agent_message_chunk"
                     and content.get("type") == "text"
                 ):
                     stats["first_text"] = stats["first_text"] or time.monotonic()
+                    acp._last = ""
+                    acp._say_doing("")
                     said = (" " if gap else "") + content.get("text", "")
                     gap = False
                     self._event_ch.send_nowait(

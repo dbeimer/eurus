@@ -77,7 +77,7 @@
   --eu-line: var(--eu-dashes) 1 0;
   --eu-line-y: repeating-linear-gradient(rgb(var(--ink) / 0.2) 0 6px, transparent 6px 10px) 0 1;
   --eu-pane: var(--app-bg-overlay, rgb(var(--paper) / 0.35)); /* the content box's tint */
-  /* The open row of a right bar laid over the pane: the content box's own tint; on dark, the same dark, more see-through. */
+  /* The marked row of a right bar: the content box's own tint; on dark, the same dark, more see-through. */
   --eu-side-on: color-mix(in srgb, var(--eu-pane) 75%, transparent);
   --eu-gap: 9px; /* design rule: the margin between boxes and containers */
   --color-bg: rgb(var(--paper));
@@ -427,10 +427,10 @@ svg.lucide { stroke-width: 1.25; }
   100% { --lx2: 100%; --ly2: 100%; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  :root:is([data-mic="true"], [data-voice="thinking"], [data-voice="speaking"]) .eu-card {
+  :root:is([data-mic="true"], [data-voice="thinking"], [data-voice="speaking"], [data-voice="working"]) .eu-card {
     animation: eu-orbit 12s linear infinite, eu-orbit2 12s linear infinite;
   }
-  :root:is([data-mic="true"], [data-voice="thinking"], [data-voice="speaking"])
+  :root:is([data-mic="true"], [data-voice="thinking"], [data-voice="speaking"], [data-voice="working"])
     :is(.eu-card, .eu-well, .eu-btn, .eu-kbd)::before {
     background-image:
       radial-gradient(200px circle at var(--lx) var(--ly), rgb(var(--eu-shine) / 0.35), transparent 70%),
@@ -475,8 +475,8 @@ html.eu-framed #root > .eu-card { background: none; }
 }
 :is(.eu-split-main, .eu-box):hover::after { opacity: 1; }
 @media (prefers-reduced-motion: no-preference) {
-  :root:is([data-mic="true"], [data-voice="thinking"], [data-voice="speaking"]) :is(.eu-split-main, .eu-box)::after { opacity: 1; background-image: radial-gradient(200px circle at var(--lx) var(--ly), rgb(var(--eu-shine) / 0.35), transparent 70%), radial-gradient(160px circle at var(--lx2) var(--ly2), rgb(var(--eu-shine) / 0.18), transparent 70%); }
-  :root:is([data-mic="true"], [data-voice="thinking"], [data-voice="speaking"]) :is(.eu-split-main, .eu-box):hover::after { background-image: radial-gradient(160px circle at var(--mx, 50%) var(--my, 0%), rgb(var(--eu-shine) / 0.45), transparent 70%), radial-gradient(200px circle at var(--lx) var(--ly), rgb(var(--eu-shine) / 0.35), transparent 70%), radial-gradient(160px circle at var(--lx2) var(--ly2), rgb(var(--eu-shine) / 0.18), transparent 70%); }
+  :root:is([data-mic="true"], [data-voice="thinking"], [data-voice="speaking"], [data-voice="working"]) :is(.eu-split-main, .eu-box)::after { opacity: 1; background-image: radial-gradient(200px circle at var(--lx) var(--ly), rgb(var(--eu-shine) / 0.35), transparent 70%), radial-gradient(160px circle at var(--lx2) var(--ly2), rgb(var(--eu-shine) / 0.18), transparent 70%); }
+  :root:is([data-mic="true"], [data-voice="thinking"], [data-voice="speaking"], [data-voice="working"]) :is(.eu-split-main, .eu-box):hover::after { background-image: radial-gradient(160px circle at var(--mx, 50%) var(--my, 0%), rgb(var(--eu-shine) / 0.45), transparent 70%), radial-gradient(200px circle at var(--lx) var(--ly), rgb(var(--eu-shine) / 0.35), transparent 70%), radial-gradient(160px circle at var(--lx2) var(--ly2), rgb(var(--eu-shine) / 0.18), transparent 70%); }
 }
 @media (prefers-contrast: more) { :is(.eu-split-main, .eu-box)::after { display: none; } }
 /* `agents`: the boxes are the only tinted surfaces, --eu-gap apart and off the edges; header,
@@ -485,7 +485,6 @@ html.eu-framed #root > .eu-card { background: none; }
 .eu-split-main.eu-tabbed::after { top: var(--eu-box-top); }
 /* No ring on the side of the left sidebar: it would draw a line between the open row and the pane. */
 .eu-split-side:not(.eu-split-aside) + .eu-split-main::after { padding-left: 0; }
-@media (min-width: 861px) { .eu-split-main:has(+ .eu-split-aside)::after { padding-right: 0; } } /* the right bar, same rule */
 .eu-agents [data-box] { isolation: isolate; background: var(--app-bg-overlay, rgb(var(--paper) / 0.35)); }
 .eu-agents [data-box] > .eu-card { border-radius: 12px; }
 .eu-agents [data-solo] > .eu-card::before, .eu-agents [data-solo] > .eu-card::after { display: block; }
@@ -745,7 +744,10 @@ html.eu-framed #root > .eu-card { background: none; }
 .eu-panel-bar { flex-shrink: 0; display: flex; align-items: center; gap: 2px; padding: 4px 10px 8px; overflow-x: auto; scrollbar-width: none; }
 .eu-tool-line { display: flex; align-items: center; gap: 7px; padding: 2px 15px; font-size: 12px; color: rgb(var(--ink) / 0.5); }
 .eu-tool-line svg { color: inherit !important; flex-shrink: 0; }
-.eu-thinking { display: inline-flex; gap: 4px; padding: 8px 15px; }
+.eu-thinking { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 8px 15px; }
+/* What Eurus is doing (`eurus.tool`), in the thread and in the voice bar: one line, cut short. */
+.eu-thinking .eu-hint, .eu-voice-bar .eu-hint { min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.eu-thinking .eu-hint { max-width: none; margin-left: 4px; }
 .eu-thinking .thinking-dot { background: rgb(var(--ink) / 0.7); }
 /* The startup of the server and Eurus, as a system line at the end of the chat. */
 .eu-launch {
@@ -962,6 +964,7 @@ html.eu-framed #root > .eu-card { background: none; }
 .eu-split-grip { position: absolute; inset: 0 auto 0 -4px; width: 8px; z-index: 2; cursor: col-resize; }
 .eu-split-grip:hover, .eu-split-grip:active { background: linear-gradient(90deg, transparent 3px, rgb(var(--ink) / 0.25) 3px 5px, transparent 5px); }
 .eu-split-aside > .eu-split-lights { justify-content: flex-end; padding: 0 var(--eu-gap); }
+.eu-aside-lead { flex: 1; min-width: 0; margin-left: -4px; display: flex; align-items: center; } /* a text button's own padding: its text lines up with the bar's */
 .eu-info-slot { display: contents; }
 .eu-info {
   flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none;
@@ -969,7 +972,8 @@ html.eu-framed #root > .eu-card { background: none; }
   font-size: 12px; color: rgb(var(--ink) / 0.85);
 }
 @media (max-width: 860px) {
-  .eu-split-side.eu-split-aside { position: absolute; inset: 0 0 0 auto; z-index: 5; background: rgb(var(--paper-aside) / 0.97); box-shadow: var(--eu-shadow-pop); }
+  /* .eu-split: it must win over the see-through bars of a framed window */
+  .eu-split .eu-split-side.eu-split-aside { position: absolute; inset: 0 0 0 auto; z-index: 5; background: rgb(var(--paper-aside)); box-shadow: var(--eu-shadow-pop); }
 }
 .eu-info section { display: flex; flex-direction: column; gap: 6px; }
 .eu-info h4, .eu-info-fold summary {
@@ -1098,6 +1102,25 @@ html.eu-framed #root > .eu-card { background: none; }
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
+}
+/* A count over an icon's corner: it takes no room, so the icons never move. */
+.eu-count-anchor { position: relative; display: inline-flex; }
+.eu-count {
+  position: absolute;
+  top: -6px;
+  right: -7px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: rgb(var(--ink));
+  color: rgb(var(--paper));
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 13px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 /* Native <select> drawn like a badge (own chevron; the system one is 29px tall). */
 .eu-select {
@@ -1452,28 +1475,19 @@ html.eu-framed #root > .eu-card { background: none; }
 :is(.eu-side-lists .eu-side-row[aria-current="true"], .eu-split-scroll > .eu-tab[data-active="true"]) {
   width: calc(100% + var(--eu-gap)); padding-right: calc(8px + var(--eu-gap)); border-radius: 8px 0 0 8px;
 }
-/* Right bar: the whole task row (its circle and its cross too). Only what the pane shows joins it, one
-   row at a time: the task itself ("page"), mirrored; with its session in the pane ("true"), just marked. */
+/* Right bar: the task of the session in view is only marked, its whole row (its circle and its cross too). */
 .eu-info :has(> .eu-info-task[aria-current="true"]) { border-radius: 8px; background: var(--eu-side-on); }
-.eu-info :has(> .eu-info-task[aria-current="page"]) {
-  --eu-join: 100%; margin-left: calc(-1 * var(--eu-gap)); padding-left: var(--eu-gap); border-radius: 0 8px 8px 0;
-}
 .eu-info-task[aria-current], .eu-info-task[aria-current]:hover { background: none; }
-:is(.eu-side-lists .eu-side-row[aria-current="true"], .eu-split-scroll > .eu-tab[data-active="true"], .eu-info :has(> .eu-info-task[aria-current="page"])) { position: relative; background: var(--eu-pane); transition: none; }
-:is(.eu-side-lists .eu-side-row[aria-current="true"], .eu-split-scroll > .eu-tab[data-active="true"], .eu-info :has(> .eu-info-task[aria-current="page"]))::before,
-:is(.eu-side-lists .eu-side-row[aria-current="true"], .eu-split-scroll > .eu-tab[data-active="true"], .eu-info :has(> .eu-info-task[aria-current="page"]))::after {
+:is(.eu-side-lists .eu-side-row[aria-current="true"], .eu-split-scroll > .eu-tab[data-active="true"]) { position: relative; background: var(--eu-pane); transition: none; }
+:is(.eu-side-lists .eu-side-row[aria-current="true"], .eu-split-scroll > .eu-tab[data-active="true"])::before,
+:is(.eu-side-lists .eu-side-row[aria-current="true"], .eu-split-scroll > .eu-tab[data-active="true"])::after {
   content: ""; position: absolute; right: 0; width: var(--eu-gap); height: var(--eu-gap); pointer-events: none;
 }
-:is(.eu-side-lists .eu-side-row[aria-current="true"], .eu-split-scroll > .eu-tab[data-active="true"], .eu-info :has(> .eu-info-task[aria-current="page"]))::before {
-  bottom: 100%; background: radial-gradient(circle at var(--eu-join, 0) 0, transparent calc(var(--eu-gap) - 0.5px), var(--eu-pane) var(--eu-gap));
+:is(.eu-side-lists .eu-side-row[aria-current="true"], .eu-split-scroll > .eu-tab[data-active="true"])::before {
+  bottom: 100%; background: radial-gradient(circle at 0 0, transparent calc(var(--eu-gap) - 0.5px), var(--eu-pane) var(--eu-gap));
 }
-:is(.eu-side-lists .eu-side-row[aria-current="true"], .eu-split-scroll > .eu-tab[data-active="true"], .eu-info :has(> .eu-info-task[aria-current="page"]))::after {
-  top: 100%; background: radial-gradient(circle at var(--eu-join, 0) 100%, transparent calc(var(--eu-gap) - 0.5px), var(--eu-pane) var(--eu-gap));
-}
-.eu-info :has(> .eu-info-task[aria-current="page"])::before, .eu-info :has(> .eu-info-task[aria-current="page"])::after { right: auto; left: 0; }
-@media (max-width: 860px) { /* the bar lies over the pane: nothing to join */
-  .eu-info :has(> .eu-info-task[aria-current="page"]) { margin-left: 0; padding-left: 0; border-radius: 8px; background: var(--eu-side-on); }
-  .eu-info :has(> .eu-info-task[aria-current="page"])::before, .eu-info :has(> .eu-info-task[aria-current="page"])::after { display: none; }
+:is(.eu-side-lists .eu-side-row[aria-current="true"], .eu-split-scroll > .eu-tab[data-active="true"])::after {
+  top: 100%; background: radial-gradient(circle at 0 100%, transparent calc(var(--eu-gap) - 0.5px), var(--eu-pane) var(--eu-gap));
 }
 .eu-split-rule { height: 0.5px; margin: 8px; background: var(--color-edge-soft); flex-shrink: 0; }
 
@@ -1993,3 +2007,6 @@ html.eu-native-grain #root::before, html.eu-native-grain #root::after { display:
 .eu-shell i { display: block; height: 10px; background: rgb(var(--ink) / 0.14); }
 .eu-shell[data-type='flashcards'] i, .eu-shell[data-type='image'] i { height: 132px; }
 @media (prefers-reduced-motion: reduce) { .eu-shell { animation: none; } }
+/* A task named in the chat that opens its details (MessageBubble). */
+.eu-task-link { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.eu-task-link:hover, .eu-task-link:focus-visible { text-decoration: underline; text-underline-offset: 2px; }

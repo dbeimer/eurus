@@ -288,6 +288,29 @@ async def test_microphone_closes_while_speaking_and_reopens_when_listening():
 
 
 @pytest.mark.asyncio
+async def test_a_found_tool_shows_as_itself_and_listening_stops_saying_it():
+    callbacks = {}
+    session = Mock(start=AsyncMock(), aclose=AsyncMock())
+    session.on = lambda name: lambda callback: callbacks.__setitem__(name, callback)
+    state = ConversationState()
+    runtime = SessionRuntime(session, state)
+    try:
+        await runtime.start(Mock())
+        arguments = '{"name": "terminal", "arguments": {}}'
+        call = SimpleNamespace(call_id="c1", name="tool_call", arguments=arguments)
+        update = SimpleNamespace(type="tool_call_started", function_call=call)
+        callbacks["tool_execution_updated"](SimpleNamespace(update=update))
+        assert state.running_tools == {"c1": "terminal"}
+        state.doing = "Buscando"
+        callbacks["agent_state_changed"](SimpleNamespace(new_state="thinking"))
+        assert state.doing == "Buscando"
+        callbacks["agent_state_changed"](SimpleNamespace(new_state="listening"))
+        assert state.doing == ""
+    finally:
+        await runtime.aclose()
+
+
+@pytest.mark.asyncio
 async def test_room_clients_keep_the_microphone_open_while_speaking():
     callbacks = {}
     session = Mock(start=AsyncMock(), aclose=AsyncMock())
@@ -496,7 +519,11 @@ async def test_worker_publishes_the_running_tools():
     state = ConversationState(running_tools={"c1": "terminal", "c2": "terminal"})
     task = asyncio.create_task(_publish_context(participant, state, interval=0.01))
     await asyncio.sleep(0.05)
-    assert participant.set_attributes.await_args.args[0]["eurus.tool"] == "terminal"
+    assert participant.set_attributes.await_args.args[0]["eurus.tool"] == "Usando terminal"
+    state.doing = "Leyendo a.py"  # the ACP brain's own tool wins
+    await asyncio.sleep(0.05)
+    assert participant.set_attributes.await_args.args[0]["eurus.tool"] == "Leyendo a.py"
+    state.doing = ""
     state.running_tools.clear()
     await asyncio.sleep(0.05)
     task.cancel()

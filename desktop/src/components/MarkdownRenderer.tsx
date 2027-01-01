@@ -155,7 +155,8 @@ function MdLink({ children, href, id }: { children?: React.ReactNode; href?: str
   let target = raw
   try { target = decodeURIComponent(raw) } catch { /* malformed, keep raw */ }
   target = resolvePath(target.split('#')[0], base)
-  if (isFilePath(target)) {
+  // A link's target is one whole path: its spaces don't make it prose, as they would in inline code.
+  if (!/^https?:/i.test(target) && isFilePath(target.replace(/ /g, '_'))) { // a web page is not a file
     return (
       <a
         onClick={(e) => { e.preventDefault(); openFilePath(target) }}
