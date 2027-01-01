@@ -16,6 +16,7 @@ import { usePanelApi, usePanelBoxed } from '../hooks/usePanelApi'
 import { useTheme } from '../hooks/useTheme'
 import { visibleSlice } from '../lib/turnWindow'
 import { useTurnWindow } from '../hooks/useTurnWindow'
+import { useStickToBottom } from '../hooks/useStickToBottom'
 import OpenQuestions, { usePanelInView } from '../components/OpenQuestions'
 import MessageBubble, { CardAnswers, cardAnswers, MediaOwners, mediaOwners } from '../components/MessageBubble'
 import DeleteButton from '../components/DeleteButton'
@@ -104,7 +105,6 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; talk?: 
   const [reviewOpen, setReviewOpen] = useState(false)
   const agentEdits = useAgentEditQueue()
   const cardRef = useRef<HTMLDivElement>(null)
-  const bottomRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDetailsElement>(null)
   const closeMenu = () => menuRef.current?.removeAttribute('open')
   const messagesScrollRef = useRef<HTMLDivElement>(null)
@@ -137,10 +137,7 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; talk?: 
   const answers = useMemo(() => cardAnswers(visible), [visible])
   usePanelInView(cardRef, panelId)
 
-  // Auto-scroll on new messages
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [acp.messages])
+  const onScroll = useStickToBottom(messagesScrollRef, acp.messages)
 
   // Non-ACP panel (legacy static content)
   if (!isChat) {
@@ -391,6 +388,7 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; talk?: 
         {/* Messages area */}
         <div
           ref={messagesScrollRef}
+          onScroll={onScroll}
           className="eu-thread eu-thread-panel"
         >
         {acp.plan && acp.plan.length > 0 && <PlanBlock entries={acp.plan} />}
@@ -443,7 +441,6 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; talk?: 
           </span>
         )}
 
-        <div ref={bottomRef} />
         </div>
       </div>
       {/* Right column: Code Review side panel. Renders only when

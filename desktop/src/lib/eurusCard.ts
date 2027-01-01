@@ -135,8 +135,11 @@ function splitResult(text: string): CardSplit | null {
   let data: Record<string, unknown> | null = null
   try { data = JSON.parse(found[1]) } catch { /* shown as code */ }
   if (!data?.changed) return null
-  const parts: CardPart[] = RESULT_LABELS.flatMap(([id, label]) =>
-    data[id] ? [{ id, label, type: 'note', text: String(data[id]) }] : [])
+  const parts = infoParts(RESULT_LABELS.flatMap(([id, label]) => {
+    const said = data[id]
+    if (!said || (Array.isArray(said) && !said.length)) return []
+    return [Array.isArray(said) ? { id, label, type: 'list', rows: said } : { id, label, type: 'note', text: String(said) }]
+  }))
   return { before: text.slice(0, found.index).trim(), card: { kind: 'info', title: 'Resultado', options: [], parts }, after: text.slice(found.index + found[0].length).trim() }
 }
 

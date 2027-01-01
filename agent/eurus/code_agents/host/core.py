@@ -90,6 +90,8 @@ class Session:
     starting: bool = False
     # [turnId, final text so far]
     turn: list | None = None
+    # `(messageId,)` of the text being written; None when the next one starts a block of its own.
+    writing: tuple | None = None
     last_task: str = ""
     last_stop: object = None
     cancelled: bool = False

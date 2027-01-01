@@ -52,6 +52,32 @@ def test_a_replayed_subagent_is_not_announced(core, monkeypatch):
     assert [e["kind"] for e in events if e["ev"] == "tool_call"] == ["subagent_completed"]
 
 
+def test_two_messages_in_a_row_do_not_stick_together(core):
+    """A card closes with its fence on a line of its own, whatever the agent says next."""
+    from eurus.application import questions
+
+    s = Session(id="a", turn=["turn-1", ""])
+    core.sessions["a"] = s
+
+    def write(text, message=None):
+        content = {"type": "text", "text": text}
+        ids = {"messageId": message} if message else {}
+        S.on_update("a", 0, {"sessionUpdate": "agent_message_chunk", "content": content, **ids})
+
+    card = '```eurus-card\n{"kind": "choice", "title": "T", "options": [{"label": "Sí"}]}\n```'
+    write(card[:30], "m1")
+    write(card[30:], "m1")  # pieces of one message: untouched
+    write("Sigo", "m2")
+    write(" aquí.", "m2")
+    write("> aviso")  # a notice of the agent itself comes without an id
+    whole = f"{card}\n\nSigo aquí.\n\n> aviso"
+    assert s.turn[1] == whole and questions._BLOCK.search(s.turn[1])
+    assert [u["content"]["text"] for u in s.replay.items] == [whole]
+    S.on_update("a", 0, {"sessionUpdate": "tool_call", "toolCallId": "t"})
+    write("Listo.", "m3")
+    assert s.turn[1] == "Listo."
+
+
 def test_target_prefers_active_then_default_then_newest(core):
     add(core, ("a", {}), ("b", {"default": True}), ("c", {}))
     assert S.target(None) == "b"

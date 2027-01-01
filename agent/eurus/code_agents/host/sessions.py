@@ -794,6 +794,15 @@ def emit_update(sid: str, update: dict) -> None:
     if s is None:
         return
     kind = update.get("sessionUpdate")
+    if kind == "agent_message_chunk" and (chunk := dig(update, "content", "text")):
+        # Clients draw consecutive text as one: without a break, what a second message says
+        # would stick to the closing fence of a card and the card would show as code.
+        message = (update.get("messageId"),)
+        if s.writing not in (None, message):
+            update = {**update, "content": {**update["content"], "text": f"\n\n{chunk}"}}
+        s.writing = message
+    elif kind in ("tool_call", "user_message_chunk"):
+        s.writing = None
     if s.turn is not None:
         # Only the text after the last tool call is the final message.
         if kind == "agent_message_chunk" and dig(update, "content", "type") == "text":
@@ -1021,7 +1030,7 @@ async def prompt(
     instructed, s.instructed = s.instructed, True
     s.last_task = typed
     s.busy, s.failed, s.cancelled = True, False, False
-    s.turn = [turn, ""]
+    s.turn, s.writing = [turn, ""], None
     s.marks, s.line = [], ""
     s.origin = origin
     s.since = time.monotonic()

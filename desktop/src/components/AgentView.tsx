@@ -6,6 +6,7 @@ import { useAcp } from '../hooks/useAcp'
 import { useAgentEditQueue } from '../hooks/useAgentEditQueue'
 import { PanelApiProvider, usePanelApi } from '../hooks/usePanelApi'
 import { useTurnWindow } from '../hooks/useTurnWindow'
+import { useStickToBottom } from '../hooks/useStickToBottom'
 import { visibleSlice } from '../lib/turnWindow'
 import type { Attachment } from '../types/acp'
 import type { PanelInfo } from '../types/api'
@@ -54,10 +55,7 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot, call }: A
   // A turn started elsewhere (Eurus, the iPhone) only shows in the session's own state.
   const busy = agent.busy || acp.sending
 
-  useEffect(() => {
-    const el = scrollRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [acp.messages, busy])
+  const onScroll = useStickToBottom(scrollRef, acp.messages, busy)
   // The pill's room comes at the end of the thread: who was reading the end stays there.
   const floating = !!call
   useEffect(() => {
@@ -83,7 +81,7 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot, call }: A
         {acp.messages.length === 0 && !busy ? (
           <p className="eu-pane-empty">{acp.loadingSession ? 'Cargando la sesión…' : acp.connected ? 'Esta sesión aún no tiene mensajes.' : 'Abriendo la sesión…'}</p>
         ) : (
-          <div ref={scrollRef} className="eu-thread">
+          <div ref={scrollRef} onScroll={onScroll} className="eu-thread">
             {hasMore && <button className="eu-side-resume" style={{ alignSelf: 'center', margin: 0, flexShrink: 0 }} onClick={showMore}>Mostrar anteriores</button>}
             <CardAnswers.Provider value={answers}>
             <MediaOwners.Provider value={owners}>
