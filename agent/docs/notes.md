@@ -40,8 +40,9 @@ devuelve la carpeta y la ruta.
 
 ## Qué hace Eurus con las notas
 
-- **Nunca cambia una nota que ya existe**, ni la mueve ni la borra. Solo crea nuevas. La única
-  excepción es el cierre del día, que añade su sección a tu nota diaria ([reviews.md](reviews.md)).
+- **Nunca cambia una nota que ya existe**, ni la mueve ni la borra. Solo crea nuevas. Hay dos
+  excepciones: el cierre del día, que añade su sección a tu nota diaria ([reviews.md](reviews.md)),
+  y los [aliases con tu permiso](#notas-que-se-buscan-mal).
 - `memory` con `target: note` crea `<título>.md`, sin propiedades ni marcas. Con una ficha activa va
   a la carpeta de esa ficha y queda enlazada en sus Materiales (`- [[Título]]`); si no, donde
   Obsidian tenga puesto crear las notas nuevas («Default location for new notes»), o arriba del
@@ -67,6 +68,22 @@ El índice se pone al día en cada búsqueda y solo vuelve a leer los archivos q
 bóveda, empieza al arrancar Eurus, en segundo plano y descansando entre tandas (la primera vez
 descarga el modelo, ~130 MB, si aún no está). Mientras faltan
 vectores, las notas se encuentran por sus palabras y Eurus dice cuántas partes quedan.
+
+## Notas que se buscan mal
+
+Si Eurus se apoya en una nota que leyó entera y que ninguna búsqueda de ese turno le mostró, te
+ofrece añadirle hasta 3 `aliases`, uno al menos con las palabras de la búsqueda. También si le dices
+qué nota tenía que haber encontrado. Una vez por nota, y nunca en la ficha de un proyecto.
+
+- **Solo escribe tras tu sí** (`memory` con `action: alias`), y solo en la propiedad `aliases`: el
+  resto de la nota, sus fechas y los aliases que ya tenía quedan igual. No escribe si las propiedades
+  no son YAML válido, si un alias ya está o es el título de otra nota, ni si el título es de varias.
+- Después repite la misma búsqueda. Si la nota sigue sin salir, la deja como estaba, salvo que la
+  hayas editado entretanto. También repite las 20 últimas búsquedas arregladas y avisa si alguna ya
+  no muestra su nota.
+- Cada caso queda en `storage/note_aliases.jsonl`, solo en tu Mac: la búsqueda, los aliases, el
+  puesto de la nota antes y después, y si se quedó, se deshizo o dijiste que no.
+- Que lo ofrezca depende del modelo. Una nota que nadie abre ni nombra no se detecta.
 
 ## Fuentes de una respuesta
 

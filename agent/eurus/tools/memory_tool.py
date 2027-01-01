@@ -151,7 +151,7 @@ async def add_note(files: NoteFiles, project: str | None, title: str, content: s
         return "Give the note a title: a few words to find it by."
     except FileExistsError as exc:
         return (
-            f"The user already has a note with that name ({exc}) and notes are never rewritten. "
+            f"The user already has a note with that name ({exc}) and its text is never rewritten. "
             "Use a title that says what is new, and link the other one with [[its name]]."
         )
     await emit(ET.MEMORY_UPDATED, {"target": "note", "action": "add", "content": path.stem[:80]})

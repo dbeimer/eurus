@@ -1393,7 +1393,7 @@ class EurusVoiceAgent(Agent):
     async def memory(
         self,
         context: RunContext,
-        action: Literal["add", "replace", "remove", "move", "review"],
+        action: Literal["add", "replace", "remove", "move", "review", "alias"],
         target: Literal["user", "memory", "archive", "vocabulary", "note"] = "archive",
         content: str = "",
         old_text: str | list[str] = "",
@@ -1406,25 +1406,33 @@ class EurusVoiceAgent(Agent):
         'memory' (always loaded and limited: only what almost any conversation needs, merged
         into the entry on the same subject with 'replace'), 'vocabulary' (one proper noun or
         jargon term, spelled exactly; speech recognition uses it from the next utterance), 'note'
-        (a Markdown note of the user's, with `title`; only 'add'). Call with action+target only
-        to list the entries; 'review' lists what could leave 'user' and 'memory'.
+        (a Markdown note of the user's, with `title`; only 'add' and 'alias'). Call with
+        action+target only to list the entries; 'review' lists what could leave 'user' and
+        'memory'.
 
         Args:
-            action: 'add', 'replace', 'remove', 'move' or 'review'.
+            action: 'add', 'replace', 'remove', 'move', 'review', or 'alias' (other names for a
+                note that a search missed; only after the user's yes).
             target: 'archive', 'user', 'memory', 'vocabulary' or 'note'.
-            content: New text of the whole entry. Required for 'add' and 'replace'.
+            content: New text of the whole entry. Required for 'add' and 'replace'. For 'alias',
+                one per line, 3 at most; empty if the user said no.
             old_text: Substring identifying an existing entry; 'move' and 'remove' also take a
                 list of them. Required except for 'add' and 'review'.
             to: Where 'move' takes the entry.
-            title: Name of the new note, a few words to find it by.
+            title: Name of the new note, a few words to find it by. For 'alias', its path.
         """
         with self.event_context().bind() if self.event_context else contextlib.nullcontext():
             if target != "note":
                 out = await _memory_action(context, action, target, content, old_text, to)
             elif action == "add":
                 out = await add_note(self.notes.files, self.active_project, title, content)
+            elif action == "alias":
+                out = await self.notes.add_aliases(title, content)
             else:
-                return "Notes are the user's: they change them. Only 'add' creates new ones."
+                return (
+                    "Notes are the user's: they change them. Only 'add' creates new ones, and "
+                    "'alias' adds names to one with their yes."
+                )
         await self.memory_index.refresh()
         await self.rebuild()
         return out
