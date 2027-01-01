@@ -8,7 +8,7 @@ from eurus.adapters.livekit import factory
 
 
 @pytest.mark.asyncio
-async def test_selects_phonon_and_prepares_before_stt_without_cloud(monkeypatch):
+async def test_selects_phonon_and_prepares_before_stt(monkeypatch):
     speech = Mock(load=AsyncMock(), aclose=AsyncMock())
     constructor = Mock(return_value=speech)
     monkeypatch.setattr("eurus.adapters.audio.phonon.PhononTTS", constructor)
@@ -16,8 +16,6 @@ async def test_selects_phonon_and_prepares_before_stt_without_cloud(monkeypatch)
     monkeypatch.setattr(
         "eurus.adapters.audio.mlx_whisper.MlxWhisperSTT", Mock(return_value=recognition)
     )
-    cloud = Mock(side_effect=AssertionError("cloud TTS"))
-    monkeypatch.setattr(factory.openai, "TTS", cloud)
     monkeypatch.setattr(factory.inference, "VAD", Mock())
     calls = Mock()
     calls.attach_mock(speech.load, "tts")
@@ -28,7 +26,6 @@ async def test_selects_phonon_and_prepares_before_stt_without_cloud(monkeypatch)
     assert components[1] is speech
     constructor.assert_called_once_with(language="pt")
     assert [call[0] for call in calls.mock_calls] == ["tts", "stt"]
-    cloud.assert_not_called()
     await factory.close_components(components)
 
 

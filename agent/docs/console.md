@@ -6,7 +6,7 @@ interactiva en macOS/Linux. No necesita una sala ni credenciales de LiveKit.
 
 Pulsa **Tab** durante la sesión para alternar entre voz y texto, sin reiniciar ni
 perder el contexto. En texto, el micrófono y la reproducción quedan suspendidos;
-tampoco se ejecuta TTS (ElevenLabs, OpenAI, macOS o Phonon). Con Realtime se solicita
+tampoco se ejecuta TTS (ElevenLabs, macOS o Phonon). Con Realtime se solicita
 salida de solo texto al servidor, evitando generar audio. Las llamadas al modelo
 de texto siguen teniendo su consumo normal. Al volver a voz se conserva el
 estado anterior de silencio del micrófono. El
@@ -84,7 +84,7 @@ La consola original (`uv run eurus console`) sigue disponible.
 ### Pipeline con Whisper local
 
 Además de Realtime, `console_v2` permite separar transcripción, razonamiento y voz:
-Whisper local → LLM de texto → TTS configurable (ElevenLabs, OpenAI, macOS o Phonon).
+Whisper local → LLM de texto → TTS configurable (ElevenLabs, macOS o Phonon).
 Reutiliza herramientas, memoria,
 partículas, interrupciones y vista de logs.
 
@@ -102,10 +102,10 @@ El STT es Whisper en Metal con MLX (`pipeline.mlx_whisper`, ver más abajo). Se 
 antes de abrir el micrófono y procesa cada turno en un hilo. No ofrece
 transcripciones parciales mientras hablas; espera al final del turno.
 
-`pipeline.llm_model`, `tts_model` y `tts_voice` son independientes de Realtime.
-El LLM usa `gpt-4.1-mini` y necesita `EURUS_OPENAI_API_KEY`: el texto transcrito se
-envía a OpenAI. Con `tts_provider: phonon`, la síntesis de voz es local.
-`gpt-4o-mini-tts` y `coral` se conservan para el proveedor TTS opcional `openai`.
+`pipeline.llm_model` es independiente de Realtime, que usa `llm.model`. Con
+`llm_provider: openai` y sin `llm_model`, el LLM usa `gpt-5.6-luna` y necesita
+`EURUS_OPENAI_API_KEY`: el texto transcrito se envía a OpenAI. Con
+`tts_provider: phonon`, la síntesis de voz es local.
 La latencia y el ahorro dependerán del equipo, modelos y uso.
 
 El pipeline filtra ruidos breves con `pipeline.vad`: umbral de voz `0.8`,

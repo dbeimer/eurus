@@ -13,7 +13,7 @@ from eurus.application.state import ConversationState
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("provider", ["openai", "phonon"])
+@pytest.mark.parametrize("provider", ["elevenlabs", "phonon"])
 async def test_text_starts_without_voice_and_prepares_once_without_replacing_session(
     monkeypatch, provider
 ):
@@ -57,7 +57,7 @@ async def test_text_starts_without_voice_and_prepares_once_without_replacing_ses
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("provider", ["openai", "phonon"])
+@pytest.mark.parametrize("provider", ["elevenlabs", "phonon"])
 async def test_voice_preparation_failure_leaves_text_usable_and_can_retry(monkeypatch, provider):
     monkeypatch.setenv("EURUS_OPENAI_API_KEY", "unused")
     loader = AsyncMock(side_effect=RuntimeError("missing voice credential"))
@@ -113,7 +113,7 @@ async def test_partial_voice_load_releases_acquired_components(monkeypatch):
     recognition = Mock(
         load=AsyncMock(side_effect=RuntimeError("model unavailable")), aclose=AsyncMock()
     )
-    monkeypatch.setattr(factory.openai, "TTS", Mock(return_value=speech))
+    monkeypatch.setattr(factory, "load_tts", AsyncMock(return_value=speech))
     monkeypatch.setattr(mlx_whisper, "MlxWhisperSTT", Mock(return_value=recognition))
     with pytest.raises(RuntimeError, match="model unavailable"):
         await factory._load_voice({})
@@ -176,14 +176,11 @@ async def test_local_partial_failure_closes_tts_before_retry(monkeypatch):
     monkeypatch.setattr(
         "eurus.adapters.audio.mlx_whisper.MlxWhisperSTT", Mock(return_value=recognition)
     )
-    cloud = Mock(side_effect=AssertionError("cloud TTS"))
-    monkeypatch.setattr(factory.openai, "TTS", cloud)
     with pytest.raises(RuntimeError, match="missing STT"):
         await factory._load_voice({"pipeline": {"tts_provider": "phonon"}})
     speech.load.assert_awaited_once()
     speech.aclose.assert_awaited_once()
     recognition.aclose.assert_awaited_once()
-    cloud.assert_not_called()
 
 
 @pytest.mark.asyncio
