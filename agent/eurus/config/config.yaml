@@ -52,7 +52,10 @@ pipeline:
   endpointing:
     mode: dynamic # Adapts the wait to your recent pauses; `fixed` uses min_delay only.
     min_delay: 0.2 # Wait after end of speech when the model says the turn is complete.
-    max_delay: 1.2 # Wait when the model thinks you are still mid-sentence.
+    max_delay: 2.0 # Wait when the model thinks you are still mid-sentence (a pause to think).
+  # Smart Turn only: below this probability of "finished" the turn waits max_delay. Higher =
+  # more pauses are waited out, and those turns answer later. 0.5 cut off thinking pauses.
+  turn_threshold: 0.6
   # LLM: Claude Haiku por la API de Anthropic (EURUS_ANTHROPIC_API_KEY en .env).
   llm_provider: anthropic
   llm_model: claude-haiku-5-5
@@ -158,6 +161,15 @@ tool_search:
   # Más acierto (~1 punto) a 6 veces la latencia: bge-m3 (~570 MB):
   # embeddings: {kind: onnx, path: storage/models/bge-m3, pooling: cls, repo: Xenova/bge-m3}
 
+# Invitados: otros agentes a los que Eurus cede la conversación y que la devuelven
+# (docs/guests.md). Vacío: ni tool ni texto en el prompt.
+guests: {}
+  # tutor:
+  #   description: Tutor de inglés para practicar conversación.
+  #   instructions: You are an English tutor. Speak English and correct the user briefly.
+  #   llm: {provider: anthropic, model: claude-haiku-5-5} # openai, openrouter, ollama, acp, realtime
+  #   share_turns: 6 # Últimos mensajes de la conversación que recibe.
+
 # Active transcript on disk; restored only when the client reconnects with `resume: true`
 # (after restarting itself). See docs/conversation-resume.md.
 conversation:
@@ -169,6 +181,14 @@ conversation:
   context_keep: 30 # En el historial; las más antiguas van a archive/ (docs/memory.md). 0: no se guarda nada.
   context_window: 20 # Últimos mensajes que lee el resumen de una conversación larga.
   answer_wait_seconds: 10 # Tras una pregunta de Eurus, segundos sin avisos; hablarle la corta. 0: no espera.
+  break_after_hours: 3 # Horas seguidas contigo antes de sugerir, una vez, una pausa. 0: nunca.
+
+# Registro para entrenar (docs/dataset.md): cada llamada al LLM, en storage/dataset/. Apagado no
+# guarda nada; lo ya guardado se queda hasta que se borre desde Ajustes o venza `keep_days`.
+dataset:
+  enabled: false
+  keep_days: 0 # Al arrancar se borran los días más viejos. 0: no se borra por antigüedad.
+  max_mb: 500 # Al pasarse deja de guardar (aviso en el log); no borra nada.
 
 # Avisos y entradas pendientes de Eurus (docs/architecture.md, «Voz proactiva»). Por fuente, y
 # por `kind` dentro de ella: `hold` = segundos que espera desde la primera llegada para reunir lo
@@ -199,6 +219,12 @@ context_windows:
   claude-haiku-5-5: 200000
   gpt-6.1-sol: 400000
 
+# Dónde está el usuario (docs/live-state.md): `off` nada, `app` la app y la ventana, `content`
+# también mirar lo que hay en pantalla. `exclude`: apps privadas, ni se nombran ni se miran.
+place:
+  level: app
+  exclude: []
+
 # Local images Eurus can look at by path (`look_at_screen` with `path`). See docs/screen.md.
 files:
   roots: ["~"] # Same scope as the filesystem MCP; narrow it to restrict access.
@@ -222,6 +248,23 @@ notes:
 tasks:
   max_active: 3
   judge: ""
+
+routines:
+  model: ""
+
+# Cierre del día y de la semana (docs/reviews.md): hora a la que Eurus lo ofrece (vacío: solo si lo
+# pides o te despides), día del semanal (ninguno, lunes … domingo) y las preguntas de cada uno.
+reviews:
+  day_at: ""
+  week_day: ninguno
+  day_questions:
+    - ¿Qué más avanzaste hoy que no esté en la lista?
+    - ¿Qué de hoy te acercó a una de tus metas?
+    - ¿Cuál es tu plan para mañana?
+  week_questions:
+    - ¿Cuál de tus metas avanzó esta semana y cuál se quedó quieta?
+    - ¿Qué vas a dejar, delegar o hacer distinto?
+    - ¿En qué te vas a enfocar la próxima semana?
 
 # Búsqueda web: la búsqueda de Claude con este modelo; sin
 # EURUS_ANTHROPIC_API_KEY o si falla, DuckDuckGo. `country`: ISO de dos letras (p. ej. PE), opcional.

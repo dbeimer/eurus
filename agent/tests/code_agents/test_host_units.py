@@ -7,6 +7,7 @@ import pytest
 
 from eurus.code_agents.host import acp, auth, codex_brain, store
 from eurus.code_agents.host import sessions as S
+from eurus.code_agents.host.acp import AcpError
 from eurus.code_agents.host.core import Core, Session, saved
 
 
@@ -520,3 +521,144 @@ def test_turn_ended_carries_the_tokens_of_that_turn(core, monkeypatch):
     S.turn_ended("eurus-llm", 0, "llm-2-a", {"stopReason": "end_turn"}, None)
     assert sent[0]["tokens"] == {"input": 3, "output": 5, "cacheRead": 90, "cacheWrite": 2}
     assert "tokens" not in sent[1]  # unknown, never zero
+
+
+class FakeConn:
+    """Records requests; `session/new` gives `new`, and `fails` raises for that method."""
+
+    def __init__(self, new="s-new", fails=None):
+        self.sent, self.new, self.fails = [], new, fails
+
+    async def request(self, method, params):
+        self.sent.append((method, params.get("sessionId")))
+        if method == self.fails:
+            raise AcpError(-1, "boom")
+        return {"sessionId": self.new} if method == "session/new" else {}
+
+    def notify(self, method, params):
+        pass
+
+    def closed(self):
+        return [sid for method, sid in self.sent if method == "session/close"]
+
+
+def change_conversation(core, monkeypatch, conn, load=None, can_close=True):
+    """`reset`, or `load_into(load)`, on a session holding `s-old`; then lets the close run."""
+
+    async def nothing(*args):
+        pass
+
+    for name in ("ask_host", "publish_title"):
+        monkeypatch.setattr(S, name, nothing)
+    monkeypatch.setattr(S, "remember_conversation", lambda x: None)
+    monkeypatch.setattr(S, "session_mcp", lambda sid: (False, []))
+    caps = {"loadSession": True, "closeSession": can_close}
+    add(core, ("a", {"session_id": "s-old", "cwd": "/w", "conn": conn, "capabilities": caps}))
+
+    async def go():
+        await (S.load_into("a", load) if load else S.reset("a"))
+        await asyncio.gather(*S._tasks)
+
+    asyncio.run(go())
+    return core.sessions["a"].session_id
+
+
+def test_reset_closes_the_session_left_behind(core, monkeypatch):
+    conn = FakeConn()
+    assert change_conversation(core, monkeypatch, conn) == "s-new"
+    assert conn.closed() == ["s-old"]
+
+
+def test_load_into_closes_the_session_left_behind(core, monkeypatch):
+    conn = FakeConn()
+    assert change_conversation(core, monkeypatch, conn, load="s-other") == "s-other"
+    assert conn.closed() == ["s-old"]
+
+
+@pytest.mark.parametrize(
+    "conn, load, can_close",
+    [
+        (FakeConn(), "s-old", True),  # reloading the same conversation (set_mcp)
+        (FakeConn(), None, False),  # an agent without close
+        (FakeConn(fails="session/new"), None, True),
+        (FakeConn(fails="session/load"), "s-other", True),
+    ],
+)
+def test_session_left_behind_stays_when_it_must(core, monkeypatch, conn, load, can_close):
+    try:
+        change_conversation(core, monkeypatch, conn, load, can_close)
+    except (AcpError, S.LoadError):
+        pass
+    assert conn.closed() == []
+
+
+def test_a_failed_close_does_not_break_reset(core, monkeypatch):
+    conn = FakeConn(fails="session/close")
+    assert change_conversation(core, monkeypatch, conn) == "s-new"
+    assert conn.closed() == ["s-old"]
+
+
+# ── Restore at start ────────────────────────────────────────────────────────
+
+
+def restoring(core, monkeypatch, tmp_path, fails=()):
+    """Three saved sessions and a `start` that fails for `fails`. Returns what was on disk
+    when each one began to open, and the worktrees released."""
+    from eurus.code_agents.host import core as C
+
+    monkeypatch.setattr(C, "dir", lambda: tmp_path)
+    core.persisting = True
+    entry = {"cwd": str(tmp_path), "sessionId": "x", "title": "t"}
+    entries = [{**entry, "id": i, "worktree": f"/wt/{i}"} for i in "abc"]
+    C.state_file().write_text(json.dumps({"sessions": entries}))
+    seen, released = [], []
+
+    def on_disk() -> list:
+        return json.loads(C.state_file().read_text())["sessions"]
+
+    async def start(sid, gen, o, profile, base):
+        seen.append([e["id"] for e in on_disk()])
+        s = core.sessions[sid]
+        s.worktree = o.worktree
+        if sid in fails:
+            raise AcpError("Authentication required")
+        s.session_id, s.starting = o.resume, False
+        core.changed()
+        return {}
+
+    async def nothing(*_a) -> None:
+        return None
+
+    async def release(path) -> None:
+        released.append(path)
+
+    monkeypatch.setattr(S, "start", start)
+    monkeypatch.setattr(S, "resolve_profile", lambda _p: {"id": "fake"})
+    monkeypatch.setattr(S, "prune_worktree_registry", nothing)
+    monkeypatch.setattr(S, "publish_title", nothing)
+    monkeypatch.setattr(S, "release_worktree", release)
+    monkeypatch.setattr(S, "RESTORE_RETRY_AFTER", 0)
+    return seen, released, on_disk, entries
+
+
+@pytest.mark.asyncio
+async def test_a_session_that_fails_to_restore_stays_saved_with_its_worktree(
+    core, monkeypatch, tmp_path
+):
+    seen, released, on_disk, entries = restoring(core, monkeypatch, tmp_path, fails="b")
+    await S.restore()
+    await asyncio.sleep(0)  # a release would have been spawned
+    assert list(core.sessions) == ["a", "c"] and len(seen) == 4  # b was tried twice
+    assert entries[1] in on_disk() and {e["id"] for e in on_disk()} == {"a", "b", "c"}
+    assert released == []
+    assert [n[0]["session"] for n in core.notices] == ["b"]
+
+
+@pytest.mark.asyncio
+async def test_persist_while_restoring_keeps_the_sessions_still_to_load(
+    core, monkeypatch, tmp_path
+):
+    seen, _, on_disk, _ = restoring(core, monkeypatch, tmp_path)
+    await S.restore()
+    assert [sorted(ids) for ids in seen] == [["a", "b", "c"]] * 3
+    assert [e["id"] for e in on_disk()] == ["a", "b", "c"] and core.restoring == {}

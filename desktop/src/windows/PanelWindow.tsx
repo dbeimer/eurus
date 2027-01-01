@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react'
 import { useDraft } from '../lib/drafts'
-import { Square, History, Plus, Trash2, GitBranch, Eraser, MoreHorizontal, SendHorizontal, Minus, AudioLines } from 'lucide-react'
+import { Square, History, Plus, GitBranch, Eraser, MoreHorizontal, SendHorizontal, Minus, AudioLines } from 'lucide-react'
 import CodeReviewPanel from '../components/CodeReviewPanel'
 import AgentEditCard from '../components/AgentEditCard'
 import { useAgentEditQueue } from '../hooks/useAgentEditQueue'
@@ -18,6 +18,7 @@ import { visibleSlice } from '../lib/turnWindow'
 import { useTurnWindow } from '../hooks/useTurnWindow'
 import OpenQuestions, { usePanelInView } from '../components/OpenQuestions'
 import MessageBubble, { CardAnswers, cardAnswers, MediaOwners, mediaOwners } from '../components/MessageBubble'
+import DeleteButton from '../components/DeleteButton'
 import PinButton from '../components/PinButton'
 import { useAgentColor } from '../lib/agentColor'
 import { EuCard, EuHeader } from '../components/EuWindow'
@@ -99,7 +100,6 @@ const VoiceDock: React.FC<{ voice?: string }> = ({ voice = 'idle' }) => (
 export const PanelContent: React.FC<{ panel: PanelData; panelId: string; talk?: { on: boolean; voice?: string; error: string | null; toggle: () => void }; onWorking?: (working: boolean) => void; hideTitle?: boolean; onMinimize?: () => void; onGrab?: (e: React.PointerEvent) => void; onTitle?: (title: string | null) => void }> = ({ panel, panelId, talk, onWorking, hideTitle, onMinimize, onGrab, onTitle }) => {
   const eurus = usePanelApi()
   const boxed = usePanelBoxed()
-  const [armDelete, setArmDelete] = useState(false) // the bin's first click arms it
   const [historyOpen, setHistoryOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
   const agentEdits = useAgentEditQueue()
@@ -298,14 +298,7 @@ export const PanelContent: React.FC<{ panel: PanelData; panelId: string; talk?: 
             <Minus size={15} strokeWidth={1.5} />
           </button>
         )}
-        {boxed && ( // a box inside `agents`: delete the session, like the sidebar's bin (two clicks)
-          <button className="eu-ghost eu-del" data-armed={armDelete || undefined}
-            onClick={() => { if (armDelete) eurus.endSession(panelId); else setArmDelete(true) }}
-            onBlur={() => setArmDelete(false)}
-            title={armDelete ? 'Pulsa otra vez para borrar la sesión' : 'Borrar sesión'}>
-            <Trash2 size={15} strokeWidth={1.5} />
-          </button>
-        )}
+        {boxed && <DeleteButton what="la sesión" onDelete={() => eurus.endSession(panelId)} />}
       </div>
 
       {/* Content row (the well): chat on the left, optional Code Review side panel on the right. */}

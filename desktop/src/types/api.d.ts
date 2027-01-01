@@ -64,7 +64,7 @@ export interface Position {
   y: number
 }
 
-export type VoiceState = 'disconnected' | 'idle' | 'asleep' | 'listening' | 'thinking' | 'speaking'
+export type VoiceState = 'disconnected' | 'idle' | 'asleep' | 'listening' | 'thinking' | 'working' | 'speaking' | 'failed'
 export type Presentation = 'orb' | 'immersive'
 /** A session shown in the multi-agent window (the shape of `listAcpSessions`). */
 export interface AgentBox {
@@ -712,8 +712,8 @@ export interface EurusAPI {
   transcriptSet: (messages: SavedMessage[]) => void
   onWindowsSnapshot: (cb: (snapshot: WindowSnapshot) => void) => () => void
   /** Where the user is: the app they have in front, published as `eurus.state.place`. */
-  placeGet: () => Promise<{ app: string } | null>
-  onPlace: (cb: (place: { app: string } | null) => void) => () => void
+  placeGet: () => Promise<{ app: string; window?: string | null } | null>
+  onPlace: (cb: (place: { app: string; window?: string | null } | null) => void) => () => void
   windowAction: (id: string, action: string, args?: Record<string, unknown>) => Promise<{ ok: boolean; code: string }>
   onWindowPinned: (cb: (pinned: boolean) => void) => () => void
   // Multi-agent window

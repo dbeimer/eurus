@@ -6,8 +6,8 @@ espacio.
 
 | Nivel | Dónde | Qué guarda | Límite |
 |---|---|---|---|
-| Siempre cargada | `eurus/memory/USER.md` | Lo que no puede faltar: quién es el usuario, sus preferencias, cómo quiere que Eurus trabaje | 1375 caracteres, solo un aviso: nunca se rechaza ni se corta |
-| Siempre cargada | `eurus/memory/MEMORY.md` | Las pocas notas útiles en cualquier conversación: entorno, convenciones | 2200 caracteres: la nota nueva que no cabe va al archivo |
+| Siempre cargada | `eurus/memory/USER.md` | Lo que no puede faltar: quién es el usuario, sus preferencias, cómo quiere que Eurus trabaje | 1375 caracteres: lo nuevo que no cabe va al archivo |
+| Siempre cargada | `eurus/memory/MEMORY.md` | Las pocas notas útiles en cualquier conversación: entorno, convenciones | 2200 caracteres: lo nuevo que no cabe va al archivo |
 | Se busca | `eurus/memory/ARCHIVE.md` | Todo lo demás que siga siendo cierto: personas, fechas, decisiones, detalles | Sin límite |
 | Se busca | `storage/conversations/` | Las conversaciones pasadas, enteras ([conversation-resume.md](conversation-resume.md)) | Sin límite |
 | Se busca | Tu bóveda de Obsidian (si la usas) y `projects.dir` | Tus notas: lo que quieres saber o consultar después ([notes.md](notes.md)) | Sin límite |
@@ -21,14 +21,25 @@ busca y cómo se cuenta), `eurus/adapters/memory_index.py` (índice).
 
 ## Qué nivel le toca a cada dato
 
-Lo elige el modelo al guardar, con la regla de `MEMORY_GUIDANCE`: lo que el usuario llama esencial
-va a `USER`; entre `MEMORY` y el archivo, el archivo. `memory` con `move` pasa una entrada de un
-nivel a otro (primero la escribe en el nuevo y luego la quita del anterior). **Eurus nunca mueve ni
-recorta por su cuenta lo que ya estaba cargado.** Si `USER` pasa de su tamaño, la respuesta de la
-tool pide al modelo juntar entradas o mover detalles, y preguntar antes de mover algo esencial.
+Lo elige el modelo al guardar, con la regla de `MEMORY_GUIDANCE`: por defecto, el archivo. A `USER`
+o `MEMORY` solo va lo que hace falta en casi cualquier conversación o lo que el usuario llama
+esencial, y unido con `replace` a la entrada del mismo tema en vez de otra línea.
 
-Al actualizar, `USER.md` y `MEMORY.md` siguen como estaban y se cargan enteros, aunque `MEMORY.md`
-ya pase de su límite: solo dejan de crecer.
+`add`, `replace` y `move` respetan el límite (`_fits`): el resultado tiene que caber, o al menos no
+ser mayor que lo que ya había, para que un bloque que ya se pasó se pueda acortar. Un `add` sin
+sitio se guarda en el archivo y la respuesta lo dice. `replace` cambia la entrada entera. `move`
+pasa una entrada, o una lista, de un nivel a otro: primero la escribe en el nuevo y luego la quita
+del anterior.
+
+**Eurus nunca mueve ni recorta por su cuenta lo que ya estaba cargado.** Si un bloque pasa de su
+límite, ofrece ordenarlo una vez; con el sí llama a `memory` con `review`, que no cambia nada:
+devuelve el uso y las entradas que tendrían que salir para que quepa, las más largas primero,
+recortadas a 120 caracteres y con un identificador que vale de `old_text`. Las muestra en una
+tarjeta con una lista (15 filas como mucho), el usuario quita las que no quiere mover y Eurus mueve
+al archivo solo las que quedan. Nada se borra.
+
+Al actualizar, `USER.md` y `MEMORY.md` siguen como estaban y se cargan enteros aunque ya pasen de
+su límite: solo dejan de crecer.
 
 ## En la misma sesión
 

@@ -26,6 +26,8 @@ TOOL_GROUPS_LOG_PATH = PROJECT_DIR / "storage/tool_groups.jsonl"
 # Skills switched off in the client (`skillSet` RPC): a JSON list of folder names.
 SKILLS_OFF_PATH = PROJECT_DIR / "storage/skills_off.json"
 TRACES_DIR = PACKAGE_DIR / "storage/traces"
+ROUTINES_PATH = PROJECT_DIR / "storage/routines.json"
+REVIEWS_PATH = PROJECT_DIR / "storage/reviews.json"
 FLOW_RUNS_DIR = PACKAGE_DIR / "storage/flow_runs"
 MEMORY_INDEX_PATH = PROJECT_DIR / "storage/memory.db"
 NOTES_INDEX_PATH = PROJECT_DIR / "storage/notes.db"

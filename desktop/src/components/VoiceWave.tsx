@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { thinkingLevel } from '../hooks/useSounds'
 
 /** The only thing read from an AnalyserNode: the samples being heard right now. */
 export type VoiceSource = Pick<AnalyserNode, 'getFloatTimeDomainData' | 'fftSize' | 'context'>
@@ -8,7 +9,8 @@ interface VoiceWaveProps {
   mic?: VoiceSource
   /** Eurus' voice. */
   agent?: VoiceSource
-  /** No sound yet, but Eurus is on it: light runs along the line, its shape stays flat. */
+  /** No voice yet, but Eurus is on it: a light travels the line and, where it passes, the line
+   *  ripples with each peak of the thinking sound. With that sound off it travels calm and flat. */
   thinking?: boolean
   dim?: boolean
 }
@@ -100,13 +102,17 @@ const VERTEX = 'attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0);
 const FRAGMENT = `
 precision highp float;
 uniform vec2 uRes;
-uniform float uDpr, uTime, uGlow, uThinking, uInk; // uInk: 1 white (dark theme), 0 black (light)
+uniform float uDpr, uTime, uGlow, uThinking, uThink, uPhase, uInk; // uInk: 1 white (dark theme), 0 black (light)
 uniform sampler2D uWave; // x: across the bar; r, g, b: height of each contour
 vec3 heights(float x) { return texture2D(uWave, vec2(x, 0.5)).rgb * uRes.y * 0.2; } // the rest is room for the glow
 void main() {
   float x = gl_FragCoord.x / uRes.x;
   float y = abs(gl_FragCoord.y - uRes.y * 0.5); // mirrored
   vec3 h = heights(x);
+  // Thinking: the travelling light, moved by the sound's level instead of the clock, and the
+  // ripple it raises under itself. Neither a beat nor the shape of a voice.
+  float sweep = exp(-pow((fract(uPhase) * 1.5 - 0.25 - x) * 7.0, 2.0));
+  h += uThinking * uThink * sweep * uRes.y * 0.075 * (0.5 + 0.5 * sin(x * 90.0 - uPhase * 40.0));
   float e = 1.5 / ${COLUMNS}.0;
   vec3 slope = (heights(x + e) - heights(x - e)) / (2.0 * e * uRes.x);
   vec3 d = abs(y - h) / sqrt(1.0 + slope * slope) / uDpr; // distance to each contour, in points
@@ -120,9 +126,8 @@ void main() {
     + dot(halo * (0.35 + 0.65 * open), vec3(1.0, 0.25, 0.25))
     + dot(fill, vec3(1.0, 0.42, 0.35));
   float ends = smoothstep(0.0, 0.22, x) * smoothstep(0.0, 0.16, 1.0 - x);
-  float sweep = exp(-pow((fract(uTime * 0.55) * 1.5 - 0.25 - x) * 7.0, 2.0));
   ends *= 1.0 - smoothstep(0.55, 1.0, y / (uRes.y * 0.5)); // the glow dies before the canvas does
-  light *= ends * uGlow * mix(1.0, 0.4 + 1.5 * sweep, uThinking);
+  light *= ends * uGlow * mix(1.0, 0.35 + (0.9 + 1.5 * uThink) * sweep, uThinking);
   float a = 1.0 - exp(-1.5 * light);
   gl_FragColor = vec4(vec3(a * uInk), a); // premultiplied, white or black as the theme
 }`
@@ -165,11 +170,11 @@ export default function VoiceWave(props: VoiceWaveProps) {
     for (const [key, value] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
       [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, key, value)
     const at = (name: string) => gl.getUniformLocation(prog, name)
-    const u = { res: at('uRes'), dpr: at('uDpr'), time: at('uTime'), glow: at('uGlow'), thinking: at('uThinking'), ink: at('uInk') }
+    const u = { res: at('uRes'), dpr: at('uDpr'), time: at('uTime'), glow: at('uGlow'), thinking: at('uThinking'), think: at('uThink'), phase: at('uPhase'), ink: at('uInk') }
 
     const mic = new Voice(MIC.gate, MIC.quietest), agent = new Voice(AGENT.gate, AGENT.quietest)
     const columns = new Uint8Array(COLUMNS * 4)
-    let pending = 0, time = 0, glow = 0, thinking = 0, last = performance.now(), frame = 0
+    let pending = 0, time = 0, glow = 0, thinking = 0, think = 0, phase = 0, last = performance.now(), frame = 0
     const draw = (now: number) => {
       frame = requestAnimationFrame(draw)
       const dt = Math.min(0.1, (now - last) / 1000)
@@ -183,6 +188,10 @@ export default function VoiceWave(props: VoiceWaveProps) {
       const ease = 1 - Math.exp(-dt / 0.25)
       glow += ((live.current.dim ? 0.4 : 1) - glow) * ease
       thinking += ((live.current.thinking ? 1 : 0) - thinking) * ease
+      // The sound's level, or a calm steady one while it has not started or is turned off.
+      think += ((live.current.thinking ? thinkingLevel() || 0.22 : 0) - think) * (1 - Math.exp(-dt / 0.05))
+      phase += dt * (0.18 + think * 1.3) // each peak pushes the light along; no fixed rhythm
+      if (thinking < 0.01) phase = 0 // stays small: the shader keeps its precision
 
       const mine = mic.contours(), its = agent.contours()
       for (let c = 0; c < COLUMNS; c++) {
@@ -208,6 +217,8 @@ export default function VoiceWave(props: VoiceWaveProps) {
       gl.uniform1f(u.time, time)
       gl.uniform1f(u.glow, glow)
       gl.uniform1f(u.thinking, thinking)
+      gl.uniform1f(u.think, think)
+      gl.uniform1f(u.phase, phase)
       gl.uniform1f(u.ink, light.matches ? 0 : 1)
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     }

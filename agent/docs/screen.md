@@ -5,6 +5,13 @@ misma sala de voz como un track de vídeo que publica el cliente de escritorio; 
 habilita vídeo en la sesión (`video_enabled` queda apagado), así que compartir no cuesta
 nada hasta que alguien pregunta.
 
+La app de escritorio ya no comparte pantalla (el iPhone sí): en el Mac Eurus mira con las tools
+de control del Mac (`mcp_cua_driver_*`: `list_windows` y el estado o una captura de la ventana
+delantera), por iniciativa propia cuando la pregunta depende de lo que el usuario tiene delante.
+El ajuste `place.level` ([live-state.md](live-state.md)) lo gobierna: solo con `content` puede
+mirar; con `off` o `app`, `look_at_screen` sin `path` se niega salvo que el usuario haya
+compartido la pantalla él mismo, y nunca mira con una app de `place.exclude` delante.
+
 ## Cómo funciona
 
 1. **El cliente comparte** la pantalla principal (botón del orbe, o por voz con el tool

@@ -11,7 +11,7 @@ from eurus.application import settings_registry
 from eurus.config.settings import tool_scripts_options
 from eurus.tools.settings_tool import settings as _settings_action
 
-SWITCHES = "## Switches (settings)"
+SWITCHES = "## Your own settings (settings)"
 SCRIPTS = "## Scripts (code mode is on)"
 
 

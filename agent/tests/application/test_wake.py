@@ -148,3 +148,45 @@ def test_classifier_verdict_overrides_the_name_position_rule(wake):
     assert not wake.accepts_turn("Eurus es muy lento", addressed=False)  # rule would wake
     assert wake.accepts_turn("oye, ¿qué opinas tú, Eurus, de esto?", addressed=True)
     assert wake.state == AWAKE
+
+
+def test_the_users_voice_holds_sleep_across_the_limit(wake, clock):
+    wake.set_awake(True)
+    clock.now += 118
+    wake.tick(user_speaking=True)  # starts talking two seconds before the limit
+    clock.now += 4
+    wake.tick(user_speaking=True)
+    assert wake.awake  # past the limit, mid-sentence
+    clock.now += 3
+    wake.tick()  # stopped: the turn is still being closed and transcribed
+    assert wake.awake
+    wake.user_turn()
+    clock.now += 119
+    wake.tick()
+    assert wake.awake
+    clock.now += 1
+    wake.tick()
+    assert wake.state == ASLEEP
+
+
+def test_a_voice_that_was_not_for_eurus_holds_but_does_not_restart_the_timer(wake, clock):
+    wake.set_awake(True)
+    clock.now += 100
+    wake.tick(user_speaking=True)
+    wake.user_turn()
+    wake.tick("thinking")
+    wake.turn_ignored()  # stay_silent: the television, someone else
+    wake.tick("thinking")  # what is left of that turn restarts nothing
+    clock.now += 20
+    wake.tick()
+    assert wake.state == ASLEEP
+
+
+def test_thinking_counts_as_activity(wake, clock):
+    wake.set_awake(True)
+    wake.user_turn()
+    clock.now += 200
+    wake.tick("thinking")  # a long piece of work
+    clock.now += 100
+    wake.tick()  # back to listening without a word: the silence starts now
+    assert wake.awake

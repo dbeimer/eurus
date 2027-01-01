@@ -298,6 +298,19 @@ def test_screen_options_reject_invalid_configuration(options):
         settings_from_dict({"screen": options})
 
 
+def test_place_options_default_and_validation():
+    from eurus.config.settings import place_options
+
+    assert place_options({}) == {"level": "app", "exclude": []}
+    assert place_options({"level": "content", "exclude": [" Signal ", ""]}) == {
+        "level": "content",
+        "exclude": ["Signal"],
+    }
+    for bad in ({"level": "all"}, {"exclude": "Signal"}, {"exclude": [1]}, {"other": 1}):
+        with pytest.raises(ConfigurationError):
+            settings_from_dict({"place": bad})
+
+
 def test_screen_options_default():
     from eurus.config.settings import screen_options
 
@@ -358,6 +371,38 @@ def test_conversation_options_reject_invalid_configuration(options):
         settings_from_dict({"conversation": options})
 
 
+GUEST = {"description": "Tutor.", "instructions": "You tutor.", "llm": {"provider": "acp"}}
+
+
+def test_guests_default_empty_and_valid_entries():
+    from eurus.config.settings import guests_options
+
+    assert load_settings().data["guests"] == {}  # shipped empty: no tool, no prompt text
+    assert guests_options({"tutor": GUEST})["tutor"]["share_turns"] == 6
+    voiced = {**GUEST, "llm": {"provider": "realtime", "voice": "cedar"}, "share_turns": 0}
+    assert guests_options({"tutor": voiced})["tutor"]["llm"]["voice"] == "cedar"
+
+
+@pytest.mark.parametrize(
+    "guests",
+    [
+        [],
+        {"Tutor 1": GUEST},
+        {"tutor": {**GUEST, "color": "red"}},
+        {"tutor": {**GUEST, "description": " "}},
+        {"tutor": {k: v for k, v in GUEST.items() if k != "llm"}},
+        {"tutor": {**GUEST, "llm": {"provider": "gemini"}}},
+        {"tutor": {**GUEST, "llm": {"provider": "acp", "key": "x"}}},
+        {"tutor": {**GUEST, "llm": {"provider": "acp", "model": ""}}},
+        {"tutor": {**GUEST, "share_turns": -1}},
+        {"tutor": {**GUEST, "share_turns": True}},
+    ],
+)
+def test_guests_reject_invalid_configuration(guests):
+    with pytest.raises(ConfigurationError):
+        settings_from_dict({"guests": guests})
+
+
 def test_conversation_options_defaults():
     from eurus.config.settings import conversation_options
 
@@ -369,6 +414,7 @@ def test_conversation_options_defaults():
         "context_keep": 30,
         "context_window": 20,
         "answer_wait_seconds": 10,
+        "break_after_hours": 3,
     }
 
 

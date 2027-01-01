@@ -66,10 +66,24 @@ async function addServer(id: string, entry: McpServerEntry): Promise<Reply> {
   return { ok: true, id, activeForEurus: false }
 }
 
+/** An HTTP server that asks to sign in and sends no `Authorization` of its own uses OAuth:
+ *  the entry with `auth: 'oauth'`, or the same entry when there is nothing to deduce. */
+export function withDeducedAuth(entry: McpServerEntry, needsAuth?: boolean): McpServerEntry {
+  if (!needsAuth || !isHttpServer(entry) || entry.auth === 'oauth') return entry
+  const sendsToken = Object.keys(entry.headers ?? {}).some((name) => name.toLowerCase() === 'authorization')
+  return sendsToken ? entry : { ...entry, auth: 'oauth' }
+}
+
+/** Saves what a probe of a stored server just told: it uses OAuth. */
+async function deduceAuth(id: string) {
+  const { eurus, settings, servers } = await load()
+  const next = servers[id] && withDeducedAuth(servers[id], true)
+  if (next && next !== servers[id]) await eurus.saveSettings({ ...settings, mcpServers: { ...servers, [id]: next } })
+}
+
 export async function installServer(id: string, entry: McpServerEntry): Promise<Reply> {
-  const sendsToken = isHttpServer(entry) && Object.keys(entry.headers ?? {}).some((name) => name.toLowerCase() === 'authorization')
-  const asksToSignIn = isHttpServer(entry) && !sendsToken && (await api().mcpProbe({ ...entry, id })).needsAuth
-  return addServer(id, asksToSignIn ? { ...entry, auth: 'oauth' } : entry)
+  const asksToSignIn = isHttpServer(entry) && withDeducedAuth(entry, true) !== entry && (await api().mcpProbe({ ...entry, id })).needsAuth
+  return addServer(id, withDeducedAuth(entry, asksToSignIn))
 }
 
 export async function mcpAdd(a: { id?: string; type?: string; command?: string; args?: unknown; url?: string; agentIds?: string[] }): Promise<Reply> {
@@ -90,7 +104,7 @@ export async function mcpAdd(a: { id?: string; type?: string; command?: string; 
   } else {
     return fail('invalid', 'type: usa stdio o http')
   }
-  return addServer(id, entry)
+  return installServer(id, entry) // an http server that asks to sign in is saved with OAuth
 }
 
 async function setActive(id: string, on: boolean) {
@@ -103,6 +117,7 @@ export async function mcpTest(a: { id?: string }): Promise<Reply> {
   const { eurus, servers } = await load()
   if (!servers[id]) return fail('not_found', 'id: no existe en los MCPs de la aplicación')
   const r = await eurus.mcpProbe({ ...servers[id], id })
+  if (r.needsAuth) await deduceAuth(id) // so `connect` finds an OAuth server
   if (r.needsAuth) return fail('needs_auth', NEEDS_AUTH)
   if (r.error) return fail('unavailable', r.error)
   return { ok: true, id, tools: (r.tools ?? []).map((t) => ({ name: t.name, description: t.description })) }
@@ -114,6 +129,7 @@ export async function mcpEnable(a: { id?: string }): Promise<Reply> {
   if (!servers[id]) return fail('not_found', 'id: no existe en los MCPs de la aplicación')
   const entry = { ...servers[id], disabled: false }
   const r = await eurus.mcpProbe({ ...entry, id })
+  if (r.needsAuth) await deduceAuth(id)
   if (r.needsAuth) return fail('needs_auth', NEEDS_AUTH)
   if (r.error) return fail('unavailable', r.error)
   await setActive(id, true)

@@ -4,13 +4,14 @@ import { Action, hintStyle, Section, Tab, Toggle } from './SettingsSection'
 import BrainAccount, { BRAINS, BrainLogo, catalogEfforts, type Brain } from './BrainAccount'
 import type { BrainModel } from '../types/api'
 import type { AcpOptionState } from '../types/api'
+import { matches } from '../lib/settingsSearch'
 
 // Pestaña "Eurus" de Ajustes: formulario generado del esquema que publica Eurus
 // (eurus-agent/docs/agent-config.md). Eurus valida; aquí solo se pinta y se envía lo cambiado.
 
 type Field = {
   path: string
-  type: 'text' | 'number' | 'integer' | 'boolean' | 'choice' | 'list'
+  type: 'text' | 'number' | 'integer' | 'boolean' | 'choice' | 'list' | 'lines'
   section: string
   description: string
   apply: 'live' | 'session'
@@ -20,6 +21,8 @@ type Field = {
   max?: number
   /** Only used when every path holds its value: the engine it configures, the mode it needs. */
   when?: Record<string, string | number | boolean>
+  /** Niche or technical: folded under «Avanzado» in its section. */
+  advanced?: boolean
 }
 type Value = string | number | boolean | string[] | null
 export type Config = {
@@ -70,7 +73,38 @@ const tagStyle: React.CSSProperties = { fontSize: '9px', padding: '1px 6px', bor
 const ELSEWHERE = new Set(['tool_search.core'])
 
 // Sections used often; the rest of the agent's settings fold under «Avanzado».
-const COMMON = ['Turnos', 'Activación', 'Búsqueda de tools']
+const COMMON = ['Turnos', 'Activación', 'Búsqueda de tools', 'Registro para entrenar']
+
+/** «1,6 GB»: what the saved record takes, as a person reads it. */
+function sizeOf(bytes: number): string {
+  const units = ['B', 'KB', 'MB', 'GB']
+  const i = Math.min(units.length - 1, Math.floor(Math.log(Math.max(bytes, 1)) / Math.log(1024)))
+  return `${(bytes / 1024 ** i).toLocaleString('es', { maximumFractionDigits: i > 1 ? 1 : 0 })} ${units[i]}`
+}
+
+/** Under the «Registro para entrenar» settings: what is saved (`datasetInfo`) and deleting it
+ *  (`datasetClear`; eurus-agent/docs/dataset.md). */
+function DatasetStored() {
+  const [info, setInfo] = useState<{ bytes: number; days: number } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const ask = (method: string) => window.eurus?.agentRpc(method, {}).then((r: any) => { if (r?.ok) setInfo(r) }).catch(() => {})
+  useEffect(() => { ask('datasetInfo') }, [])
+  if (!info) return null
+  const clear = async () => {
+    if (!(await confirm('¿Borrar todo lo guardado para entrenar? No se puede deshacer.'))) return
+    setBusy(true)
+    await ask('datasetClear')
+    setBusy(false)
+  }
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <span style={{ ...hintStyle, flex: 1 }}>
+        {info.days ? `Guardado: ${sizeOf(info.bytes)}, ${info.days} ${info.days === 1 ? 'día' : 'días'}` : 'No hay nada guardado.'}
+      </span>
+      {info.days > 0 && <Action onClick={clear} disabled={busy}>Borrar lo guardado</Action>}
+    </div>
+  )
+}
 
 export interface EditorState {
   changes: number
@@ -79,11 +113,17 @@ export interface EditorState {
   /** News of a restart, or an error. */
   result: string | null
   saving: boolean
+  /** Settings that match Ajustes' search, for the side navigation. */
+  found?: number
 }
 export const NO_STATE: EditorState = { changes: 0, pending: [], result: null, saving: false }
 
-export default function AgentConfigEditor({ inputStyle, onState, saveRef, restartSignal = 0 }: {
+const foldStyle: React.CSSProperties = { fontSize: '10px', color: 'var(--color-fg-tertiary)', textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600, cursor: 'pointer' }
+
+export default function AgentConfigEditor({ inputStyle, onState, saveRef, restartSignal = 0, query = '' }: {
   inputStyle: React.CSSProperties
+  /** Ajustes' search: with text, only the settings that match, as one flat list. */
+  query?: string
   /** What Settings' save bar shows of this tab, told when it changes. */
   onState?: (state: EditorState) => void
   /** Saves the draft, for the bar's Guardar: null, or why it could not. */
@@ -303,6 +343,11 @@ export default function AgentConfigEditor({ inputStyle, onState, saveRef, restar
       return <input value={Array.isArray(v) ? v.join(', ') : ''} disabled={disabled} placeholder="separados por comas" style={style}
         onChange={(e) => set(e.target.value.split(',').map((s) => s.trim()).filter(Boolean))} />
     }
+    if (f.type === 'lines') {
+      const lines = Array.isArray(v) ? v : []
+      return <textarea value={lines.join('\n')} disabled={disabled} rows={lines.length + 1} style={{ ...style, resize: 'none' }}
+        onChange={(e) => set(e.target.value.split('\n'))} />
+    }
     return <input value={v === null ? '' : String(v)} disabled={disabled} style={style} onChange={(e) => set(e.target.value)} />
   }
 
@@ -368,7 +413,8 @@ export default function AgentConfigEditor({ inputStyle, onState, saveRef, restar
   // A setting of an unused engine doesn't need a restart.
   const pendingInUse = config.pendingRestart.filter((p) => { const f = config.schema.find((x) => x.path === p); return !f || inUse(f) })
   const label = (p: string) => config.schema.find((f) => f.path === p)?.description.replace(/\.$/, '') ?? p
-  out.current = { changes: Object.keys(changes).length, pending: pendingInUse.map(label), result, saving }
+  const found = query.trim() ? sections.flatMap(([, fields]) => fields).filter((f) => matches(query, f.description, f.path, f.section)) : []
+  out.current = { changes: Object.keys(changes).length, pending: pendingInUse.map(label), result, saving, found: found.length }
 
   const reset = (f: Field) => config.origin[f.path] === 'client' && !f.readonly && (
     <button className="eu-ghost" style={{ width: 22, height: 22 }} title="Restablecer al valor de config.yaml" disabled={saving} onClick={() => send({ [f.path]: null }).then((why) => why && setResult(why))}>
@@ -445,9 +491,20 @@ export default function AgentConfigEditor({ inputStyle, onState, saveRef, restar
     const visible = (f: Field) => Object.entries(f.when ?? {}).every(([p, v]) => !local.has(p) || shown(p) === v)
     const heads = fields.filter((f) => selectors.has(f.path) && f.type === 'boolean')
     const mixed = new Set(fields.map((f) => f.apply)).size > 1
+    const drawn = fields.filter((f) => !heads.includes(f) && visible(f) && offered(f))
+    const fold = drawn.filter((f) => f.advanced && !isStrip(f))
     return {
       heads,
-      rows: fields.filter((f) => !heads.includes(f) && visible(f) && offered(f)).map((f) => (isStrip(f) ? strip(f) : row(f, mixed))),
+      rows: [
+        ...drawn.filter((f) => !fold.includes(f)).map((f) => (isStrip(f) ? strip(f) : row(f, mixed))),
+        // What someone new would not touch stays one click away, in its own section.
+        fold.length > 0 && (
+          <details key="advanced">
+            <summary style={foldStyle}>Avanzado · {fold.length}</summary>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 10 }}>{fold.map((f) => row(f, mixed))}</div>
+          </details>
+        ),
+      ],
       waiting: fields.some((f) => pendingInUse.includes(f.path)),
       when: mixed ? null : fields[0].apply === 'live' ? 'Al instante' : 'Al reiniciar',
     }
@@ -459,6 +516,7 @@ export default function AgentConfigEditor({ inputStyle, onState, saveRef, restar
         actions={heads.map((f) => <span key={f.path} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>{reset(f)}{control(f)}</span>)}>
         {heads.map((f) => <span key={f.path} style={hintStyle}>{f.description}</span>)}
         {rows}
+        {fields.some((f) => f.path.startsWith('dataset.')) && <DatasetStored />}
       </Section>
     )
   }
@@ -526,6 +584,22 @@ export default function AgentConfigEditor({ inputStyle, onState, saveRef, restar
   )
   const rest = sections.filter(([name, fields]) => !stageSections.some(([s]) => s === name) && !fields.every((f) => f.path === 'voice.mode'))
 
+  if (query.trim()) {
+    return (
+      <Tab>
+        <Section title="Resultados" state={found.length ? String(found.length) : null}>
+          {found.map((f) => (
+            <div key={f.path} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <span style={{ ...hintStyle, fontSize: 9 }}>{f.section}</span>
+              {row(f)}
+            </div>
+          ))}
+          {!found.length && <span style={hintStyle}>Ningún ajuste de Eurus coincide con «{query.trim()}».</span>}
+        </Section>
+      </Tab>
+    )
+  }
+
   return (
     <Tab>
       <Section key="eurus" title="Eurus" dot={pendingInUse.length ? 'connecting' : 'connected'} state={pendingInUse.length ? 'Reinicio pendiente' : 'Conectado'}
@@ -536,8 +610,8 @@ export default function AgentConfigEditor({ inputStyle, onState, saveRef, restar
       </Section>
       {rest.filter(([name]) => COMMON.includes(name)).map(([name, fields]) => section(name, fields))}
       <details key="advanced">
-        <summary style={{ fontSize: '10px', color: 'var(--color-fg-tertiary)', textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600, cursor: 'pointer' }}>
-          Avanzado · {rest.filter(([name]) => !COMMON.includes(name)).map(([name]) => name).join(', ')}
+        <summary style={foldStyle}>
+          Más ajustes · {rest.filter(([name]) => !COMMON.includes(name)).map(([name]) => name).join(', ')}
         </summary>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 16 }}>
           {rest.filter(([name]) => !COMMON.includes(name)).map(([name, fields]) => section(name, fields))}

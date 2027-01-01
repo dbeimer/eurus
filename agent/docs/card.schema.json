@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://eurus.local/schemas/card.schema.json",
+  "title": "Eurus card",
+  "description": "The one format the core sends for what a client draws: the JSON inside an `eurus-card` block (docs/acp.md). Every client (desktop, iPhone, terminal) reads this same object and draws it with its own pieces; a client that cannot draw a part shows its label and text instead of dropping it.",
+  "type": "object",
+  "required": ["kind", "title"],
+  "properties": {
+    "kind": {"enum": ["plan", "choice", "input", "form", "review", "analysis", "code", "info"]},
+    "title": {"type": "string", "minLength": 1},
+    "detail": {"type": "string"},
+    "path": {"type": "string", "description": "Of `review`: the file to approve."},
+    "send": {"type": "string", "description": "Of `form`: the label of its button."},
+    "options": {"type": "array", "maxItems": 12, "items": {"$ref": "#/$defs/option"}},
+    "parts": {"type": "array", "maxItems": 12, "items": {"$ref": "#/$defs/part"}},
+    "criteria": {"type": "array", "items": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}}}
+  },
+  "allOf": [
+    {"if": {"properties": {"kind": {"const": "review"}}}, "then": {"required": ["path"]}},
+    {"if": {"properties": {"kind": {"enum": ["form", "info"]}}}, "then": {"required": ["parts"]}}
+  ],
+  "$defs": {
+    "option": {
+      "type": "object",
+      "required": ["id", "label"],
+      "properties": {
+        "id": {"type": "string"},
+        "label": {"type": "string"},
+        "effect": {"type": "string"},
+        "recommended": {"type": "boolean"},
+        "intent": {"enum": ["allow", "deny", "neutral"]}
+      }
+    },
+    "named": {
+      "anyOf": [
+        {"type": "string"},
+        {"type": "object", "required": ["label"], "properties": {"label": {"type": "string"}, "image": {"type": "string"}, "facts": {"type": "object"}, "options": {"type": "array"}}}
+      ]
+    },
+    "part": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "id": {"type": "string"},
+        "label": {"type": "string"},
+        "type": {"enum": ["one", "multi", "text", "slider", "yesno", "list", "table", "order", "compare", "match", "note", "image", "audio", "progress", "checklist", "flashcards"]},
+        "span": {"enum": ["half", "third"]},
+        "column": {"type": "string"},
+        "optional": {"type": "boolean"},
+        "options": {"type": "array", "maxItems": 12, "items": {"$ref": "#/$defs/named"}},
+        "items": {"type": "array", "items": {"$ref": "#/$defs/named"}},
+        "columns": {"type": "array", "maxItems": 6, "items": {"$ref": "#/$defs/named"}},
+        "rows": {"type": "array", "maxItems": 50},
+        "text": {"type": "string"},
+        "path": {"type": "string", "pattern": "^~?/", "description": "A local file: a client never fetches a remote address from a card."},
+        "task": {"type": "string"},
+        "min": {"type": "number"},
+        "max": {"type": "number"},
+        "step": {"type": "number"},
+        "why": {"type": "string"},
+        "accept": {"type": "array", "items": {"type": "string"}},
+        "cards": {"type": "array", "items": {"type": "object", "required": ["front", "back"]}}
+      },
+      "allOf": [
+        {"if": {"properties": {"type": {"const": "note"}}}, "then": {"required": ["text"]}},
+        {"if": {"properties": {"type": {"enum": ["image", "audio"]}}}, "then": {"required": ["path"]}},
+        {"if": {"properties": {"type": {"const": "flashcards"}}}, "then": {"required": ["cards"]}},
+        {"if": {"properties": {"type": {"enum": ["one", "multi", "order", "compare"]}}}, "then": {"required": ["options"]}},
+        {"if": {"properties": {"type": {"const": "match"}}}, "then": {"required": ["items", "options"]}}
+      ]
+    }
+  }
+}

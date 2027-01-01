@@ -83,6 +83,9 @@ export function useLiveKit() {
   // response and replies to the voice agent.
   const [brainEvents, setBrainEvents] = useState<BrainEvent[]>([]);
   const brainEventCounterRef = useRef(0);
+  // How long data takes to get here: pushed events (by `sentAt`) and RPC round trips. Sent back
+  // to Eurus every 30 s, which logs it next to the voice latencies (docs/observability.md).
+  const timing = useRef<[string, number][]>([]);
 
   const getVoiceAgent = useCallback((): RemoteParticipant | null => {
     const remotes = Array.from(room.remoteParticipants.values());
@@ -495,6 +498,7 @@ export function useLiveKit() {
     const onBrainEvent = (raw: string) => {
         try {
           const payload = JSON.parse(raw);
+          if (typeof payload?.sentAt === "number") timing.current.push(["event", Date.now() - payload.sentAt]);
           window.eurus?.brainEvent?.(payload);
           const id = ++brainEventCounterRef.current;
           const evt: BrainEvent = {
@@ -671,6 +675,7 @@ export function useLiveKit() {
     const agent = remoteParticipants[0];
     if (!agent) return null;
 
+    const started = performance.now();
     const response = await room.localParticipant.performRpc({
       destinationIdentity: agent.identity,
       method,
@@ -678,6 +683,7 @@ export function useLiveKit() {
       // Summarising or loading a whole conversation waits on the model (Rust waits 60 s too).
       ...(method === "conversationCompact" || method === "conversationResume" ? { responseTimeout: 60000 } : {}),
     });
+    if (method !== "clientTiming") timing.current.push([`rpc:${method}`, performance.now() - started]);
     const parsed = response ? JSON.parse(response) : null;
     // A reply past LiveKit's 15 KiB cap comes gzipped (eurus-agent flow_rpc `_json_rpc`).
     if (parsed && typeof parsed.gz === "string") {
@@ -687,6 +693,15 @@ export function useLiveKit() {
     }
     return parsed;
   }, [room]);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      const samples = timing.current.splice(0, 200);
+      timing.current.length = 0;
+      if (samples.length) notifyAgent("clientTiming", { samples }).catch(() => {});
+    }, 30000);
+    return () => clearInterval(id);
+  }, [notifyAgent]);
 
   // viewer-focus (add-architecture-canvas D7): what the user points at, selects and changed in the
   // active design window, as `eurus.state.viewer`. Attributes only reach the server while
@@ -763,8 +778,8 @@ export function useLiveKit() {
     };
   }, [room]);
 
-  // Where the user is, as `eurus.state.place` (eurus-agent/docs/live-state.md): the app in front,
-  // published when it changes and again on (re)connect.
+  // Where the user is, as `eurus.state.place` (eurus-agent/docs/live-state.md): the app in front and its
+  // window title, published when it changes and again on (re)connect.
   const placeRef = useRef<string>("");
   useEffect(() => {
     const publish = () => {
@@ -773,7 +788,7 @@ export function useLiveKit() {
         .setAttributes({ "eurus.state.place": placeRef.current })
         .catch((err) => console.warn("[LiveKit] place attribute failed:", err));
     };
-    const set = (place: { app: string } | null) => {
+    const set = (place: { app: string; window?: string | null } | null) => {
       if (!place) return;
       placeRef.current = JSON.stringify(place);
       publish();

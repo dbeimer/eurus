@@ -19,6 +19,30 @@ Un archivo de cambios dañado o con un valor que ya no valida (por ejemplo tras 
 hace fallar la carga antes de adquirir recursos, con un error que nombra el ajuste y el archivo y
 dice cómo quitarlo; nunca contiene credenciales.
 
+### Ajustes por voz: la tool `settings`
+
+Eurus cambia sus propios ajustes cuando se lo piden. La tool `settings` trabaja sobre el mismo
+`AgentConfig` que el RPC (el worker lo deja en `agent.config`), así que alcanza todo el esquema
+con las mismas reglas: solo lectura rechazado, validación completa, `live` al instante y el resto
+pendiente de reinicio. La lista de ajustes no va en el prompt: Eurus la busca cuando hace falta.
+
+| Acción | Qué hace |
+|---|---|
+| `list` | Sin `key`: secciones y cuántos ajustes tiene cada una. Con una palabra en `key`: hasta 15 ajustes cuya clave, sección o descripción la contienen (sin tildes ni mayúsculas), con su valor. |
+| `get` | Valor, tipo, límites u opciones, y si pide reinicio (`needs_restart`, `restart_pending`). |
+| `set` | Convierte el texto al tipo del ajuste (`true`/`false`, número, opción, lista separada por comas) y guarda en `storage/config.overrides.yaml`. Responde `applied` o `needs_restart`. |
+| `reset` | Quita el cambio: vuelve al valor de `config.yaml`. |
+
+`files.roots` (amplía lo que Eurus puede leer) y cualquier clave con nombre de credencial
+responden `needs_confirmation` hasta que la llamada lleva `confirmed=true`, que Eurus solo pone
+tras un sí del usuario. Ninguna credencial es editable hoy; la regla cubre las que se publiquen.
+
+`code_agents.auto_reply` y `reading.auto_resume` están también en el registro de interruptores:
+por voz se guardan como cualquier ajuste y el registro (`Switch.value`, el atributo
+`eurus.settings`) se pone al día. `tool_scripts.enabled`, de solo lectura en el esquema, sigue
+por el registro. Sin worker (consola) no hay `AgentConfig` y la tool solo ve los interruptores.
+Código: `eurus/tools/settings_tool.py`.
+
 ### Interruptores por voz: `storage/settings.json`
 
 Los interruptores registrados (`tool_scripts.enabled`, `code_agents.auto_reply`,
@@ -67,7 +91,8 @@ van completos en todas.
 }
 ```
 
-- `type`: `text`, `number`, `integer`, `boolean`, `choice` (con `choices`) o `list` (de textos).
+- `type`: `text`, `number`, `integer`, `boolean`, `choice` (con `choices`), `list` (de textos)
+  o `lines` (textos que pueden llevar comas: uno por línea).
   `number` e `integer` pueden traer `min` y `max`.
 - `apply`: `live` surte efecto en la sesión en curso; `session`, en la próxima sesión de sala
   (el worker carga la configuración al empezar cada sesión, no al arrancar el proceso).
@@ -76,6 +101,9 @@ van completos en todas.
   pipeline: el selector del que dependen otros ajustes (modo, motor, activación) va en la cabecera
   de su sección, solo se ven los ajustes del motor elegido y un `pendingRestart` de un motor sin
   uso no pide reinicio.
+- `advanced` (opcional, solo si es `true`): ajuste de nicho o técnico (umbrales, tamaños,
+  tiempos de espera, rutas). El cliente lo pliega en «Avanzado» dentro de su sección; la lista
+  es `ADVANCED` en `schema.py`, y todo lo de solo lectura lo es.
 - `origin`: `file` (`config.yaml`), `client` (archivo de cambios) o `default` (ninguno lo fija;
   el valor es el por defecto del componente).
 - `credentials`: nombre, si está definida en el entorno y si la configuración activa la exige.
@@ -118,8 +146,10 @@ actualiza en sitio lo que el componente ya lee en cada uso:
 | `screen` | `width` | `ScreenWatch.width` |
 | `reading` | `max_file_mb`, `lead_seconds`, `resume_delay_seconds`, `auto_resume` | `Reader.opts.update` (solo con TTS local) |
 | `conversation` | `resume_limit` | `transcript.configure` |
+| `dataset` | `enabled`, `keep_days`, `max_mb` | `dataset.configure` (docs/dataset.md). El plazo se aplica al arrancar. |
 | `tool_search` | `enabled`, `top_k`, `skills`, `learn_examples`, `core`, `locked` | `agent.configure_tool_search`: índice nuevo y `rebuild()` (docs/tool-search.md). Reutiliza el modelo de embeddings si no cambió. |
 | `pipeline` | `stt_provider`, `tts_provider` | `swap_voice`: cierra el STT/TTS/VAD en uso (libera sus modelos locales, p. ej. `MlxWhisperSTT.aclose`) y después carga el nuevo en la sesión viva (`Agent.update_options`). En segundo plano: la voz no responde mientras carga. |
+| `guests` | — | Invitados a los que Eurus cede la conversación (docs/guests.md). Se lee al abrir la sesión; no está en el esquema: se edita en `config.yaml`. |
 
 Todo lo demás es `session`: el LLM y las opciones de cada motor, `voice.mode`, VAD,
 interrupción y detección de turno, y las voces de Phonon y de lectura (se registran al cargar el

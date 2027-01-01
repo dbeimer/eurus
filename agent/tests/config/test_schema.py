@@ -155,6 +155,17 @@ def test_when_names_a_published_setting_and_one_of_its_values():
             assert value in (target.choices or (True, False)), f.path
 
 
+def test_advanced_marks_the_technical_settings_and_is_published_only_when_true():
+    assert schema.ADVANCED <= schema.BY_PATH.keys()  # no stale path in the list
+    assert schema.BY_PATH["pipeline.vad.activation_threshold"].to_json()["advanced"] is True
+    assert schema.BY_PATH["pipeline.wake_word.model_path"].advanced  # read-only paths too
+    assert "advanced" not in schema.BY_PATH["pipeline.wake_word.enabled"].to_json()
+    # Every section keeps something in plain sight, except those that are only technical.
+    for f in schema.FIELDS:
+        if f.section != "Pantalla":
+            assert any(not g.advanced for g in schema.FIELDS if g.section == f.section), f.section
+
+
 def test_every_page_fits_a_livekit_rpc_payload():
     config, offset = AgentConfig(), 0
     while offset is not None:

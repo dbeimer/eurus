@@ -50,6 +50,8 @@ def isolated_active_project(monkeypatch, tmp_path):
     monkeypatch.setattr(paths, "TOOL_GROUPS_LOG_PATH", tmp_path / "tool_groups.jsonl")
     monkeypatch.setattr(paths, "SKILLS_OFF_PATH", tmp_path / "skills_off.json")
     monkeypatch.setattr(paths, "PROJECTS_DIR", tmp_path / "no-projects")
+    monkeypatch.setattr(paths, "ROUTINES_PATH", tmp_path / "routines.json")
+    monkeypatch.setattr(paths, "REVIEWS_PATH", tmp_path / "reviews.json")
 
 
 @pytest.fixture(autouse=True)

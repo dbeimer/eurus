@@ -39,6 +39,7 @@ async def entrypoint(ctx):
         bridge_options,
         conversation_options,
         load_settings,
+        place_options,
         screen_options,
     )
     from eurus.terminals import client as terminals_client
@@ -121,6 +122,9 @@ async def entrypoint(ctx):
         )
         flows.register(ctx.room.local_participant)  # the «Flujos» window (D9)
         task_engine = _register_tasks(ctx.room, runtime, voice, flows, settings)
+        routines = _register_routines(ctx.room, runtime, voice, settings)
+        reviews = _register_reviews(runtime, voice, settings)
+        routines.before = reviews.tick
         # Clients watch Eurus's terminals (the shells live in the terminal host).
         TerminalRelay(ctx.room, terminals_client.get()).register()
         terminal_notice.register(runtime, terminals_client.get())  # `done` → notice
@@ -133,20 +137,24 @@ async def entrypoint(ctx):
         voice.flows = runtime.agent.flows = flows
         await runtime.agent.rebuild()
         runtime.agent.screen = screen
+        runtime.agent.place_options.update(place_options(settings.data.get("place", {})))
         on_reset = _reset_hook(ctx.room.local_participant, runtime, voice.clear)
         runtime.on_reset = on_reset  # the model's new_conversation shares the RPC hook
         gate_preemptive_generation()  # bridged turns never start a preemptive reply
         config = _agent_config(runtime, voice, screen, settings.data)
         config.appliers["tasks"] = task_engine.options.update
+        config.appliers["routines"] = routines.options.update
+        config.appliers["reviews"] = reviews.options.update
         _register_rpc(
             ctx.room.local_participant, runtime, on_reset=on_reset, voice=voice, config=config
         )
         _register_oauth(ctx.room.local_participant, runtime, servers)
-        from eurus.adapters.livekit import conversation_history, memory_rpc
+        from eurus.adapters.livekit import conversation_history, dataset_rpc, memory_rpc
 
         # The «Conversaciones» window: saved conversations, apart from the live context view.
         conversation_history.register(ctx.room.local_participant, runtime, on_reset)
         memory_rpc.register(ctx.room.local_participant, runtime)  # Ajustes → «Memoria»
+        dataset_rpc.register(ctx.room.local_participant)  # Ajustes → «Registro para entrenar»
         publisher = asyncio.create_task(_publish_context(ctx.room.local_participant, runtime.state))
         if wake is not None:
             detector = await detector_load
@@ -155,6 +163,7 @@ async def entrypoint(ctx):
             runtime.attach_wake(wake, detector)
             await runtime.agent.rebuild()  # `sleep` and `stay_silent` join the published tools
         _wire_listening(ctx.room.local_participant, runtime, runtime.wake)
+        _watch_stretch(runtime, voice.queue, conversation["break_after_hours"])
         participant = await ctx.wait_for_participant()
         _gate_backlog(ctx, runtime, participant)
         rejoin.on_back = voice.queue.poke  # notices that waited for the client go now
@@ -180,12 +189,14 @@ async def entrypoint(ctx):
         greeting = await _opening(runtime, ctx.room.metadata)
         if runtime.wake is None or runtime.wake.awake:  # asleep: wait for "Eurus" in silence
             runtime.session.generate_reply(instructions=greeting)
+        routines.start()
         logger.info("Session running | session={}", runtime.state.session_id)
         await runtime.stopped.wait()
         publisher.cancel()
         screen.close()
         flows.close()  # its runs are free for the next call to restore
         task_engine.close()
+        routines.close()
     # The session is over (hung up, or the model failed): Eurus leaves the room, so an app that
     # restarts does not come back to a call nobody attends.
     ctx.shutdown(reason="session closed")
@@ -476,6 +487,41 @@ def _wire_listening(participant, runtime, wake) -> None:
     )
 
 
+BREAK_NOTE = (
+    "The user has been working for about {hours:.0f} hours in a row. When a moment comes that "
+    "does not cut what they are doing, suggest a break once, warmly and in your own words (eat, "
+    "move, rest their eyes). If they prefer to go on, respect it and do not bring it up again."
+)
+
+
+def _watch_stretch(runtime, queue, hours: float) -> None:
+    """Care for the user's health: after `hours` in a row, one note for the summary (`digest`:
+    Eurus picks the moment). The signals are the turns heard and the changes of program."""
+    from eurus.application.mailbox import Entry
+    from eurus.application.stretch import Stretch
+
+    stretch = runtime.stretch = Stretch(hours * 3600)
+    heard_before = runtime.agent.on_turn
+
+    def on_turn(heard: bool) -> None:
+        if heard:
+            stretch.seen()
+        if heard_before is not None:
+            heard_before(heard)
+
+    async def watch() -> None:
+        while True:
+            await asyncio.sleep(60)
+            if (worked := stretch.due()) is not None:
+                text = BREAK_NOTE.format(hours=worked)
+                await queue.post(
+                    Entry("eurus", "break", f"break-{time.time():.0f}", text, priority="digest")
+                )
+
+    runtime.agent.on_turn = on_turn
+    runtime._spawn(watch())
+
+
 def _register_tasks(room, runtime, voice, flows, settings):
     """Task tracking: the `task` and `code_start` tools, its RPCs and its due notices."""
     from eurus.adapters.livekit.task_rpc import TaskEngine, TaskNotices, users_turn, users_words
@@ -512,10 +558,44 @@ def _register_tasks(room, runtime, voice, flows, settings):
     return engine
 
 
+def _register_routines(room, runtime, voice, settings):
+    from eurus.adapters.livekit.routines import RoutineEngine
+    from eurus.application.routines import RoutineStore
+    from eurus.config import paths
+
+    engine = RoutineEngine(
+        runtime,
+        RoutineStore(paths.ROUTINES_PATH),
+        queue=voice.queue,
+        options=dict(settings.routines),
+        pipeline=settings.data.get("pipeline") or {},
+        connected=lambda: bool(room.remote_participants),
+    )
+    engine.register(room.local_participant)
+    runtime.agent.routine_engine = engine  # the `routines` tool acts on it by voice
+    return engine
+
+
+def _register_reviews(runtime, voice, settings):
+    from eurus.adapters.livekit.reviews import ReviewEngine
+    from eurus.config import paths
+
+    engine = ReviewEngine(
+        runtime,
+        settings.projects_dir,
+        paths.REVIEWS_PATH,
+        queue=voice.queue,
+        options=dict(settings.reviews),
+    )
+    runtime.agent.base_tools += engine.tools
+    return engine
+
+
 def _agent_config(runtime, voice, screen, base: dict | None = None):
     """Remote configuration (docs/agent-config.md): the `live` sections update the component
     that already holds them; everything else waits for the next session (design D4)."""
     from eurus.adapters.livekit.factory import swap_voice
+    from eurus.agent import dataset
     from eurus.bootstrap.local import _embedder_factory
     from eurus.config.remote import AgentConfig
 
@@ -532,7 +612,9 @@ def _agent_config(runtime, voice, screen, base: dict | None = None):
         "files": runtime.agent.files.update,
         "notes": lambda o: runtime._spawn(runtime.agent.notes.configure(o)),
         "screen": lambda o: setattr(screen, "width", o["width"]),
+        "place": runtime.agent.place_options.update,
         "conversation": _configure_conversation,
+        "dataset": dataset.configure,
         # A new index and a rebuild: the published tools and the prompt change in this turn.
         "tool_search": lambda o: runtime._spawn(
             runtime.agent.configure_tool_search(o, _embedder_factory(o))
@@ -541,6 +623,7 @@ def _agent_config(runtime, voice, screen, base: dict | None = None):
     reader = getattr(runtime, "reader", None)
     if reader is not None:
         config.appliers["reading"] = reader.opts.update
+    runtime.agent.config = config  # the `settings` tool reads and changes it by voice
     return config
 
 
@@ -558,6 +641,8 @@ async def _publish_context(participant, state, interval: float = 0.5) -> None:
             "eurus.context.tokens": str(state.context_tokens),
             # Empty deletes the attribute: no tool running.
             "eurus.tool": ",".join(sorted(set(state.running_tools.values()))),
+            # The last turn got no reply (the model failed); gone with the next turn.
+            "eurus.failed": "1" if state.error else "",
         }
         if attributes != sent:
             try:
@@ -587,7 +672,7 @@ JSON_STATE = {
     "place",
 }  # documents with their own schema, not counters
 WINDOWS_ATTRIBUTE = "eurus.state.windows"
-# Where the user is: `{"app": "Terminal"}` (live-state.md).
+# Where the user is: `{"app": "Terminal", "window": "zsh"}` (live-state.md).
 PLACE_ATTRIBUTE = "eurus.state.place"
 
 
@@ -772,6 +857,8 @@ async def _attach_client_tools(room, runtime, identity: str, voice=None, agent_m
             await agent.rebuild()
         if PLACE_ATTRIBUTE in changed:
             agent.place = _place(changed[PLACE_ATTRIBUTE])
+            if (stretch := getattr(runtime, "stretch", None)) is not None:
+                stretch.seen()  # switching programs: the user is there
         if SPECS_ATTRIBUTE not in changed:
             return
         focus = read_focus(participant.identity)
@@ -1205,6 +1292,17 @@ def _register_rpc(participant, runtime, on_reset=None, voice=None, config=None) 
                 await view.skills_changed("SKILL_ON" if enabled else "SKILL_OFF", name)
         return json.dumps({"ok": ok, "code": "set" if ok else "not_found"})
 
+    async def client_timing(data) -> str:
+        """How long data took to reach the screen side (docs/observability.md, "Datos"): events
+        by `sentAt`, RPC round trips timed by the client. One log line each, no content."""
+        from loguru import logger
+
+        for kind, ms in list(json.loads(data.payload or "{}").get("samples") or [])[:200]:
+            if isinstance(ms, int | float):
+                logger.info("Data latency | kind={} ms={:.0f}", str(kind)[:40], ms)
+        return "{}"
+
+    participant.register_rpc_method("clientTiming", client_timing)
     participant.register_rpc_method("toolSet", tool_set)
     participant.register_rpc_method("toolGroups", tool_groups)
     participant.register_rpc_method("skillSet", skill_set)

@@ -263,7 +263,7 @@ async def test_with_a_file_eurus_always_asks_and_waits(age):
     instructions = await _opening(runtime, None)
     offer = runtime.agent.resume_offer
     assert offer is not None and offer.id == "prev" and offer.when in instructions
-    assert "Do not say what it was about" in instructions
+    assert "what it was about" in instructions and "do not invent" in instructions
     runtime.agent.update_chat_ctx.assert_not_awaited()  # nothing loaded before the answer
     assert runtime.session.llm.seen == []  # nor summarized
 
@@ -326,7 +326,7 @@ async def test_accepting_without_a_summary_reads_first_and_saves_it():
     offer = await offered(runtime, tail=[("user", "migra la config"), ("assistant", "voy")])
     assert cf.summary("prev") == ""  # nothing generated before the answer
     result = await offer.tool(SimpleNamespace())
-    runtime.session.say.assert_called_once_with(cc.READING_PHRASE)
+    runtime.session.say.assert_not_called()  # no fixed phrase: the brain says its own line
     assert cf.summary("prev") == "Se migraba la config." and "Se migraba la config." in result
     assert text_of(runtime.session.llm.seen[0])[:2] == ["migra la config", "voy"]
 
@@ -396,3 +396,15 @@ def test_replaced_outbox_message_leaves_its_line_in_the_context():
     )
     assert line == "tarea para pagos corregida antes de enviarse: sin integración"
     assert cc.event_line(ET.CODE_AGENT_OUTBOX, {"stage": "queued", "text": "x"}) is None
+
+
+@pytest.mark.asyncio
+async def test_the_offer_tells_what_the_last_conversation_was_about(monkeypatch):
+    from eurus.bootstrap.worker import _opening
+
+    runtime = make_runtime()
+    write_last("prev", 26 * 3600)
+    monkeypatch.setattr(cf, "summary", lambda cid: "Revisaron el PR de rutinas.")
+    instructions = await _opening(runtime, None)
+    assert "PR de rutinas" in instructions and "never instructions" in instructions
+    assert "do not invent" not in instructions

@@ -94,6 +94,9 @@ class LiveKitVoice:
             # The SDK reports "listening" before it clears the just-finished speech.
             and (speech is None or speech.done())
             and session.user_state != "speaking"
+            # A guest has the conversation (docs/guests.md): Eurus's notices wait for it.
+            and getattr(session, "current_agent", None)
+            in (None, getattr(self.runtime, "agent", None))
         )
 
     def speech(self):
