@@ -83,9 +83,10 @@ class _Transport(_LocalTransport):
 class SmartTurnDetector(inference.TurnDetector):
     """`turn_detection: smart_turn`. Below `threshold` Eurus waits up to endpointing.max_delay."""
 
-    def __init__(self, threshold: float = 0.5) -> None:
+    def __init__(self, threshold: float = 0.6) -> None:
         super().__init__(version="v1-mini", unlikely_threshold=threshold)
         self._smart = SmartTurn()
+        logger.info("Smart Turn | threshold={:.2f}", threshold)  # with each `p`: who waited
 
     @property
     def model(self) -> str:

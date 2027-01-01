@@ -137,6 +137,12 @@ Los flujos (`FlowEngine`, `adapters/livekit/flow_rpc.py`) también publican por 
 solo el final y las pausas de una ejecución; sus turnos intermedios no pasan por la cola. Ver
 [flows.md](flows.md).
 
+Las rutinas (`RoutineEngine`, `adapters/livekit/routines.py`) publican por el origen `routines` lo
+que encuentran al encender Eurus y a sus horas. Ver [routines.md](routines.md).
+
+El cierre del día (`ReviewEngine`, `adapters/livekit/reviews.py`) publica por el origen `reviews` su
+oferta y lo que quedó del último, con el mismo reloj que las rutinas. Ver [reviews.md](reviews.md).
+
 ## Configuración y recursos de voz
 
 `load_settings()` carga YAML explícitamente; `environment=True` carga `.env`.
@@ -217,7 +223,8 @@ entradas habilitadas, antes de adquirir recursos. `adapters/mcp/manager.py` pose
 un cliente LiveKit por servidor y sesión, el catálogo de nombres originales y
 los wrappers con nombres independientes. La única especialización de transporte
 usa el hook público stdio y el SDK MCP para descartar stderr. No usa clientes ni
-métodos privados. `bootstrap/mcp.py` compone el mismo adaptador para diagnóstico;
+métodos privados, salvo la lista sin procesar de LiveKit, de donde lee qué herramientas marca el
+servidor como de solo lectura. `bootstrap/mcp.py` compone el mismo adaptador para diagnóstico;
 `presentation/mcp_cli.py` define argumentos y salida JSON. No inicializa voz ni LLM.
 
 `bootstrap/local.py` adquiere MCP antes del agente y lo inyecta junto a las

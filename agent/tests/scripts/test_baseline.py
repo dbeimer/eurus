@@ -65,3 +65,10 @@ def test_brain_counts_each_model_call_once_and_what_it_reused(tmp_path):
     assert out["call_tokens"]["all"]["n"] == 2
     assert out["reused_pct"]["all"] == {"n": 1, "p50": 75, "p90": 75}
     assert baseline.brain(tmp_path, since="2027-01-01") == {}
+
+
+def test_baseline_reads_how_long_data_took_to_reach_the_screen(tmp_path):
+    write(tmp_path, ["Data latency | kind=event ms=12", "Data latency | kind=rpc:taskList ms=40"])
+    result = baseline.report(baseline.collect(tmp_path))
+    assert result["data_event_ms"]["all"]["p50"] == 12
+    assert result["data_rpc_taskList_ms"]["all"]["n"] == 1

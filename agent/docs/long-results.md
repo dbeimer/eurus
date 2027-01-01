@@ -33,6 +33,7 @@ return offload(
 | Salida de un script (`script_run`, y `skill_run`) | `eurus/tools/skills_tool.py` `run_script` | por defecto (`LIMIT`), con `tail=True`; la API de tools devuelve al script la salida completa (`restore`) |
 | Memoria encontrada, una conversación pasada o la lista de entradas (`memory_search`, `memory`) | `eurus/tools/memory_search_tool.py`, `memory_tool.py` | `TOOL_LIMIT` (4000), preview de 1500: lo mejor va primero |
 | Lista de flujos con su guía (`flow` con `list`) | `eurus/adapters/livekit/flow_rpc.py` `_tool_list` | por defecto (`LIMIT`) |
+| Cierre del día o de la semana (`goals_review`) | `eurus/adapters/livekit/reviews.py` `_reply` | 8000, preview de 4000: con las metas y las preguntas se lleva el repaso |
 | Texto de un aviso del RPC `notify` | `eurus/adapters/livekit/notify_rpc.py` | 1000 |
 | Resultado de una tool descubierta (`tool_call`, docs/tool-search.md) | `eurus/agent/tool_search.py` `ToolSearch.call` | `TOOL_LIMIT` (4000), salvo que la tool ya haya aplicado el suyo; `skill_view` nunca (su cuerpo son las instrucciones) |
 | Respuesta de la sesión puenteada (se lee tal cual) | `eurus/adapters/livekit/acp_rpc.py` | `bridge.spoken_cap` (600), con `preview` igual al límite |

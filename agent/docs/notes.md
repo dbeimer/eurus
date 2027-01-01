@@ -40,7 +40,8 @@ devuelve la carpeta y la ruta.
 
 ## Qué hace Eurus con las notas
 
-- **Nunca cambia una nota que ya existe**, ni la mueve ni la borra. Solo crea nuevas.
+- **Nunca cambia una nota que ya existe**, ni la mueve ni la borra. Solo crea nuevas. La única
+  excepción es el cierre del día, que añade su sección a tu nota diaria ([reviews.md](reviews.md)).
 - `memory` con `target: note` crea `<título>.md`, sin propiedades ni marcas. Con una ficha activa va
   a la carpeta de esa ficha y queda enlazada en sus Materiales (`- [[Título]]`); si no, donde
   Obsidian tenga puesto crear las notas nuevas («Default location for new notes»), o arriba del

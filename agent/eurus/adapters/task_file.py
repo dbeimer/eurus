@@ -5,15 +5,17 @@ call) and rewrites only that task's lines. Rules: application/tasks.py."""
 from __future__ import annotations
 
 import contextlib
-import fcntl
-import os
-from datetime import date
+import re
+from datetime import date, datetime
 from pathlib import Path
 
 from eurus.application import tasks as T
+from eurus.application.files import locked, write_atomic
 from eurus.application.vault import DONE_FILE, TASKS_DIR, card_file, card_names
 
 GENERAL = "general"
+PROGRESS = "avance.md"
+TURN_HEADING = re.compile(r"^## (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) · .*$", re.M)
 
 
 class TaskError(Exception):
@@ -63,14 +65,18 @@ class TaskFiles:
             used.add(task.id)
         return open_, done
 
+    def turns(self, project: str, task_id: str) -> list[tuple[datetime, str]]:
+        parts = TURN_HEADING.split(_read(self.folder(project, task_id) / PROGRESS))
+        return [
+            (datetime.fromisoformat(at), text.strip())
+            for at, text in zip(parts[1::2], parts[2::2], strict=True)
+        ]
+
     # -- writing ------------------------------------------------------------------------------
 
     @contextlib.contextmanager
     def locked(self, project: str):
-        folder = self._dir(project)
-        folder.mkdir(parents=True, exist_ok=True)
-        with open(folder / ".tareas.lock", "w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with locked(self._dir(project) / ".tareas.lock"):
             yield
 
     def add(self, project: str, title: str, **meta: str) -> T.Task:
@@ -85,13 +91,13 @@ class TaskFiles:
             task = T.Task(title, {**_clean(meta), "id": T.unique_id(T.slug(title), taken)})
             task.id = task.meta["id"]
             path = self.card(project)
-            _write(path, T.add_task(_read(path), task))
+            write_atomic(path, T.add_task(_read(path), task))
         return task
 
     def add_material(self, project: str, link: str) -> None:
         with self.locked(project):
             path, line = self.card(project), T.Task(link, marker="- ")
-            _write(path, T.add_task(_read(path), line, section="Materiales"))
+            write_atomic(path, T.add_task(_read(path), line, section="Materiales"))
 
     def update(self, project: str, task_id: str, title: str | None = None, **meta: str) -> T.Task:
         """Changes one task; `""` removes a key. Its id is written the first time."""
@@ -102,7 +108,7 @@ class TaskFiles:
             new.meta.update(_clean(meta), id=old.id)
             new.meta = {k: v for k, v in new.meta.items() if v}
             path = self.card(project)
-            _write(path, T.replace_task(_read(path), old, new))
+            write_atomic(path, T.replace_task(_read(path), old, new))
         return new
 
     def complete(
@@ -116,9 +122,9 @@ class TaskFiles:
             done = T.Task(old.title, meta, marker, old.more, id=old.id)
             # Done file first: a failure in between leaves a duplicate that `read` resolves.
             history = self.done_file(project)
-            _write(history, T.add_task(_read(history), done, section=None))
+            write_atomic(history, T.add_task(_read(history), done, section=None))
             path = self.card(project)
-            _write(path, T.replace_task(_read(path), old, None))
+            write_atomic(path, T.replace_task(_read(path), old, None))
         return done
 
     def reopen(self, project: str, task_id: str) -> T.Task:
@@ -133,9 +139,11 @@ class TaskFiles:
             path = self.card(project)
             text = _read(path)
             stale = next((t for t in T.read_tasks(text) if t.meta.get("id") == task_id), None)
-            _write(path, T.replace_task(text, stale, task) if stale else T.add_task(text, task))
+            write_atomic(
+                path, T.replace_task(text, stale, task) if stale else T.add_task(text, task)
+            )
             history = self.done_file(project)
-            _write(history, T.replace_task(_read(history), old, None))
+            write_atomic(history, T.replace_task(_read(history), old, None))
         return task
 
     def _find(self, project: str, task_id: str) -> T.Task:
@@ -159,11 +167,3 @@ def _read(path: Path) -> str:
             return file.read()
     except FileNotFoundError:
         return ""
-
-
-def _write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    with open(tmp, "w", encoding="utf-8", newline="") as file:
-        file.write(text)
-    os.replace(tmp, path)

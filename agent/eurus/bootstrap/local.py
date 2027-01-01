@@ -15,7 +15,7 @@ async def open_runtime(
 ):
     from livekit.agents.llm.tool_context import find_function_tools
 
-    from eurus.adapters.livekit.factory import create_session
+    from eurus.adapters.livekit.factory import build_guest_llm, create_session
     from eurus.adapters.livekit.session import SessionRuntime
     from eurus.agent.agent import EurusVoiceAgent
     from eurus.application.state import ConversationState
@@ -87,10 +87,15 @@ async def open_runtime(
                     # has the client's speakers.
                     can_play=lambda: runtime.audio is None or state.interaction_mode == "voice",
                 )
-            from eurus.config.settings import tool_context_options
+            from eurus.config.settings import guests_options, tool_context_options
             from eurus.tools import web_search_tool
 
             web_search_tool.configure(settings.data.get("web_search"))
+            from eurus.agent import dataset
+            from eurus.config.settings import dataset_options
+
+            dataset.configure(dataset_options(settings.data.get("dataset", {})))
+            dataset.cleanup()  # days past `dataset.keep_days`; 0 touches nothing
 
             runtime.agent = EurusVoiceAgent(
                 tts_provider=tts_provider,
@@ -105,6 +110,10 @@ async def open_runtime(
                 notes=settings.notes,
                 only_tools=_only_tools(settings.data.get("pipeline", {})),
                 native_tools=native,
+                guests=guests_options(settings.data.get("guests", {})),
+            )
+            runtime.agent.guest_llm = lambda name, options: build_guest_llm(
+                name, options, pipeline, state.interaction_mode
             )
             _bind_switches(settings, runtime)
             contexts = getattr(runtime.agent.registry, "contexts", None)

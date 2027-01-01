@@ -161,6 +161,13 @@ export function splitCard(text: string): CardSplit | null {
   return { before: text.slice(0, found.index).trim(), card, after: text.slice(found.index + found[0].length).trim() }
 }
 
+/** The last complete `info` card of a text: the one the voice mode shows. */
+export function lastInfoCard(text: string): EurusCard | null {
+  const split = splitCard(text)
+  if (!split) return null
+  return lastInfoCard(split.after) ?? (split.card.kind === 'info' ? split.card : null)
+}
+
 /** The finished objects of the list under `key` in JSON that is still being written, and the text
  *  of the one that is not. */
 function written(json: string, key: string): { done: unknown[]; open: string } {

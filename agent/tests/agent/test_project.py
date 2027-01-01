@@ -30,6 +30,11 @@ def test_bundled_skills_are_available() -> None:
         "diagnostico_espacio",
         "exponer-puerto-ngrok",
         "computer-use",
+        "repaso-espaciado",
+        "recomendar-lecturas",
+        "filtrar-ideas",
+        "mostrar-lo-terminado",
+        "novedades-de-tecnologia",
     }
 
 

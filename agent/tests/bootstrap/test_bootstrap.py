@@ -35,7 +35,15 @@ async def test_worker_uses_shared_lifecycle_and_retains_host_greeting(monkeypatc
         finally:
             closed.set()
 
-    settings = Mock(data={}, log_path="unused", mcp_servers=(), tasks={}, projects_dir=Path())
+    settings = Mock(
+        data={},
+        log_path="unused",
+        mcp_servers=(),
+        tasks={},
+        routines={},
+        reviews={},
+        projects_dir=Path(),
+    )
     runtime.agent.base_tools = []
     monkeypatch.setattr(local, "open_runtime", open_runtime)
     monkeypatch.setattr("eurus.config.settings.load_settings", Mock(return_value=settings))
@@ -144,6 +152,14 @@ async def test_worker_uses_shared_lifecycle_and_retains_host_greeting(monkeypatc
         "taskList",
         "taskGet",
         "taskAction",
+        # Ajustes → «Registro para entrenar» (adapters/livekit/dataset_rpc.py).
+        "datasetInfo",
+        "datasetClear",
+        "clientTiming",  # how long data took to reach the screen (docs/observability.md)
+        "routineList",
+        "routineSave",
+        "routineDelete",
+        "routineRun",
     }
     runtime.session.generate_reply.assert_called_once()
     assert "Greet" in runtime.session.generate_reply.call_args.kwargs["instructions"]
@@ -193,7 +209,15 @@ async def test_worker_resumes_only_on_request_with_a_saved_transcript(
     async def open_runtime(settings, mcp_servers=None, token_source=None):
         yield runtime
 
-    settings = Mock(data={}, log_path="unused", mcp_servers=(), tasks={}, projects_dir=Path())
+    settings = Mock(
+        data={},
+        log_path="unused",
+        mcp_servers=(),
+        tasks={},
+        routines={},
+        reviews={},
+        projects_dir=Path(),
+    )
     runtime.agent.base_tools = []
     monkeypatch.setattr(local, "open_runtime", open_runtime)
     monkeypatch.setattr("eurus.config.settings.load_settings", Mock(return_value=settings))
@@ -513,7 +537,9 @@ async def test_the_place_attribute_is_kept_in_memory_and_bad_values_clear_it():
     agent = _fake_agent()
     await worker._attach_client_tools(room, SimpleNamespace(agent=agent), "desktop", voice=None)
     assert agent.place == {"app": "Terminal"}  # inherited on attach
-    for raw, want in (('{"app": "Safari"}', {"app": "Safari"}), ("not json", None), ("[1]", None)):
+    titled = {"app": "Safari", "window": "Apple"}
+    cases = ((json.dumps(titled), titled), ("not json", None), ("[1]", None))
+    for raw, want in cases:
         await handlers["participant_attributes_changed"]({"eurus.state.place": raw}, desktop)
         await asyncio.sleep(0)
         assert agent.place == want

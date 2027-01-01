@@ -2,7 +2,8 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { X, Plus, Trash2, Pencil, FolderOpen } from 'lucide-react'
 import { profileColor } from '../lib/agentColor'
 import { freeId } from '../lib/freeId'
-import { isHttpServer, targetOf } from '../lib/mcpManage'
+import { isHttpServer, targetOf, withDeducedAuth } from '../lib/mcpManage'
+import { tabsFor } from '../lib/settingsSearch'
 import HeaderSearch from './HeaderSearch'
 import { rowLine, RowText } from './SettingsRow'
 import AgentConfigEditor, { fetchConfig, NO_STATE, type EditorState } from './AgentConfigEditor'
@@ -15,6 +16,7 @@ import VoiceAgentsSection from './VoiceAgentsSection'
 import { EuHeader, EuSplit } from './EuWindow'
 import Field from './Field'
 import { Action, hintStyle, Section, Tab, Toggle } from './SettingsSection'
+import RoutinesTab from './RoutinesTab'
 import SoundsTab from './SoundsTab'
 import Shortcuts from './Shortcuts'
 import type { AgentProfile, AppearanceConfig, AppSettings, LauncherStatus, LiveKitConfig, LiveKitState, McpServerEntry, McpServerHttp, OAuthStatus, VoiceAgent } from '../types/api'
@@ -478,7 +480,10 @@ function McpServerItem({
     try {
       const { disabled: _, ...clean } = config as McpServerEntry & { disabled?: boolean }
       const result = await window.eurus?.mcpProbe({ ...clean, id: name, timeoutSecs: isHttp ? 10 : 60 })
-      if (result?.needsAuth) setProbeError(usesOAuth ? 'Necesita conexión: pulsa Conectar.' : 'El servidor pide iniciar sesión: elige OAuth en Autenticación.')
+      // A server that asks to sign in and has no token of its own uses OAuth: set it, don't ask.
+      const deduced = result?.needsAuth ? withDeducedAuth(config, true) : config
+      if (deduced !== config) setConfig(deduced)
+      if (result?.needsAuth) setProbeError(usesOAuth ? 'Necesita conexión: pulsa Conectar.' : deduced !== config ? 'Este servidor usa OAuth: pulsa Conectar.' : 'El servidor pide iniciar sesión: elige OAuth en Autenticación.')
       else if (result?.error) setProbeError(result.error)
       else setTools(result?.tools || [])
     } catch (e) {
@@ -878,7 +883,7 @@ function AppearanceEditor({
   )
 }
 
-const SECTIONS = [['eurus', 'Eurus'], ['memory', 'Memoria'], ['agents', 'Agentes de código'], ['mcp', 'MCP'], ['store', 'Tienda MCP'], ['voice', 'Conexión'], ['sounds', 'Sonidos'], ['appearance', 'Apariencia'], ['updates', 'Actualizaciones']] as const
+const SECTIONS = [['eurus', 'Eurus'], ['memory', 'Memoria'], ['agents', 'Agentes de código'], ['mcp', 'MCP'], ['store', 'Tienda MCP'], ['routines', 'Rutinas'], ['voice', 'Conexión'], ['sounds', 'Sonidos'], ['appearance', 'Apariencia'], ['updates', 'Actualizaciones']] as const
 
 export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly, onProfileActivated }: SettingsDialogProps) {
   const [settings, _setSettings] = useState<AppSettings | null>(null)
@@ -890,6 +895,7 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
   const [editingId, setEditingId] = useState<string | null>(null)
   const [openServer, setOpenServer] = useState<string>()
   const [storeQuery, setStoreQuery] = useState('')
+  const [query, setQuery] = useState('') // the search of every tab but the store's
   const [saving, setSaving] = useState(false)
   type TabKey = (typeof SECTIONS)[number][0]
   const [activeTab, setActiveTab] = useState<TabKey>('eurus')
@@ -1054,9 +1060,10 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
     boxSizing: 'border-box',
   }
 
+  const shownTabs = tabsFor(query, SECTIONS, eurus.found ? ['eurus'] : [])
   const navItems = (
     <>
-          {SECTIONS.map(([key, label]) => (
+          {SECTIONS.filter(([key]) => shownTabs.includes(key)).map(([key, label]) => (
             <button
               key={key}
               onClick={() => setActiveTab(key)}
@@ -1069,6 +1076,7 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
               {dirty[key] && <span style={{ width: 5, height: 5, borderRadius: '50%', background: 'rgb(var(--ink))' }} />}
             </button>
           ))}
+          {!shownTabs.length && <span style={hintStyle}>Nada coincide.</span>}
     </>
   )
   const body = (
@@ -1191,19 +1199,24 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
         {/* ── Tab: Eurus: stays mounted, so its draft survives switching tabs ── */}
         {!profilesOnly && (
           <div style={{ display: activeTab === 'eurus' ? 'contents' : 'none' }}>
-            <Shortcuts bar={settings.barShortcut ?? ''} voice={settings.voiceShortcut ?? ''} onChange={(key, accel) => setSettings({ ...settings, [key]: accel })} />
-            {/* What Eurus also changes by voice, then the whole config (applied on the next session). */}
-            <AgentSwitches inputStyle={inputStyle} />
+            {/* A search shows only the settings that match (the editor's list). */}
+            <div style={{ display: query.trim() ? 'none' : 'contents' }}>
+              <Shortcuts bar={settings.barShortcut ?? ''} voice={settings.voiceShortcut ?? ''} onChange={(key, accel) => setSettings({ ...settings, [key]: accel })} />
+              {/* What Eurus also changes by voice, then the whole config (applied on the next session). */}
+              <AgentSwitches inputStyle={inputStyle} />
+            </div>
             <AgentConfigEditor
               inputStyle={inputStyle}
               onState={setEurus}
               saveRef={saveEurus}
               restartSignal={restartSignal}
+              query={query}
             />
           </div>
         )}
 
         {activeTab === 'memory' && !profilesOnly && <MemoryTab inputStyle={inputStyle} onProjectsMoved={() => needs('Proyectos')} />}
+        {activeTab === 'routines' && !profilesOnly && <RoutinesTab />}
 
         {activeTab === 'sounds' && !profilesOnly && <SoundsTab inputStyle={inputStyle} />}
 
@@ -1279,7 +1292,9 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
         width={148}
         side={navItems}
         header={<EuHeader lights={false} title={SECTIONS.find(([key]) => key === activeTab)?.[1] ?? 'Ajustes'} subtitle="Ajustes">
-          {activeTab === 'store' && <HeaderSearch label="Buscar servidores MCP" value={storeQuery} onChange={setStoreQuery} />}
+          {activeTab === 'store'
+            ? <HeaderSearch label="Buscar servidores MCP" value={storeQuery} onChange={setStoreQuery} />
+            : <HeaderSearch label="Buscar en Ajustes" value={query} onChange={setQuery} />}
         </EuHeader>}
       >
         {body}

@@ -39,7 +39,15 @@ USAGE = re.compile(
     r"ACP usage \| turn=\S+ input=(\d+) output=(\d+) cache_read=(\d+) cache_write=(\d+)"
 )
 PROMPT = re.compile(r"Instructions built \| stable_chars=(\d+) volatile_chars=(\d+)")
-WANTED = ("Turn latency", "Reply latency", "LLM call", "ACP usage", "Instructions built")
+DATA = re.compile(rf"Data latency \| kind=(\S+) ms={NUM}")
+WANTED = (
+    "Turn latency",
+    "Reply latency",
+    "LLM call",
+    "ACP usage",
+    "Instructions built",
+    "Data latency",
+)
 
 
 def records(folder: Path):
@@ -84,6 +92,9 @@ def collect(folder: Path, llm: str | None = None, since: str | None = None) -> d
                 out["output_tokens"][day].append(int(m[2]))
         elif m := PROMPT.search(message):
             out["prompt_chars"][day].append(int(m[1]) + int(m[2]))
+        elif (m := DATA.search(message)) and m[2] != "-":
+            # one metric per channel: pushed events, and each RPC the screen asked for
+            out[f"data_{m[1].replace(':', '_')}_ms"][day].append(float(m[2]))
     return out
 
 
@@ -157,7 +168,7 @@ def main() -> None:
              "prompt_tokens", "cached_pct", "output_tokens", "prompt_chars",
              "first_tokens", "call_tokens", "reused_pct")  # fmt: skip
     print(f"{'métrica':<14}{'n':>6}{'p50':>8}{'p90':>8}   p50 por día (n)")
-    for metric in order:
+    for metric in (*order, *sorted(m for m in result if m.startswith("data_"))):
         if metric not in result:
             continue
         row = result[metric]

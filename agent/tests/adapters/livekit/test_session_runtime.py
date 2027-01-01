@@ -182,6 +182,10 @@ async def test_runtime_handles_errors_and_guards_late_events_during_reset():
         # One failure keeps the session and its conversation: the user just tries again.
         assert not runtime.stopped.is_set() and not runtime.interaction.closed
         callbacks["agent_state_changed"](SimpleNamespace(new_state="listening"))
+        assert state.error  # shown as failed until the next turn starts
+        state.phase = "ready"
+        callbacks["agent_state_changed"](SimpleNamespace(new_state="thinking"))
+        assert not state.error
         callbacks["close"](SimpleNamespace(reason="error"))  # LiveKit gave up after several
         assert state.state == "error" and runtime.stopped.is_set()
     finally:
@@ -474,6 +478,7 @@ async def test_worker_publishes_context_attributes_only_when_they_change():
             "eurus.context.size": "200000",
             "eurus.context.tokens": "74000",
             "eurus.tool": "",
+            "eurus.failed": "",
         }
     )
     state.clear_conversation()

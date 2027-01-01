@@ -13,8 +13,11 @@ import {
   type NodeChange,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { ChevronRight, Copy, Pause, Play, Plus, Square, Trash2, Workflow } from 'lucide-react'
+import { ChevronRight, Copy, Pause, Play, Plus, Square, Workflow } from 'lucide-react'
+import DeleteButton from '../components/DeleteButton'
+import { agentRpc } from '../lib/agentRpc'
 import { EuCard, EuHeader, EuSplit } from '../components/EuWindow'
+import { recall, remember } from '../lib/lastSeen'
 import { RUNNER_META, nodeTypes, type NodeData } from '../components/flows/FlowNodes'
 import { StageInspector, StartInspector, type FlowOptions, type ProfileModels } from '../components/flows/FlowInspector'
 import {
@@ -123,10 +126,9 @@ async function profileModels(): Promise<ProfileModels> {
 
 const useRpc = (setConnected: (v: boolean) => void): Rpc =>
   useCallback(async <T,>(method: string, payload: object = {}) => {
-    const r = (await window.eurus?.agentRpc(method, payload).catch(() => null)) as Record<string, unknown> | null
-    const ok = !!r && !('rpcError' in r)
-    setConnected(ok)
-    return ok ? (r as T) : null
+    const reply = await agentRpc<T>(method, payload)
+    setConnected(!!reply)
+    return reply
   }, [setConnected])
 
 // ─── Editor ──────────────────────────────────────────────────────────────────
@@ -154,7 +156,6 @@ function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted
   const [dirty, setDirty] = useState(isNew)
   const [stale, setStale] = useState<FlowFile | null>(null)
   const [view, setView] = useState<'canvas' | 'file'>('canvas')
-  const [confirmDelete, setConfirmDelete] = useState(false)
   const [message, setMessage] = useState('')
 
   const load = useCallback((f: FlowFile | null, data: FlowData) => {
@@ -187,7 +188,7 @@ function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted
     })
   }, [rev]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const change = () => { setDirty(true); setConfirmDelete(false); setMessage('') }
+  const change = () => { setDirty(true); setMessage('') }
   const onNodesChange = (c: NodeChange[]) => {
     setNodes((ns) => applyNodeChanges(c, ns))
     if (c.some((x) => x.type === 'remove' || (x.type === 'position' && x.dragging === false))) change()
@@ -239,7 +240,6 @@ function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted
     onSaved(name)
   }
   const remove = async () => {
-    if (!confirmDelete) return setConfirmDelete(true)
     const r = await rpc<{ success?: boolean; detail?: string; error?: string }>('flowDelete', { name })
     if (r?.success) onDeleted()
     else setMessage(r?.detail ?? r?.error ?? 'No se pudo borrar')
@@ -273,10 +273,7 @@ function Editor({ name, isNew, initial, options, models, rpc, onSaved, onDeleted
         }
       >
         <button className="eu-ghost" onClick={onCopy} title="Duplicar flujo" disabled={!file?.data}><Copy size={15} strokeWidth={1.5} /></button>
-        <button className="eu-ghost" onClick={remove} title={confirmDelete ? 'Pulsa otra vez para borrar' : 'Borrar flujo'} disabled={isNew}
-          style={confirmDelete ? { color: 'var(--color-danger)' } : undefined}>
-          <Trash2 size={15} strokeWidth={1.5} />
-        </button>
+        <DeleteButton what="el flujo" onDelete={remove} disabled={isNew} />
       </EuHeader>
       {stale && (
         <div className="eu-flow-note">
@@ -478,8 +475,8 @@ const FlowsWindow: React.FC<{ initialFlow?: string | null; initialRun?: string |
   const [connected, setConnected] = useState(true)
   const rpc = useRpc(setConnected)
   const [tab, setTab] = useState<'flows' | 'runs'>(initialRun ? 'runs' : 'flows')
-  const [flows, setFlows] = useState<FlowItem[]>([])
-  const [runs, setRuns] = useState<RunBrief[]>([])
+  const [flows, setFlows] = useState<FlowItem[]>(() => recall<FlowItem[]>('flows') ?? [])
+  const [runs, setRuns] = useState<RunBrief[]>(() => recall<RunBrief[]>('flowRuns') ?? [])
   const [options, setOptions] = useState<FlowOptions>(NO_OPTIONS)
   const [models, setModels] = useState<ProfileModels>({})
   const [open, setOpen] = useState<{ name: string; isNew: boolean; file: FlowFile | null } | null>(null)
@@ -489,8 +486,8 @@ const FlowsWindow: React.FC<{ initialFlow?: string | null; initialRun?: string |
 
   const refresh = useCallback(async () => {
     const [l, r] = await Promise.all([rpc<{ flows: FlowItem[] }>('flowList'), rpc<{ runs: RunBrief[] }>('flowRuns')])
-    if (l) setFlows(l.flows)
-    if (r) setRuns(r.runs)
+    if (l) { setFlows(l.flows); remember('flows', l.flows) }
+    if (r) { setRuns(r.runs); remember('flowRuns', r.runs) }
   }, [rpc])
 
   const openFlow = useCallback(async (name: string) => {
@@ -529,7 +526,7 @@ const FlowsWindow: React.FC<{ initialFlow?: string | null; initialRun?: string |
 
   const side = (
     <div className="eu-side-lists">
-      {!connected && <p>Eurus no está conectado: los flujos y ejecuciones se cargan cuando vuelva.</p>}
+      {!connected && <p>Eurus no está conectado: esto es lo último que se vio; se actualiza cuando vuelva.</p>}
       <h4>Flujos<button className="eu-ghost" title="Nuevo flujo" onClick={() => setNewName('')}><Plus size={14} strokeWidth={1.5} /></button></h4>
       {newName !== null && (
         <form style={{ margin: '0 4px 6px' }} onSubmit={(e) => { e.preventDefault(); create(newName) }}>

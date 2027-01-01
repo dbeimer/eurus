@@ -162,8 +162,12 @@ class Terminal:
 
 
 class Host:
-    def __init__(self) -> None:
+    def __init__(self, state: Path | None = None) -> None:
         self.terminals: dict[str, Terminal] = {}
+        # Where the open terminals are written (`[{id, cwd, title}]`) so a restarted host opens
+        # them again; None keeps nothing.
+        self.state = state
+        self.saved: dict[str, dict] = {}
         self.connections: dict[int, asyncio.StreamWriter] = {}
         self._commands = 0  # ids of the commands `run` left running
         self._watching: set[asyncio.Task] = set()
@@ -192,8 +196,41 @@ class Host:
             )
         t = Terminal(tid, folder, title, self._exited)
         self.terminals[tid] = t
+        self.saved[tid] = {"id": tid, "cwd": folder, "title": title}
+        self._save()
         return t, True
 
+    def _save(self) -> None:
+        if self.state is None:
+            return
+        tmp = self.state.with_suffix(".json.tmp")
+        with contextlib.suppress(OSError):
+            tmp.write_text(json.dumps(list(self.saved.values()), indent=2, ensure_ascii=False))
+            tmp.replace(self.state)
+
+    def _forget(self, tid: str) -> None:
+        """Closed on purpose: it does not come back with the next host."""
+        if self.saved.pop(tid, None):
+            self._save()
+
+    def reopen(self) -> None:
+        """The terminals the last host had open come back in their folder (`$HOME` if it is
+        gone) with their title. Their processes died with that host."""
+        if self.state is None:
+            return
+        try:
+            entries = json.loads(self.state.read_text())
+        except (OSError, ValueError):
+            return
+        for e in entries if isinstance(entries, list) else []:
+            try:
+                cwd = e.get("cwd")
+                self.open(str(e["id"]), cwd if cwd and Path(cwd).is_dir() else None, e.get("title"))
+            except Exception as exc:  # one bad entry does not keep the host from starting
+                print(f"[terminals] not reopened: {e!r}: {exc}", file=sys.stderr, flush=True)
+
+    # ponytail: a shell the user left with `exit` also comes back; it cannot be told apart
+    # from one killed with the host. Forget it here if that ever bothers.
     def _exited(self, t: Terminal) -> None:
         if self.terminals.get(t.id) is t:
             del self.terminals[t.id]
@@ -301,6 +338,7 @@ class Host:
             return
         t.subs.pop((conn, sub), None)
         if close and tid != "eurus" and not t.subs:
+            self._forget(tid)
             t.kill()
             self._exited(t)
 
@@ -336,6 +374,7 @@ class Host:
         if op == "read":
             return self.read(tid, msg.get("lines") or 60)
         if op == "close":
+            self._forget(tid)
             t = self._get(tid)
             t.kill()
             self._exited(t)
@@ -374,7 +413,8 @@ async def serve(path: Path = SOCKET, host: Host | None = None) -> None:
         w.close()
         return
     path.unlink(missing_ok=True)
-    host = host or Host()
+    host = host or Host(path.with_suffix(".json"))
+    host.reopen()
     server = await asyncio.start_unix_server(host.serve_connection, str(path))
     os.chmod(path, 0o600)  # the user's shells: only the user's processes may connect
     # ponytail: lives until killed; the shells with it. An idle timeout if it ever matters.

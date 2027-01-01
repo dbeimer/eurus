@@ -6,6 +6,7 @@ assert.deepEqual(parseSounds('{roto'), DEFAULT_SOUNDS)
 const p = parseSounds(JSON.stringify({ thinking: { on: false, sound: 'Tink' }, mic: { sound: TYPING }, tools: { sound: '../x' } }))
 assert.deepEqual(p.thinking, { on: false, sound: 'Tink' })
 assert.equal(p.mic.sound, 'Submarine') // typing is not for the mic
+assert.equal(parseSounds(JSON.stringify({ heard: { sound: TYPING } })).heard.sound, 'Tink') // nor for the heard one
 assert.equal(p.tools.sound, TYPING) // an unknown sound never reaches the file path
 assert.equal(soundOf(p, 'thinking'), null)
 assert.equal(soundOf(p, 'mic'), 'Submarine')
