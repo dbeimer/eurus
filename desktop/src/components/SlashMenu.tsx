@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { isWork } from '../hooks/useAgents'
 import type { PanelInfo } from '../types/api'
 import { readRecents, keepRecent } from '../lib/recents'
 import { Box, File, FileAudio, FileBraces, FileCode, FileImage, FileSpreadsheet, FileText, FileVideo, Folder, MessagesSquare, Shapes } from 'lucide-react'
@@ -188,7 +189,7 @@ export function useMentions(value: string, setValue: (v: string) => void, opts: 
     if (token === undefined) return
     if (home === null) window.eurus?.homeDir().then((h) => { home = h }).catch(() => {})
     window.eurus?.listContentWindows().then((r) => setWindows(r.windows)).catch(() => {})
-    window.eurus?.listPanels(true).then(setSessions).catch(() => {})
+    window.eurus?.listPanels(true).then((list) => setSessions(list.filter(isWork))).catch(() => {})
   }, [token === undefined]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Attachments this menu added, by the `@path` that stands for them in the text.

@@ -6,6 +6,7 @@ import { useAcp } from '../hooks/useAcp'
 import { useAgentEditQueue } from '../hooks/useAgentEditQueue'
 import { PanelApiProvider, usePanelApi } from '../hooks/usePanelApi'
 import { useTurnWindow } from '../hooks/useTurnWindow'
+import { useStickToBottom } from '../hooks/useStickToBottom'
 import { visibleSlice } from '../lib/turnWindow'
 import type { Attachment } from '../types/acp'
 import type { PanelInfo } from '../types/api'
@@ -53,11 +54,9 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot, call }: A
   const answers = useMemo(() => cardAnswers(visible), [visible])
   // A turn started elsewhere (Eurus, the iPhone) only shows in the session's own state.
   const busy = agent.busy || acp.sending
+  const watching = agent.kind === 'routine'
 
-  useEffect(() => {
-    const el = scrollRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [acp.messages, busy])
+  const onScroll = useStickToBottom(scrollRef, acp.messages, busy)
   // The pill's room comes at the end of the thread: who was reading the end stays there.
   const floating = !!call
   useEffect(() => {
@@ -67,7 +66,7 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot, call }: A
 
   const attach = (paths?: string[]) => { api.filesAttach(paths).then((a) => { if (a.length) acp.addAttachments(a) }).catch(() => {}) }
   useEffect(() => {
-    attachRef.current = attach
+    attachRef.current = watching ? () => {} : attach
     return () => { attachRef.current = null }
   })
   const pasteFiles = async (files: FileList) => {
@@ -83,7 +82,7 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot, call }: A
         {acp.messages.length === 0 && !busy ? (
           <p className="eu-pane-empty">{acp.loadingSession ? 'Cargando la sesión…' : acp.connected ? 'Esta sesión aún no tiene mensajes.' : 'Abriendo la sesión…'}</p>
         ) : (
-          <div ref={scrollRef} className="eu-thread">
+          <div ref={scrollRef} onScroll={onScroll} className="eu-thread">
             {hasMore && <button className="eu-side-resume" style={{ alignSelf: 'center', margin: 0, flexShrink: 0 }} onClick={showMore}>Mostrar anteriores</button>}
             <CardAnswers.Provider value={answers}>
             <MediaOwners.Provider value={owners}>
@@ -118,7 +117,7 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot, call }: A
         {call}
       </div>
       <OpenQuestions session={agent.session} />
-      <div className="eu-dock">
+      {!watching && <div className="eu-dock">
           {/* Clicking the window doesn't activate Eurus: without the keyboard, ask for it. */}
           <div className="eu-well eu-pill eu-agent-box" onPointerDown={() => { if (!document.hasFocus()) window.eurus?.inputExpand() }}>
             <AttachmentTray items={acp.attachments} onRemove={acp.removeAttachment} onClear={acp.clearAttachments} />
@@ -146,7 +145,7 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot, call }: A
               {dictation.on && dictation.controls}
             </div>
           </div>
-      </div>
+      </div>}
     </div>
     {infoSlot && createPortal(<AgentInfo acp={acp} agent={agent} busy={busy} onCommand={(name) => setDraft(agent.session, `/${name} `)}
       reviewing={reviewing} onReview={() => setReviewing((v) => !v)} />, infoSlot)}

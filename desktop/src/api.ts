@@ -90,6 +90,7 @@ export function createApi(asLabel?: string) {
     onInputMic: (cb) => on('input:mic', cb),
     setInputMuted: (muted) => send('input:muted', muted),
     setCallCapture: (on) => send('input:capture', on),
+    setMediaHold: (on) => send('media:hold', on),
 
     // Messages
     sendMessage: (message, opts) => send('message:send', message, opts),
@@ -254,6 +255,7 @@ export function createApi(asLabel?: string) {
     setBrainConfig: (value) => invoke('settings:set-brain-config', value),
     agentViewEnd: () => send('agent-view:end'),
     panelShow: (panelId, mosaic) => send('panel:show', panelId, mosaic === true),
+    routineShow: (session) => send('routine:show', session),
     onAgentViewOpen: (cb) => on('agent-view:open', cb),
 
     // LiveKit

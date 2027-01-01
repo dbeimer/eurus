@@ -115,7 +115,7 @@ def list_sessions() -> list[dict]:
     c = CORE
     out = []
     for s in (c.sessions.get(i) for i in c.order):
-        if s is None or s.llm:
+        if s is None or (s.llm and s.kind != "routine"):
             continue
         waiting = any(p.request.get("session") == s.id for p in c.pending.values())
         state = (
@@ -183,7 +183,7 @@ class OpenOpts:
     tuning: dict | None = None
     skills: str | None = None
     mcp_off: list | None = None  # restored: shared MCP servers switched off in this session
-    kind: str | None = None  # "task" | "code"
+    kind: str | None = None  # "task" | "code" | "routine"
     task: str | None = None
     writable: list | None = None  # task sessions: the folders inside the project it may write
     protected: list | None = None  # roots to protect besides the ones derived from `cwd`
@@ -198,11 +198,12 @@ class OpenOpts:
             isolate=m["isolate"] if isinstance(m.get("isolate"), bool) else None,
             worktree=text(m.get("worktree")), default=m.get("default") is True,
             hidden=m.get("hidden") is True, message=m.get("message"), turn_id=text(m.get("turnId")),
-            resume=text(m.get("resume")), llm=m.get("llm") is True,
+            resume=text(m.get("resume")), title=text(m.get("title")),
+            llm=m.get("llm") is True,
             mcp=m["mcpServers"] if isinstance(m.get("mcpServers"), list) else None,
             tuning=m["tuning"] if isinstance(m.get("tuning"), dict) else None,
             skills=text(m.get("skills")),
-            kind=m["kind"] if m.get("kind") in ("task", "code") else None,
+            kind=m["kind"] if m.get("kind") in ("task", "code", "routine") else None,
             task=text(m.get("task")), writable=paths(m.get("writable")),
             protected=paths(m.get("protected")),
         )  # fmt: skip
@@ -237,6 +238,11 @@ async def open_session(o: OpenOpts) -> dict:
     """Creates the session if it does not exist (agent, initialize, session/new or load) and
     returns its state. An existing id (or the existing default assistant) is returned as is."""
     c = CORE
+    if o.resume and (conv := task_conversations().get(o.resume)):
+        o.kind, o.task, o.cwd = conv.get("kind", "task"), conv.get("task"), conv.get("cwd")
+        o.writable, o.protected = conv.get("writable"), conv.get("protected")
+    if o.kind == "routine":
+        o.llm, o.skills = True, None
     if o.llm:
         o.hidden, o.isolate, o.worktree = True, False, None
         if o.cwd is None:
@@ -247,9 +253,6 @@ async def open_session(o: OpenOpts) -> dict:
         s = c.sessions.get(o.id) if o.id else None
         if s and s.llm and not s.starting and not s.connected():
             end(o.id)
-    if o.resume and (conv := task_conversations().get(o.resume)):
-        o.kind, o.task, o.cwd = "task", conv.get("task"), conv.get("cwd")
-        o.writable, o.protected = conv.get("writable"), conv.get("protected")
     if o.kind == "task":
         o.isolate, o.worktree = False, None  # it reads the real project, uncommitted changes too
     try:
@@ -260,7 +263,12 @@ async def open_session(o: OpenOpts) -> dict:
     existing = o.id if o.id in c.sessions else None
     if existing is None and o.default and o.id is None:
         existing = next((i for i in c.order if c.sessions[i].default), None)
+    if existing is None and o.kind == "routine" and o.resume:
+        held = (i for i in c.order if (s := c.sessions[i]).connected())
+        existing = next((i for i in held if c.sessions[i].session_id == o.resume), None)
     if existing is not None:
+        if o.kind == "routine" and c.sessions[existing].kind != "routine":
+            raise HostError("Session exists without the limits of a routine")
         if o.kind == "task" and c.sessions[existing].kind != "task":
             raise HostError("Session exists without task protection")
         return await _existing(existing, o)
@@ -272,6 +280,8 @@ async def open_session(o: OpenOpts) -> dict:
             raise HostError("task_confine_unavailable")
     if profile_error:
         raise profile_error
+    if o.kind == "routine" and not limited(profile):
+        raise HostError("routine_agent: only Claude Code can be held to a routine's tools")
     if base and not os.path.isdir(base):
         raise HostError(f"Directory not found: {base}")
     base = base or store.home()
@@ -299,6 +309,13 @@ async def open_session(o: OpenOpts) -> dict:
     else:
         _deliver_held(sid)
     return out
+
+
+def close_unwatched(sid: str) -> None:
+    """A routine's session ends with its last viewer: the engine while it runs, then the user."""
+    s = CORE.sessions.get(sid)
+    if s and s.kind == "routine" and not s.viewers and not s.starting:
+        end(sid)
 
 
 def _deliver_held(sid: str) -> None:
@@ -379,7 +396,7 @@ async def start(sid: str, gen: int, o: OpenOpts, profile: dict, base: str) -> di
             raise HostError(str(exc)) from None
     client = {"fs": {"readTextFile": True, "writeTextFile": True}}
     if s and s.llm:
-        launch = llm_profile(profile, s.llm_tuning)
+        launch = llm_profile(profile, s.llm_tuning, bare(s))
         client |= LLM_CLIENT
     conn = await Conn.spawn(launch, cwd, _Inbound(sid, gen))
     try:
@@ -396,7 +413,7 @@ async def start(sid: str, gen: int, o: OpenOpts, profile: dict, base: str) -> di
             if s:
                 s.loading = True
             try:
-                load = session_params(llm, params, caps, skills)
+                load = session_params(llm, params, caps, skills, bare(s))
                 session = await conn.request("session/load", load)
             finally:
                 if s:
@@ -404,7 +421,8 @@ async def start(sid: str, gen: int, o: OpenOpts, profile: dict, base: str) -> di
             session["sessionId"] = o.resume
         else:
             params = {"cwd": cwd, "mcpServers": mcp}
-            session = await conn.request("session/new", session_params(llm, params, caps, skills))
+            new = session_params(llm, params, caps, skills, bare(s))
+            session = await conn.request("session/new", new)
     except BaseException:
         conn.kill()
         raise
@@ -584,6 +602,7 @@ LLM_NATIVE = [
     "Bash", "TaskOutput", "TaskStop", "Read", "Write", "Edit", "Glob", "Grep",
     "WebSearch", "WebFetch",
 ]  # fmt: skip
+BARE_TOOLS = ["ToolSearch"]
 LLM_KINDS = ("execute", "read", "edit", "delete", "move", "search", "fetch")
 
 
@@ -599,7 +618,10 @@ CODEX_OFF = (
 )  # fmt: skip
 
 
-def codex_off() -> dict:
+CODEX_BARE = ("shell_tool", "unified_exec", "view_image")
+
+
+def codex_off(bare: bool = False) -> dict:
     home = Path(os.environ.get("CODEX_HOME") or Path(store.home()) / ".codex")
     skills = [
         {"path": str(p.resolve()), "enabled": False}
@@ -611,26 +633,27 @@ def codex_off() -> dict:
     except (OSError, ValueError):
         user = {}
     return {
-        "features": dict.fromkeys(CODEX_OFF, False),
+        "features": dict.fromkeys(CODEX_OFF + (CODEX_BARE if bare else ()), False),
         "mcp_servers": {n: {"enabled": False} for n in user.get("mcp_servers") or {}},
-        "skills": {"include_instructions": True, "config": skills},
+        "skills": {"include_instructions": not bare, "config": skills},
         "project_doc_max_bytes": 0,
-        "web_search": "live",
+        "web_search": "disabled" if bare else "live",
     }
 
 
-def llm_profile(profile: dict, tuning: dict | None = None) -> dict:
+def llm_profile(profile: dict, tuning: dict | None = None, bare: bool = False) -> dict:
     tuning = tuning or {}
     env = {**(profile.get("env") or {}), "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
     command = [str(profile.get("command") or ""), *map(str, profile.get("args") or [])]
     if any("codex-acp" in c for c in command):
         codex = [env["CODEX_PATH"]] if env.get("CODEX_PATH") else [*command, "cli"]
         filter_ = [sys.executable, "-I", str(Path(__file__).with_name("codex_brain.py"))]
-        run = shlex.join([*filter_, json.dumps(codex_off()), *codex])
-        script = socket_path().with_name("codex-brain")
+        run = shlex.join([*filter_, json.dumps(codex_off(bare)), *codex])
+        script = socket_path().with_name("codex-routine" if bare else "codex-brain")
         script.write_text(f'#!/bin/sh\nunset CODEX_PATH\nexec {run} "$@"\n', encoding="utf-8")
         script.chmod(0o700)
-        env |= {"CODEX_PATH": str(script), "INITIAL_AGENT_MODE": "workspace-write"}
+        mode = "read-only" if bare else "workspace-write"
+        env |= {"CODEX_PATH": str(script), "INITIAL_AGENT_MODE": mode}
         env["DISABLE_MCP_CONFIG_FILTERING"] = "true"
         config = {}
         if tuning.get("thinking"):
@@ -654,13 +677,27 @@ def llm_failure(result: dict | None) -> str | None:
     return text(dig(failure, "title")) or "agent error"
 
 
-def session_params(llm: bool, params: dict, caps: dict, skills: str | None = None) -> dict:
+def bare(s: Session | None) -> bool:
+    """A routine reads what others wrote with nobody watching: nothing of the agent's own."""
+    return s is not None and s.kind == "routine"
+
+
+def limited(profile: dict) -> bool:
+    """The agents whose own tools the host knows how to switch off."""
+    command = [str(profile.get("command") or ""), *map(str, profile.get("args") or [])]
+    return any("claude-agent-acp" in c or "codex-acp" in c for c in command)
+
+
+def session_params(
+    llm: bool, params: dict, caps: dict, skills: str | None = None, bare: bool = False
+) -> dict:
     if not llm:
         return acp.session_params(params, caps)
     names = [m["name"] for m in params.get("mcpServers") or [] if isinstance(dig(m, "name"), str)]
-    allowed = [f"mcp__{n}" for n in names] + LLM_TOOLS
+    own = BARE_TOOLS if bare else LLM_TOOLS
+    allowed = [f"mcp__{n}" for n in names] + own
     options = {
-        "tools": LLM_TOOLS + LLM_NATIVE,
+        "tools": own if bare else own + LLM_NATIVE,
         "allowedTools": allowed,
         "settingSources": [],
         "strictMcpConfig": True,
@@ -674,7 +711,7 @@ def session_params(llm: bool, params: dict, caps: dict, skills: str | None = Non
     return params
 
 
-def llm_permission(mcp: list, params: dict) -> str | None:
+def llm_permission(mcp: list, params: dict, bare: bool = False) -> str | None:
     names = [m["name"] for m in mcp or [] if isinstance(dig(m, "name"), str)]
     tc = dig(params, "toolCall")
     cc = dig(tc, "_meta", "claudeCode")
@@ -683,8 +720,8 @@ def llm_permission(mcp: list, params: dict) -> str | None:
         tool = dig(tc, "title") if isinstance(dig(tc, "title"), str) else ""
     server = dig(cc, "mcpServer", "name")
     ours = any(server == n or tool.startswith(f"mcp__{n}__") for n in names)
-    ours = ours or tool in LLM_TOOLS + LLM_NATIVE
-    if not isinstance(cc, dict):
+    ours = ours or tool in (BARE_TOOLS if bare else LLM_TOOLS + LLM_NATIVE)
+    if not bare and not isinstance(cc, dict):
         ours = ours or dig(tc, "kind") in LLM_KINDS
     if not ours:
         return None
@@ -740,7 +777,7 @@ class _Inbound(acp.Inbound):
             tc = dig(params, "toolCall") or {}
             params = {**params, "toolCall": {**self.tools.pop(tc.get("toolCallId"), {}), **tc}}
             forced = FORCE_PUSH.search(command)
-            reply.set_result(None if forced else llm_permission(s.llm_mcp, params))
+            reply.set_result(None if forced else llm_permission(s.llm_mcp, params, bare(s)))
             return
         rid = f"perm-{now_ms()}-{rand36(6)}"
         request = {
@@ -757,7 +794,7 @@ class _Inbound(acp.Inbound):
             reply.set_result(None)
             return
         if s.llm:
-            reply.set_result(new)
+            reply.set_result(None if bare(s) else new)
             return
         if s.kind == "task":
             # The host itself writes this file, outside the sandbox: same rules here.
@@ -794,6 +831,15 @@ def emit_update(sid: str, update: dict) -> None:
     if s is None:
         return
     kind = update.get("sessionUpdate")
+    if kind == "agent_message_chunk" and (chunk := dig(update, "content", "text")):
+        # Clients draw consecutive text as one: without a break, what a second message says
+        # would stick to the closing fence of a card and the card would show as code.
+        message = (update.get("messageId"),)
+        if s.writing not in (None, message):
+            update = {**update, "content": {**update["content"], "text": f"\n\n{chunk}"}}
+        s.writing = message
+    elif kind in ("tool_call", "user_message_chunk"):
+        s.writing = None
     if s.turn is not None:
         # Only the text after the last tool call is the final message.
         if kind == "agent_message_chunk" and dig(update, "content", "type") == "text":
@@ -805,7 +851,7 @@ def emit_update(sid: str, update: dict) -> None:
             _follow_marks(s, "\n")
     if kind == "session_info_update":
         title = update.get("title")
-        if isinstance(title, str) and title.strip():
+        if isinstance(title, str) and title.strip() and s.kind != "routine":  # it has its name
             s.title = title.strip()
     s.replay.record(update)
     turn = {"turnId": s.turn[0]} if s.turn is not None else {}
@@ -972,6 +1018,8 @@ async def prompt(
     if sid is None:
         raise HostError("Session not found")
     s = c.sessions[sid]
+    if s.kind == "routine" and not is_llm(turn):
+        return {"session": sid, "error": "routine_session"}  # only to be watched
     if s.busy or (s.starting and s.connected()):  # starting while connected: an MCP switch
         return {"session": sid, "error": "busy"}
     if s.external:
@@ -1021,7 +1069,7 @@ async def prompt(
     instructed, s.instructed = s.instructed, True
     s.last_task = typed
     s.busy, s.failed, s.cancelled = True, False, False
-    s.turn = [turn, ""]
+    s.turn, s.writing = [turn, ""], None
     s.marks, s.line = [], ""
     s.origin = origin
     s.since = time.monotonic()
@@ -1504,9 +1552,12 @@ async def load_into(sid: str, session_id: str) -> dict:
         raise LoadError("unsupported", "Not connected")
     if s.capabilities.get("loadSession") is not True:
         raise LoadError("unsupported", "Agent does not support loading sessions")
-    conv = task_conversations().get(session_id)
-    if (s.kind == "task") != bool(conv) or (conv and conv.get("task") != s.task):
-        # A task session never holds another conversation, nor a task's one goes unprotected.
+    conv = task_conversations().get(session_id) or {}
+    limits = conv.get("kind", "task") if conv else None
+    mine = s.kind if s.kind in ("task", "routine") else None
+    if limits != mine or conv.get("task") != (s.task if conv else None):
+        # A task or routine session never holds another conversation, nor theirs goes without
+        # its limits.
         raise LoadError("load_failed", "task_session")
     if (s.question or s.held) and session_id != s.session_id:
         raise LoadError("load_failed", "waiting_answer")
@@ -1521,7 +1572,7 @@ async def load_into(sid: str, session_id: str) -> dict:
     params = {"sessionId": session_id, "cwd": cwd, "mcpServers": mcp}
     s.loading = True
     try:
-        await conn.request("session/load", session_params(llm, params, caps, s.llm_skills))
+        await conn.request("session/load", session_params(llm, params, caps, s.llm_skills, bare(s)))
     except AcpError as exc:
         raise LoadError("load_failed", str(exc)) from None
     finally:
@@ -1575,7 +1626,7 @@ async def load(session_id: str, cwd: str | None, profile: str | None, model: str
     panel = CORE.sessions.get(session_id) or next(
         (s for s in CORE.sessions.values() if s.session_id == session_id), None
     )
-    if panel is not None and not panel.llm:
+    if panel is not None and (not panel.llm or panel.kind == "routine"):
         if panel.session_id is None:
             panel.session_id = lost_id(known, panel)
             if panel.session_id is None:
@@ -1643,7 +1694,7 @@ async def reset(sid: str) -> dict:
     llm, mcp = session_mcp(sid)
     params = {"cwd": s.cwd, "mcpServers": mcp}
     fresh = await conn.request(
-        "session/new", session_params(llm, params, s.capabilities, s.llm_skills)
+        "session/new", session_params(llm, params, s.capabilities, s.llm_skills, bare(s))
     )
     x = live(sid, gen)
     if x is None:
@@ -1654,7 +1705,7 @@ async def reset(sid: str) -> dict:
     x.instructed = x.llm or x.capabilities.get("systemPrompt") is True
     x.plan = None
     x.replay.clear()
-    x.title = None
+    x.title = x.title if x.kind == "routine" else None
     x.model_option = acp.model_option_id(fresh)
     x.options = acp.state_from(fresh)
     Q.drop(x)  # asked in the conversation left behind

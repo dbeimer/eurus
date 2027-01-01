@@ -6,7 +6,7 @@ assert.equal(whenText({ ...NEW, at: ['18:00', '09:00'] }), 'al encender · 09:00
 assert.equal(whenText({ ...NEW, on_start: false, at: ['09:00'], days: [4, 0, 1, 2, 3] }), '09:00 de lunes a viernes')
 assert.equal(whenText({ ...NEW, on_start: false, at: ['09:00'], days: [5, 0] }), '09:00 Lu, Sá')
 
-const listed = (extra: Partial<ListedRoutine>): ListedRoutine => ({ ...NEW, id: 'a', running: false, next: null, last: { at: '', status: '', text: '' }, ...extra })
+const listed = (extra: Partial<ListedRoutine>): ListedRoutine => ({ ...NEW, id: 'a', running: false, next: null, session: false, last: { at: '', status: '', text: '' }, ...extra })
 assert.equal(outcomeText(listed({})), 'Aún no se ha ejecutado')
 assert.equal(outcomeText(listed({ running: true })), 'Revisando…')
 assert.equal(outcomeText(listed({ last: { at: '2026-12-28T10:00:00', status: 'quiet', text: '' } })), 'sin novedades')
@@ -15,7 +15,7 @@ assert.equal(outcomeText(listed({ last: { at: '2026-12-28T10:00:00', status: 'er
 assert.deepEqual(serverChoices([{ id: 'github', status: 'ready', reads: 12 }, { id: 'gmail', status: 'needs_auth', reads: null }, { id: 'notas', status: 'ready', reads: 0 }], ['github', 'linear']), [
   { id: 'github', note: '' },
   { id: 'gmail', note: 'falta iniciar sesión' },
-  { id: 'notas', note: 'no indica qué herramientas solo leen' },
+  { id: 'notas', note: '' },
   { id: 'linear', note: 'sin conectar' },
 ])
 assert.deepEqual(flip(['a', 'b'], 'a'), ['b'])

@@ -134,6 +134,27 @@ export function useMicOnSound(on: boolean, speaking: boolean) {
   }, [on]) // eslint-disable-line react-hooks/exhaustive-deps
 }
 
+const RELEASE_MS = 2000 // between two sentences nothing comes back
+
+/** What the Mac plays stops while a reply is being said in a call and comes back after. `busy`
+ *  (thinking, at work) keeps it stopped between two parts of a reply, but never stops it. */
+export function useMediaHold(active: boolean, speaking: boolean, busy: boolean) {
+  const held = useRef(false)
+  useEffect(() => {
+    if (!active) return
+    return () => { if (held.current) window.eurus?.setMediaHold(held.current = false) }
+  }, [active])
+  useEffect(() => {
+    // Every time it starts to speak, held or not: the video may have been started since.
+    if (active && speaking && readSounds().pauseMedia) window.eurus?.setMediaHold(held.current = true)
+  }, [active, speaking])
+  useEffect(() => {
+    if (!active || speaking || busy || !held.current) return
+    const timer = setTimeout(() => window.eurus?.setMediaHold(held.current = false), RELEASE_MS)
+    return () => clearTimeout(timer)
+  }, [active, speaking, busy])
+}
+
 const HEARD_MS = 250
 
 /** Each time Eurus takes a turn of the user as heard (`eurus.turn` = `<n>:heard`; the dropped ones

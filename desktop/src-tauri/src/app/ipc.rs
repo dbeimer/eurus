@@ -90,10 +90,9 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
             }
         }
         "input:collapse" => windows::collapse_input(app, st),
-        "capture:done" if windows::bar_typing(st) => windows::end_bar(app, st, "back"),
         "capture:done" => {
-            if let Some(pid) = st.capture_from.take().filter(|_| focused(app, "input")) {
-                host::activate_app(pid);
+            if windows::bar_typing(st) {
+                windows::end_bar(app, st, "back");
             }
         }
         "input:fit" => {
@@ -103,6 +102,7 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
         }
         "input:muted" => super::airpods::set_muted(a(0).as_bool().unwrap_or(false)),
         "input:capture" => super::airpods::set_capture(a(0).as_bool().unwrap_or(false)),
+        "media:hold" => super::media::set_held(a(0).as_bool().unwrap_or(false)),
         "bar:talk" => windows::talk(app, st),
         "bar:done" => windows::end_bar(app, st, a(0).as_str().unwrap_or("")),
         "path:open" => {
@@ -200,6 +200,12 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
         }
         // The main window goes back to Eurus' conversation.
         "agent-view:end" => sessions::end_view(app, st),
+        "routine:show" => {
+            if let Some(id) = s(&a(0)) {
+                let app = app.clone();
+                spawn(async move { sessions::show_routine(&app, id).await });
+            }
+        }
         "panel:show" => {
             if let Some(id) = s(&a(0)) {
                 if a(1) == true {
@@ -339,8 +345,9 @@ pub fn on_invoke(app: &AppHandle, st: &mut State, label: &str, channel: &str, ar
         "update:install" => later(update::install(app2)),
         "agent:rpc" => {
             let (method, payload) = (a(0), a(1));
-            // Compacting waits for the model; opening a conversation, for the running tools.
-            let secs = if matches!(method.as_str(), Some("conversationCompact" | "conversationResume")) { 60 } else { 10 };
+            // Compacting waits for the model; opening a conversation, for the running tools; a
+            // routine's session, for its agent.
+            let secs = if matches!(method.as_str(), Some("conversationCompact" | "conversationResume" | "routineSession")) { 60 } else { 10 };
             later(async move { Ok(confirm::ask_input(&app2, "agent:rpc", vec![method, payload], secs).await) })
         }
         "acp:cancel-session" => ok(sessions::sessions_cancel(app, st, a(0).as_str().unwrap_or(""))),

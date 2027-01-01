@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useState, type RefObject } from 'react'
 import type { ConfirmationRequest } from '../types/api'
 import { sessionName, useAgents } from '../hooks/useAgents'
 import { modelOffer } from '../lib/eurusCard'
@@ -40,6 +40,8 @@ export function usePanelInView(ref: RefObject<HTMLElement | null>, session: stri
 export default function OpenQuestions({ session, bubble, questionsOnly, own }: { session?: string; bubble?: boolean; questionsOnly?: boolean; own?: boolean }) {
   const all = useQuestions()
   const agents = useAgents()
+  // Estable: en línea se repetiría en cada trozo y arrastraría el chat abajo.
+  const reveal = useCallback((el: HTMLDivElement | null) => el?.scrollIntoView({ block: 'nearest' }), [])
   const open = all.filter((q) => (own ? q.source === 'question' && q.panelId === session : bubble ? q.source !== 'question' : !questionsOnly || q.source === 'question'))
   const current = open.find((q) => q.panelId === session) ?? open[0]
   if (!current?.card) return null
@@ -47,7 +49,7 @@ export default function OpenQuestions({ session, bubble, questionsOnly, own }: {
   const from = current.panelId !== session && current.panelId !== 'eurus' ? current.panelId : undefined
   const origin = agents.find((a) => a.session === from)
   return (
-    <div key={current.id} className="eu-well eu-asked" data-own={own || undefined} ref={bubble ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined}>
+    <div key={current.id} className="eu-well eu-asked" data-own={own || undefined} ref={bubble ? reveal : undefined}>
       <div className="eu-asked-scroll">
       <QuestionCard title={current.card.title} detail={current.card.detail} criteria={current.card.criteria} offer={modelOffer(current.card)} options={current.options} freeText={current.source === 'question'}
         origin={(open.length > 1 || from) && (

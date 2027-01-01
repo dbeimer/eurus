@@ -200,7 +200,7 @@ conserva y la conversación queda en `estado.json` para retomarla.
   `similar_task` con ellas (`matches`); `new: true` la agrega igual. Parecido es `alike` de
   `application/capability_index.py`, el mismo criterio de los scripts con el mismo propósito: al
   menos la mitad de las palabras en común.
-- **Por escrito**, en el escritorio: ⌥⌘T desde cualquier app, «Archivo › Nueva tarea» o `/tarea`.
+- **Por escrito**, en el escritorio: ⌥⌘T con Eurus delante, «Archivo › Nueva tarea» o `/tarea`.
   Va directo por `taskAction` `add`, sin pasar por el modelo ni cortar la llamada, a la ficha activa
   (`active` de `taskList`) o a la que se elija. Por aquí no se busca ninguna parecida.
 

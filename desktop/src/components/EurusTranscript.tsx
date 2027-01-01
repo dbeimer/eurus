@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useMemo, useRef } from 'react'
+import { memo, useMemo, useRef } from 'react'
 import {
   useVoiceAssistant,
   useLocalParticipant,
@@ -9,6 +9,7 @@ import MessageBubble, { MediaOwners, mediaOwners } from './MessageBubble'
 import OpenQuestions from './OpenQuestions'
 import { visibleSlice } from '../lib/turnWindow'
 import { useTurnWindow } from '../hooks/useTurnWindow'
+import { useStickToBottom } from '../hooks/useStickToBottom'
 import type { BrainEvent } from '../hooks/useLiveKit'
 import type { UserSentMessage } from './ConversationTranscript'
 import { useEurusMessages, type SegmentLike } from '../hooks/useEurusMessages'
@@ -62,17 +63,14 @@ function EurusTranscript({ userMessages, brainEvents, agentName = 'Eurus', spoke
     (agentState === 'thinking' && !(lastMsg?.role === 'agent' && !lastMsg.stopReason)) ||
     (agentState === 'speaking' && lastMsg?.role !== 'agent')
 
-  // Before painting: after it, each new line shows once cut off and then jumps up.
-  useLayoutEffect(() => {
-    const el = scrollRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [messages, showAgentStatus])
+  const onScroll = useStickToBottom(scrollRef, messages, showAgentStatus)
 
   if (messages.length === 0 && !showAgentStatus) return null
 
   return (
     <div
       ref={scrollRef}
+      onScroll={onScroll}
       className="eu-thread"
     >
       {hasMore && <button onClick={showMore} style={{ alignSelf: 'center', background: 'transparent', border: '1px solid var(--color-edge-secondary)', color: 'var(--color-fg-muted)', fontSize: '11px', padding: '2px 10px', borderRadius: '4px', cursor: 'pointer' }}>

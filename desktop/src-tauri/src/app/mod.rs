@@ -13,6 +13,7 @@ pub mod desktop_state;
 pub mod file_search;
 pub mod finder;
 pub mod ipc;
+pub mod media;
 pub mod menu;
 pub mod notice;
 pub mod sessions;
@@ -108,7 +109,6 @@ pub struct State {
     /// `{ tools, enabled }` as the orb last reported the shared tools (add-shared-client-tools).
     pub shared_tools: Value,
     pub pending_mic: Option<String>,
-    pub capture_from: Option<i32>,
     pub current_cwd: String,
     pub bridge_port: Option<u16>,
     /// Windows whose renderer connected at least once.
@@ -532,36 +532,12 @@ fn bind_shortcut(app: &AppHandle, accel: &str, f: fn(&AppHandle, &mut State)) ->
     res.is_ok()
 }
 
+/// Global shortcuts take their keys from every other app: only what must work from anywhere (the
+/// bar, talking, the mic). The rest are menu accelerators (menu.rs), with Eurus in front.
 fn register_shortcuts(app: &AppHandle) {
     let bind = |accel: &str, f: fn(&AppHandle, &mut State)| { bind_shortcut(app, accel, f); };
     shortcut::bind_all(app);
-    bind("CommandOrControl+Shift+Space", |app, st| {
-        if !visible(app, "input") {
-            windows::show_input(app, st);
-            windows::expand_input(app, st);
-        } else if windows::input_is_normal(st) {
-            windows::collapse_input(app, st);
-        } else {
-            windows::expand_input(app, st);
-        }
-    });
-    bind("CommandOrControl+Shift+I", |app, st| {
-        let next = if store::presentation() == "immersive" { "orb" } else { "immersive" };
-        windows::apply_presentation(app, st, next);
-    });
     bind("CommandOrControl+Shift+M", |app, st| windows::send_mic(app, st, "toggle"));
-    // Text mode on/off: the orb decides (it ends a voice call first), like the mic toggle.
-    bind("CommandOrControl+Shift+T", |app, st| {
-        if !visible(app, "input") {
-            windows::show_input(app, st);
-        }
-        windows::send_mic(app, st, "text");
-    });
-    bind("CommandOrControl+Alt+T", |app, st| {
-        st.capture_from = host::frontmost_app().or(st.capture_from.take());
-        menu::run(app, st, "task");
-    });
-    bind("CommandOrControl+Shift+R", |app, st| relaunch(app, st));
 }
 
 /// Self-restart (Cmd+Shift+R, `restartApp`): save the desktop state, close every window and
@@ -572,6 +548,7 @@ pub fn relaunch(app: &AppHandle, st: &mut State) {
         return;
     }
     desktop_state::flush(app, st); // the windows and sessions to bring back
+    media::set_held(false); // the orb, which would say so, closes
     st.quitting = true;
     // Read now: the orb reports the room as left while its window closes.
     let rejoin = if st.livekit_status["status"] == "connected" { st.room.clone() } else { None };
@@ -607,6 +584,7 @@ pub fn quit(app: &AppHandle, st: &mut State) {
         desktop_state::flush(app, st);
     }
     st.quitting = true;
+    media::release();
     crate::launcher::stop();
     st.confirmation_lookup.clear();
     st.confirmation_queue.clear();

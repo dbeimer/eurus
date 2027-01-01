@@ -390,7 +390,9 @@ class AcpLLM(llm.LLM):
         session: str = SESSION,
         mark_path: Path = ACP_LLM_PATH,
         skills_dir: Path = ACP_SKILLS_DIR,
+        routine: str | None = None,
     ) -> None:
+        """`routine`: its name; the session has no tools but Eurus' and the user may watch it."""
         super().__init__()
         self._profile, self._model, self._timeout = profile, model, timeout
         effort = resolve(model, effort)
@@ -405,7 +407,7 @@ class AcpLLM(llm.LLM):
         self._client, self._mark_path, self._session = client, mark_path, session
         self._mark = _load_mark(mark_path)
         self._bridge = McpBridge(self._on_mcp_call)
-        self._skills_dir = skills_dir
+        self._skills_dir, self._routine = skills_dir, routine
         self.mcp = None
         self.state = None
         self.live_state = None  # () -> str: open sessions and questions, for a clean session
@@ -442,6 +444,20 @@ class AcpLLM(llm.LLM):
     def provider(self) -> str:
         return "acp"
 
+    @property
+    def session(self) -> str:
+        """Its id in the host."""
+        return self._session
+
+    @property
+    def profile(self) -> str:
+        return self._profile
+
+    @property
+    def conversation(self) -> str:
+        """The agent's own id of the conversation it holds; empty until the first turn."""
+        return self._mark.get("sessionId") or ""
+
     def chat(
         self,
         *,
@@ -467,8 +483,11 @@ class AcpLLM(llm.LLM):
         await super().aclose()
 
     async def end(self) -> None:
-        """Closes the agent session too, for one that is not worth resuming."""
-        if self._listening:
+        """Closes the agent session too, for one that is not worth resuming. A routine's stays
+        while the user watches it: the host closes it with its last viewer."""
+        if self._listening and self._routine is not None:
+            await self._call("detach", id=self._session, sub=SUB)
+        elif self._listening:
             await self._call("end", id=self._session)
         self._mark_path.unlink(missing_ok=True)
 
@@ -571,6 +590,8 @@ class AcpLLM(llm.LLM):
             "mcpServers": servers,
             "skills": str(self._skills_dir),
         }
+        if self._routine is not None:
+            args |= {"kind": "routine", "title": self._routine}
         if self._model:
             args["model"] = self._model
         try:
@@ -582,7 +603,7 @@ class AcpLLM(llm.LLM):
                 out = await self._call("open", **args)  # the saved session did not load
                 mark = {}
         except RuntimeError as exc:
-            if "Unknown profile" in str(exc):
+            if "Unknown profile" in str(exc) or "routine_agent" in str(exc):
                 raise APIConnectionError(f"pipeline.acp.profile: {exc}", retryable=False) from exc
             raise APIConnectionError(f"host ACP: {exc}") from exc
         init = out.get("init") or {}
@@ -600,6 +621,8 @@ class AcpLLM(llm.LLM):
         return sid, fresh
 
     def _link_skills(self) -> None:
+        if self._routine is not None:
+            return
         try:
             link_skills(self._skills_dir)
         except OSError as exc:

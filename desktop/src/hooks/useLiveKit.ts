@@ -681,7 +681,7 @@ export function useLiveKit() {
       method,
       payload: JSON.stringify(payload),
       // Summarising or loading a whole conversation waits on the model (Rust waits 60 s too).
-      ...(method === "conversationCompact" || method === "conversationResume" ? { responseTimeout: 60000 } : {}),
+      ...(["conversationCompact", "conversationResume", "routineSession"].includes(method) ? { responseTimeout: 60000 } : {}),
     });
     if (method !== "clientTiming") timing.current.push([`rpc:${method}`, performance.now() - started]);
     const parsed = response ? JSON.parse(response) : null;

@@ -84,7 +84,11 @@ function ProjectSection({ project, count, onAdded, children }: { project: string
   )
 }
 
-export default function TasksBar({ onOpen, current }: { onOpen: (task: Task) => void; current: string | null }) {
+export default function TasksBar({ onOpen, current, shown }: {
+  onOpen: (task: Task) => void; current: string | null
+  /** The pane shows the task itself, not its session: its row joins the pane. */
+  shown: boolean
+}) {
   const [tab, setTab] = useState<'active' | 'done'>('active')
   const [query, setQuery] = useState('')
   const { connected } = useTasksState()
@@ -99,7 +103,7 @@ export default function TasksBar({ onOpen, current }: { onOpen: (task: Task) => 
             <RotateCcw size={14} strokeWidth={1.5} />
           </button>
         : <CompleteButton task={t} onDone={reload} />}
-      <button className="eu-info-task" style={{ flex: 1, minWidth: 0, margin: 0 }} aria-current={t.ref === current || undefined}
+      <button className="eu-info-task" style={{ flex: 1, minWidth: 0, margin: 0 }} aria-current={t.ref === current ? (shown ? 'page' : true) : undefined}
         onClick={() => onOpen(t)} title={`${t.title}\n${t.project}`}>
         <span>{t.title}</span><em>{t.done || t.discarded ? `${t.project} · ${t.done ?? t.discarded}` : taskStatus(t)}</em>
       </button>

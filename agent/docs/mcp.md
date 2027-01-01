@@ -159,8 +159,9 @@ hasta que él la aprueba. La retiene Eurus, no el modelo (`MCPManager`,
    Sin un sí claro a esa acción no pasa nada, y si el juez no responde queda la tarjeta.
 4. Se ejecuta lo que quedó guardado. Un cambio es otra llamada, con otra aprobación.
 
-Nadie espera por ella: una rutina, un flujo o un script reciben `needs_approval` como error y
-siguen; la tarjeta queda una hora. Una conversación nueva retira lo pendiente.
+Nadie espera por ella: un flujo o un script reciben `needs_approval` como error y siguen, y una
+rutina la cuenta en su aviso. Una rutina no espera cuando su texto pide la acción y dice a quién
+llega ([routines.md](routines.md)); la tarjeta queda una hora. Una conversación nueva retira lo pendiente.
 
 **Qué espera.** Decide el verbo del nombre de la herramienta, o el de su argumento `action`,
 `operation` o `method`: enviar, responder, reenviar, publicar, compartir, invitar, pagar o borrar,

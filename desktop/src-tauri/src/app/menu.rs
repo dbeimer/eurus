@@ -37,7 +37,6 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&PredefinedMenuItem::hide_others(app, Some("Ocultar otros"))?)
         .item(&PredefinedMenuItem::show_all(app, Some("Mostrar todo"))?)
         .separator()
-        // Cmd+Shift+R is also a global shortcut (mod.rs): here it is shown and reachable.
         .item(&item("restart", "Reiniciar Eurus", Some("CmdOrCtrl+Shift+R"))?)
         .item(&PredefinedMenuItem::quit(app, Some("Salir de Eurus"))?)
         .build()?;
@@ -59,8 +58,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&PredefinedMenuItem::paste(app, Some("Pegar"))?)
         .item(&PredefinedMenuItem::select_all(app, Some("Seleccionar todo"))?)
         .build()?;
-    // ⌘⇧M, ⌘⇧T, ⌘⇧I and ⌘⇧Space are global shortcuts (mod.rs): the menu shows them and does
-    // the same thing.
+    // ⌘⇧M is also a global shortcut (mod.rs): the menu shows it and does the same thing.
     let voice_shortcut = crate::store::text(super::shortcut::VOICE.key);
     let conversation = SubmenuBuilder::new(app, "Conversación")
         .item(&item("call", "Iniciar o terminar llamada", Some("CmdOrCtrl+Shift+L"))?)

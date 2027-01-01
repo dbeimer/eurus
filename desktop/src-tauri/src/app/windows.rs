@@ -218,7 +218,7 @@ pub fn call_bar(app: &AppHandle, st: &mut State) {
         return end_bar(app, st, "back");
     }
     let Some(w) = win(app, "input") else { return show_input(app, st) };
-    let keyboard_from = host::frontmost_app().or(st.capture_from.take());
+    let keyboard_from = host::frontmost_app();
     bring_bar(app, st, &w, keyboard_from);
     if let Some(called) = &mut st.called_bar {
         called.typing = true;

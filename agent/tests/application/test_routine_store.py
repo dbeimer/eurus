@@ -1,13 +1,17 @@
+import json
 from datetime import datetime, timedelta
 
 import pytest
 
+from eurus.application.approvals import fits
 from eurus.application.routines import (
+    DONE_KEPT,
     EXAMPLE,
     MAX_INSTRUCTION,
     MAX_ROUTINES,
     InvalidRoutine,
     RoutineStore,
+    grants_from,
     parse,
 )
 
@@ -109,3 +113,33 @@ def test_saving_edits_in_place_a_late_run_does_not_revive_a_deleted_one_and_ther
         store.save(raw(name=str(n), on_start=True), MONDAY)
     with pytest.raises(InvalidRoutine, match="limit"):
         store.save(raw(on_start=True), MONDAY)
+
+
+def test_what_the_model_deduces_is_held_to_what_the_text_says():
+    text = "Envía el resumen a Ana@x.pe y crea un issue en acme/web"
+    asked = [
+        {"tool": "send", "fixed": {"to": "ana@x.pe", "cc": "jefe@x.pe"}, "free": ["body", "bcc"]},
+        {"tool": "issue", "fixed": {"owner": "acme", "repo": "web", "method": "create"}},
+        {"tool": "inventada", "fixed": {}, "free": []},
+    ]
+    send, issue = grants_from(json.dumps(asked), text, {"send", "issue"})
+    assert send == {"tool": "send", "fixed": {"to": "ana@x.pe"}, "free": ["body"]}
+    assert issue["fixed"] == {"owner": "acme", "repo": "web", "method": "create"}
+    assert not fits(issue, {"owner": "acme", "repo": "web", "method": "delete"})
+    only_verb = {"fixed": {"method": "create"}, "free": ["title"]}
+    assert not fits(only_verb, {"method": "create", "title": "x"})
+    for unreadable in ("", "no", "{}", '["send"]', '[{"tool": "send", "fixed": "ana"}]'):
+        with pytest.raises(ValueError):
+            grants_from(unreadable, text, {"send"})
+
+
+def test_an_action_counts_as_checked_and_only_the_last_ones_are_kept(store):
+    routine = store.save(raw(on_start=True), MONDAY)
+    store.claim_due(MONDAY, starting=True)
+    for n in range(DONE_KEPT + 5):
+        store.note(routine.id, {"id": str(n), "at": MONDAY.isoformat(), "what": "x", "state": "a"})
+    store.note(routine.id, {"id": "24", "at": MONDAY.isoformat(), "what": "x", "state": "done"})
+    run = store.run(routine.id)
+    assert len(run.done) == DONE_KEPT and run.done[-1]["state"] == "done"
+    assert run.pending == run.checked == MONDAY.isoformat()
+    assert store.claim_due(MONDAY + timedelta(minutes=30), starting=True) == []

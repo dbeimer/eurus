@@ -160,6 +160,7 @@ async def test_worker_uses_shared_lifecycle_and_retains_host_greeting(monkeypatc
         "routineSave",
         "routineDelete",
         "routineRun",
+        "routineSession",
     }
     runtime.session.generate_reply.assert_called_once()
     assert "Greet" in runtime.session.generate_reply.call_args.kwargs["instructions"]

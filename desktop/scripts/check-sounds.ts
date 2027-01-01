@@ -11,4 +11,7 @@ assert.equal(p.tools.sound, TYPING) // an unknown sound never reaches the file p
 assert.equal(soundOf(p, 'thinking'), null)
 assert.equal(soundOf(p, 'mic'), 'Submarine')
 assert.equal(soundOf({ ...p, on: false }, 'mic'), null)
+assert.equal(p.pauseMedia, true) // saved before it existed: on
+assert.equal(parseSounds(JSON.stringify({ on: false })).pauseMedia, true) // apart from the sounds
+assert.equal(parseSounds(JSON.stringify({ pauseMedia: false })).pauseMedia, false)
 console.log('sounds: ok')

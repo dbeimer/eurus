@@ -100,3 +100,8 @@ assert.equal(bad[0].options, undefined)
 assert.equal(bad[1].path, '')
 assert.ok(onlyAnswer('Respuesta a tu pregunta «T»:\nRespondió el usuario.\nEmpieza diciendo en una frase qué entendiste y sigue.'))
 assert.ok(!onlyAnswer('Respuesta a tu pregunta «T»:\nEmpieza diciendo en una frase qué entendiste y sigue.\ny añade tests'))
+
+// The result of a coding session: several things under one label are a list, not one line.
+const result = splitCard('```eurus-result\n{"changed":["a","b"],"validated":"todo","pending":[]}\n```')!.card.parts!
+assert.deepEqual(result.map((p) => [p.label, p.type]), [['Cambió', 'list'], ['Comprobado', 'note']])
+assert.deepEqual((result[0].value as { text: string }[]).map((r) => r.text), ['a', 'b'])

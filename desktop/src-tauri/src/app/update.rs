@@ -42,6 +42,7 @@ pub async fn install(app: AppHandle) -> Result<Value, String> {
     main(&app, |app, st| {
         desktop_state::flush(app, st); // the windows and sessions to bring back
         st.quitting = true;
+        super::media::release();
         crate::launcher::stop();
     })
     .await;

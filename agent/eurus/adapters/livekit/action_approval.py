@@ -49,10 +49,22 @@ class ActionApprovals:
         # (request id, status, text) of what happens to a held call; `tool_events` sets it.
         self.on_status: Callable[[str, str, str], None] | None = None
         self._unanswered: set[str] = set()
+        self._refused: dict[str, list[Callable[[str, str], None]]] = {}
         voice.labels[OWN] = "Eurus"
 
     async def hold(self, question: str, arguments: dict, run: Callable[[], Awaitable[str]]) -> str:
         """What the model reads instead of the result of `run`."""
+        return NEEDS_APPROVAL.format(id=await self.request(question, arguments, run))
+
+    async def request(
+        self,
+        question: str,
+        arguments: dict,
+        run: Callable[[], Awaitable[str]],
+        refused: Callable[[str, str], None] | None = None,
+    ) -> str:
+        """The id of the card that waits for the user; the same call shares one. `refused` gets
+        that id and `rejected` or `cancelled` (expired, withdrawn) if it closes without a yes."""
         held = next(
             (
                 p
@@ -63,10 +75,16 @@ class ActionApprovals:
         )
         if held is None:
             held = await self._open(question, arguments, run)
-        return NEEDS_APPROVAL.format(id=held.request_id)
+        if refused is not None:
+            self._refused.setdefault(held.request_id, []).append(refused)
+        return held.request_id
 
     def _report(self, held: PendingPermission, status: str, text: str = "") -> None:
         self._unanswered.discard(held.request_id)
+        refused = self._refused.pop(held.request_id, ())
+        if status in ("rejected", "cancelled"):
+            for tell in refused:
+                tell(held.request_id, status)
         if self.on_status is not None:
             self.on_status(held.request_id, status, text)
 

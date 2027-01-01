@@ -41,7 +41,7 @@ const toolEvent = (tool: SavedTool, at: number, i: number): BrainEvent => ({
 })
 const TOOL_OUTPUT_KEPT = 20_000 // like Eurus' conversation file
 import EurusConversationMap from '../components/EurusConversationMap'
-import { STATE_LABEL, useAgents } from '../hooks/useAgents'
+import { isWork, STATE_LABEL, useAgents } from '../hooks/useAgents'
 import { readConversation, useConversations, type Saved } from '../hooks/useConversations'
 import EurusSidebar from '../components/EurusSidebar'
 import { EurusInfo } from '../components/InfoBar'
@@ -49,7 +49,7 @@ import OpenQuestions from '../components/OpenQuestions'
 import TasksBar, { TasksToggle } from '../components/TasksBar'
 import TaskView from '../components/TaskView'
 import CaptureBar from '../components/CaptureBar'
-import { isSpeaking, useHeardSignal, useMicOnSound } from '../hooks/useSounds'
+import { isSpeaking, useHeardSignal, useMediaHold, useMicOnSound } from '../hooks/useSounds'
 import QuestionCard from '../components/QuestionCard'
 import { lastInfoCard } from '../lib/eurusCard'
 import { EuCard, EuHeader, EuSplit, Framed } from '../components/EuWindow'
@@ -141,11 +141,15 @@ const WakeOnMicRelay: React.FC<{ dictating: boolean; setAwake: (awake: boolean) 
 // AirPods press only to an app that records the mic, and here WebKit records it: in a call with
 // the mic on, the app holds its own capture too (app/airpods.rs). Muted, it closes, so the mic is
 // really off (no indicator, no ducking); the AirPods can't unmute then, the app's button does.
-const SystemMuteRelay: React.FC<{ micOn: boolean }> = ({ micOn }) => {
+const SystemMuteRelay: React.FC<{ micOn: boolean; connected: boolean }> = ({ micOn, connected }) => {
   const { isMicrophoneEnabled } = useLocalParticipant()
   const { state, agentAttributes } = useVoiceAssistant()
   useMicOnSound(isMicrophoneEnabled, isSpeaking(state, agentAttributes))
   useHeardSignal(agentAttributes?.['eurus.turn'], isSpeaking(state, agentAttributes))
+  // Only with the mic on: in text mode a reply is `speaking` too, with no sound.
+  const here = agentAttributes?.['eurus.floor'] !== 'elsewhere' // else another device says it
+  useMediaHold(connected && micOn, here && isSpeaking(state, agentAttributes),
+    here && (state === 'thinking' || !!agentAttributes?.['eurus.tool'] || agentAttributes?.['eurus.external.state'] === 'working'))
   useEffect(() => {
     window.eurus?.setInputMuted(!isMicrophoneEnabled)
   }, [isMicrophoneEnabled])
@@ -738,10 +742,12 @@ const InputWindow: React.FC = () => {
   }, [notice])
   // A code agent's session in the conversation's place (picked in the sidebar); null = Eurus.
   // One that ends, or that the ACP host no longer has, gives the place back to Eurus.
-  const agents = useAgents()
+  const everyAgent = useAgents(true)
+  const agents = useMemo(() => everyAgent.filter(isWork), [everyAgent])
   const [agentId, setAgentId] = useState<string | null>(null)
-  const picked = agents.find((a) => a.session === agentId) ?? null
+  const picked = everyAgent.find((a) => a.session === agentId) ?? null
   const agent = picked?.mosaic ? null : picked
+  const watching = agent?.kind === 'routine' // nothing to write, change or attach there
   const inMosaic = picked?.mosaic ? picked.session : null
   useEffect(() => { if (inMosaic) { window.eurus?.panelShow(inMosaic); setAgentId(null) } }, [inMosaic])
   useEffect(() => { if (!agent) window.eurus?.agentViewEnd() }, [!agent]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -873,7 +879,7 @@ const InputWindow: React.FC = () => {
   }
   const commands: Record<string, () => void> = {
     ...APP_COMMANDS,
-    '/new': () => { setAgentId(null); resetVoiceContext().finally(() => clearConversationLocal()) },
+    '/new': () => { openSession(null); resetVoiceContext().finally(() => clearConversationLocal()) },
     '/compact': () => compact(),
     '/historial': () => setSideOpen(true),
     '/mapa': () => setShowMap((v) => !v),
@@ -1036,7 +1042,7 @@ const InputWindow: React.FC = () => {
     setDraft(draftKey, dictationBase.current)
   }
 
-  // Mic and text mode from outside the orb (global shortcuts, entering immersive mode).
+  // Mic and text mode from outside the orb (shortcuts, the menu, entering immersive mode).
   const micControl = useRef({ on: () => {}, talk: () => {}, toggle: () => {}, text: () => {}, mute: () => {}, unmute: () => {} })
   micControl.current = {
     on: () => { if (!micOn) startCall() },
@@ -1244,7 +1250,7 @@ const InputWindow: React.FC = () => {
     <VoiceStateRelay connected={isConnected} />
     <SpokenHistoryRelay dictating={dictating} onChange={setSpoken} />
     <WakeOnMicRelay dictating={dictating} setAwake={setAwake} />
-    <SystemMuteRelay micOn={micOn} />
+    <SystemMuteRelay micOn={micOn} connected={isConnected} />
     <ResetRelay onReset={() => { if (Date.now() > muteResets.current) clearConversationLocal() }} />
     <DictationRelay active={dictating && isConnected} tail={dictationTail} onSent={cutTail} draftKey={draftKey} onInterim={setInterim} />
     <EuCard ref={cardRef}>
@@ -1280,12 +1286,12 @@ const InputWindow: React.FC = () => {
       {expanded && (
         <EuSplit
           sideLabel="Conversaciones y agentes"
-          side={sideOpen ? <EurusSidebar agents={agents} open={agent?.session ?? null} onOpen={openSession} onNew={commands['/new']}
+          side={sideOpen ? <EurusSidebar agents={agents} open={agent?.session ?? null} talking={!agent && !taskRef} onOpen={openSession} onNew={commands['/new']}
             conversations={conversations} opening={opening} onConversation={openConversation} onNewAgent={newAgent} onDeleted={loadConversations} call={callControls} /> : null}
           sideBar={sideToggle}
           // A task's session shows the task beside its chat; its details come with «Detalles».
-          aside={tasksOpen ? <TasksBar current={taskRef} onOpen={(t) => openTask(t.ref, [t.session, ...t.codeSessions].find((id) => agents.some((a) => a.session === id)) ?? null)} />
-            : detailsOpen ? (agent ? <div ref={setInfoSlot} className="eu-info-slot" /> : <EurusInfo />)
+          aside={tasksOpen ? <TasksBar current={taskRef} shown={!agent} onOpen={(t) => openTask(t.ref, [t.session, ...t.codeSessions].find((id) => agents.some((a) => a.session === id)) ?? null)} />
+            : detailsOpen && !watching ? (agent ? <div ref={setInfoSlot} className="eu-info-slot" /> : <EurusInfo />)
               : agent ? taskView : null}
           asideBar={infoToggle}
           header={
@@ -1305,7 +1311,7 @@ const InputWindow: React.FC = () => {
               }
               title={agent ? agent.title || agent.profileName || 'Sesión' : 'Eurus'}
               // Only what is worth telling: connected and idle says nothing.
-              subtitle={agent ? [agent.profileName, agent.cwd?.split('/').pop(), agent.state !== 'idle' && STATE_LABEL[agent.state]].filter(Boolean).join(' · ')
+              subtitle={agent ? [watching ? 'Rutina' : agent.profileName, !watching && agent.cwd?.split('/').pop(), agent.state !== 'idle' && STATE_LABEL[agent.state]].filter(Boolean).join(' · ')
                 : notice ?? (opening ? 'Abriendo la conversación…' : voiceStatus !== 'connected' && (
                 <>
                   <span className="eu-dot" data-state={voiceStatus} />
@@ -1313,7 +1319,7 @@ const InputWindow: React.FC = () => {
                 </>
               ))}
             >
-              {agent ? (
+              {watching ? null : agent ? (
                 <>
                 <button className="eu-ghost" onClick={() => window.eurus?.panelShow(agent.session, true)} title="Abrir en el mosaico">
                   <LayoutGrid size={15} strokeWidth={1.5} />
@@ -1322,7 +1328,7 @@ const InputWindow: React.FC = () => {
               ) : (
                 isConnected && <WakeButton onToggle={setAwake} />
               )}
-              {!infoOpen && !(agent && taskRef) && infoToggle}
+              {!infoOpen && !watching && !(agent && taskRef) && infoToggle}
             </EuHeader>
           }
         >
