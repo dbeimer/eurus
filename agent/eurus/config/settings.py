@@ -31,7 +31,7 @@ MLX_WHISPER_MODELS = (
 # Choices shared by validation and the published schema (eurus/config/schema.py).
 VOICE_MODES = ("realtime", "pipeline")
 STT_PROVIDERS = ("mlx_whisper", "elevenlabs", "macos_stt")
-TTS_PROVIDERS = ("openai", "elevenlabs", "phonon", "macos_tts")
+TTS_PROVIDERS = ("elevenlabs", "phonon", "macos_tts")
 LLM_PROVIDERS = ("openai", "openrouter", "anthropic", "ollama", "acp")
 # `acp` (a code agent of the ACP host) is only the voice brain: no judge nor `llm` stage.
 JUDGE_PROVIDERS = tuple(p for p in LLM_PROVIDERS if p != "acp")
@@ -744,9 +744,8 @@ class Settings:
         )
         if interaction == "voice" and self.engine == "pipeline":
             provider = _choice(
-                pipeline.get("tts_provider", "openai"), "pipeline.tts_provider", TTS_PROVIDERS
+                pipeline.get("tts_provider", "phonon"), "pipeline.tts_provider", TTS_PROVIDERS
             )
-            needs_openai |= provider == "openai"
             if provider == "elevenlabs" and not os.getenv("EURUS_ELEVENLABS_API_KEY"):
                 raise ConfigurationError(
                     "EURUS_ELEVENLABS_API_KEY: configura la credencial para voz"
@@ -782,7 +781,7 @@ def settings_from_dict(
     if "mlx_whisper" in pipeline:
         mlx_whisper_options(pipeline["mlx_whisper"])
     if selected == "pipeline":
-        _choice(pipeline.get("tts_provider", "openai"), "pipeline.tts_provider", TTS_PROVIDERS)
+        _choice(pipeline.get("tts_provider", "phonon"), "pipeline.tts_provider", TTS_PROVIDERS)
         _choice(pipeline.get("llm_provider", "openai"), "pipeline.llm_provider", LLM_PROVIDERS)
         if "llm_model" in pipeline and (
             not isinstance(pipeline["llm_model"], str) or not pipeline["llm_model"].strip()

@@ -68,7 +68,7 @@ def test_engine_change_swaps_the_voice_with_the_full_config(monkeypatch):
     monkeypatch.setattr("eurus.adapters.livekit.factory.swap_voice", swap_voice)
     voice, runtime, screen, _ = _build()
     runtime._spawn = asyncio.run
-    base = {"pipeline": {"tts_provider": "openai"}, "reading": {"voice": "ana"}}
+    base = {"pipeline": {"tts_provider": "phonon"}, "reading": {"voice": "ana"}}
     config = worker._agent_config(runtime, voice, screen, base)
     config.set({"pipeline.stt_provider": "macos_stt"})
     ((session, cfg),) = swapped
