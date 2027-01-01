@@ -221,6 +221,25 @@ async def test_a_task_session_gets_its_brief_folder_and_protection(engine, host,
     ]
 
 
+async def test_a_new_session_gets_the_context_of_its_task_in_its_first_message(engine, host):
+    ref = await add(engine, detail="Falla con Google {x}", files=["/tmp/log.txt"])
+    folder = engine.files.folder(*ref.split("/"))
+    (folder / "avance.md").write_text("probado con Gmail")
+    await act(engine, "start", ref=ref)
+    message = first_message(host)
+    assert "Contexto de la tarea:\nFalla con Google {x}" in message
+    files = message.split("Archivos de la tarea")[1]
+    assert f"- {folder / 'avance.md'}" in files and "- /tmp/log.txt" in files
+    assert "contexto.md" not in files and "resumen.md" not in files  # said already, and empty
+
+
+async def test_a_very_long_context_goes_as_its_path(engine, host):
+    ref = await add(engine, detail="x" * 9000, start=True)
+    message = first_message(host)
+    assert "x" * 9000 not in message
+    assert f"- {engine.files.folder(*ref.split('/')) / 'contexto.md'}" in message
+
+
 async def test_a_lost_session_is_replaced_from_the_summary_only(engine, host, root):
     ref = await add(engine, start=True)
     (root / "demo/tareas/arreglar-login/resumen.md").write_text("## Objetivo\nentrar")
