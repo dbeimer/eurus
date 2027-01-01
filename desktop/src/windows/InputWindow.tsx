@@ -49,7 +49,7 @@ import OpenQuestions from '../components/OpenQuestions'
 import TasksBar, { TasksToggle } from '../components/TasksBar'
 import TaskView from '../components/TaskView'
 import CaptureBar from '../components/CaptureBar'
-import { isSpeaking, useHeardSignal, useMicOnSound } from '../hooks/useSounds'
+import { isSpeaking, useHeardSignal, useMediaHold, useMicOnSound } from '../hooks/useSounds'
 import QuestionCard from '../components/QuestionCard'
 import { lastInfoCard } from '../lib/eurusCard'
 import { EuCard, EuHeader, EuSplit, Framed } from '../components/EuWindow'
@@ -141,11 +141,15 @@ const WakeOnMicRelay: React.FC<{ dictating: boolean; setAwake: (awake: boolean) 
 // AirPods press only to an app that records the mic, and here WebKit records it: in a call with
 // the mic on, the app holds its own capture too (app/airpods.rs). Muted, it closes, so the mic is
 // really off (no indicator, no ducking); the AirPods can't unmute then, the app's button does.
-const SystemMuteRelay: React.FC<{ micOn: boolean }> = ({ micOn }) => {
+const SystemMuteRelay: React.FC<{ micOn: boolean; connected: boolean }> = ({ micOn, connected }) => {
   const { isMicrophoneEnabled } = useLocalParticipant()
   const { state, agentAttributes } = useVoiceAssistant()
   useMicOnSound(isMicrophoneEnabled, isSpeaking(state, agentAttributes))
   useHeardSignal(agentAttributes?.['eurus.turn'], isSpeaking(state, agentAttributes))
+  // Only with the mic on: in text mode a reply is `speaking` too, with no sound.
+  const here = agentAttributes?.['eurus.floor'] !== 'elsewhere' // else another device says it
+  useMediaHold(connected && micOn, here && isSpeaking(state, agentAttributes),
+    here && (state === 'thinking' || !!agentAttributes?.['eurus.tool'] || agentAttributes?.['eurus.external.state'] === 'working'))
   useEffect(() => {
     window.eurus?.setInputMuted(!isMicrophoneEnabled)
   }, [isMicrophoneEnabled])
@@ -1244,7 +1248,7 @@ const InputWindow: React.FC = () => {
     <VoiceStateRelay connected={isConnected} />
     <SpokenHistoryRelay dictating={dictating} onChange={setSpoken} />
     <WakeOnMicRelay dictating={dictating} setAwake={setAwake} />
-    <SystemMuteRelay micOn={micOn} />
+    <SystemMuteRelay micOn={micOn} connected={isConnected} />
     <ResetRelay onReset={() => { if (Date.now() > muteResets.current) clearConversationLocal() }} />
     <DictationRelay active={dictating && isConnected} tail={dictationTail} onSent={cutTail} draftKey={draftKey} onInterim={setInterim} />
     <EuCard ref={cardRef}>

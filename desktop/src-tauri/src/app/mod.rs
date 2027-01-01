@@ -13,6 +13,7 @@ pub mod desktop_state;
 pub mod file_search;
 pub mod finder;
 pub mod ipc;
+pub mod media;
 pub mod menu;
 pub mod notice;
 pub mod sessions;
@@ -547,6 +548,7 @@ pub fn relaunch(app: &AppHandle, st: &mut State) {
         return;
     }
     desktop_state::flush(app, st); // the windows and sessions to bring back
+    media::set_held(false); // the orb, which would say so, closes
     st.quitting = true;
     // Read now: the orb reports the room as left while its window closes.
     let rejoin = if st.livekit_status["status"] == "connected" { st.room.clone() } else { None };
@@ -582,6 +584,7 @@ pub fn quit(app: &AppHandle, st: &mut State) {
         desktop_state::flush(app, st);
     }
     st.quitting = true;
+    media::release();
     crate::launcher::stop();
     st.confirmation_lookup.clear();
     st.confirmation_queue.clear();

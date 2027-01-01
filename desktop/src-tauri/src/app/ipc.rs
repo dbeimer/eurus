@@ -102,6 +102,7 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
         }
         "input:muted" => super::airpods::set_muted(a(0).as_bool().unwrap_or(false)),
         "input:capture" => super::airpods::set_capture(a(0).as_bool().unwrap_or(false)),
+        "media:hold" => super::media::set_held(a(0).as_bool().unwrap_or(false)),
         "bar:talk" => windows::talk(app, st),
         "bar:done" => windows::end_bar(app, st, a(0).as_str().unwrap_or("")),
         "path:open" => {

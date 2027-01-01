@@ -90,6 +90,7 @@ export function createApi(asLabel?: string) {
     onInputMic: (cb) => on('input:mic', cb),
     setInputMuted: (muted) => send('input:muted', muted),
     setCallCapture: (on) => send('input:capture', on),
+    setMediaHold: (on) => send('media:hold', on),
 
     // Messages
     sendMessage: (message, opts) => send('message:send', message, opts),

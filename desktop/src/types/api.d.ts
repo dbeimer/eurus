@@ -447,6 +447,8 @@ export interface EurusAPI {
   setInputMuted: (muted: boolean) => void
   /** During a call the app records the mic too, so macOS sends it the AirPods press. */
   setCallCapture: (on: boolean) => void
+  /** Pauses what the Mac plays; false brings back only what this paused. macOS only. */
+  setMediaHold: (on: boolean) => void
   onActiveWindowUpdated: (callback: (bounds: { x: number; y: number; w: number; h: number } | null) => void) => () => void
   onActivePanelChanged: (callback: (info: ActivePanelInfo | null) => void) => () => void
   sendMessage: (message: string, opts?: { fromVoice?: boolean; waitForResponse?: boolean }) => void

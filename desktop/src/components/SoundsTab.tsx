@@ -58,6 +58,9 @@ export default function SoundsTab({ inputStyle }: { inputStyle: React.CSSPropert
           </Section>
         )
       })}
+      <Section title="Pausar lo que suena" actions={<Toggle on={prefs.pauseMedia} label="Pausar lo que suena mientras Eurus habla" onChange={(pauseMedia) => change({ ...prefs, pauseMedia })} />}>
+        <p style={hintStyle}>La música o el vídeo del Mac se pausa mientras Eurus habla en una llamada y sigue unos segundos después.</p>
+      </Section>
       {error && <p role="alert" style={{ ...hintStyle, color: 'var(--color-danger, #ef4444)' }}>{error}</p>}
     </Tab>
   )

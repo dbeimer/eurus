@@ -5,10 +5,12 @@ export const TYPING = 'Teclado'
 export const SYSTEM_SOUNDS = ['Basso', 'Blow', 'Bottle', 'Frog', 'Funk', 'Glass', 'Hero', 'Morse', 'Ping', 'Pop', 'Purr', 'Sosumi', 'Submarine', 'Tink']
 
 export type SoundCase = 'thinking' | 'mic' | 'tools' | 'heard'
-export type SoundPrefs = { on: boolean } & Record<SoundCase, { on: boolean; sound: string }>
+/** `pauseMedia`: the Mac's music or video stops while Eurus speaks; it does not depend on `on`. */
+export type SoundPrefs = { on: boolean; pauseMedia: boolean } & Record<SoundCase, { on: boolean; sound: string }>
 
 export const DEFAULT_SOUNDS: SoundPrefs = {
   on: true,
+  pauseMedia: true,
   thinking: { on: true, sound: 'Pop' },
   mic: { on: true, sound: 'Submarine' },
   tools: { on: true, sound: TYPING },
@@ -26,7 +28,7 @@ export function parseSounds(raw: string | null): SoundPrefs {
     on: saved?.[c]?.on !== false,
     sound: soundsFor(c).includes(saved?.[c]?.sound) ? saved[c].sound : DEFAULT_SOUNDS[c].sound,
   })
-  return { on: saved?.on !== false, thinking: one('thinking'), mic: one('mic'), tools: one('tools'), heard: one('heard') }
+  return { on: saved?.on !== false, pauseMedia: saved?.pauseMedia !== false, thinking: one('thinking'), mic: one('mic'), tools: one('tools'), heard: one('heard') }
 }
 
 /** The sound to play in that case; null if it is off. */
