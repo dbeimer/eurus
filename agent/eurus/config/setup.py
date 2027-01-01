@@ -40,27 +40,13 @@ PATHS = (
     "pipeline.phonon.voice_path",
     "pipeline.macos_tts.voice",
     "pipeline.elevenlabs.voice_id",
-    "pipeline.tts_voice",
 )
 # Where each speech engine keeps its voice.
 VOICE_PATHS = {
     "phonon": "pipeline.phonon.voice",
     "macos_tts": "pipeline.macos_tts.voice",
     "elevenlabs": "pipeline.elevenlabs.voice_id",
-    "openai": "pipeline.tts_voice",
 }
-OPENAI_VOICES = (
-    "alloy",
-    "ash",
-    "ballad",
-    "coral",
-    "echo",
-    "fable",
-    "nova",
-    "onyx",
-    "sage",
-    "shimmer",
-)
 KEYS = (
     "EURUS_ANTHROPIC_API_KEY",
     "EURUS_OPENAI_API_KEY",
@@ -148,8 +134,6 @@ def voices(provider: str, keys: dict) -> list[dict]:
         return [
             {"id": n, "name": n, "note": f"{lang} · {quality.get(q, q)}"} for n, (lang, q) in ranked
         ]
-    if provider == "openai":
-        return [{"id": v, "name": v.capitalize(), "note": "OpenAI"} for v in OPENAI_VOICES]
     if provider == "elevenlabs":
         key = keys.get("EURUS_ELEVENLABS_API_KEY") or os.getenv("EURUS_ELEVENLABS_API_KEY")
         if not key:

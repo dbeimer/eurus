@@ -92,7 +92,6 @@ const OPTIONS: Record<'turn' | 'stt' | 'llm' | 'tts', { path: string; options: O
     { id: 'phonon', title: 'Phonon', note: 'Natural; admite voces propias.', tags: ['En tu Mac', 'Gratis', 'Recomendado'], key: 'HF_TOKEN', optional: true },
     { id: 'macos_tts', title: 'Voz de macOS', note: 'Las del sistema, instantáneas.', tags: ['En tu Mac', 'Gratis'] },
     { id: 'elevenlabs', title: 'ElevenLabs', note: 'La más natural y expresiva.', tags: ['Nube', 'De pago'], key: 'EURUS_ELEVENLABS_API_KEY' },
-    { id: 'openai', title: 'OpenAI', note: 'Natural, pocas voces.', tags: ['Nube', 'De pago'], key: 'EURUS_OPENAI_API_KEY' },
   ] },
 }
 const MODELS: Record<string, string> = { anthropic: 'claude-haiku-5-5', openrouter: 'anthropic/claude-haiku-5.5', ollama: 'qwen3:4b', claude: BRAINS.claude.model, chatgpt: BRAINS.chatgpt.model, openai: '' }

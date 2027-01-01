@@ -70,9 +70,7 @@ def credential_status(data: dict) -> list[dict]:
     pipeline = data.get("pipeline", {})
     realtime = data.get("voice", {}).get("mode", "realtime") == "realtime"
     required = {
-        "EURUS_OPENAI_API_KEY": realtime
-        or pipeline.get("llm_provider", "openai") == "openai"
-        or pipeline.get("tts_provider", "openai") == "openai",
+        "EURUS_OPENAI_API_KEY": realtime or pipeline.get("llm_provider", "openai") == "openai",
         "EURUS_OPENROUTER_API_KEY": pipeline.get("llm_provider") == "openrouter",
         "EURUS_ANTHROPIC_API_KEY": pipeline.get("llm_provider") == "anthropic",
         "EURUS_ELEVENLABS_API_KEY": "elevenlabs"
