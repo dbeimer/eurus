@@ -90,10 +90,9 @@ pub fn on_send(app: &AppHandle, st: &mut State, label: &str, channel: &str, args
             }
         }
         "input:collapse" => windows::collapse_input(app, st),
-        "capture:done" if windows::bar_typing(st) => windows::end_bar(app, st, "back"),
         "capture:done" => {
-            if let Some(pid) = st.capture_from.take().filter(|_| focused(app, "input")) {
-                host::activate_app(pid);
+            if windows::bar_typing(st) {
+                windows::end_bar(app, st, "back");
             }
         }
         "input:fit" => {

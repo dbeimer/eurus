@@ -1036,7 +1036,7 @@ const InputWindow: React.FC = () => {
     setDraft(draftKey, dictationBase.current)
   }
 
-  // Mic and text mode from outside the orb (global shortcuts, entering immersive mode).
+  // Mic and text mode from outside the orb (shortcuts, the menu, entering immersive mode).
   const micControl = useRef({ on: () => {}, talk: () => {}, toggle: () => {}, text: () => {}, mute: () => {}, unmute: () => {} })
   micControl.current = {
     on: () => { if (!micOn) startCall() },
