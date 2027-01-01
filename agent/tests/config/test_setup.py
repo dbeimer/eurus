@@ -34,7 +34,6 @@ def test_setup_saves_each_engine_voice(tmp_path):
         {
             "pipeline.phonon.voice": "jarvis",
             "pipeline.elevenlabs.voice_id": "abc",
-            "pipeline.tts_voice": "nova",
         },
         {},
         overrides_path=overrides,
@@ -44,4 +43,4 @@ def test_setup_saves_each_engine_voice(tmp_path):
         "voice": "jarvis",
         "voice_path": "storage/models/phonon-voices/jarvis.safetensors",
     }
-    assert saved["elevenlabs"] == {"voice_id": "abc"} and saved["tts_voice"] == "nova"
+    assert saved["elevenlabs"] == {"voice_id": "abc"}

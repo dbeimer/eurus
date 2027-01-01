@@ -92,7 +92,7 @@ async def build_llm(
         return AcpLLM(model=model, effort=effort, max_tokens=max_tokens, **options)
     if provider == "openai":
         return openai.LLM(
-            model=model or "gpt-4.1-mini",
+            model=model or "gpt-5.6-luna",
             api_key=os.environ.get("EURUS_OPENAI_API_KEY"),
             **limits,
         )
@@ -162,6 +162,7 @@ async def create_session(
     if mode == "realtime":
         brain = openai.realtime.RealtimeModel(
             api_key=os.environ.get("EURUS_OPENAI_API_KEY"),
+            model=config.get("llm", {}).get("model", "gpt-realtime-2.1"),
             voice=config.get("llm", {}).get("voice", "cedar"),
             modalities=["text"] if interaction == "text" else ["audio"],
         )
@@ -259,7 +260,7 @@ def _deferred(config: dict):
     pipeline = config.get("pipeline", {})
     return VoiceResources(
         lambda: _load_voice(config),
-        tts_streaming=pipeline.get("tts_provider") in ("phonon", "macos_tts"),
+        tts_streaming=pipeline.get("tts_provider", "phonon") in ("phonon", "macos_tts"),
         stt_streaming=pipeline.get("stt_provider", "mlx_whisper") in ("elevenlabs", "macos_stt"),
     )
 
@@ -305,7 +306,7 @@ async def load_tts(config: dict):
     """The configured speech engine, loaded (local models in memory). Also the setup's voice
     preview (`eurus.config.setup`), which needs no session."""
     pipeline = config.get("pipeline", {})
-    tts_provider = pipeline.get("tts_provider", "openai")
+    tts_provider = pipeline.get("tts_provider", "phonon")
     if tts_provider == "elevenlabs":
         from livekit.plugins import elevenlabs
 
@@ -329,12 +330,6 @@ async def load_tts(config: dict):
         from eurus.adapters.audio.macos_tts import MacosTTS
 
         speech = MacosTTS(**pipeline.get("macos_tts", {}))
-    elif tts_provider == "openai":
-        speech = openai.TTS(
-            api_key=os.environ.get("EURUS_OPENAI_API_KEY"),
-            model=pipeline.get("tts_model", "gpt-4o-mini-tts"),
-            voice=pipeline.get("tts_voice", "coral"),
-        )
     else:
         raise ValueError(f"Proveedor TTS desconocido: {tts_provider}")
     if tts_provider in ("phonon", "macos_tts"):  # local models: in memory before the first turn

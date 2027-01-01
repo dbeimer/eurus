@@ -57,7 +57,7 @@ van completos en todas.
   "schema": [
     {"path": "pipeline.tts_provider", "type": "choice", "section": "Motores",
      "description": "Síntesis de voz.", "apply": "session", "readonly": false,
-     "choices": ["openai", "elevenlabs", "phonon", "macos_tts"]}
+     "choices": ["elevenlabs", "phonon", "macos_tts"]}
   ],
   "values": {"pipeline.tts_provider": "phonon"},
   "origin": {"pipeline.tts_provider": "file"},
@@ -98,7 +98,7 @@ Respuestas:
 
 ```json
 {"ok": true, "applied": ["code_agents.auto_reply_limit"], "pendingRestart": []}
-{"ok": false, "error": "invalid", "setting": "pipeline.tts_provider", "message": "pipeline.tts_provider: usa openai, elevenlabs, phonon, macos_tts"}
+{"ok": false, "error": "invalid", "setting": "pipeline.tts_provider", "message": "pipeline.tts_provider: usa elevenlabs, phonon, macos_tts"}
 {"ok": false, "error": "read_only", "setting": "pipeline.macos_stt.binary_path"}
 {"ok": false, "error": "unknown_setting", "setting": "EURUS_OPENROUTER_API_KEY"}
 ```
