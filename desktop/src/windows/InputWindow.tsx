@@ -42,7 +42,7 @@ const toolEvent = (tool: SavedTool, at: number, i: number): BrainEvent => ({
 })
 const TOOL_OUTPUT_KEPT = 20_000 // like Eurus' conversation file
 import EurusConversationMap from '../components/EurusConversationMap'
-import { STATE_LABEL, useAgents } from '../hooks/useAgents'
+import { isWork, STATE_LABEL, useAgents } from '../hooks/useAgents'
 import { readConversation, useConversations, type Saved } from '../hooks/useConversations'
 import EurusSidebar from '../components/EurusSidebar'
 import { EurusInfo } from '../components/InfoBar'
@@ -745,10 +745,12 @@ const InputWindow: React.FC = () => {
   }, [notice])
   // A code agent's session in the conversation's place (picked in the sidebar); null = Eurus.
   // One that ends, or that the ACP host no longer has, gives the place back to Eurus.
-  const agents = useAgents()
+  const everyAgent = useAgents(true)
+  const agents = useMemo(() => everyAgent.filter(isWork), [everyAgent])
   const [agentId, setAgentId] = useState<string | null>(null)
-  const picked = agents.find((a) => a.session === agentId) ?? null
+  const picked = everyAgent.find((a) => a.session === agentId) ?? null
   const agent = picked?.mosaic ? null : picked
+  const watching = agent?.kind === 'routine' // nothing to write, change or attach there
   const inMosaic = picked?.mosaic ? picked.session : null
   useEffect(() => { if (inMosaic) { window.eurus?.panelShow(inMosaic); setAgentId(null) } }, [inMosaic])
   useEffect(() => { if (!agent) window.eurus?.agentViewEnd() }, [!agent]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -1301,7 +1303,7 @@ const InputWindow: React.FC = () => {
           sideBar={sideToggle}
           // A task's details go here, beside whatever is in the pane; a session's come with «Detalles».
           aside={tasksOpen ? (!listing && taskView) || <TasksBar current={agent?.task ?? null} onOpen={(t) => showTask(t.ref)} />
-            : detailsOpen ? (agent ? <div ref={setInfoSlot} className="eu-info-slot" /> : <EurusInfo />)
+            : detailsOpen && !watching ? (agent ? <div ref={setInfoSlot} className="eu-info-slot" /> : <EurusInfo />)
               : null}
           asideBar={infoToggle}
           onAsideDismiss={() => setInfoOpen(false)}
@@ -1322,7 +1324,7 @@ const InputWindow: React.FC = () => {
               }
               title={agent ? agent.title || agent.profileName || 'Sesión' : 'Eurus'}
               // Only what is worth telling: connected and idle says nothing.
-              subtitle={agent ? [agent.profileName, agent.cwd?.split('/').pop(), agent.state !== 'idle' && STATE_LABEL[agent.state]].filter(Boolean).join(' · ')
+              subtitle={agent ? [watching ? 'Rutina' : agent.profileName, !watching && agent.cwd?.split('/').pop(), agent.state !== 'idle' && STATE_LABEL[agent.state]].filter(Boolean).join(' · ')
                 : notice ?? (opening ? 'Abriendo la conversación…' : voiceStatus !== 'connected' && (
                 <>
                   <span className="eu-dot" data-state={voiceStatus} />
@@ -1330,7 +1332,7 @@ const InputWindow: React.FC = () => {
                 </>
               ))}
             >
-              {agent ? (
+              {watching ? null : agent ? (
                 <>
                 <button className="eu-ghost" onClick={() => window.eurus?.panelShow(agent.session, true)} title="Abrir en el mosaico">
                   <LayoutGrid size={15} strokeWidth={1.5} />
@@ -1339,7 +1341,7 @@ const InputWindow: React.FC = () => {
               ) : (
                 isConnected && <WakeButton onToggle={setAwake} />
               )}
-              {!infoOpen && infoToggle}
+              {!infoOpen && !watching && infoToggle}
             </EuHeader>
           }
         >

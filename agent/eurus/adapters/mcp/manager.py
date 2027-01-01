@@ -405,22 +405,27 @@ class MCPManager:
     def _wrapper(self, remote):
         config = self.configs[remote.server_id]
 
+        label = f"{remote.original_name} en {remote.server_id}"
+        question = f"Eurus quiere usar {label}"
+
         async def invoke(raw_arguments: dict, context: RunContext = None):
             if not asks(config, remote.schema, raw_arguments):
                 return await run(raw_arguments, context)
+            check(raw_arguments)
+            act = partial(run, raw_arguments, context)
+            raise ToolError(await self.approvals.hold(question, raw_arguments, act))
+
+        def check(raw_arguments: dict):
             if self.approvals is None:
                 raise ToolError(NO_APPROVER)
             try:
                 self._complete(remote, raw_arguments)
             except MCPError as exc:
                 raise ToolError(str(exc)) from None
-            raise ToolError(
-                await self.approvals.hold(
-                    f"Eurus quiere usar {remote.original_name} en {remote.server_id}",
-                    raw_arguments,
-                    partial(run, raw_arguments, context),
-                )
-            )
+
+        async def hold(raw_arguments: dict, act, refused=None) -> str:
+            check(raw_arguments)
+            return await self.approvals.request(question, raw_arguments, act, refused)
 
         async def run(raw_arguments: dict, context: RunContext = None):
             try:
@@ -460,6 +465,10 @@ class MCPManager:
             schema["description"] = (schema.get("description") or "") + ASKS_ITSELF
         tool = function_tool(invoke, raw_schema=schema)
         tool.mcp_server = remote.server_id  # the client groups MCP tools by server
+        # For a caller that decides by itself whether the user already asked for it (routines).
+        tool.label, tool.run, tool.hold = label, run, hold
+        tool.asks = partial(asks, config, remote.schema)
+        tool.always = config.approval == "always"
         return tool
 
     def _complete(self, remote, arguments):

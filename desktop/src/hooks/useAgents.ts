@@ -10,19 +10,23 @@ export const STATE_LABEL: Record<PanelState, string> = {
 
 export const sessionName = (a: PanelInfo): string => a.task?.split('/').pop()?.replace(/-/g, ' ') || a.title || a.profileName || 'Sesión'
 
-/** The code agents' sessions, always as the ACP host has them, those that need the user first. */
-export function useAgents(): PanelInfo[] {
+/** To work with: a routine's session is only watched, from its routine. */
+export const isWork = (a: PanelInfo): boolean => a.kind !== 'routine'
+
+/** The code agents' sessions, always as the ACP host has them, those that need the user first.
+ *  `all`: also the ones of routines. */
+export function useAgents(all = false): PanelInfo[] {
   const [agents, setAgents] = useState<PanelInfo[]>([])
   useEffect(() => {
     const refresh = () => {
       window.eurus?.listPanels(true).then((list) =>
         // Stable sort keeps the backend's order within each state.
-        setAgents([...list].sort((a, b) => STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state))))
+        setAgents(list.filter((a) => all || isWork(a)).sort((a, b) => STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state))))
         .catch(() => {})
     }
     refresh()
     const offs = [window.eurus?.onPanelsChanged(refresh), window.eurus?.onActivePanelChanged(refresh)]
     return () => offs.forEach((off) => off?.())
-  }, [])
+  }, [all])
   return agents
 }

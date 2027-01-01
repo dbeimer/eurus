@@ -54,6 +54,7 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot, call }: A
   const answers = useMemo(() => cardAnswers(visible), [visible])
   // A turn started elsewhere (Eurus, the iPhone) only shows in the session's own state.
   const busy = agent.busy || acp.sending
+  const watching = agent.kind === 'routine'
 
   const onScroll = useStickToBottom(scrollRef, acp.messages, busy)
   // The pill's room comes at the end of the thread: who was reading the end stays there.
@@ -65,7 +66,7 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot, call }: A
 
   const attach = (paths?: string[]) => { api.filesAttach(paths).then((a) => { if (a.length) acp.addAttachments(a) }).catch(() => {}) }
   useEffect(() => {
-    attachRef.current = attach
+    attachRef.current = watching ? () => {} : attach
     return () => { attachRef.current = null }
   })
   const pasteFiles = async (files: FileList) => {
@@ -116,7 +117,7 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot, call }: A
         {call}
       </div>
       <OpenQuestions session={agent.session} />
-      <div className="eu-dock">
+      {!watching && <div className="eu-dock">
           {/* Clicking the window doesn't activate Eurus: without the keyboard, ask for it. */}
           <div className="eu-well eu-pill eu-agent-box" onPointerDown={() => { if (!document.hasFocus()) window.eurus?.inputExpand() }}>
             <AttachmentTray items={acp.attachments} onRemove={acp.removeAttachment} onClear={acp.clearAttachments} />
@@ -144,7 +145,7 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot, call }: A
               {dictation.on && dictation.controls}
             </div>
           </div>
-      </div>
+      </div>}
     </div>
     {infoSlot && createPortal(<AgentInfo acp={acp} agent={agent} busy={busy} onCommand={(name) => setDraft(agent.session, `/${name} `)}
       reviewing={reviewing} onReview={() => setReviewing((v) => !v)} />, infoSlot)}

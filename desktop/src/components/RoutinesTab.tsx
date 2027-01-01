@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Pencil, Play, Plus, X } from 'lucide-react'
+import { Eye, Pencil, Play, Plus, X } from 'lucide-react'
 import { dayOf, hour } from '../hooks/useConversations'
 import { agentRpc } from '../lib/agentRpc'
-import { DAYS, FIELD_ERRORS, flip, outcomeText, NEW, serverChoices, whenText, type ListedRoutine, type Routine, type RoutineServer } from '../lib/routines'
+import { DAYS, FIELD_ERRORS, flip, outcomeText, NEW, serverChoices, SESSION_ERRORS, whenText, type ListedRoutine, type Routine, type RoutineServer } from '../lib/routines'
 import DeleteButton from './DeleteButton'
 import { Action, hintStyle, Section, Tab, Toggle } from './SettingsSection'
 
@@ -20,6 +20,7 @@ export default function RoutinesTab() {
   const [listed, setListed] = useState<Listed | null | 'loading'>('loading')
   const [editing, setEditing] = useState<Routine | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [opening, setOpening] = useState<string | null>(null)
 
   const load = useCallback(async () => setListed(await agentRpc<Listed>('routineList')), [])
   useEffect(() => {
@@ -35,6 +36,14 @@ export default function RoutinesTab() {
     return !!reply?.ok
   }
 
+  const watch = async (id: string) => {
+    setOpening(id)
+    const reply = await agentRpc<{ session?: string }>('routineSession', { id })
+    setOpening(null)
+    setError(reply?.session ? null : SESSION_ERRORS[reply?.code ?? ''] ?? 'Eurus no respondió.')
+    if (reply?.session) window.eurus?.routineShow(reply.session)
+  }
+
   if (listed === 'loading') return <Tab><p style={hintStyle}>Cargando…</p></Tab>
   if (!listed) return <Tab><p style={hintStyle}>Conecta a Eurus para ver sus rutinas.</p></Tab>
 
@@ -46,12 +55,13 @@ export default function RoutinesTab() {
   return (
     <Tab>
       <Section title="Rutinas" actions={<Action onClick={() => { setError(null); setEditing(NEW) }}><Plus size={11} strokeWidth={1.5} /> Agregar</Action>}>
-        <p style={hintStyle}>Eurus las revisa solo, al encenderse o a la hora que elijas mientras esté abierto, y te habla únicamente si encuentra algo que importe. Solo usan herramientas que el MCP marca como de lectura.</p>
+        <p style={hintStyle}>Eurus las hace solo, al encenderse o a la hora que elijas mientras esté abierto, y te habla únicamente si hay algo que importe.</p>
         {error && !editing && <p role="alert" style={alertStyle}>{error}</p>}
       </Section>
       {editing && !editing.id && form}
       {listed.routines.map((r) => (editing?.id === r.id ? <div key={r.id}>{form}</div> : (
         <Section key={r.id} title={r.name} actions={<>
+          {r.session && <button className="eu-ghost" title="Ver sesión" aria-label={`Ver la última sesión de ${r.name}`} disabled={opening === r.id} onClick={() => watch(r.id)}><Eye size={13} strokeWidth={1.5} /></button>}
           <button className="eu-ghost" title="Ejecutar ahora" aria-label={`Ejecutar ahora ${r.name}`} disabled={r.running} onClick={() => act('routineRun', { id: r.id })}><Play size={13} strokeWidth={1.5} /></button>
           <button className="eu-ghost" title="Editar" aria-label={`Editar ${r.name}`} onClick={() => { setError(null); setEditing(r) }}><Pencil size={13} strokeWidth={1.5} /></button>
           <DeleteButton size={13} what={`la rutina ${r.name}`} onDelete={() => act('routineDelete', { id: r.id })} />
@@ -86,10 +96,10 @@ function RoutineForm({ initial, servers, error, onSave, onCancel }: {
       <label className="eu-field-label">Nombre
         <input className="eu-field" value={draft.name} maxLength={60} placeholder="GitHub" onChange={(e) => set({ name: e.target.value })} />
       </label>
-      <label className="eu-field-label">Qué revisa y qué te importa
+      <label className="eu-field-label">Qué hace y qué te importa
         <textarea className="eu-field" rows={3} value={draft.instruction} maxLength={400} placeholder="Revisa mis PRs que fallan y los que esperan mi revisión" onChange={(e) => set({ instruction: e.target.value })} />
       </label>
-      <div className="eu-field-label">MCP que puede leer
+      <div className="eu-field-label">MCP que usa
         <div style={rowStyle}>
           {choices.map(({ id, note }) => <Chip key={id} on={draft.servers.includes(id)} title={note} onClick={() => set({ servers: flip(draft.servers, id) })}>{id}{note && ` (${note})`}</Chip>)}
           {!choices.length && <span style={hintStyle}>Aún no hay ninguno: agrégalo en Ajustes → MCP.</span>}

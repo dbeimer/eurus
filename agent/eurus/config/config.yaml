@@ -72,7 +72,7 @@ pipeline:
   #   profile: claude           # Id o nombre del perfil en acp-settings.json.
   #   timeout: 30               # Segundos hasta el primer evento del agente.
   # TTS: Phonon local (docs/phonon-tts.md). Requiere aceptar las condiciones del modelo en
-  # Hugging Face y HF_TOKEN en .env. Alternativas: macos_tts, elevenlabs, openai.
+  # Hugging Face y HF_TOKEN en .env. Alternativas: macos_tts, elevenlabs.
   tts_provider: phonon
   phonon:
     model: spanish

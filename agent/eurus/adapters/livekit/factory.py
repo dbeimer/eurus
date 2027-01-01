@@ -2,6 +2,8 @@
 
 import asyncio
 import os
+import re
+import secrets
 from functools import partial
 
 from livekit.agents import AgentSession, inference, stt
@@ -92,7 +94,7 @@ async def build_llm(
         return AcpLLM(model=model, effort=effort, max_tokens=max_tokens, **options)
     if provider == "openai":
         return openai.LLM(
-            model=model or "gpt-4.1-mini",
+            model=model or "gpt-5.6-luna",
             api_key=os.environ.get("EURUS_OPENAI_API_KEY"),
             **limits,
         )
@@ -156,9 +158,9 @@ def _anthropic_effort(model: str, effort: str | None) -> dict:
 def build_realtime(voice: str | None, interaction: str = "voice", model: str | None = None):
     return openai.realtime.RealtimeModel(
         api_key=os.environ.get("EURUS_OPENAI_API_KEY"),
+        model=model or "gpt-realtime-2.1",
         voice=voice or "cedar",
         modalities=["text"] if interaction == "text" else ["audio"],
-        **({"model": model} if model else {}),
     )
 
 
@@ -182,6 +184,28 @@ async def build_guest_llm(name: str, options: dict, pipeline: dict, interaction:
     )
 
 
+def build_routine_llm(routine_id: str, name: str, pipeline: dict, model: str | None = None):
+    """The agent a routine runs in: a session of its own, new on each run. Without `model`, the
+    voice brain's."""
+    from eurus.adapters.livekit.acp_llm import AcpLLM
+    from eurus.config.paths import ACP_LLM_PATH
+    from eurus.config.settings import acp_llm_options
+
+    brain = {} if model else pipeline
+    safe = re.sub(r"\W", "_", routine_id)
+    mark = ACP_LLM_PATH.with_name(f"acp_routine-{safe}.json")
+    mark.unlink(missing_ok=True)  # a run that was cut left one: its conversation is not resumed
+    return AcpLLM(
+        model=model or brain.get("llm_model"),
+        effort=brain.get("llm_effort"),
+        max_tokens=brain.get("llm_max_tokens"),
+        session=f"eurus-routine-{safe}-{secrets.token_hex(4)}",
+        mark_path=mark,
+        routine=name,
+        **acp_llm_options(pipeline.get("acp") or {}),
+    )
+
+
 async def create_session(
     config: dict, mode: str | None = None, *, interaction: str = "voice"
 ) -> AgentSession:
@@ -189,7 +213,8 @@ async def create_session(
         raise ValueError("interaction: usa voice o text")
     mode = mode or config.get("voice", {}).get("mode", "realtime")
     if mode == "realtime":
-        brain = build_realtime(config.get("llm", {}).get("voice"), interaction)
+        options = config.get("llm", {})
+        brain = build_realtime(options.get("voice"), interaction, options.get("model"))
         try:
             session = AgentSession(llm=brain, vad=None, max_tool_steps=MAX_TOOL_STEPS)
         except BaseException:
@@ -286,7 +311,7 @@ def _deferred(config: dict):
     pipeline = config.get("pipeline", {})
     return VoiceResources(
         lambda: _load_voice(config),
-        tts_streaming=pipeline.get("tts_provider") in ("phonon", "macos_tts"),
+        tts_streaming=pipeline.get("tts_provider", "phonon") in ("phonon", "macos_tts"),
         stt_streaming=pipeline.get("stt_provider", "mlx_whisper") in ("elevenlabs", "macos_stt"),
     )
 
@@ -332,7 +357,7 @@ async def load_tts(config: dict):
     """The configured speech engine, loaded (local models in memory). Also the setup's voice
     preview (`eurus.config.setup`), which needs no session."""
     pipeline = config.get("pipeline", {})
-    tts_provider = pipeline.get("tts_provider", "openai")
+    tts_provider = pipeline.get("tts_provider", "phonon")
     if tts_provider == "elevenlabs":
         from livekit.plugins import elevenlabs
 
@@ -356,12 +381,6 @@ async def load_tts(config: dict):
         from eurus.adapters.audio.macos_tts import MacosTTS
 
         speech = MacosTTS(**pipeline.get("macos_tts", {}))
-    elif tts_provider == "openai":
-        speech = openai.TTS(
-            api_key=os.environ.get("EURUS_OPENAI_API_KEY"),
-            model=pipeline.get("tts_model", "gpt-4o-mini-tts"),
-            voice=pipeline.get("tts_voice", "coral"),
-        )
     else:
         raise ValueError(f"Proveedor TTS desconocido: {tts_provider}")
     if tts_provider in ("phonon", "macos_tts"):  # local models: in memory before the first turn

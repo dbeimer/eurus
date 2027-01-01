@@ -496,8 +496,6 @@ FIELDS: tuple[Field, ...] = (
         when=_tts("elevenlabs"),
     ),
     _f("pipeline.elevenlabs.model", "text", TTS, "Modelo.", when=_tts("elevenlabs")),
-    _f("pipeline.tts_model", "text", TTS, "Modelo.", when=_tts("openai")),
-    _f("pipeline.tts_voice", "text", TTS, "Voz.", when=_tts("openai")),
     # Puente de voz
     _f(
         "bridge.name",
@@ -592,8 +590,8 @@ FIELDS: tuple[Field, ...] = (
         "routines.model",
         "text",
         "Rutinas",
-        "Modelo «proveedor/modelo» que hace las rutinas; vacío, el de la voz. Con un agente ACP "
-        "como modelo hay que elegir otro.",
+        "Modelo «proveedor/modelo» que hace las rutinas; vacío, el de la voz. Con «acp/modelo», "
+        "o con un agente como modelo de la voz, cada una corre en su propia sesión del agente.",
         apply="live",
     ),
     # Cierre del día y de la semana

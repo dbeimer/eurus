@@ -255,6 +255,7 @@ export function createApi(asLabel?: string) {
     setBrainConfig: (value) => invoke('settings:set-brain-config', value),
     agentViewEnd: () => send('agent-view:end'),
     panelShow: (panelId, mosaic) => send('panel:show', panelId, mosaic === true),
+    routineShow: (session) => send('routine:show', session),
     onAgentViewOpen: (cb) => on('agent-view:open', cb),
 
     // LiveKit
