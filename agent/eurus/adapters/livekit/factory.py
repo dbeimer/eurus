@@ -2,6 +2,8 @@
 
 import asyncio
 import os
+import re
+import secrets
 from functools import partial
 
 from livekit.agents import AgentSession, inference, stt
@@ -178,6 +180,28 @@ async def build_guest_llm(name: str, options: dict, pipeline: dict, interaction:
         model=model,
         session=f"eurus-guest-{name}",
         mark_path=ACP_LLM_PATH.with_name(f"acp_guest-{name}.json"),
+        **acp_llm_options(pipeline.get("acp") or {}),
+    )
+
+
+def build_routine_llm(routine_id: str, name: str, pipeline: dict, model: str | None = None):
+    """The agent a routine runs in: a session of its own, new on each run. Without `model`, the
+    voice brain's."""
+    from eurus.adapters.livekit.acp_llm import AcpLLM
+    from eurus.config.paths import ACP_LLM_PATH
+    from eurus.config.settings import acp_llm_options
+
+    brain = {} if model else pipeline
+    safe = re.sub(r"\W", "_", routine_id)
+    mark = ACP_LLM_PATH.with_name(f"acp_routine-{safe}.json")
+    mark.unlink(missing_ok=True)  # a run that was cut left one: its conversation is not resumed
+    return AcpLLM(
+        model=model or brain.get("llm_model"),
+        effort=brain.get("llm_effort"),
+        max_tokens=brain.get("llm_max_tokens"),
+        session=f"eurus-routine-{safe}-{secrets.token_hex(4)}",
+        mark_path=mark,
+        routine=name,
         **acp_llm_options(pipeline.get("acp") or {}),
     )
 

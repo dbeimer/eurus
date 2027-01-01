@@ -15,6 +15,8 @@ from itertools import filterfalse
 
 from loguru import logger
 
+from eurus.code_agents import ops
+
 METHODS = (
     "acpSessions",
     "acpOpen",
@@ -137,7 +139,7 @@ class AcpRelay:
         self.clients.add(caller)
         sid = str(args.get("id") or "")
         if method == "acpSessions":
-            return {"sessions": (await self.core.call("list")).get("sessions") or []}
+            return {"sessions": await ops.work_sessions(self.core)}
         if method == "acpRequests":
             requests = (await self.core.call("requests")).get("requests") or []
             return {"requests": [trimmed(r) for r in requests if not question(r)]}

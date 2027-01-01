@@ -1,22 +1,27 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
+from eurus.application.approvals import VERB_ARGUMENTS, free_arguments
 from eurus.application.files import locked, write_atomic
 
 RECONNECTION = timedelta(hours=1)
-LONGEST_RUN = timedelta(minutes=5)
+LONGEST_RUN = timedelta(minutes=6)
+DONE_KEPT = 20
+CUT = "se cortó antes de terminar"
 MAX_ROUTINES, MAX_TIMES = 8, 6
 MAX_NAME, MAX_INSTRUCTION = 60, 400
 WEEK = 7
+GRANTS_VERSION = 1
 CLOCK_TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
 
@@ -34,6 +39,13 @@ class Run:
     text: str = ""
     told: str = ""
     told_at: str = ""
+    # What its runs did, the newest last: {"id", "at" (its run), "what", "state"}, where `state`
+    # is started | done | failed | waiting (on a card) | rejected | cancelled (its
+    # card closed without a yes); `card` marks the ones that waited on one.
+    done: list = field(default_factory=list)
+    pending: str = ""  # the run that did something and whose notice the user has not heard
+    session: str = ""  # the agent's conversation of the last run, and its profile
+    profile: str = ""
 
 
 @dataclass(frozen=True)
@@ -47,6 +59,14 @@ class Routine:
     days: tuple[int, ...] = ()
     enabled: bool = True
     saved: str = ""
+    # What the user's own words let it do, deduced by the engine: {"tool", "fixed", "free"}; valid
+    # while `grants_for` is `grants_key`.
+    grants: tuple = ()
+    grants_for: str = ""
+
+    def grants_key(self) -> str:
+        asked = json.dumps([GRANTS_VERSION, self.instruction, self.servers])
+        return hashlib.sha256(asked.encode()).hexdigest()[:16]
 
     def last_slot(self, now: datetime) -> datetime | None:
         return max((slot for slot in self._slots(now, -WEEK, 0) if slot <= now), default=None)
@@ -102,6 +122,8 @@ def parse(raw: Any) -> Routine:
         days=_unique(raw, "days", lambda v: type(v) is int and 0 <= v < WEEK),
         enabled=_flag(raw, "enabled", True),
         saved=str(raw.get("saved") or ""),
+        grants=tuple(g for g in raw.get("grants") or () if isinstance(g, dict)),
+        grants_for=str(raw.get("grants_for") or ""),
     )
     if not routine.servers:
         raise InvalidRoutine("servers")
@@ -121,9 +143,14 @@ class RoutineStore:
         return self._read()[1].get(routine_id, Run())
 
     def save(self, raw: Any, now: datetime) -> Routine:
+        if isinstance(raw, dict):
+            raw = {k: v for k, v in raw.items() if k not in ("grants", "grants_for")}
         routine = replace(parse(raw), saved=stamp(now))
         with self._editing() as (routines, _):
             index = next((i for i, r in enumerate(routines) if r.id == routine.id), None)
+            if index is not None:  # never what a client sends: only the engine writes them
+                known = routines[index]
+                routine = replace(routine, grants=known.grants, grants_for=known.grants_for)
             if index is not None:
                 routines[index] = routine
             elif len(routines) >= MAX_ROUTINES:
@@ -144,6 +171,28 @@ class RoutineStore:
             due = _due(routines, runs, now, starting)
             runs.update({routine.id: replace(run, at=stamp(now)) for routine, run in due})
         return due
+
+    def grant(self, routine: Routine, grants: list[dict]) -> None:
+        key = routine.grants_key()
+        with self._editing() as (routines, _):
+            for i, known in enumerate(routines):
+                if known.id == routine.id and known.grants_key() == key:
+                    routines[i] = replace(known, grants=tuple(grants), grants_for=key)
+
+    def note(self, routine_id: str, action: dict) -> None:
+        """An action of a run, before it happens and again with how it ended. A run that acted
+        counts as checked: starting Eurus again never repeats it."""
+        with self._editing() as (routines, runs):
+            run = runs.get(routine_id, Run())
+            if all(r.id != routine_id for r in routines):
+                return
+            done = [dict(action) if d["id"] == action["id"] else d for d in run.done]
+            if all(d["id"] != action["id"] for d in run.done):
+                done = [*done, dict(action)][-DONE_KEPT:]
+                at = action["at"]
+                checked = max(run.checked, at)
+                run = replace(run, checked=checked, pending=at, status="error", text=CUT)
+            runs[routine_id] = replace(run, done=done)
 
     def update(self, routine_id: str, **changes: str) -> None:
         with self._editing() as (routines, runs):
@@ -168,6 +217,37 @@ class RoutineStore:
                 "runs": {routine_id: asdict(run) for routine_id, run in runs.items()},
             }
             write_atomic(self.path, json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def grants_from(answer: str, instruction: str, known: set[str]) -> list[dict]:
+    """What the model deduced, held to what the text really says: a tool that exists, a fixed
+    value written in it, and content that never says where it goes. ValueError if unreadable."""
+    start, end = answer.find("["), answer.rfind("]")
+    asked = json.loads(answer[start : end + 1]) if start >= 0 else None
+    if not isinstance(asked, list):
+        raise ValueError("not a list")
+    grants = []
+    for g in asked:
+        if not isinstance(g, dict) or not isinstance(g.get("tool"), str):
+            raise ValueError("not a grant")
+        fixed, free = g.get("fixed") or {}, g.get("free") or []
+        if not isinstance(fixed, dict) or not isinstance(free, list):
+            raise ValueError("not a grant")
+        if g["tool"] not in known:
+            continue
+        fixed = {k: v for k, v in fixed.items() if k in VERB_ARGUMENTS or _written(v, instruction)}
+        free = [n for n in free_arguments([str(n) for n in free]) if n not in fixed]
+        grants.append({"tool": g["tool"], "fixed": fixed, "free": free})
+    return grants
+
+
+def _written(value: Any, text: str) -> bool:
+    if isinstance(value, list):
+        return bool(value) and all(_written(v, text) for v in value)
+    if isinstance(value, (dict, bool)) or not str(value or "").strip():
+        return False
+    word = re.escape(str(value).strip().casefold())
+    return re.search(rf"(?<!\w){word}(?!\w)", text.casefold()) is not None
 
 
 def stamp(moment: datetime) -> str:

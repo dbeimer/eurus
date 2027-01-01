@@ -22,6 +22,13 @@ SHARED_THINGS = frozenset(
     "event meeting appointment calendar invitation message email mail issue pull comment review "
     "release".split()
 )
+# Words of an argument that says who or what it reaches: never content the model may choose.
+DESTINATIONS = frozenset(
+    "to cc bcc recipient recipients attendee attendees guest guests invitee invitees channel "
+    "channels chat thread user users username owner org organization repo repository project team "
+    "group calendar account phone number address addresses email emails url uri webhook assignee "
+    "assignees reviewer reviewers visibility id ids path folder target destination".split()
+)
 VERBS = READS | ACTS | CHANGES_IF_SHARED
 CARD_BYTES = 12_000
 
@@ -48,6 +55,26 @@ def may_act(tool: str, parameters: dict) -> bool:
     if any("enum" not in a for a in actions):
         return True
     return _acts(tool) or any(_acts(tool, str(v)) for a in actions for v in a["enum"])
+
+
+def free_arguments(names: list[str]) -> list[str]:
+    """The ones that are content, without those that say where it goes."""
+    return [n for n in names if not DESTINATIONS & set(_words(n))]
+
+
+def fits(grant: dict, arguments: dict) -> bool:
+    """Whether a call goes exactly where the user's own words said (a routine's `grants`)."""
+    fixed = grant["fixed"]
+    given = {k for k, v in arguments.items() if v not in (None, "", [], {})}
+    return (
+        bool(fixed.keys() - set(VERB_ARGUMENTS))
+        and given <= fixed.keys() | set(grant["free"])
+        and all(_several(arguments.get(k)) == _several(v) for k, v in fixed.items())
+    )
+
+
+def _several(value) -> list:
+    return value if isinstance(value, list) else [value]
 
 
 def detail(arguments: dict) -> str:

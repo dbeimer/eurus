@@ -181,6 +181,24 @@ pub fn show_panel(app: &AppHandle, st: &mut State, id: &str, focus: bool) -> boo
     true
 }
 
+/// A routine's session in the main window, only to be watched: its panel stays hidden. Eurus just
+/// opened it, so the list is read again before asking the window for it.
+pub async fn show_routine(app: &AppHandle, id: String) {
+    refresh(app).await;
+    main(app, move |app, st| {
+        if st.panels.contains_key(&id) {
+            windows::show_input(app, st);
+            windows::expand_input(app, st);
+            notify_panels_changed(app);
+            emit(app, "input", "agent-view:open", vec![json!({ "session": id })]);
+        }
+    }).await;
+}
+
+fn is_routine(st: &State, id: &str) -> bool {
+    st.core_sessions.iter().any(|s| s["session"] == id && s["kind"] == "routine")
+}
+
 pub fn show_in_mosaic(app: &AppHandle, st: &mut State, id: &str) {
     if st.panels.get(id).map_or(false, |p| p.data["isChat"] == true && p.data["isDefaultAssistant"] != true) {
         windows::show_agents(app, st, true);
@@ -615,6 +633,9 @@ pub fn start_view(app: &AppHandle, st: &mut State, id: &str) {
         end_view(app, st);
     }
     st.viewing = Some(id.to_string());
+    if is_routine(st, id) {
+        return; // only watched: nothing is sent to it
+    }
     st.active_chat_panel = Some(id.to_string());
     broadcast_active_panel(app, st);
     core_link::send("active", json!({ "id": id }));
@@ -627,6 +648,13 @@ pub fn end_view(app: &AppHandle, st: &mut State) {
     }
     app.state::<host::Channels>().forget(&view_label(&id));
     core_link::send("detach", json!({ "id": id, "sub": VIEW }));
+    if is_routine(st, &id) {
+        // The host closes it with its last viewer: its hidden panel must not count as one.
+        core_link::send("detach", json!({ "id": id, "sub": id }));
+        if let Some(p) = st.panels.get_mut(&id) {
+            p.acp = None;
+        }
+    }
 }
 
 /// The running session as the main window paints it: what `acp:initialize` answers a reloaded

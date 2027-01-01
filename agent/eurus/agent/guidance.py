@@ -933,10 +933,11 @@ with `confirmed` only after an explicit yes. Never edit `config.yaml` for this.
 
 ROUTINES_GUIDANCE = """\
 ## Routines (routines)
-When the user asks to be told about something regularly («avísame cada mañana si…»), or to see, \
-pause, change or delete one, use `routines`. `list` first: it gives the names and the servers \
-that can be read. Before `save` of a new one, say in one sentence what it will check and when, \
-and wait for a yes. `delete` only after an explicit yes.
+When the user asks for something regular, to be told («avísame cada mañana si…») or to have it \
+done («cada viernes envíale el resumen a…»), or to see, pause, change or delete one, use \
+`routines`. `list` first: it gives the names and the servers they can use. Before `save` of a new \
+one, say in one sentence what it will check or do, to whom, and when, and wait for a yes. \
+`delete` only after an explicit yes.
 """
 
 TOOL_SCRIPTS_GUIDANCE = """\

@@ -18,6 +18,7 @@ from eurus.code_agents.host.auth import auth
 from eurus.code_agents.host.core import CORE, Client, HostError, dir, socket_path
 from eurus.code_agents.host.sessions import text
 
+OPENER = "open"
 _tasks: set[asyncio.Task] = set()
 
 
@@ -42,8 +43,11 @@ async def serve_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrite
         writer.close()
         c.clients.pop(cid, None)
         c.voices = [v for v in c.voices if v != cid]
-        for s in c.sessions.values():
+        for s in list(c.sessions.values()):
+            watched = len(s.viewers)
             s.viewers = {v for v in s.viewers if v[0] != cid}
+            if len(s.viewers) < watched:
+                S.close_unwatched(s.id)
         # Notices it never acknowledged go to the next voice client.
         for n in c.notices:
             if n[1] == cid:
@@ -101,13 +105,20 @@ async def handle(cid: int, op: str, m: dict):
         c.active = sid if sid in c.sessions else None
         return {"ok": True}
     if op == "open":
-        return await S.open_session(S.OpenOpts.from_msg(m))
+        out = await S.open_session(S.OpenOpts.from_msg(m))
+        s = c.sessions.get(out["session"])
+        if s and s.kind == "routine" and not out["existed"]:
+            # Whoever opens it counts as watching until someone attaches: it never stays alone.
+            if cid in c.clients:
+                s.viewers.add((cid, OPENER))
+            S.close_unwatched(s.id)
+        return out
     if op == "attach":
         sid, sub = _required(m, "id"), text(m.get("sub")) or "main"
         s = c.sessions.get(sid)
         if s is None:
             raise HostError("Session not found")
-        s.viewers.add((cid, sub))
+        s.viewers = {v for v in s.viewers if v[1] != OPENER} | {(cid, sub)}
         return {
             "session": sid, "init": s.init_state(), "busy": s.busy or s.external,
             "replay": s.replay.items,
@@ -118,6 +129,7 @@ async def handle(cid: int, op: str, m: dict):
         sid, sub = text(m.get("id")) or "", text(m.get("sub")) or "main"
         if s := c.sessions.get(sid):
             s.viewers.discard((cid, sub))
+            S.close_unwatched(sid)
         return {"ok": True}
     if op == "prompt":
         sub = text(m.get("sub"))

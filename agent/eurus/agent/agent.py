@@ -1486,16 +1486,18 @@ class EurusVoiceAgent(Agent):
         enabled: bool | None = None,
     ) -> str:
         """
-        See, create, change, pause, delete or run now the user's routines: checks Eurus makes by
-        itself on a schedule, reading MCP servers, and tells aloud only when something is new.
+        See, create, change, pause, delete or run now the user's routines: what Eurus does by
+        itself on a schedule with MCP servers, telling aloud only what matters. A routine also
+        changes or sends things when its instruction asks for it.
 
         Args:
-            action: 'list' (the routines, with their next run, and the servers that can be
-                read), 'save' (create, or change the one with that name: only the fields
-                given), 'delete' or 'run' (check now).
+            action: 'list' (the routines, with their next run, and the servers they can use),
+                'save' (create, or change the one with that name: only the fields given),
+                'delete' or 'run' (now).
             name: The routine's name, as 'list' gives it; for a new one, a short name.
-            instruction: What to check and what deserves telling, in the user's words.
-            servers: Ids of the MCP servers it reads, from 'list'.
+            instruction: What to check or do and what deserves telling, in the user's own words:
+                it may only do what they say, and to whom they name. Never add an action.
+            servers: Ids of the MCP servers it uses, from 'list'.
             at: Times of day as 'HH:MM', 24 hours.
             on_start: Also check when the day starts.
             enabled: False pauses it without deleting it.

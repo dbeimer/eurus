@@ -197,7 +197,8 @@ export interface PanelInfo {
   stopReason: string | null
   repo?: string | null
   branch?: string | null
-  /** `task` (analysis, confined) or `code`; `task` is the `<project>/<id>` it belongs to. */
+  /** `task` (analysis, confined), `code` or `routine` (only watched); `task` is the
+   *  `<project>/<id>` it belongs to. */
   kind?: string | null
   task?: string | null
   mosaic?: boolean
@@ -585,6 +586,8 @@ export interface EurusAPI {
   /** The main window stops showing a code agent's session. */
   agentViewEnd: () => void
   panelShow: (panelId: string, mosaic?: boolean) => void
+  /** A routine's session in the main window, only to watch it. */
+  routineShow: (session: string) => void
   onAgentViewOpen: (cb: (payload: { session: string | null; error?: string }) => void) => () => void
   mcpProbe: (config: McpServerEntry & { id?: string; timeoutSecs?: number }) => Promise<{ tools?: { name: string; description: string }[]; error?: string; needsAuth?: boolean }>
   voiceAgents: () => Promise<VoiceAgents>

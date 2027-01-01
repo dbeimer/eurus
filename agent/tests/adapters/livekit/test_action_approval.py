@@ -243,6 +243,33 @@ async def test_the_chat_shows_it_waiting_and_then_the_outcome(tmp_path, answer, 
         assert w.states(events)[2:] == end
 
 
+@pytest.mark.parametrize(
+    ("answer", "spoken", "heard"),
+    [
+        ("accept", False, []),
+        ("reject", False, ["rejected"]),
+        (None, False, ["cancelled"]),
+        (None, True, ["rejected"]),
+    ],
+)
+async def test_who_left_it_on_a_card_hears_that_it_closed_without_a_yes(
+    tmp_path, answer, spoken, heard
+):
+    async with world(tmp_path) as w:
+        told, act = [], AsyncMock(return_value="done")
+        events = next(t for t in w.mcp.tools if t.id == w.tool("calendar_events"))
+        card = await events.hold(EVENT, act, lambda *closed: told.append(closed))
+        if not spoken:
+            w.answer.set_result(answer)
+        else:
+            refuse = {"request_id": card, "option_id": "reject"}
+            await w.say("no", ("permission_choose", refuse), "Vale.")
+        await until(lambda: not w.voice.pending)
+        await asyncio.sleep(0.05)
+        assert told == [(card, state) for state in heard]
+        assert act.await_count == (answer == "accept")
+
+
 async def test_reading_does_not_wait_and_repeating_the_call_does_not_ask_twice(tmp_path):
     async with world(tmp_path) as w:
         events = w.tool("calendar_events")

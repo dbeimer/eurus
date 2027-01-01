@@ -90,6 +90,12 @@ def _references(p: dict) -> list[dict]:
     return blocks
 
 
+async def work_sessions(core) -> list[dict]:
+    """The open sessions to work with: a routine's is only to be watched, from its routine."""
+    listed = (await core.call("list")).get("sessions") or []
+    return [s for s in listed if s.get("kind") != "routine"]
+
+
 async def open_session(core, **args) -> dict:
     """The one way Eurus opens a session: loose, of a task, for code or for a flow. The host
     resolves profile, folder and model; here its errors get a code and what it answers one
@@ -162,7 +168,7 @@ async def _call(core, method: str, p: dict) -> dict:
             return {"success": False, "error": r["error"], "session": r.get("session")}
         return {"success": True, "session": r.get("session"), "turnId": r.get("turnId")}
     if method == "listAcpSessions":
-        return {"sessions": (await core.call("list")).get("sessions") or []}
+        return {"sessions": await work_sessions(core)}
     if method == "listAcpHistory":
         return await core.call("history", **_some(id=session, cwd=_s(p.get("cwd"))))
     if method == "readAcpLastTurns":

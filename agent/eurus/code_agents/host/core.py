@@ -108,7 +108,8 @@ class Session:
     llm_skills: str | None = None
     llm_tuning: dict = field(default_factory=dict)
     mcp_off: list = field(default_factory=list)  # names of shared MCP servers it goes without
-    # "task" (analysis of a task, write-protected), "code" or None (a plain session).
+    # "task" (analysis of a task, write-protected), "code", "routine" (an `llm` session with
+    # nothing of the agent's own, only to be watched) or None (a plain session).
     kind: str | None = None
     task: str | None = None  # "<project>/<id>"
     writable: list = field(default_factory=list)  # task sessions: the only folders it writes
@@ -240,7 +241,9 @@ class Core:
         listed = [
             saved(s)
             for s in (self.sessions.get(i) for i in self.order)
-            if s is not None and (not s.starting or s.session_id is not None)
+            if s is not None
+            and (not s.starting or s.session_id is not None)
+            and s.kind != "routine"
         ]
         have = {e["id"] for e in listed}
         listed += [p for i, p in self.restoring.items() if i not in have]
@@ -270,9 +273,14 @@ def conversations_file() -> Path:
     return dir() / "task-conversations.json"
 
 
+# ponytail: the newest ones; an older one would open as a plain session, but Claude Code deletes
+# its conversations after 30 days and this covers more than that of 8 routines, 6 times a day.
+ROUTINES_KEPT = 1500
+
+
 def task_conversations() -> dict:
     """Agent session id → how it must be opened again. Kept after its session ends, so a task's
-    conversation is never loaded without its protection."""
+    or a routine's conversation is never loaded without its limits."""
     try:
         data = json.loads(conversations_file().read_text())
     except (OSError, ValueError):
@@ -281,12 +289,17 @@ def task_conversations() -> dict:
 
 
 def remember_conversation(s: Session) -> None:
-    """A task's conversation while it is protected; once it writes the code it is a plain one."""
+    """A task's conversation while it is protected (once it writes the code it is a plain one),
+    and a routine's always."""
     data = task_conversations()
     if s.kind == "task" and s.session_id:
         data[s.session_id] = {
             "task": s.task, "cwd": s.cwd, "writable": s.writable, "protected": s.protected,
         }  # fmt: skip
+    elif s.kind == "routine" and s.session_id:
+        data[s.session_id] = {"kind": "routine", "cwd": s.cwd}
+        for old in [k for k, v in data.items() if v.get("kind") == "routine"][:-ROUTINES_KEPT]:
+            del data[old]
     elif data.pop(s.session_id, None) is None:
         return
     path = conversations_file()
