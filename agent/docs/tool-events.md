@@ -37,3 +37,15 @@ Un cliente que no registra el tema lo ignora.
 
 iOS: `EurusToolFeed` (`eurus/eurus/EurusChat.swift`) registra el tema y el chat de texto muestra
 cada llamada con su multimedia (`Media.swift`, sin rutas locales: son del Mac).
+
+## Qué está haciendo: `eurus.tool`
+
+Atributo de participante del agente (`bootstrap/worker.py`, cada 0,5 s, solo al cambiar): una
+frase corta en español para pintar tal cual («Leyendo EuWindow.tsx», «Usando terminal»). Vacío o
+ausente: no hay trabajo.
+
+- Herramientas propias del cerebro ACP: la frase sale de `application/doing.py` (`acp_llm.py`) y
+  se mantiene entre una y otra; se vacía con el primer texto, al terminar, fallar o cancelar, y
+  al volver a `listening`.
+- Si no hay ninguna, «Usando …» de la última tool de Eurus en marcha.
+- Del archivo solo va el nombre, nunca la ruta ni el comando.

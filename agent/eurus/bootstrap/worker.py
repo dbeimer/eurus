@@ -627,8 +627,15 @@ def _agent_config(runtime, voice, screen, base: dict | None = None):
     return config
 
 
+def _running(tools: dict[str, str]) -> str:
+    """The phrase for the last of Eurus's own running tools; empty when none."""
+    from eurus.application.doing import doing
+
+    return doing("", list(tools.values())[-1], "") if tools else ""
+
+
 async def _publish_context(participant, state, interval: float = 0.5) -> None:
-    """Mirror the context fraction and the running tools into participant attributes; only
+    """Mirror the context fraction and what Eurus is doing into participant attributes; only
     writes on change, so a tool shorter than `interval` never shows."""
     from loguru import logger
 
@@ -640,7 +647,7 @@ async def _publish_context(participant, state, interval: float = 0.5) -> None:
             # The exact prompt of the last model call (the fraction moves in 2 000-token steps).
             "eurus.context.tokens": str(state.context_tokens),
             # Empty deletes the attribute: no tool running.
-            "eurus.tool": ",".join(sorted(set(state.running_tools.values()))),
+            "eurus.tool": state.doing or _running(state.running_tools),
             # The last turn got no reply (the model failed); gone with the next turn.
             "eurus.failed": "1" if state.error else "",
         }
