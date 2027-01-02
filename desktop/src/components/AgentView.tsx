@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { Mic, Plus, X } from 'lucide-react'
 import { createApi } from '../api'
 import { useAcp } from '../hooks/useAcp'
+import { isWork } from '../hooks/useAgents'
 import { useAgentEditQueue } from '../hooks/useAgentEditQueue'
 import { PanelApiProvider, usePanelApi } from '../hooks/usePanelApi'
 import { useTurnWindow } from '../hooks/useTurnWindow'
@@ -54,7 +55,8 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot, call }: A
   const answers = useMemo(() => cardAnswers(visible), [visible])
   // A turn started elsewhere (Eurus, the iPhone) only shows in the session's own state.
   const busy = agent.busy || acp.sending
-  const watching = agent.kind === 'routine'
+  // A routine's that runs: once it ends it is one more.
+  const watching = !isWork(agent)
 
   const onScroll = useStickToBottom(scrollRef, acp.messages, busy)
   // The pill's room comes at the end of the thread: who was reading the end stays there.
@@ -64,12 +66,13 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot, call }: A
     if (el && floating && el.scrollHeight - el.scrollTop - el.clientHeight < 80) el.scrollTop = el.scrollHeight
   }, [floating])
 
-  const attach = (paths?: string[]) => { api.filesAttach(paths).then((a) => { if (a.length) acp.addAttachments(a) }).catch(() => {}) }
+  const attach = (paths?: string[]) => { if (!watching) api.filesAttach(paths).then((a) => { if (a.length) acp.addAttachments(a) }).catch(() => {}) }
   useEffect(() => {
-    attachRef.current = watching ? () => {} : attach
+    attachRef.current = attach
     return () => { attachRef.current = null }
   })
   const pasteFiles = async (files: FileList) => {
+    if (watching) return
     const items = (await Promise.all(Array.from(files).map(fileToAttachment))).filter((a): a is Attachment => a !== null)
     if (items.length) acp.addAttachments(items)
   }
@@ -117,12 +120,12 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot, call }: A
         {call}
       </div>
       <OpenQuestions session={agent.session} />
-      {!watching && <div className="eu-dock">
+      <div className="eu-dock">
           {/* Clicking the window doesn't activate Eurus: without the keyboard, ask for it. */}
           <div className="eu-well eu-pill eu-agent-box" onPointerDown={() => { if (!document.hasFocus()) window.eurus?.inputExpand() }}>
             <AttachmentTray items={acp.attachments} onRemove={acp.removeAttachment} onClear={acp.clearAttachments} />
             <div className="eu-pill-row" data-dictating={dictation.on}>
-              {!dictation.on && <button className="eu-ghost" onClick={() => attach()} title="Adjuntar archivos (o arrástralos aquí)"><Plus size={18} strokeWidth={1.5} /></button>}
+              {!dictation.on && !watching && <button className="eu-ghost" onClick={() => attach()} title="Adjuntar archivos (o arrástralos aquí)"><Plus size={18} strokeWidth={1.5} /></button>}
               <div className="eu-text">
                 <DraftComposer draftKey={agent.session} commands={acp.availableCommands} disabled={!acp.connected || busy}
                   placeholder={`Escribe a ${agent.profileName || 'la sesión'}…`} rows={1} onStop={busy && !dictation.on ? acp.cancel : undefined}
@@ -145,7 +148,7 @@ function Conversation({ agent, dictation, attachRef, onBack, infoSlot, call }: A
               {dictation.on && dictation.controls}
             </div>
           </div>
-      </div>}
+      </div>
     </div>
     {infoSlot && createPortal(<AgentInfo acp={acp} agent={agent} busy={busy} onCommand={(name) => setDraft(agent.session, `/${name} `)}
       reviewing={reviewing} onReview={() => setReviewing((v) => !v)} />, infoSlot)}

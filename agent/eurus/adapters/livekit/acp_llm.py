@@ -29,6 +29,7 @@ from eurus.tools.skills_tool import link_skills
 SESSION = "eurus-llm"
 MCP_NAME = "eurus-llm"
 SUB = "llm"
+WORK_TIMEOUT = 120.0  # for the first sign of a turn of a routine that works
 BUSY_WAIT = 10.0  # seconds for a cancelled turn to close before the new prompt
 RELAYED = ("accept", "content-type", "last-event-id", "mcp-protocol-version", "mcp-session-id")
 CANCELLED = "Cancelada: el usuario volvió a hablar antes de que terminara."
@@ -399,9 +400,10 @@ class AcpLLM(llm.LLM):
         session: str = SESSION,
         mark_path: Path = ACP_LLM_PATH,
         skills_dir: Path = ACP_SKILLS_DIR,
-        routine: str | None = None,
+        routine: dict | None = None,
     ) -> None:
-        """`routine`: its name; the session has no tools but Eurus' and the user may watch it."""
+        """`routine`: what the host opens its session with (`routine`, its id, `title`, `cwd`,
+        `level`, `mcpOff`); it stays open for the user."""
         super().__init__()
         self._profile, self._model, self._timeout = profile, model, timeout
         effort = resolve(model, effort)
@@ -480,6 +482,9 @@ class AcpLLM(llm.LLM):
     ) -> AcpLLMStream:
         # An agent's first text takes longer than an API's (D9).
         conn_options = replace(conn_options, timeout=self._timeout)
+        if (self._routine or {}).get("level", "read") != "read":
+            # It may have changed things already: the same turn is never sent twice.
+            conn_options = replace(conn_options, timeout=WORK_TIMEOUT, max_retry=0)
         return AcpLLMStream(self, chat_ctx=chat_ctx, tools=tools or [], conn_options=conn_options)
 
     async def aclose(self) -> None:
@@ -494,8 +499,10 @@ class AcpLLM(llm.LLM):
 
     async def end(self) -> None:
         """Closes the agent session too, for one that is not worth resuming. A routine's stays
-        while the user watches it: the host closes it with its last viewer."""
+        for the user until its next run."""
         if self._listening and self._routine is not None:
+            if self._turn is not None:  # cut by its time: it does not go on by itself
+                await self._call("cancel", id=self._session)
             await self._call("detach", id=self._session, sub=SUB)
         elif self._listening:
             await self._call("end", id=self._session)
@@ -605,7 +612,7 @@ class AcpLLM(llm.LLM):
             "skills": str(self._skills_dir),
         }
         if self._routine is not None:
-            args |= {"kind": "routine", "title": self._routine}
+            args |= {"kind": "routine", **self._routine}
         if self._model:
             args["model"] = self._model
         try:
@@ -617,7 +624,7 @@ class AcpLLM(llm.LLM):
                 out = await self._call("open", **args)  # the saved session did not load
                 mark = {}
         except RuntimeError as exc:
-            if "Unknown profile" in str(exc) or "routine_agent" in str(exc):
+            if "Unknown profile" in str(exc) or "routine_" in str(exc):
                 raise APIConnectionError(f"pipeline.acp.profile: {exc}", retryable=False) from exc
             raise APIConnectionError(f"host ACP: {exc}") from exc
         init = out.get("init") or {}

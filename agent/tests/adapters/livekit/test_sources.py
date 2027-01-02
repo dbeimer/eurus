@@ -63,13 +63,18 @@ async def test_the_sources_go_out_and_are_saved(monkeypatch):
     tool_events.register(NS(local_participant=Participant()), runtime)
     agent.on_sources("n2, n7#Redes, puertos\nn3 n4\n")
     agent.on_sources("ninguna\n")  # nothing cited: no event
+    run = {"id": "correo", "at": "2027-01-01T09:00:00", "session": "c1"}
+    agent.on_routine(run)
     await asyncio.gather(*tasks)
 
     assert asked[0] == ["n2", "n7#Redes, puertos", "n3", "n4"]
-    [(topic, event)] = sent
+    (topic, event), (_, routine) = sent
+    assert routine["toolCallId"] == "routine_correo_2027-01-01T09:00:00"
+    assert routine["title"] == "routine" and json.loads(routine["content"]) == run
     assert topic == "eurus/tool" and event["title"] == "sources" and event["status"] == "completed"
     assert json.loads(event["content"])[0]["note"] == "Redes"
-    [(call_id, name, args, status, output)] = saved
+    (call_id, name, args, status, output), (kept, *_) = saved
+    assert kept == routine["toolCallId"]
     assert (call_id, name, args, status, output) == (
         event["toolCallId"],
         "sources",

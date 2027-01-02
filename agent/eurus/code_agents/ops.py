@@ -91,9 +91,9 @@ def _references(p: dict) -> list[dict]:
 
 
 async def work_sessions(core) -> list[dict]:
-    """The open sessions to work with: a routine's is only to be watched, from its routine."""
+    """The open sessions to work with: a routine's once it ran."""
     listed = (await core.call("list")).get("sessions") or []
-    return [s for s in listed if s.get("kind") != "routine"]
+    return [s for s in listed if s.get("kind") != "routine" or not s.get("busy")]
 
 
 async def open_session(core, **args) -> dict:

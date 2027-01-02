@@ -245,6 +245,8 @@ class EurusVoiceAgent(Agent):
         self.event_context = event_context
         # What an `eurus-sources` block held; set by `tool_events`.
         self.on_sources: Callable[[str], None] | None = None
+        # The run a notice of a routine comes from, for its bubble; set by `tool_events`.
+        self.on_routine: Callable[[dict], None] | None = None
         self.guests = guests or {}  # the `guests` setting (docs/guests.md)
         self.guest_llm = None  # async (name, llm options) -> LLM, set by bootstrap
         self.guest_llms: dict = {}  # built at the first hand-over; SessionRuntime closes them
@@ -1497,9 +1499,12 @@ class EurusVoiceAgent(Agent):
         name: str = "",
         instruction: str | None = None,
         servers: list[str] | None = None,
+        project: str | None = None,
+        level: Literal["read", "ask", "auto"] | None = None,
         at: list[str] | None = None,
         on_start: bool | None = None,
         enabled: bool | None = None,
+        confirmed: bool = False,
     ) -> str:
         """
         See, create, change, pause, delete or run now the user's routines: what Eurus does by
@@ -1507,16 +1512,22 @@ class EurusVoiceAgent(Agent):
         changes or sends things when its instruction asks for it.
 
         Args:
-            action: 'list' (the routines, with their next run, and the servers they can use),
+            action: 'list' (the routines, with their next run, and the servers and projects they
+                can use),
                 'save' (create, or change the one with that name: only the fields given),
                 'delete' or 'run' (now).
             name: The routine's name, as 'list' gives it; for a new one, a short name.
             instruction: What to check or do and what deserves telling, in the user's own words:
                 it may only do what they say, and to whom they name. Never add an action.
-            servers: Ids of the MCP servers it uses, from 'list'.
+            servers: Ids of the MCP servers it uses, from 'list'. None are needed with a project.
+            project: The project it belongs to, from 'list': it runs there. Empty for none.
+            level: What it may do while it runs alone: 'read' (default: reads, changes no file);
+                with a project, 'ask' (works in it and asks the user for each permission) or
+                'auto' (works in it by itself).
             at: Times of day as 'HH:MM', 24 hours.
             on_start: Also check when the day starts.
             enabled: False pauses it without deleting it.
+            confirmed: True only after the user said yes to a `needs_confirmation` answer.
         """
         engine = getattr(self, "routine_engine", None)  # set by the worker
         if engine is None:
@@ -1524,6 +1535,9 @@ class EurusVoiceAgent(Agent):
         fields = {
             "instruction": instruction,
             "servers": servers,
+            "project": project,
+            "level": level,
+            "confirmed": confirmed,
             "at": at,
             "on_start": on_start,
             "enabled": enabled,

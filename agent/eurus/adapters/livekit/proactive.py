@@ -182,6 +182,8 @@ def _notifier(runtime, room):
             "text": "\n".join(e.text for e in batch if e.text),
             "ref": runtime.proactive.source(first.source).ref(first),
         }
+        if isinstance(first.data, dict) and first.data.get("run"):
+            payload["routine"] = first.data["run"]
         try:
             await room.local_participant.perform_rpc(
                 destination_identity=next(iter(room.remote_participants.values())).identity,

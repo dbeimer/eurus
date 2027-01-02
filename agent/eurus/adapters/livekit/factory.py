@@ -184,9 +184,11 @@ async def build_guest_llm(name: str, options: dict, pipeline: dict, interaction:
     )
 
 
-def build_routine_llm(routine_id: str, name: str, pipeline: dict, model: str | None = None):
-    """The agent a routine runs in: a session of its own, new on each run. Without `model`, the
-    voice brain's."""
+def build_routine_llm(
+    routine_id: str, name: str, pipeline: dict, model: str | None = None, place: dict | None = None
+):
+    """The agent a routine runs in: a session of its own, new on each run. `place`: `cwd`, `level`
+    and `mcpOff` for the host, in a project. Without `model`, the voice brain's."""
     from eurus.adapters.livekit.acp_llm import AcpLLM
     from eurus.config.paths import ACP_LLM_PATH
     from eurus.config.settings import acp_llm_options
@@ -201,7 +203,7 @@ def build_routine_llm(routine_id: str, name: str, pipeline: dict, model: str | N
         max_tokens=brain.get("llm_max_tokens"),
         session=f"eurus-routine-{safe}-{secrets.token_hex(4)}",
         mark_path=mark,
-        routine=name,
+        routine={"routine": routine_id, "title": name, **(place or {})},
         **acp_llm_options(pipeline.get("acp") or {}),
     )
 

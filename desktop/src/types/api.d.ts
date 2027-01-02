@@ -197,7 +197,7 @@ export interface PanelInfo {
   stopReason: string | null
   repo?: string | null
   branch?: string | null
-  /** `task` (analysis, confined), `code` or `routine` (only watched); `task` is the
+  /** `task` (analysis, confined), `code` or `routine` (until somebody writes in it, once it ran); `task` is the
    *  `<project>/<id>` it belongs to. */
   kind?: string | null
   task?: string | null
@@ -586,7 +586,7 @@ export interface EurusAPI {
   /** The main window stops showing a code agent's session. */
   agentViewEnd: () => void
   panelShow: (panelId: string, mosaic?: boolean) => void
-  /** A routine's session in the main window, only to watch it. */
+  /** A routine's session in the main window. */
   routineShow: (session: string) => void
   onAgentViewOpen: (cb: (payload: { session: string | null; error?: string }) => void) => () => void
   mcpProbe: (config: McpServerEntry & { id?: string; timeoutSecs?: number }) => Promise<{ tools?: { name: string; description: string }[]; error?: string; needsAuth?: boolean }>
@@ -824,4 +824,5 @@ export interface NoticePayload {
   key: string | string[]
   text?: string
   ref: string | null
+  routine?: import('../lib/routines').RoutineRun
 }

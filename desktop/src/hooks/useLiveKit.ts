@@ -7,6 +7,7 @@ import { mcpAdd, mcpConnect, mcpDisable, mcpEnable, mcpList, mcpRemove, mcpTest 
 import { CONTENT_TYPES as ADVERTISED_CONTENT_TYPES, desktopClient, desktopContexts, desktopTools, desktopWindowTypes } from "../client-capabilities";
 import type { ContentWindowType } from "../types/content";
 import type { SharedTool, SharedToolsState } from "../types/capabilities";
+import { openRun } from "../lib/openRun";
 
 const APP_VERSION: string = (pkg as { version: string }).version;
 // Single source of truth: the same list the capabilities manifest advertises.
@@ -653,9 +654,11 @@ export function useLiveKit() {
     window.eurus?.voiceSetActive(voiceActive);
   }, [voiceActive]);
 
-  // The user clicked a desktop notification: tell Eurus which notice it was.
+  // The user clicked a desktop notification: tell Eurus which notice it was, and show the run of a
+  // routine it comes from.
   useEffect(() => {
     const off = window.eurus?.onNoticeOpened((payload) => {
+      if (payload?.routine) void openRun(payload.routine);
       const agent = getVoiceAgent();
       if (!agent) return;
       room.localParticipant

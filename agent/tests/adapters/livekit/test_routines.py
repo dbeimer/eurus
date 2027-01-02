@@ -300,12 +300,223 @@ async def test_the_last_session_opens_again_to_be_watched(tmp_path, monkeypatch)
         "session": "eurus-routine-conv2",
     }
     [opened] = host.ops("open")
-    assert (opened["kind"], opened["resume"], opened["mcpServers"]) == ("routine", "conv2", [])
+    assert (opened["kind"], opened["resume"]) == ("routine", "conv2")
+    assert (opened["routine"], opened["title"]) == (routine.id, "PRs")
+    # The bubble asks for its own run, not for the last one.
+    asked = {"id": routine.id, "session": "conv1", "profile": "Codex"}
+    assert (await engine.rpc_session(asked))["session"] == "eurus-routine-conv1"
+    assert host.ops("open")[-1]["profile"] == "Codex"
     host.call = AsyncMock(side_effect=RuntimeError("Resource not found"))
     assert (await engine.rpc_session({"id": routine.id}))["code"] == "expired"
+    # The user went on with it and closed it: a plain conversation.
+    gone = {"success": True, "session": "acp-1"}
+    host.call = AsyncMock(side_effect=[RuntimeError("not_a_routine"), gone])
+    assert (await engine.rpc_session(asked))["session"] == "acp-1"
+    assert host.call.await_args.args == ("load",)
     live = SimpleNamespace(session="eurus-routine-x", conversation="conv3")
     engine._agents[routine.id] = live
     assert (await engine.rpc_session({"id": routine.id}))["session"] == "eurus-routine-x"
+    engine._core = lambda: AgentHost()
+    assert (await engine.rpc_session(asked))["session"] == "eurus-routine-conv1"
+
+
+@pytest.mark.asyncio
+async def test_with_a_project_it_runs_and_reads_there_with_or_without_servers(
+    tmp_path, monkeypatch
+):
+    folder = tmp_path / "demo"
+    folder.mkdir()
+    engine, routine, _ = wired(tmp_path, None, servers=[], project="demo")
+    engine._projects = lambda active=False: {"demo": str(folder)}
+    monkeypatch.setattr(module, "resolve_profile", lambda name: {"command": "claude-agent-acp"})
+    host = AgentHost("Hay dos pendientes.")
+    in_agent(engine, host, tmp_path, monkeypatch)
+    await engine.run_due(NOW, starting=True)
+    assert host.ops("open")[0]["cwd"] == str(folder)
+    asked = host.ops("prompt")[0]["content"]
+    assert "«demo»" in asked and str(folder) in asked
+    assert engine.store.run(routine.id).text == "Hay dos pendientes."
+    # Codex does not read while it runs alone.
+    monkeypatch.setattr(module, "resolve_profile", lambda name: {"command": "codex-acp"})
+    await engine.run_now(routine)
+    assert engine.store.run(routine.id).text == module.NO_SERVERS
+    engine._projects = lambda active=False: {}
+    await engine.run_now(routine)
+    assert "no encuentro la carpeta del proyecto demo" in engine.store.run(routine.id).text
+
+
+def working(tmp_path, monkeypatch, *steps, level="auto", **changes):
+    folder = tmp_path / "demo"
+    folder.mkdir()
+    fields = {"servers": [], "project": "demo", "level": level, **changes}
+    engine, routine, clock = wired(tmp_path, None, **fields)
+    engine._projects = lambda active=False: {"demo": str(folder)}
+    host = AgentHost(*steps)
+    in_agent(engine, host, tmp_path, monkeypatch)
+    return engine, routine, host, clock
+
+
+async def done(engine):
+    for _ in range(200):
+        await asyncio.sleep(0.01)
+        if not engine.running:
+            return
+
+
+@pytest.mark.parametrize("level", ["ask", "auto"])
+@pytest.mark.asyncio
+async def test_one_that_works_runs_in_its_project_with_its_level(tmp_path, monkeypatch, level):
+    engine, routine, host, _ = working(
+        tmp_path, monkeypatch, "[]", "Cambié la portada.", level=level, servers=["github"]
+    )
+    await engine.run_due(NOW, starting=True)
+    assert engine.running == {routine.id}  # the tick does not wait for it
+    await done(engine)
+    opened = host.ops("open")[0]
+    assert (opened["level"], opened["cwd"]) == (level, str(tmp_path / "demo"))
+    assert opened["mcpOff"] == ["github"]
+    run = engine.store.run(routine.id)
+    assert (run.status, run.text) == ("told", "Cambié la portada.")  # no server was read
+
+
+@pytest.mark.asyncio
+async def test_work_that_failed_halfway_is_told_and_not_done_again(tmp_path, monkeypatch):
+    engine, routine, host, _ = working(tmp_path, monkeypatch)
+
+    async def dies(session, turn):
+        for cb in list(host.listeners):
+            cb({"ev": "turn_ended", "id": session, "sub": "llm", "turnId": turn, "error": "boom"})
+
+    host._turn = dies
+    for _ in range(2):  # told each time: each one may have changed something
+        await engine.run_now(routine)
+    assert len(host.ops("prompt")) == 2
+    run = engine.store.run(routine.id)
+    assert (run.status, run.pending, run.checked) == ("error", run.at, run.at)
+    assert len([i for i in await spoken(engine) if "No se pudo terminar" in i]) >= 1
+
+
+@pytest.mark.asyncio
+async def test_work_cut_by_a_restart_is_told_not_done_again(tmp_path, monkeypatch):
+    engine, routine, host, clock = working(tmp_path, monkeypatch)
+    host._turn = AsyncMock()  # it never ends
+    await engine.run_due(NOW, starting=True)
+    await asyncio.sleep(0.1)
+    run = engine.store.run(routine.id)
+    assert (run.text, run.pending) == (module.CUT, run.at)
+    later = NOW + timedelta(hours=1)
+    assert engine.store.claim_due(later, True, engine.running) == []  # still at it, here
+    clock.now = later
+    after, _, _ = wired(tmp_path, None)
+    after.clock, after._since = (lambda: later), later.isoformat()
+    after._post = AsyncMock()
+    await after._tell_unheard(later, None)
+    assert module.CUT in after._post.await_args.args[3]
+
+
+@pytest.mark.asyncio
+async def test_the_wait_for_a_permission_does_not_count(tmp_path, monkeypatch):
+    engine, routine, host, _ = working(tmp_path, monkeypatch, "Listo.", level="ask")
+    monkeypatch.setattr(module, "WORK_SECONDS", 0.3)
+    play = host._turn
+
+    async def asks(session, turn):
+        def emit(**msg):
+            for cb in list(host.listeners):
+                cb(msg)
+
+        emit(ev="request", request={"id": "p1", "session": session})
+        await asyncio.sleep(0.6)
+        emit(ev="resolved", request="p1", session=session, option="yes")
+        await play(session, turn)
+
+    host._turn = asks
+    await engine.run_now(routine)
+    assert engine.store.run(routine.id).text == "Listo."
+
+    async def hangs(session, turn):
+        pass
+
+    host._turn = hangs
+    await engine.run_now(routine)
+    assert "tardó demasiado" in engine.store.run(routine.id).text and host.ops("cancel")
+
+
+@pytest.mark.parametrize(
+    "error, text", [("routine_mode: no", module.NO_LEVEL), ("", module.NO_AGENT)]
+)
+@pytest.mark.asyncio
+async def test_an_agent_that_cannot_work_so_says_it(tmp_path, monkeypatch, error, text):
+    engine, routine, host, _ = working(tmp_path, monkeypatch)
+    if error:
+        host.call = AsyncMock(side_effect=RuntimeError(error))
+    else:
+        engine.pipeline["llm_provider"] = "anthropic"
+    await engine.run_now(routine)
+    run = engine.store.run(routine.id)
+    assert (run.status, run.text, run.pending) == ("error", text, "")
+
+
+@pytest.mark.asyncio
+async def test_by_voice_letting_it_do_more_needs_a_yes(tmp_path):
+    engine, routine, _ = wired(tmp_path, Model(), project="demo")
+    engine._projects = lambda active=False: {"demo": "/x"}
+
+    def level():
+        return next(r.level for r in engine.store.routines() if r.id == routine.id)
+
+    assert level() == "read"
+    asked = await engine.by_voice("save", "PRs", level="auto")
+    assert asked["code"] == "needs_confirmation" and level() == "read"
+    assert (await engine.by_voice("save", "PRs", level="auto", confirmed=True))["ok"]
+    assert level() == "auto"
+    assert (await engine.by_voice("save", "PRs", level="ask"))["ok"] and level() == "ask"
+    assert (await engine.by_voice("save", "PRs", project=""))["field"] == "level"
+
+
+@pytest.mark.asyncio
+async def test_the_project_is_one_with_a_card(tmp_path):
+    engine, routine, _ = wired(tmp_path, Model())
+    engine._projects = lambda active=False: {"demo": "/x"} if active else {"demo": "/x", "b": "/y"}
+    assert (await engine.rpc_list({}))["projects"] == ["demo"]
+    assert (await engine.by_voice("save", "PRs", project="otro"))["field"] == "project"
+    assert (await engine.by_voice("save", "PRs", project="Demo"))["ok"]
+    assert engine.store.routines()[-1].project == "demo"
+    assert (await engine.by_voice("save", "PRs", project=""))["ok"]
+    assert engine.store.routines()[-1].project == ""
+
+
+@pytest.mark.asyncio
+async def test_each_notice_leads_to_its_own_session_once(tmp_path, monkeypatch):
+    engine, routine, _ = wired(tmp_path, None)
+    engine.runtime.agent.on_routine = Mock()
+    host = AgentHost("[]", ("mcp_github_search", {}), "Hay un PR con un check fallando.")
+    in_agent(engine, host, tmp_path, monkeypatch)
+    await engine.run_due(NOW, starting=True)
+    [entry] = engine.queue.entries
+    await spoken(engine)
+    run = {"id": routine.id, "name": "PRs", "at": NOW.isoformat()}
+    told = {**run, "session": "conv2", "profile": "Claude Code"}
+    engine.runtime.agent.on_routine.assert_called_once_with(told)
+    # Told with the summary, which does not go by `deliver`.
+    source = engine.queue.sources[module.SOURCE]
+    source._linked.clear()
+    await source.on_stage(entry, "spoken")
+    assert engine.runtime.agent.on_routine.call_count == 2
+
+
+@pytest.mark.parametrize(("status", "fix"), [("unavailable", "mcp"), ("ready", "routines")])
+@pytest.mark.asyncio
+async def test_one_that_failed_before_its_session_leads_to_settings(tmp_path, status, fix):
+    mcp = FakeMCP(status=status, reads=())
+    engine, routine, _ = wired(tmp_path, Model(), mcp=mcp)
+    engine.store.update(routine.id, session="vieja", profile="Claude Code")
+    engine.runtime.agent.on_routine = Mock()
+    await engine.run_due(NOW, starting=True)
+    await spoken(engine)
+    [(run,)] = [c.args for c in engine.runtime.agent.on_routine.call_args_list]
+    assert run["fix"] == fix and "session" not in run
+    assert engine.store.run(routine.id).session == ""
 
 
 @pytest.mark.asyncio

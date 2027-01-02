@@ -48,11 +48,20 @@ def test_without_a_file_there_is_an_example_switched_off(store):
         ({"at": ["24:00"]}, "at"),
         ({"at": ["09:00"], "days": [7]}, "days"),
         ({"enabled": "yes", "on_start": True}, "enabled"),
+        ({"on_start": True, "level": "full", "project": "demo"}, "level"),
+        ({"on_start": True, "level": "auto"}, "level"),  # nowhere of its own to work
     ],
 )
 def test_a_routine_that_does_not_hold_names_its_field(changes, field):
     with pytest.raises(InvalidRoutine, match=field):
         parse(raw(**changes))
+
+
+def test_with_a_project_the_servers_are_optional(store):
+    store.save(raw(servers=[], project="demo", on_start=True), MONDAY)
+    assert store.routines()[-1].project == "demo"
+    before = parse(raw(on_start=True))  # the ones saved before
+    assert (before.project, before.level) == ("", "read")
 
 
 def test_the_start_routine_runs_once_per_start_not_on_every_reconnection(store):

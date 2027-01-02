@@ -129,6 +129,16 @@ def iter_cards(projects_dir: Path | None = None) -> list[Card]:
     return [card for card in cards if card is not None]
 
 
+def project_folders(projects_dir: Path | None = None, active: bool = False) -> dict[str, str]:
+    """Where each project is worked on, by its card's name: its `ruta`, or else the card's own
+    folder. `active`: only the ones in progress."""
+    return {
+        c.name: str(Path(c.meta["ruta"]).expanduser() if c.meta.get("ruta") else c.path.parent)
+        for c in iter_cards(projects_dir)
+        if not active or c.meta["estado"] == "activo"
+    }
+
+
 def load_general(projects_dir: Path | None = None) -> dict[str, str]:
     """The sections of `general.md` (frontmatter, if any, is ignored); `{}` when absent."""
     path = card_path(_dir(projects_dir), GENERAL)

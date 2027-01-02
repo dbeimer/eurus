@@ -465,6 +465,9 @@ export function useAcp(initialMessage?: string, initialTurnId?: string, initialC
           )
         })
       } catch (err: unknown) {
+        // The session may have been loaded again before it failed: what was written is not lost.
+        setMessages((prev) => (prev.some((m) => m.role === 'user' && m.parts.some((p) => p.type === 'text' && p.text === text.trim())) ? prev
+          : [...prev, { id: userMsgId, role: 'user', parts: [{ type: 'text', text: text.trim() }] }]))
         addSystemMessage(`Error: ${(err as Error).message}`)
       } finally {
         setSending(false)

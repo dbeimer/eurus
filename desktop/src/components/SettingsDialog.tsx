@@ -899,7 +899,7 @@ export default function SettingsDialog({ onClose, onSaved, inline, profilesOnly,
   const [saving, setSaving] = useState(false)
   type TabKey = (typeof SECTIONS)[number][0]
   const [activeTab, setActiveTab] = useState<TabKey>('eurus')
-  // «Actualizar» next to Ajustes in the main window asks for a tab (hooks/useUpdate.ts → openUpdates).
+  // «Actualizar» next to Ajustes in the main window asks for a tab (hooks/useUpdate.ts → openSettings).
   useEffect(() => {
     const take = () => {
       const tab = localStorage.getItem('eurus.settingsTab') as TabKey | null

@@ -46,4 +46,8 @@ const t = (session: string, cwd: string, task: string) => ({ session, cwd, task 
 const tasked = projectGroups([t('1', '/w/alfa/memory/tareas/x', 'alfa/x'), b('2', '/w/alfa'), t('3', '/w/alfa/sub', 'alfa/x'), t('4', '/m/tareas/y', 'beta/y'), t('5', '/m/tareas/z', 'general/z')], '/u/me')
 assert.deepEqual(tasked.map((g) => `${g.name}:${ids(g.sessions)}`), ['alfa:1,2,3', 'beta:4', 'General:5'])
 
+// A routine: with its project's sessions, or in General without one.
+const routines = projectGroups([b('1', '/w/alfa'), b('2', '/u/me/.eurus/llm'), b('3', '/tmp/wt', '/w/alfa')], '/u/me')
+assert.deepEqual(routines.map((g) => `${g.name}:${ids(g.sessions)}`), ['alfa:1,3', 'General:2'])
+
 console.log('agentsLayout ok')

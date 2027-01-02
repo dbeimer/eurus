@@ -11,8 +11,10 @@ export function useUpdate() {
   return [update, setUpdate] as const
 }
 
-/** Opens Ajustes on its Actualizaciones tab (the settings window reads it on mount or on change). */
-export function openUpdates() {
-  localStorage.setItem('eurus.settingsTab', 'updates')
+/** Opens Ajustes on a tab (the settings window reads it on mount or on change). */
+export function openSettings(tab: string) {
+  localStorage.setItem('eurus.settingsTab', tab)
   window.eurus?.openSettingsWindow()
 }
+
+export const openUpdates = () => openSettings('updates')
