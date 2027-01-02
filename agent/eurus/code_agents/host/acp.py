@@ -114,6 +114,9 @@ class Inbound:
     def update(self, update: dict) -> None: ...
     def permission(self, params: dict, reply: asyncio.Future) -> None: ...
     def write(self, path: str, old: str, is_new: bool, new: str, reply: asyncio.Future) -> None: ...
+    def readable(self, path: str) -> bool:
+        return True
+
     def exited(self, reason: str) -> None: ...
 
 
@@ -265,6 +268,9 @@ class Conn:
             self._respond(rid, {"outcome": outcome})
         elif method == "fs/read_text_file":
             path = str(params.get("path") or "")
+            if not self.on.readable(path):
+                self._respond(rid, error={"code": -32000, "message": "Not allowed to read it"})
+                return
             content = _read_text(path)
             raw = content.encode()
             truncated = len(raw) > READ_CAP

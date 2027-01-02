@@ -181,7 +181,7 @@ pub fn show_panel(app: &AppHandle, st: &mut State, id: &str, focus: bool) -> boo
     true
 }
 
-/// A routine's session in the main window, only to be watched: its panel stays hidden. Eurus just
+/// A routine's session in the main window: its panel stays hidden. Eurus just
 /// opened it, so the list is read again before asking the window for it.
 pub async fn show_routine(app: &AppHandle, id: String) {
     refresh(app).await;
@@ -633,9 +633,6 @@ pub fn start_view(app: &AppHandle, st: &mut State, id: &str) {
         end_view(app, st);
     }
     st.viewing = Some(id.to_string());
-    if is_routine(st, id) {
-        return; // only watched: nothing is sent to it
-    }
     st.active_chat_panel = Some(id.to_string());
     broadcast_active_panel(app, st);
     core_link::send("active", json!({ "id": id }));
@@ -648,8 +645,8 @@ pub fn end_view(app: &AppHandle, st: &mut State) {
     }
     app.state::<host::Channels>().forget(&view_label(&id));
     core_link::send("detach", json!({ "id": id, "sub": VIEW }));
-    if is_routine(st, &id) {
-        // The host closes it with its last viewer: its hidden panel must not count as one.
+    if is_routine(st, &id) && !panel_open(app, st, &id) {
+        // The next run takes the place of one nobody watches: its hidden panel must not count.
         core_link::send("detach", json!({ "id": id, "sub": id }));
         if let Some(p) = st.panels.get_mut(&id) {
             p.acp = None;

@@ -29,6 +29,12 @@ Llega por el mismo tema y se guarda igual, con `title: "sources"`, `toolCallId` 
 dibuja como tool, sino como la línea de fuentes al final del mensaje (`lib/sources.ts`), y de
 Obsidian solo abre enlaces `obsidian://open?`.
 
+**`routine`** tampoco: es la ejecución de la que viene un aviso de una [rutina](routines.md). Sale al
+decirlo, también dentro del resumen, con `title: "routine"`, `toolCallId` `routine_<id>_<at>` y en
+`content` `{"id", "name", "at"}` más `session` y `profile`, o `fix` (`mcp` o `routines`: qué sección
+de Ajustes lo arregla) si falló antes de tener sesión. El escritorio lo dibuja como una línea al
+final del mensaje (`lib/routines.ts`, `lib/openRun.ts`).
+
 Escritorio: `useLiveKit.ts` lo trata igual que la RPC `acpBrainEvent`; `MessageBubble` agrupa las
 llamadas seguidas, cada tarjeta se despliega con su entrada y su salida, y `toolMedia.ts` busca en `content` el multimedia (URLs, `data:`,
 rutas locales). La transcripción local de la ventana principal guarda las tarjetas también (rol

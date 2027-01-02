@@ -750,7 +750,7 @@ const InputWindow: React.FC = () => {
   const [agentId, setAgentId] = useState<string | null>(null)
   const picked = everyAgent.find((a) => a.session === agentId) ?? null
   const agent = picked?.mosaic ? null : picked
-  const watching = agent?.kind === 'routine' // nothing to write, change or attach there
+  const watching = !!agent && !isWork(agent) // a routine that runs: nothing to change there yet
   const inMosaic = picked?.mosaic ? picked.session : null
   useEffect(() => { if (inMosaic) { window.eurus?.panelShow(inMosaic); setAgentId(null) } }, [inMosaic])
   useEffect(() => { if (!agent) window.eurus?.agentViewEnd() }, [!agent]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -1298,7 +1298,7 @@ const InputWindow: React.FC = () => {
         <OpenTask.Provider value={showTask}>
         <EuSplit
           sideLabel="Conversaciones y agentes"
-          side={sideOpen ? <EurusSidebar agents={agents} open={agent?.session ?? null} onOpen={openSession} onNew={commands['/new']}
+          side={sideOpen ? <EurusSidebar agents={everyAgent} open={agent?.session ?? null} onOpen={openSession} onNew={commands['/new']}
             conversations={conversations} opening={opening} onConversation={openConversation} onNewAgent={newAgent} onDeleted={loadConversations} call={callControls} /> : null}
           sideBar={sideToggle}
           // A task's details go here, beside whatever is in the pane; a session's come with «Detalles».

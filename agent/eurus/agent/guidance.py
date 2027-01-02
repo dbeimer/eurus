@@ -955,9 +955,10 @@ ROUTINES_GUIDANCE = """\
 ## Routines (routines)
 When the user asks for something regular, to be told («avísame cada mañana si…») or to have it \
 done («cada viernes envíale el resumen a…»), or to see, pause, change or delete one, use \
-`routines`. `list` first: it gives the names and the servers they can use. Before `save` of a new \
-one, say in one sentence what it will check or do, to whom, and when, and wait for a yes. \
-`delete` only after an explicit yes.
+`routines`. `list` first: it gives the names, the servers and the projects they can use. Before \
+`save` of a new one, say in one sentence what it will check or do, to whom, and when, and wait \
+for a yes. `delete` only after an explicit yes. On `needs_confirmation`, say what the new level \
+lets it do alone and repeat with `confirmed` only after an explicit yes.
 """
 
 TOOL_SCRIPTS_GUIDANCE = """\

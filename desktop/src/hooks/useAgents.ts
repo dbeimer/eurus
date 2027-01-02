@@ -10,11 +10,11 @@ export const STATE_LABEL: Record<PanelState, string> = {
 
 export const sessionName = (a: PanelInfo): string => a.task?.split('/').pop()?.replace(/-/g, ' ') || a.title || a.profileName || 'Sesión'
 
-/** To work with: a routine's session is only watched, from its routine. */
-export const isWork = (a: PanelInfo): boolean => a.kind !== 'routine'
+/** To work with: a routine's session is not while it runs, only to be watched. */
+export const isWork = (a: PanelInfo): boolean => a.kind !== 'routine' || !a.busy
 
 /** The code agents' sessions, always as the ACP host has them, those that need the user first.
- *  `all`: also the ones of routines. */
+ *  `all`: also the ones of routines that run. */
 export function useAgents(all = false): PanelInfo[] {
   const [agents, setAgents] = useState<PanelInfo[]>([])
   useEffect(() => {

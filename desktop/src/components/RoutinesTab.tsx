@@ -2,11 +2,12 @@ import { useCallback, useEffect, useState } from 'react'
 import { Eye, Pencil, Play, Plus, X } from 'lucide-react'
 import { dayOf, hour } from '../hooks/useConversations'
 import { agentRpc } from '../lib/agentRpc'
-import { DAYS, FIELD_ERRORS, flip, outcomeText, NEW, serverChoices, SESSION_ERRORS, whenText, type ListedRoutine, type Routine, type RoutineServer } from '../lib/routines'
+import { openRun } from '../lib/openRun'
+import { DAYS, FIELD_ERRORS, flip, LEVELS, levelOf, outcomeText, NEW, serverChoices, whenText, type ListedRoutine, type Routine, type RoutineServer } from '../lib/routines'
 import DeleteButton from './DeleteButton'
 import { Action, hintStyle, Section, Tab, Toggle } from './SettingsSection'
 
-type Listed = { routines: ListedRoutine[]; servers: RoutineServer[] }
+type Listed = { routines: ListedRoutine[]; servers: RoutineServer[]; projects: string[] }
 
 const POLL_MS = 3000
 const alertStyle: React.CSSProperties = { ...hintStyle, color: 'var(--color-danger)' }
@@ -38,17 +39,15 @@ export default function RoutinesTab() {
 
   const watch = async (id: string) => {
     setOpening(id)
-    const reply = await agentRpc<{ session?: string }>('routineSession', { id })
+    setError(await openRun({ id }))
     setOpening(null)
-    setError(reply?.session ? null : SESSION_ERRORS[reply?.code ?? ''] ?? 'Eurus no respondió.')
-    if (reply?.session) window.eurus?.routineShow(reply.session)
   }
 
   if (listed === 'loading') return <Tab><p style={hintStyle}>Cargando…</p></Tab>
   if (!listed) return <Tab><p style={hintStyle}>Conecta a Eurus para ver sus rutinas.</p></Tab>
 
   const form = editing && (
-    <RoutineForm key={editing.id ?? 'new'} initial={editing} servers={listed.servers} error={error}
+    <RoutineForm key={editing.id ?? 'new'} initial={editing} servers={listed.servers} projects={listed.projects} error={error}
       onCancel={() => { setEditing(null); setError(null) }}
       onSave={async (routine) => { if (await act('routineSave', { routine })) setEditing(null) }} />
   )
@@ -68,7 +67,7 @@ export default function RoutinesTab() {
           <Toggle on={r.enabled} label={`Rutina: ${r.name}`} onChange={(enabled) => act('routineSave', { routine: { ...r, enabled } })} />
         </>}>
           <span style={{ fontSize: 11 }}>{r.instruction}</span>
-          <span style={hintStyle}>{whenText(r)} · {r.servers.join(', ')}</span>
+          <span style={hintStyle}>{[whenText(r), r.project, r.level !== 'read' && levelOf(r).label, r.servers.join(', ')].filter(Boolean).join(' · ')}</span>
           <span style={r.last.status === 'error' && !r.running ? alertStyle : hintStyle}>{lastRun(r)}</span>
         </Section>
       )))}
@@ -76,14 +75,14 @@ export default function RoutinesTab() {
   )
 }
 
-function Chip({ on, title, onClick, children }: { on: boolean; title?: string; onClick: () => void; children: React.ReactNode }) {
-  return <button type="button" className="eu-chip" aria-pressed={on} title={title} onClick={onClick}>{children}</button>
+function Chip({ on, title, disabled, onClick, children }: { on: boolean; title?: string; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
+  return <button type="button" className="eu-chip" aria-pressed={on} title={title} disabled={disabled} onClick={onClick}>{children}</button>
 }
 
 const rowStyle: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }
 
-function RoutineForm({ initial, servers, error, onSave, onCancel }: {
-  initial: Routine; servers: RoutineServer[]; error: string | null; onSave: (r: Routine) => Promise<void>; onCancel: () => void
+function RoutineForm({ initial, servers, projects, error, onSave, onCancel }: {
+  initial: Routine; servers: RoutineServer[]; projects: string[]; error: string | null; onSave: (r: Routine) => Promise<void>; onCancel: () => void
 }) {
   const [draft, setDraft] = useState(initial)
   const [time, setTime] = useState('')
@@ -99,6 +98,19 @@ function RoutineForm({ initial, servers, error, onSave, onCancel }: {
       <label className="eu-field-label">Qué hace y qué te importa
         <textarea className="eu-field" rows={3} value={draft.instruction} maxLength={400} placeholder="Revisa mis PRs que fallan y los que esperan mi revisión" onChange={(e) => set({ instruction: e.target.value })} />
       </label>
+      <label className="eu-field-label">Proyecto
+        <select className="eu-field" value={draft.project} onChange={(e) => set({ project: e.target.value, ...(!e.target.value && { level: 'read' }) })}>
+          <option value="">Ninguno</option>
+          {[...new Set([...projects, initial.project])].filter(Boolean).map((p) => <option key={p} value={p}>{p}</option>)}
+        </select>
+      </label>
+      <div className="eu-field-label">Qué puede hacer mientras corre
+        <div style={rowStyle}>
+          {LEVELS.map(({ id, label }) => <Chip key={id} on={draft.level === id} disabled={id !== 'read' && !draft.project} onClick={() => set({ level: id })}>{label}</Chip>)}
+        </div>
+        <span style={hintStyle}>{levelOf(draft).note}{!draft.project && ' Para trabajar, elige un proyecto.'}</span>
+        {draft.level === 'auto' && draft.servers.length > 0 && <span role="note" style={alertStyle}>Lo que lea de sus MCP lo escriben otros y podría darle órdenes mientras trabaja sola.</span>}
+      </div>
       <div className="eu-field-label">MCP que usa
         <div style={rowStyle}>
           {choices.map(({ id, note }) => <Chip key={id} on={draft.servers.includes(id)} title={note} onClick={() => set({ servers: flip(draft.servers, id) })}>{id}{note && ` (${note})`}</Chip>)}

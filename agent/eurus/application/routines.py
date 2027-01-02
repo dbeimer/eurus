@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, time, timedelta
@@ -16,11 +16,14 @@ from eurus.application.files import locked, write_atomic
 
 RECONNECTION = timedelta(hours=1)
 LONGEST_RUN = timedelta(minutes=6)
+LONGEST_WORK = timedelta(minutes=35)
+LEVELS = ("read", "ask", "auto")  # from the one that may do least
 DONE_KEPT = 20
 CUT = "se cortó antes de terminar"
 MAX_ROUTINES, MAX_TIMES = 8, 6
 MAX_NAME, MAX_INSTRUCTION = 60, 400
 WEEK = 7
+NO_SESSION = {"session": "", "profile": ""}  # a run starts without the session of the one before
 GRANTS_VERSION = 1
 CLOCK_TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
@@ -59,10 +62,22 @@ class Routine:
     days: tuple[int, ...] = ()
     enabled: bool = True
     saved: str = ""
+    project: str = ""  # the name of its card: it runs in that project's folder; empty, in none
+    # What it may do while it runs alone: "read", or work in its project asking the user for what
+    # needs it ("ask") or only in doubt ("auto").
+    level: str = "read"
     # What the user's own words let it do, deduced by the engine: {"tool", "fixed", "free"}; valid
     # while `grants_for` is `grants_key`.
     grants: tuple = ()
     grants_for: str = ""
+
+    @property
+    def works(self) -> bool:
+        return self.level != "read"
+
+    @property
+    def longest(self) -> timedelta:
+        return LONGEST_WORK if self.works else LONGEST_RUN
 
     def grants_key(self) -> str:
         asked = json.dumps([GRANTS_VERSION, self.instruction, self.servers])
@@ -76,7 +91,7 @@ class Routine:
 
     def due(self, run: Run, now: datetime, starting: bool) -> bool:
         started = _parsed(run.at)
-        if not self.enabled or (started and timedelta(0) <= now - started < LONGEST_RUN):
+        if not self.enabled or (started and timedelta(0) <= now - started < self.longest):
             return False
         return (starting and self._due_on_start(run, now)) or self._slot_pending(started, now)
 
@@ -122,10 +137,14 @@ def parse(raw: Any) -> Routine:
         days=_unique(raw, "days", lambda v: type(v) is int and 0 <= v < WEEK),
         enabled=_flag(raw, "enabled", True),
         saved=str(raw.get("saved") or ""),
+        project=str(raw.get("project") or ""),
+        level=raw.get("level") or "read",
         grants=tuple(g for g in raw.get("grants") or () if isinstance(g, dict)),
         grants_for=str(raw.get("grants_for") or ""),
     )
-    if not routine.servers:
+    if routine.level not in LEVELS or (routine.works and not routine.project):
+        raise InvalidRoutine("level")
+    if not (routine.servers or routine.project):
         raise InvalidRoutine("servers")
     if not (routine.on_start or routine.at) or len(routine.at) > MAX_TIMES:
         raise InvalidRoutine("at")
@@ -164,12 +183,19 @@ class RoutineStore:
             routines[:] = [r for r in routines if r.id != routine_id]
             runs.pop(routine_id, None)
 
-    def claim_due(self, now: datetime, starting: bool) -> list[tuple[Routine, Run]]:
-        if not _due(*self._read(), now, starting):
+    def claim_due(
+        self, now: datetime, starting: bool, running: Collection[str] = ()
+    ) -> list[tuple[Routine, Run]]:
+        """`running`: the ones still at it here, however long they take (waiting for the user)."""
+
+        def due_in(routines: list, runs: dict) -> list:
+            return [d for d in _due(routines, runs, now, starting) if d[0].id not in running]
+
+        if not due_in(*self._read()):
             return []
         with self._editing() as (routines, runs):
-            due = _due(routines, runs, now, starting)
-            runs.update({routine.id: replace(run, at=stamp(now)) for routine, run in due})
+            due = due_in(routines, runs)
+            runs.update({r.id: replace(run, at=stamp(now), **NO_SESSION) for r, run in due})
         return due
 
     def grant(self, routine: Routine, grants: list[dict]) -> None:

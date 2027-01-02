@@ -1366,6 +1366,7 @@ html.eu-framed #root > .eu-card { background: none; }
 .eu-chip { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; height: 18px; padding: 0 8px; border: 0; border-radius: 9px; background: transparent; color: var(--color-fg-secondary); font-size: 10.5px; cursor: pointer; }
 .eu-chip:hover { background: rgb(var(--ink) / 0.07); color: rgb(var(--ink) / 0.9); }
 .eu-chip[aria-pressed="true"] { background: rgb(var(--ink) / 0.14); color: rgb(var(--ink)); }
+.eu-chip:disabled { opacity: 0.45; cursor: default; }
 /* Each group a faint panel (fill, no border: not a field), its title over a hairline. */
 .eu-ctx-group { margin-bottom: 12px; padding: 4px 12px 8px; border-radius: 10px; background: rgb(var(--ink) / 0.03); outline: 1px dashed transparent; outline-offset: 2px; transition: outline-color 0.15s; }
 .eu-ctx-group > .eu-pane-label { margin: 6px 0 4px; padding-bottom: 6px; border-bottom: 1px solid transparent; border-image: var(--eu-line); }

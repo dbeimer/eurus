@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useSyncExternalStore } from 'react'
+import { createContext, memo, useContext, useSyncExternalStore, useState } from 'react'
 import { sentOfCard, watchSent } from '../lib/sentCards'
 import { usePanelApi } from '../hooks/usePanelApi'
 import { FileText, FilePen, ArrowUpRight, Play, Music, Film, Image as ImageIcon } from 'lucide-react'
@@ -11,6 +11,8 @@ import QuestionCard from './QuestionCard'
 import { CANCELLED, answerOf, onlyAnswer, partialCard, sentOf, splitCard, type CardValue, type EurusCard } from '../lib/eurusCard'
 import { useQuestions } from './OpenQuestions'
 import { mentionedTask } from '../lib/tasks'
+import { openRun } from '../lib/openRun'
+import { isRoutineRun, parseRuns, runLabel, type RoutineRun } from '../lib/routines'
 import { isSources, parseSources, sourceName, type Source } from '../lib/sources'
 import { CompleteButton } from './TasksBar'
 import RawDebug from './RawDebug'
@@ -74,7 +76,7 @@ export function mediaOwners(messages: Message[]): Map<string, string> {
   const owners = new Map<string, string>()
   for (const msg of messages) {
     for (const p of msg.parts) {
-      if (p.type !== 'tool_call' || p.meta?.parentToolUseId || p.meta?.toolName === 'Agent' || isSources(p)) continue
+      if (p.type !== 'tool_call' || p.meta?.parentToolUseId || p.meta?.toolName === 'Agent' || closes(p)) continue
       for (const m of toolMedia([p])) {
         const bare = m.src.split('?')[0]
         if (!owners.has(bare)) owners.set(bare, p.toolCallId)
@@ -230,6 +232,22 @@ function SourcesLine({ sources }: { sources: Source[] }) {
   )
 }
 
+const closes = (p: Part) => isSources(p) || isRoutineRun(p)
+
+/** The routine a notice comes from: its session or, if it had none, where to fix it. */
+function RunLine({ run }: { run: RoutineRun }) {
+  const [opening, setOpening] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const open = async () => { setOpening(true); setError(await openRun(run)); setOpening(false) }
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--eu-gap)', marginTop: 'var(--eu-gap)', fontSize: 11, color: 'var(--color-fg-tertiary)' }}>
+      <button className="eu-outline-btn" disabled={opening} onClick={open}>{runLabel(run)}</button>
+      <span>{run.name}</span>
+      {error && <span role="alert" style={{ color: 'var(--color-danger)' }}>{error}</span>}
+    </div>
+  )
+}
+
 // Memo: the draft lives above the thread, so each keystroke would re-render every bubble.
 export default memo(MessageBubble)
 
@@ -252,9 +270,10 @@ function MessageBubble({ message, agentName, panelId, quiet, raw = !quiet }: Mes
   if (answered?.merged) return null // its card shows it
 
   // Subagent children render inside their SubagentCard, so they never join a top-level run.
-  // The sources are not a tool row: they close the message.
-  const visibleParts = message.parts.filter((p) => !(p.type === 'tool_call' && nested.has(p.toolCallId)) && !isSources(p))
+  // The sources and a routine's run are not tool rows: they close the message.
+  const visibleParts = message.parts.filter((p) => !(p.type === 'tool_call' && nested.has(p.toolCallId)) && !closes(p))
   const sources = parseSources(toolCalls.filter(isSources).map((p) => p.rawOutput))
+  const runs = parseRuns(toolCalls.filter(isRoutineRun).map((p) => p.rawOutput))
 
   const renderPart = (part: Part, i: number, inGroup = false) => {
     let content: React.ReactNode = null
@@ -470,6 +489,7 @@ function MessageBubble({ message, agentName, panelId, quiet, raw = !quiet }: Mes
           )
         })}
         <SourcesLine sources={sources} />
+        {runs.map((run) => <RunLine key={`${run.id}_${run.at}`} run={run} />)}
         {/* 'stop' is Eurus' end-of-turn marker (useEurusMessages), not worth showing. */}
         {message.stopReason && message.stopReason !== 'stop' && (
           <div style={{ fontSize: '10px', color: 'var(--color-fg-faint)', marginTop: '4px' }}>

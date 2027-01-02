@@ -23,7 +23,8 @@ export function projectGroups<T extends { cwd: string | null; repo?: string | nu
   const last = (key: string, n: number) => key.split('/').slice(-n).join('/')
   const folder = (s: T) => {
     const path = trim(s.repo || s.cwd || '')
-    return path === trim(home) ? '' : path
+    // A routine without a project works in Eurus' own folder.
+    return path === trim(home) || path === `${trim(home)}/.eurus/llm` ? '' : path
   }
   const folders = sessions.filter((s) => !s.task).map(folder)
   const by = new Map<string, T[]>()

@@ -108,9 +108,13 @@ class Session:
     llm_skills: str | None = None
     llm_tuning: dict = field(default_factory=dict)
     mcp_off: list = field(default_factory=list)  # names of shared MCP servers it goes without
-    # "task" (analysis of a task, write-protected), "code", "routine" (an `llm` session with
-    # nothing of the agent's own, only to be watched) or None (a plain session).
+    # "task" (analysis of a task, write-protected), "code", "routine" (until somebody goes on with
+    # it once it ran) or None (a plain session).
     kind: str | None = None
+    # What a routine may do while it runs alone: "read" (an `llm` session with nothing of the
+    # agent's own), or a working session that asks the user ("ask") or not ("auto").
+    level: str = "read"
+    routine: str | None = None  # the routine that started it, also once the user goes on with it
     task: str | None = None  # "<project>/<id>"
     writable: list = field(default_factory=list)  # task sessions: the only folders it writes
     protected: list = field(default_factory=list)  # extra roots the client asks to protect
@@ -127,6 +131,11 @@ class Session:
     # What its turns took since the last notice, `acp.spent`: the next one carries it.
     spent: dict = field(default_factory=dict)
     loading: bool = False  # `session/load` is replaying history: nothing in it is new work
+
+    def running(self) -> bool:
+        """In a turn or, a routine's, between two: its engine is a viewer `llm` until it ends."""
+        engine = self.kind == "routine" and any(sub == "llm" for _, sub in self.viewers)
+        return self.busy or self.external or engine
 
     def connected(self) -> bool:
         return self.conn is not None and self.session_id is not None
@@ -241,9 +250,7 @@ class Core:
         listed = [
             saved(s)
             for s in (self.sessions.get(i) for i in self.order)
-            if s is not None
-            and (not s.starting or s.session_id is not None)
-            and s.kind != "routine"
+            if s is not None and (not s.starting or s.session_id is not None)
         ]
         have = {e["id"] for e in listed}
         listed += [p for i, p in self.restoring.items() if i not in have]
@@ -262,9 +269,12 @@ def saved(s: Session) -> dict:
         "id": s.id, "profileId": s.profile.get("id"), "cwd": s.cwd, "worktree": s.worktree,
         "sessionId": s.session_id, "model": s.model(), "default": s.default, "hidden": s.hidden,
         "title": s.title, "busy": s.busy, "llm": s.llm, "tuning": s.llm_tuning,
-        "mcpServers": s.llm_mcp[:1] if s.llm else None, "mcpOff": s.mcp_off,
+        # A routine's servers end with its run: none to come back to.
+        "mcpServers": s.llm_mcp[:1] if s.llm and s.kind != "routine" else None,
+        "mcpOff": s.mcp_off,
         "skills": s.llm_skills,
-        "kind": s.kind, "task": s.task, "writable": s.writable, "protected": s.protected,
+        "kind": s.kind, "level": s.level, "routine": s.routine, "task": s.task,
+        "writable": s.writable, "protected": s.protected,
         "question": s.question, "held": s.held,
     }  # fmt: skip
 
@@ -290,14 +300,16 @@ def task_conversations() -> dict:
 
 def remember_conversation(s: Session) -> None:
     """A task's conversation while it is protected (once it writes the code it is a plain one),
-    and a routine's always."""
+    and the one of a routine that only reads until somebody goes on with it."""
     data = task_conversations()
     if s.kind == "task" and s.session_id:
         data[s.session_id] = {
             "task": s.task, "cwd": s.cwd, "writable": s.writable, "protected": s.protected,
         }  # fmt: skip
-    elif s.kind == "routine" and s.session_id:
-        data[s.session_id] = {"kind": "routine", "cwd": s.cwd}
+    elif s.kind == "routine" and s.level == "read" and s.session_id:
+        data[s.session_id] = {
+            "kind": "routine", "cwd": s.cwd, "routine": s.routine, "title": s.title,
+        }  # fmt: skip
         for old in [k for k, v in data.items() if v.get("kind") == "routine"][:-ROUTINES_KEPT]:
             del data[old]
     elif data.pop(s.session_id, None) is None:

@@ -14,7 +14,8 @@ Una vez por lote entregado. Timeout de 3 s; si falla se registra un `warning` y 
 ```
 
 `text` une los textos del lote con `\n`; `kind` y `key` son los del primero. `ref` lo da la
-fuente (`Source.ref`): para `acp`, el id de la sesión; `null` si no hay.
+fuente (`Source.ref`): para `acp`, el id de la sesión; `null` si no hay. Un aviso de una rutina lleva
+además `routine`, el `content` de su evento ([tool-events.md](tool-events.md)): el clic abre su sesión.
 
 ## `noticeOpened` (cliente → Eurus)
 

@@ -68,19 +68,26 @@ def register(room, runtime) -> None:
         if not state.discard_events and status not in ("in_progress", "cancelled"):
             context_files.tool(call.call_id, call.name, args, status, text)
 
+    def attach(call_id: str, title: str, found) -> None:
+        """Data that hangs from a reply. Not a tool call, but it travels and is saved as one:
+        reopened, it comes back."""
+        content = json.dumps(found, ensure_ascii=False)
+        send({"toolCallId": call_id, "title": title, "status": "completed", "content": content})
+        context_files.tool(call_id, title, {}, "completed", content)
+
     def on_sources(block: str) -> None:
         if state.discard_events:
             return
         found = runtime.agent.notes.sources(REF.findall(block))
-        if not found:
-            return
-        # Not a tool call, but it travels and is saved as one: reopened, it comes back.
-        call_id, content = f"sources_{uuid.uuid4().hex}", json.dumps(found, ensure_ascii=False)
-        send({"toolCallId": call_id, "title": "sources", "status": "completed", "content": content})
-        context_files.tool(call_id, "sources", {}, "completed", content)
+        if found:
+            attach(f"sources_{uuid.uuid4().hex}", "sources", found)
+
+    def on_routine(run: dict) -> None:
+        if not state.discard_events:
+            attach(f"routine_{run['id']}_{run['at']}", "routine", run)
 
     if agent := getattr(runtime, "agent", None):
-        agent.on_sources = on_sources
+        agent.on_sources, agent.on_routine = on_sources, on_routine
 
     def on_approval(request_id: str, status: str, text: str) -> None:
         latest[request_id] = status, text

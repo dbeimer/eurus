@@ -6,6 +6,7 @@ import json
 import os
 import time
 import uuid
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -562,6 +563,7 @@ def _register_routines(room, runtime, voice, settings):
     from eurus.adapters.livekit.routines import RoutineEngine
     from eurus.application.routines import RoutineStore
     from eurus.config import paths
+    from eurus.tools.projects_tool import project_folders
 
     engine = RoutineEngine(
         runtime,
@@ -570,6 +572,7 @@ def _register_routines(room, runtime, voice, settings):
         options=dict(settings.routines),
         pipeline=settings.data.get("pipeline") or {},
         connected=lambda: bool(room.remote_participants),
+        projects=partial(project_folders, settings.projects_dir),
     )
     engine.register(room.local_participant)
     runtime.agent.routine_engine = engine  # the `routines` tool acts on it by voice
